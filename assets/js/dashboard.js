@@ -985,25 +985,96 @@
   }
 
   const TEAM_DEPARTMENTS = [
-    'Sales', 'Project Engineer', 'Site Engineer', 'Electrical Engineer',
-    'Civil Engineer', 'Engineer', 'Production', 'Manager', 'Owner',
-    'Technical', 'HR', 'Accounts', 'Admin'
+    'Owner', 'Management', 'Sales', 'Estimation', 'Design', 'Procurement',
+    'Production', 'Stores', 'Quality', 'Dispatch', 'Site', 'Accounts', 'HR & Admin',
+    'Project Engineer', 'Site Engineer', 'Electrical Engineer', 'Civil Engineer',
+    'Engineer', 'Manager', 'Technical', 'HR'
   ];
-  
+
   const TEAM_ROLES = [
-    'Viewer', 'Editor', 'Manager', 'Admin'
+    { value: 'sales', label: 'sales' },
+    { value: 'owner', label: 'owner' },
+    { value: 'manager', label: 'manager' },
+    { value: 'production', label: 'production' },
+    { value: 'site_engineer', label: 'site engineer' },
+    { value: 'viewer', label: 'viewer' }
   ];
-  function deptBadgeHtml(dep) {
-    if (!dep) return '';
-    const superCls = String(dep).toLowerCase() === 'super admin' ? ' is-super' : '';
-    return '<span class="badge badge-dept' + superCls + '">' + escapeHtml(dep) + '</span>';
+
+  function deptToneAndIcon(label) {
+    const k = String(label || '').trim().toLowerCase();
+    if (k === 'super admin') {
+      return {
+        tone: 'super',
+        icon: '<svg class="role-pill-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9.5 11.2 2.5 2.5 2.5-2.5"/></svg>'
+      };
+    }
+    if (k === 'owner') {
+      return {
+        tone: 'owner',
+        icon: '<svg class="role-pill-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="15" cy="9" r="3.5"/><path d="m12.5 11.5-6.5 6.5"/><path d="m8 16 2 2"/><path d="m10 14 1.8 1.8"/></svg>'
+      };
+    }
+    if (k === 'management' || k === 'manager') {
+      return {
+        tone: 'management',
+        icon: '<svg class="role-pill-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="7" width="18" height="13" rx="2.5"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M3 13h18"/><path d="M12 12v2"/></svg>'
+      };
+    }
+    if (k === 'sales') {
+      return {
+        tone: 'sales',
+        icon: '<svg class="role-pill-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 17l6-6 4 4 8-8"/><path d="M17 7h4v4"/></svg>'
+      };
+    }
+    if (/(engineer|design|estimation|technical|site|viewer)/.test(k)) {
+      return {
+        tone: 'tech',
+        icon: '<svg class="role-pill-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.86 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>'
+      };
+    }
+    if (/(production|procurement|stores|quality|dispatch)/.test(k)) {
+      return {
+        tone: 'ops',
+        icon: '<svg class="role-pill-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>'
+      };
+    }
+    if (/(accounts|hr)/.test(k)) {
+      return {
+        tone: 'finance',
+        icon: '<svg class="role-pill-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>'
+      };
+    }
+    return {
+      tone: 'default',
+      icon: '<svg class="role-pill-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v4l2.5 2.5"/></svg>'
+    };
   }
-  function deptOptionsHtml(dep) {
+
+  function deptBadgeHtml(dep, fallback) {
+    const label = String(dep || fallback || '').trim();
+    if (!label) return '<span class="muted">—</span>';
+    const meta = deptToneAndIcon(label);
+    const superCls = meta.tone === 'super' ? ' is-super' : '';
+    return '<span class="badge badge-dept' + superCls + '" data-dept-tone="' + escapeHtml(meta.tone) + '">' +
+      meta.icon + '<span>' + escapeHtml(label) + '</span></span>';
+  }
+
+  function deptOptionsHtml(dep, serverDepts) {
     const current = String(dep || '');
-    const known = TEAM_DEPARTMENTS.includes(current);
+    const list = [];
+    const seen = new Set();
+    const add = (d) => {
+      const val = String(d || '').trim();
+      if (!val || val.toLowerCase() === 'super admin' || seen.has(val)) return;
+      seen.add(val);
+      list.push(val);
+    };
+    TEAM_DEPARTMENTS.forEach(add);
+    if (Array.isArray(serverDepts)) serverDepts.forEach(add);
+    const known = list.includes(current);
     let opts = '<option value=""' + (!current ? ' selected' : '') + '>— Select Department —</option>';
-    opts += TEAM_DEPARTMENTS.map((d) =>
-      '<option value="' + d + '"' + (current === d ? ' selected' : '') + '>' + d + '</option>'
+    opts += list.map((d) =>
+      '<option value="' + escapeHtml(d) + '"' + (current === d ? ' selected' : '') + '>' + escapeHtml(d) + '</option>'
     ).join('');
     if (current && !known) {
       opts += '<option value="' + escapeHtml(current) + '" selected>' + escapeHtml(current) + '</option>';
@@ -1011,140 +1082,121 @@
     opts += '<option value="__custom__">Custom — type below</option>';
     return opts;
   }
-  
-  function roleOptionsHtml(role) {
-    const current = String(role || '');
-    const known = TEAM_ROLES.includes(current);
+
+  function roleOptionsHtml(role, roleCustom) {
+    const current = String(role || '').toLowerCase();
+    const known = TEAM_ROLES.some((r) => r.value === current);
     let opts = '<option value=""' + (!current ? ' selected' : '') + '>— Select Role —</option>';
     opts += TEAM_ROLES.map((r) =>
-      '<option value="' + r + '"' + (current === r ? ' selected' : '') + '>' + r + '</option>'
+      '<option value="' + escapeHtml(r.value) + '"' + (current === r.value ? ' selected' : '') + '>' + escapeHtml(r.label) + '</option>'
     ).join('');
-    if (current && !known) {
-      opts += '<option value="' + escapeHtml(current) + '" selected>' + escapeHtml(current) + '</option>';
+    if (current && current !== 'custom' && !known) {
+      opts += '<option value="' + escapeHtml(current) + '" selected>' + escapeHtml(role || current) + '</option>';
     }
-    opts += '<option value="__custom__">Custom — type below</option>';
+    const customLabel = current === 'custom' && roleCustom ? 'Custom (' + roleCustom + ')' : 'Custom — type below';
+    opts += '<option value="custom"' + (current === 'custom' ? ' selected' : '') + '>' + escapeHtml(customLabel) + '</option>';
     return opts;
+  }
+
+  function fmtTeamDate(iso) {
+    if (!iso) return '—';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '—';
+    const datePart = d.toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' });
+    const timePart = d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true });
+    return '<span class="team-date-line">' + escapeHtml(datePart) + ',</span><span class="team-time-line">' + escapeHtml(timePart) + '</span>';
   }
 
   async function refreshTeamPanel() {
     const body = $('teamBody');
     if (!body) return;
-    const COLS = 7; /* Added checkbox column */
     try {
       const r = await api.listTeam();
       const members = (r && r.members) || [];
+      const serverDepts = (r && r.departments) || [];
       teamMembers = members;
       const manage = r && r.canManageTeam != null ? !!r.canManageTeam : canManage();
       teamCanManage = manage;
       if ($('teamAccessPill')) $('teamAccessPill').textContent = manage ? 'Admin access' : 'Read-only';
 
-      /* Bulk action bar — shown above the table when managing. */
-      const tableWrap = body.closest('.table-wrap');
-      let bulkBar = $('bulkActionBar');
-      if (manage && !bulkBar && tableWrap) {
-        bulkBar = document.createElement('div');
-        bulkBar.id = 'bulkActionBar';
-        bulkBar.className = 'bulk-action-bar';
-        bulkBar.innerHTML =
-          '<label class="bulk-select-all"><input type="checkbox" id="teamBulkSelectAll"> Select all</label>' +
-          '<span id="bulkCount" class="bulk-count">0 selected</span>' +
-          '<div class="bulk-actions">' +
-            '<button type="button" class="btn btn-sm btn-secondary" data-bulk-action="role" disabled>Change Role</button>' +
-            '<button type="button" class="btn btn-sm btn-secondary" data-bulk-action="access" disabled>Toggle Access</button>' +
-            '<button type="button" class="btn btn-sm btn-danger" data-bulk-action="delete" disabled>Delete</button>' +
-          '</div>';
-        tableWrap.parentNode.insertBefore(bulkBar, tableWrap);
-        wireBulkActions();
-      } else if (!manage && bulkBar) {
-        bulkBar.remove();
+      const bulkBar = $('bulkActionBar');
+      if (bulkBar) {
+        bulkBar.hidden = !manage;
+        if (manage) wireBulkActions();
       }
 
+      const showCheck = !!manage;
+      const showSignIn = !!manage;
+      const showEdit = !!manage;
+      const COLS = 4 + (showCheck ? 1 : 0) + (showSignIn ? 1 : 0) + (showEdit ? 1 : 0);
+
+      if ($('teamThCheck')) $('teamThCheck').hidden = !showCheck;
+      if ($('teamThSignIn')) $('teamThSignIn').hidden = !showSignIn;
+      if ($('teamThEdit')) $('teamThEdit').hidden = !showEdit;
+      if ($('teamBulkSelectAll')) {
+        $('teamBulkSelectAll').checked = false;
+        $('teamBulkSelectAll').indeterminate = false;
+      }
+      if ($('teamHeadSelectAll')) {
+        $('teamHeadSelectAll').checked = false;
+        $('teamHeadSelectAll').indeterminate = false;
+      }
+
+      const emailIcon = '<svg class="contact-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2.5"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg>';
+      const phoneIcon = '<svg class="contact-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></svg>';
+      const eyeIcon = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="1" fill="currentColor" stroke="none"/></svg>';
+
       body.innerHTML = members.map((m) => {
-        const pwr = storedPowerWord(m);
-        /* Selection follows the POWER KEY alone. A Sales or Engineer row may
-           legitimately carry a preserved title now (role_custom rides along a
-           role change), and that must not re-label the row as a custom role:
-           the wording lives on the member card, not in this dropdown. The
-           typed-title box therefore appears only for owner and custom. */
-        const isCustom = m.role === 'custom';
-        const titleable = isCustom;
         const titleId = 'teamTitle_' + m.id;
-        /* Only owner/admin can see last login, edit controls, etc. */
-        const isAdminViewer = user && (user.isAdmin || user.role === 'owner' || user.role === 'admin');
-        /* Users with fullAccess granted by admin can edit the team panel */
-        const canEditTeam = manage && (user.fullAccess || user.isAdmin || user.role === 'owner' || user.role === 'admin');
-        /* Contact detail: email and phone with proper SVG icons, stacked vertically */
-        const emailIcon = '<svg class="contact-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"/></svg>';
-        const phoneIcon = '<svg class="contact-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z"/></svg>';
+        const isLockedAdmin = !!(m.isAdmin || m.role === 'admin');
         const contact = '<div class="contact-stack">' +
           (m.email ? '<div class="contact-row">' + emailIcon + '<span class="contact-text">' + escapeHtml(m.email) + '</span></div>' : '') +
           (m.phone ? '<div class="contact-row">' + phoneIcon + '<span class="contact-text">' + escapeHtml(m.phone) + '</span></div>' : '') +
           (!m.email && !m.phone ? '<span class="muted">—</span>' : '') +
           '</div>';
-        /* Checkbox column for bulk actions (admin/owner only). */
-        const checkbox = isAdminViewer && manage && !(m.isAdmin || m.role === 'admin')
-          ? '<td class="team-check-cell"><input type="checkbox" class="team-bulk-check" data-bulk-id="' + escapeHtml(m.id) + '" aria-label="Select ' + escapeHtml(m.name) + '"></td>'
+        const checkboxCell = showCheck
+          ? (isLockedAdmin
+              ? '<td class="team-check-cell"><input type="checkbox" class="team-checkbox team-bulk-check-locked" disabled aria-label="' + escapeHtml(m.name) + ' cannot be selected"></td>'
+              : '<td class="team-check-cell"><input type="checkbox" class="team-checkbox team-bulk-check" data-bulk-id="' + escapeHtml(m.id) + '" aria-label="Select ' + escapeHtml(m.name) + '"></td>')
           : '';
-        /* The eye is the one control every row carries, manager or not. */
-        const eye = '<td class="team-info-cell"><button type="button" class="team-info-btn" data-info="' + escapeHtml(m.id) +
-          '" aria-label="View info for ' + escapeHtml(m.name) + '" title="View info">👁</button></td>';
-        /* Access badge helper: shows Full/Limited next to the role badge.
-           Only admin sees these — managers already know they're limited,
-           and they can't change it anyway. */
-        function accessBadge(member) {
-          if (!(user && user.isAdmin)) return '';
-          if (member.isAdmin || member.role === 'admin') return '<span class="badge badge-access is-full" title="Full access (admin)">Full</span>';
-          if (member.fullAccess) return '<span class="badge badge-access is-full" title="Full access granted">Full</span>';
-          return '<span class="badge badge-access is-limited" title="Limited access">Limited</span>';
-        }
+        const nameCell = '<td class="team-name-cell"><span class="team-member-name">' + escapeHtml(m.name) + '</span></td>';
+        const contactCell = '<td class="team-contact-cell">' + contact + '</td>';
+        const roleCell = '<td class="team-role-cell">' + deptBadgeHtml(m.department, roleLabel(m)) + '</td>';
+        const signInCell = showSignIn ? '<td class="team-signin-cell">' + fmtTeamDate(m.lastLogin) + '</td>' : '';
+        const eyeCell = '<td class="team-info-cell"><button type="button" class="team-info-btn" data-info="' + escapeHtml(m.id) +
+          '" aria-label="View profile for ' + escapeHtml(m.name) + '" title="View profile">' + eyeIcon + '</button></td>';
+
         if (!manage) {
-          /* View-only: the same information, no control. */
           return '<tr data-member="' + escapeHtml(m.id) + '" class="team-readonly">' +
-            '<td><strong>' + escapeHtml(m.name) + '</strong></td>' +
-            '<td class="muted">' + contact + '</td>' +
-            '<td>' + deptBadgeHtml(m.department) + '</td>' +
-            (isAdminViewer ? '<td class="muted micro">' + escapeHtml(m.lastLogin ? fmtDate(m.lastLogin) : '—') + '</td>' : '') +
-            (isAdminViewer ? '<td class="muted micro">Read-only</td>' : '') +
-            eye +
-            checkbox +
+            nameCell + contactCell + roleCell + eyeCell +
           '</tr>';
         }
-        /* Admin rows are locked — role cannot be changed. */
-        if (m.isAdmin || m.role === 'admin') {
+        if (isLockedAdmin) {
           return '<tr data-member="' + escapeHtml(m.id) + '">' +
-            '<td><strong>' + escapeHtml(m.name) + '</strong></td>' +
-            '<td class="muted">' + contact + '</td>' +
-            '<td>' + deptBadgeHtml(m.department) + '</td>' +
-            (isAdminViewer ? '<td class="muted micro">' + escapeHtml(m.lastLogin ? fmtDate(m.lastLogin) : '—') + '</td>' : '') +
-            (isAdminViewer ? '<td class="muted micro">Admin (permanent)</td>' : '') +
-            eye +
-            checkbox +
+            checkboxCell + nameCell + contactCell + roleCell + signInCell +
+            '<td class="team-edit-cell"><span class="team-perm-label">Admin (permanent)</span></td>' +
+            eyeCell +
           '</tr>';
         }
         return '<tr data-member="' + escapeHtml(m.id) + '">' +
-          '<td><strong>' + escapeHtml(m.name) + '</strong></td>' +
-          '<td class="muted">' + contact + '</td>' +
-          '<td>' + deptBadgeHtml(m.department) + '</td>' +
-          (isAdminViewer ? '<td class="muted micro">' + escapeHtml(m.lastLogin ? fmtDate(m.lastLogin) : '—') + '</td>' : '') +
-          (canEditTeam ? '<td class="team-edit-cell">' +
-            '<label class="team-select-label">Department:</label>' +
+          checkboxCell + nameCell + contactCell + roleCell + signInCell +
+          '<td class="team-edit-cell"><div class="team-edit-stack">' +
             '<select class="team-dept-select" data-team-dept="' + escapeHtml(m.id) + '" data-current="' + escapeHtml(m.department || '') + '" aria-label="Department for ' + escapeHtml(m.name) + '">' +
-              deptOptionsHtml(m.department) +
+              deptOptionsHtml(m.department, serverDepts) +
             '</select>' +
             '<input type="text" class="team-title-input team-dept-custom" id="' + escapeHtml(titleId) + '_dept' +
             '" data-team-dept-custom="' + escapeHtml(m.id) + '" maxlength="60" value="' + escapeHtml(m.departmentCustom || '') + '"' +
             ' placeholder="Type custom department"' +
             (m.department === '__custom__' ? '' : ' hidden') + ' aria-label="Custom department for ' + escapeHtml(m.name) + '" />' +
-            '<label class="team-select-label">Role:</label>' +
             '<select data-team-user="' + escapeHtml(m.id) + '" class="team-role-select" aria-label="Role for ' + escapeHtml(m.name) + '">' +
-            roleOptionsHtml(m.role) + '</select>' +
+              roleOptionsHtml(m.role, m.roleCustom) +
+            '</select>' +
             '<input type="text" class="team-title-input team-role-custom" id="' + escapeHtml(titleId) + '_role' +
             '" data-team-role-custom="' + escapeHtml(m.id) + '" maxlength="60" value="' + escapeHtml(m.roleCustom || '') + '"' +
             ' placeholder="Type custom role"' +
             (m.role === 'custom' ? '' : ' hidden') + ' aria-label="Custom role for ' + escapeHtml(m.name) + '" />' +
-          '</td>' : '') +
-          eye +
-          checkbox +
+          '</div></td>' +
+          eyeCell +
         '</tr>';
       }).join('') || '<tr><td colspan="' + COLS + '" class="empty">No members.</td></tr>';
       if (!manage && members.length) {
@@ -1152,17 +1204,9 @@
           '<tr><td colspan="' + COLS + '" class="empty micro">Read-only — Only admin or manager can change roles. Your role: ' +
           escapeHtml(roleLabel(user)) + '.</td></tr>');
       }
-      /* No `if (!manage) return` here, and that is deliberate. Everything below
-         binds controls that exist ONLY on a manager's rows — a read-only row
-         has no role select and no title box, so those querySelectorAll calls
-         simply find nothing and cost nothing. The eye, by contrast, is on EVERY
-         row: returning early here used to render the button for every role and
-         then leave it with no listener, so the click went nowhere and only a
-         manager could actually open a card. */
+      updateBulkBar();
+
       const applyRole = async (memberId, role, titleVal) => {
-        /* The title travels with EVERY role, Sales and Engineer included: that
-           is what preserves the wording across a role change instead of
-           wiping it. The badge still comes from the power key alone. */
         const out = await api.setTeamRole(memberId, role, titleVal);
         if (out && out.note) toast(out.note);
         if (memberId === user.id && out && out.member) {
@@ -1177,26 +1221,6 @@
         return out;
       };
 
-      body.querySelectorAll('.team-role-select').forEach((sel) => {
-        sel.addEventListener('change', async () => {
-          const id = sel.getAttribute('data-team-user');
-          const row = sel.closest('tr');
-          const input = row ? row.querySelector('.team-title-input') : null;
-          /* The box appears only for the two roles that carry wording; on
-             Sales / Engineer it is gone rather than greyed out. */
-          const wantsTitle = sel.value === 'custom';
-          if (input) { input.hidden = !wantsTitle; input.disabled = !wantsTitle; }
-          try {
-            await applyRole(id, sel.value, input ? input.value.trim() : '');
-            toast('Role updated');
-            await refreshTeamPanel();
-          } catch (err) {
-            toast(err.message || 'Could not change role');
-            await refreshTeamPanel();
-          }
-        });
-      });
-
       body.querySelectorAll('.team-dept-select').forEach((sel) => {
         sel.addEventListener('change', async () => {
           const id = sel.getAttribute('data-team-dept');
@@ -1204,19 +1228,17 @@
           const row = sel.closest('tr');
           const customInput = row ? row.querySelector('.team-dept-custom') : null;
           let value = sel.value;
-          
-          /* Show/hide custom input based on selection */
+
           if (value === '__custom__') {
             if (customInput) {
               customInput.hidden = false;
               customInput.focus();
             }
-            return; /* Don't save yet, wait for custom input */
+            return;
           }
-          
-          /* Hide custom input if switching back to predefined */
+
           if (customInput) customInput.hidden = true;
-          
+
           sel.disabled = true;
           try {
             const out = await api.setTeamDepartment(id, value);
@@ -1245,7 +1267,7 @@
           }
           input.disabled = true;
           try {
-            const out = await api.setTeamDepartment(id, value);
+            await api.setTeamDepartment(id, value);
             toast('Department updated');
             await refreshTeamPanel();
           } catch (err) {
@@ -1262,19 +1284,17 @@
           const row = sel.closest('tr');
           const customInput = row ? row.querySelector('.team-role-custom') : null;
           const value = sel.value;
-          
-          /* Show/hide custom input based on selection */
+
           if (value === 'custom') {
             if (customInput) {
               customInput.hidden = false;
               customInput.focus();
             }
-            return; /* Don't save yet, wait for custom input */
+            return;
           }
-          
-          /* Hide custom input if switching back to predefined */
+
           if (customInput) customInput.hidden = true;
-          
+
           sel.disabled = true;
           try {
             await applyRole(id, value, '');
@@ -1309,34 +1329,6 @@
         });
       });
 
-      /* Access toggle: admin clicks to grant/revoke full access. */
-      body.querySelectorAll('.team-access-toggle').forEach((btn) => {
-        btn.addEventListener('click', async () => {
-          const id = btn.getAttribute('data-access-user');
-          const member = memberById(id);
-          if (!member) return;
-          const currentlyFull = !!member.fullAccess;
-          btn.disabled = true;
-          try {
-            const out = await api.setTeamAccess(id, !currentlyFull);
-            if (out && out.member) {
-              /* Update the local team member data. */
-              const idx = teamMembers.findIndex((m) => m.id === id);
-              if (idx >= 0) teamMembers[idx] = Object.assign(teamMembers[idx], out.member);
-              if (id === user.id) {
-                user.canManageTeam = out.member.canManageTeam;
-                user.canWrite = out.member.canWrite;
-              }
-            }
-            toast(currentlyFull ? 'Access set to Limited' : 'Full access granted');
-            await refreshTeamPanel();
-          } catch (err) {
-            btn.disabled = false;
-            toast(err.message || 'Could not change access');
-          }
-        });
-      });
-
       /* The card opens for everyone; what it offers inside is decided from
          teamCanManage, which the server set — this listener is only the
          click, never the permission. */
@@ -1345,7 +1337,7 @@
       });
     } catch (err) {
       teamMembers=[];teamCanManage=false;
-      body.innerHTML = '<tr><td colspan="' + COLS + '" class="empty">' + escapeHtml(err.message || 'Could not load team') + (err.data?.code==='MEMBERSHIP_REQUIRED'?' <button type="button" class="text-link" data-workspace-access>Request company access</button>':'') + '</td></tr>';
+      body.innerHTML = '<tr><td colspan="7" class="empty">' + escapeHtml(err.message || 'Could not load team') + (err.data?.code==='MEMBERSHIP_REQUIRED'?' <button type="button" class="text-link" data-workspace-access>Request company access</button>':'') + '</td></tr>';
     }
   }
 
@@ -2592,12 +2584,12 @@
     const bar = $('bulkActionBar');
     if (!bar || bar.dataset.wired) return;
     bar.dataset.wired = '1';
-    /* Checkbox change tracking. */
+    /* Checkbox change tracking (toolbar Select all + table header Select all + row checkboxes). */
     document.addEventListener('change', (e) => {
       if (e.target.classList && e.target.classList.contains('team-bulk-check')) {
         updateBulkBar();
       }
-      if (e.target.id === 'teamBulkSelectAll') {
+      if (e.target.id === 'teamBulkSelectAll' || e.target.id === 'teamHeadSelectAll') {
         const checked = e.target.checked;
         document.querySelectorAll('.team-bulk-check').forEach((cb) => { cb.checked = checked; });
         updateBulkBar();
@@ -2629,7 +2621,7 @@
         } catch (err) {
           toast(err.message || 'Bulk action failed');
         } finally {
-          btn.disabled = false;
+          updateBulkBar();
         }
       });
     });
@@ -2638,7 +2630,16 @@
     return Array.from(document.querySelectorAll('.team-bulk-check:checked')).map((cb) => cb.getAttribute('data-bulk-id'));
   }
   function updateBulkBar() {
-    const ids = getSelectedTeamIds();
+    const allChecks = Array.from(document.querySelectorAll('.team-bulk-check'));
+    const ids = allChecks.filter((cb) => cb.checked).map((cb) => cb.getAttribute('data-bulk-id'));
+    const allSelected = allChecks.length > 0 && ids.length === allChecks.length;
+    const someSelected = ids.length > 0 && ids.length < allChecks.length;
+    ['teamBulkSelectAll', 'teamHeadSelectAll'].forEach((id) => {
+      const el = $(id);
+      if (!el) return;
+      el.checked = allSelected;
+      el.indeterminate = someSelected;
+    });
     const bar = $('bulkActionBar');
     if (!bar) return;
     const count = $('bulkCount');

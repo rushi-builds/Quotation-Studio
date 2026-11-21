@@ -2000,6 +2000,14 @@ dialog::backdrop {
   gap: 30px;
   align-items: start;
 }
+@media (min-width: 1001px) {
+  .settings-layout:has(#teamCard:not([hidden])),
+  .settings-layout:has(#activityCard:not([hidden])),
+  .settings-layout:has(#sessionsCard:not([hidden])) {
+    grid-template-columns: 156px minmax(0, 1fr);
+    gap: 18px;
+  }
+}
 .settings-nav {
   display: grid;
   gap: 6px;
@@ -3304,70 +3312,495 @@ html[data-theme="dark"] .sidebar {
   color: var(--muted);
   background: none;
 }
-/* Team panel: typed title per member, and the power badge that is the truth
-   about access. Badge and title are deliberately separate columns. */
-.team-title-input {
-  font-size: 12px; padding: 4px 8px; border-radius: 12px; width: 100%; min-width: 0;
-  border: 1px solid var(--line); background: var(--surface, #fff); color: inherit;
+
+/* ---------- Team & Roles surface card (exact match to design spec) ---------- */
+#teamCard {
+  padding: 22px 22px;
 }
-.team-title-input:disabled { opacity: .5; cursor: not-allowed; }
-.badge-power[data-power="owner"] { background: #469e8512; color: var(--green); }
-.badge-power[data-power="sales"] { background: color-mix(in srgb, var(--blue) 12%, transparent); color: var(--blue); }
-.badge-power[data-power="viewer"] { background: var(--surface-soft); color: var(--muted); }
-/* Department badge - clean and consistent */
-.badge-dept {
+#teamCard .team-surface-card {
+  background: #ffffff;
+  border: 1px solid #e2e6ed;
+  border-radius: 14px;
+  overflow: hidden;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.04);
+}
+#teamCard .bulk-action-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 20px;
+  background: #ffffff;
+  border: 0;
+  border-bottom: 1px solid #eaedf2;
+  border-radius: 0;
+  margin: 0;
+  flex-wrap: wrap;
+}
+#teamCard .bulk-action-bar[hidden] { display: none; }
+#teamCard .bulk-bar-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+#teamCard .bulk-select-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  font-weight: 500;
+  color: #1f2937;
+  cursor: pointer;
+  user-select: none;
+}
+#teamCard .bulk-count {
+  font-size: 13px;
+  color: #6b7280;
+  font-weight: 400;
+  min-width: 0;
+}
+#teamCard .bulk-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  flex-wrap: wrap;
+}
+#teamCard .bulk-actions .btn[data-bulk-action] {
+  padding: 6px 13px;
+  font-size: 12.5px;
+  font-weight: 500;
+  background-image: none;
+  box-shadow: none;
+  opacity: 1;
+}
+#teamCard .bulk-actions .btn[data-bulk-action="role"],
+#teamCard .bulk-actions .btn[data-bulk-action="access"] {
+  background: #ffffff;
+  border-color: #d4dae3;
+  color: #1f2937;
+}
+#teamCard .bulk-actions .btn[data-bulk-action="role"]:enabled:hover,
+#teamCard .bulk-actions .btn[data-bulk-action="access"]:enabled:hover {
+  background: #f8fafc;
+  border-color: #bcc5d3;
+  color: #111827;
+}
+#teamCard .bulk-actions .btn[data-bulk-action="delete"] {
+  background: #fffefe;
+  border-color: #e4b6b9;
+  color: #b43c41;
+}
+#teamCard .bulk-actions .btn[data-bulk-action="delete"]:enabled:hover {
+  background: #fef2f2;
+  border-color: #d89095;
+  color: #9b2c32;
+}
+#teamCard .bulk-actions .btn[data-bulk-action]:disabled {
+  filter: none;
+  transform: none;
+  box-shadow: none;
+}
+
+/* Custom crisp checkboxes for team panel */
+#teamCard .team-checkbox {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  min-width: 16px;
+  min-height: 16px;
+  margin: 0;
+  padding: 0;
+  border-radius: 4.5px;
+  border: 1.5px solid #c5ccd6;
+  background-color: #ffffff;
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: 11px 11px;
   display: inline-block;
-  padding: 4px 10px;
-  font-size: 11px;
+  vertical-align: middle;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+#teamCard .team-checkbox:hover:not(:disabled) {
+  border-color: #8c99ab;
+}
+#teamCard .team-checkbox:checked {
+  background-color: #244d6a;
+  border-color: #244d6a;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23ffffff' stroke-width='2.3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.5 8.5 6.5 11.5 12.5 4.5'/%3E%3C/svg%3E");
+}
+#teamCard .team-checkbox:indeterminate {
+  background-color: #244d6a;
+  border-color: #244d6a;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23ffffff' stroke-width='2.3' stroke-linecap='round'%3E%3Cpath d='M4 8h8'/%3E%3C/svg%3E");
+}
+#teamCard .team-checkbox:disabled {
+  border-color: #dce0e6;
+  background-color: #fafbfc;
+  cursor: not-allowed;
+}
+
+/* Team table layout */
+#teamCard .table-wrap.team-wrap {
+  overflow-x: auto;
+  overflow-y: auto;
+  max-height: 62vh;
+  margin: 0;
+  border-radius: 0;
+}
+#teamCard .table-wrap.team-wrap table.data {
+  width: 100%;
+  table-layout: auto;
+  border-collapse: collapse;
+  background: #ffffff;
+}
+#teamCard .table-wrap.team-wrap table.data th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: #f8f9fb;
+  color: #525c6b;
+  font-size: 10.5px;
   font-weight: 600;
-  border-radius: 4px;
-  background: var(--surface-soft, #f5f5f5);
-  color: var(--text, #333);
-  border: 1px solid var(--line, #e0e0e0);
+  letter-spacing: 0.04em;
   text-transform: uppercase;
-  letter-spacing: 0.03em;
+  padding: 12px 7px;
+  border-bottom: 1px solid #e8ecf2;
+  white-space: nowrap;
+  box-shadow: none;
 }
-.badge-dept.is-super {
-  background: color-mix(in srgb, var(--blue) 10%, transparent);
-  color: var(--blue);
-  border-color: color-mix(in srgb, var(--blue) 28%, transparent);
+#teamCard .table-wrap.team-wrap table.data th[hidden] {
+  display: none;
 }
-.team-edit-cell {
-  min-width: 220px;
-  padding: 8px 12px;
+#teamCard .table-wrap.team-wrap table.data th.team-check-head,
+#teamCard .table-wrap.team-wrap table.data td.team-check-cell {
+  width: 34px;
+  padding: 14px 4px 14px 16px;
+  text-align: left;
 }
-.team-edit-cell .team-dept-select,
-.team-edit-cell .team-role-select,
-.team-edit-cell .team-title-input {
+#teamCard .table-wrap.team-wrap table.data th.team-profile-head,
+#teamCard .table-wrap.team-wrap table.data td.team-info-cell {
+  width: 70px;
+  text-align: center;
+  padding: 14px 16px 14px 4px;
+}
+#teamCard .table-wrap.team-wrap table.data td {
+  padding: 17px 7px;
+  border-bottom: 1px solid #eaedf2;
+  vertical-align: middle;
+  overflow-wrap: normal;
+  font-size: 13px;
+  color: #1f2937;
+}
+#teamCard .table-wrap.team-wrap table.data tbody tr:hover {
+  background: #f9fafc;
+}
+#teamCard .table-wrap.team-wrap table.data tbody tr:last-child td {
+  border-bottom: 0;
+}
+#teamCard .team-member-name {
+  font-weight: 500;
+  font-size: 13.5px;
+  color: #1e293b;
+  white-space: nowrap;
+}
+#teamCard .team-signin-cell {
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: #374151;
+  white-space: nowrap;
+}
+#teamCard .team-date-line,
+#teamCard .team-time-line {
+  display: block;
+}
+#teamCard .team-perm-label {
+  font-size: 13px;
+  color: #374151;
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+/* Role / Department pills with icons (no leading dot from .badge::before) */
+.badge.badge-dept::before,
+.badge-dept::before {
+  display: none;
+  content: none;
+}
+.badge-dept {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 102px;
+  padding: 4px 12px 4px 9px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.35;
+  border-radius: 9999px;
+  background: #f3f4f6;
+  color: #374151;
+  border: 1px solid #d5dae2;
+  text-transform: none;
+  letter-spacing: 0;
+  white-space: nowrap;
+}
+.badge-dept .role-pill-ico {
+  width: 13.5px;
+  height: 13.5px;
+  flex-shrink: 0;
+}
+.badge-dept.is-super,
+.badge-dept[data-dept-tone="super"] {
+  background: linear-gradient(180deg, #eff2ff 0%, #e7ebff 100%);
+  color: #3f4082;
+  border-color: #c5cde8;
+}
+.badge-dept[data-dept-tone="owner"] {
+  background: linear-gradient(180deg, #fef5cb 0%, #fcedaf 100%);
+  color: #81571a;
+  border-color: #e6d388;
+}
+.badge-dept[data-dept-tone="management"] {
+  background: linear-gradient(180deg, #e8fcf3 0%, #d9f6e8 100%);
+  color: #236851;
+  border-color: #b4decb;
+}
+.badge-dept[data-dept-tone="sales"] {
+  background: linear-gradient(180deg, #eef6ff 0%, #e1effe 100%);
+  color: #26538a;
+  border-color: #bfd7f7;
+}
+.badge-dept[data-dept-tone="tech"] {
+  background: linear-gradient(180deg, #ecfeff 0%, #dff7fc 100%);
+  color: #155e75;
+  border-color: #bae6fd;
+}
+.badge-dept[data-dept-tone="ops"] {
+  background: linear-gradient(180deg, #f1f5f9 0%, #e7edf5 100%);
+  color: #334155;
+  border-color: #cbd5e1;
+}
+.badge-dept[data-dept-tone="finance"] {
+  background: linear-gradient(180deg, #fff1f2 0%, #ffe4e6 100%);
+  color: #9f1239;
+  border-color: #fecdd3;
+}
+
+/* Edit cell dropdown stack */
+#teamCard .team-edit-cell {
+  min-width: 132px;
+  padding: 13px 8px;
+}
+#teamCard .team-edit-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  max-width: 136px;
+}
+#teamCard .team-edit-cell :is(.team-dept-select, .team-role-select) {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 32px;
+  min-height: 32px;
+  font-size: 12.5px;
+  font-weight: 500;
+  padding: 4px 28px 4px 11px;
+  margin: 0;
+  border-radius: 7px;
+  border: 1px solid #d1d6df;
+  background-color: #ffffff;
+  color: #1f2937;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23374151' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 9px center;
+  background-size: 12px 12px;
+  box-shadow: none;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+#teamCard .team-edit-cell .team-title-input {
   font-size: 12px;
   padding: 6px 10px;
-  border-radius: 6px;
+  border-radius: 7px;
   width: 100%;
-  border: 1px solid var(--line, #e0e0e0);
-  background: var(--surface, #fff);
-  color: inherit;
-  margin-bottom: 6px;
-  transition: border-color 0.15s ease;
+  border: 1px solid #d1d6df;
+  background: #ffffff;
+  color: #1f2937;
+  margin: 0;
 }
-.team-edit-cell .team-dept-select:focus,
-.team-edit-cell .team-role-select:focus,
-.team-edit-cell .team-title-input:focus {
+#teamCard .team-edit-cell :is(.team-dept-select, .team-role-select, .team-title-input):focus {
   outline: none;
-  border-color: var(--accent, #2563eb);
-  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.1);
+  border-color: #2563eb;
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.12);
 }
-.team-select-label {
+
+/* Contact stack */
+.contact-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.contact-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.contact-svg {
+  width: 15px;
+  height: 15px;
+  color: #4b5563;
+  flex-shrink: 0;
+}
+.contact-text {
+  font-size: 13px;
+  color: #262e3a;
+  white-space: nowrap;
+  word-break: normal;
+}
+.contact-sub {
+  display: block; font-size: 11px; color: var(--muted); margin-top: 2px;
+}
+
+/* Profile eye icon button */
+#teamCard .team-info-cell { text-align: center; }
+#teamCard .team-info-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 32px;
+  padding: 0;
+  border-radius: 8px;
+  border: 1px solid #d5dae2;
+  background: #ffffff;
+  color: #1f2937;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+#teamCard .team-info-btn svg {
+  width: 16px;
+  height: 16px;
   display: block;
-  font-size: 10px;
-  font-weight: 600;
-  color: var(--muted, #666);
-  margin: 8px 0 3px 0;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
 }
-.team-select-label:first-child {
-  margin-top: 0;
+#teamCard .team-info-btn:hover {
+  background: #f3f6fa;
+  border-color: #b4becb;
 }
+.team-readonly .team-info-btn { opacity: 0.92; }
+
+@media (pointer: coarse) {
+  #teamCard .team-edit-cell :is(.team-dept-select, .team-role-select) {
+    height: auto;
+    min-height: 44px;
+    font-size: 16px;
+  }
+  #teamCard .team-info-btn {
+    width: 44px;
+    height: 44px;
+  }
+}
+
+/* Dark theme harmonization for Team & Roles card */
+html[data-theme="dark"] #teamCard .team-surface-card {
+  background: #142235;
+  border-color: rgba(200, 220, 242, 0.16);
+  box-shadow: 0 4px 16px rgba(4, 12, 25, 0.28);
+}
+html[data-theme="dark"] #teamCard .bulk-action-bar {
+  background: #142235;
+  border-bottom-color: rgba(200, 220, 242, 0.14);
+}
+html[data-theme="dark"] #teamCard .bulk-select-all { color: #e6eef8; }
+html[data-theme="dark"] #teamCard .bulk-count { color: #9eb0c7; }
+html[data-theme="dark"] #teamCard .bulk-actions .btn[data-bulk-action="role"],
+html[data-theme="dark"] #teamCard .bulk-actions .btn[data-bulk-action="access"] {
+  background: #1b2d44;
+  border-color: rgba(200, 220, 242, 0.22);
+  color: #e6eef8;
+}
+html[data-theme="dark"] #teamCard .bulk-actions .btn[data-bulk-action="access"] .toggle-knob {
+  fill: #1b2d44;
+}
+html[data-theme="dark"] #teamCard .bulk-actions .btn[data-bulk-action="role"]:enabled:hover,
+html[data-theme="dark"] #teamCard .bulk-actions .btn[data-bulk-action="access"]:enabled:hover {
+  background: #233955;
+  border-color: rgba(200, 220, 242, 0.36);
+}
+html[data-theme="dark"] #teamCard .bulk-actions .btn[data-bulk-action="delete"] {
+  background: #1b2d44;
+  border-color: rgba(242, 163, 171, 0.4);
+  color: #f3abb2;
+}
+html[data-theme="dark"] #teamCard .bulk-actions .btn[data-bulk-action="delete"]:enabled:hover {
+  background: #3a2534;
+  border-color: rgba(242, 163, 171, 0.6);
+}
+html[data-theme="dark"] #teamCard .team-checkbox {
+  background-color: #1b2d44;
+  border-color: #5e748e;
+}
+html[data-theme="dark"] #teamCard .team-checkbox:checked,
+html[data-theme="dark"] #teamCard .team-checkbox:indeterminate {
+  background-color: #e5b664;
+  border-color: #e5b664;
+}
+html[data-theme="dark"] #teamCard .team-checkbox:disabled {
+  background-color: #17273a;
+  border-color: rgba(200, 220, 242, 0.14);
+}
+html[data-theme="dark"] #teamCard .table-wrap.team-wrap table.data {
+  background: #142235;
+}
+html[data-theme="dark"] #teamCard .table-wrap.team-wrap table.data th {
+  background: #192a40;
+  color: #9eb0c7;
+  border-bottom-color: rgba(200, 220, 242, 0.14);
+}
+html[data-theme="dark"] #teamCard .table-wrap.team-wrap table.data td {
+  color: #e6eef8;
+  border-bottom-color: rgba(200, 220, 242, 0.1);
+}
+html[data-theme="dark"] #teamCard .table-wrap.team-wrap table.data tbody tr:hover {
+  background: rgba(255, 255, 255, 0.03);
+}
+html[data-theme="dark"] #teamCard .team-member-name,
+html[data-theme="dark"] #teamCard .contact-text { color: #eef4fc; }
+html[data-theme="dark"] #teamCard .contact-svg,
+html[data-theme="dark"] #teamCard .team-signin-cell,
+html[data-theme="dark"] #teamCard .team-perm-label { color: #b8c6da; }
+html[data-theme="dark"] #teamCard .team-edit-cell :is(.team-dept-select, .team-role-select) {
+  background-color: #1b2d44;
+  border-color: rgba(200, 220, 242, 0.22);
+  color: #e6eef8;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23cbd5e1' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
+}
+html[data-theme="dark"] #teamCard .team-edit-cell .team-title-input {
+  background: #1b2d44;
+  border-color: rgba(200, 220, 242, 0.22);
+  color: #e6eef8;
+}
+html[data-theme="dark"] #teamCard .team-info-btn {
+  background: #1b2d44;
+  border-color: rgba(200, 220, 242, 0.22);
+  color: #e6eef8;
+}
+html[data-theme="dark"] #teamCard .team-info-btn:hover {
+  background: #233955;
+  border-color: rgba(200, 220, 242, 0.4);
+}
+html[data-theme="dark"] .badge-dept[data-dept-tone="super"] {
+  background: rgba(99, 102, 241, 0.18); color: #c7d2fe; border-color: rgba(165, 180, 252, 0.35);
+}
+html[data-theme="dark"] .badge-dept[data-dept-tone="owner"] {
+  background: rgba(234, 179, 8, 0.18); color: #fde68a; border-color: rgba(250, 204, 21, 0.35);
+}
+html[data-theme="dark"] .badge-dept[data-dept-tone="management"] {
+  background: rgba(16, 185, 129, 0.18); color: #a7f3d0; border-color: rgba(52, 211, 153, 0.35);
+}
+
 .badge-role {
   display: inline-block;
   font-size: 11px;
@@ -3386,9 +3819,6 @@ html[data-theme="dark"] .sidebar {
 /* Health warnings in Settings · Profile · Connection details. */
 #settingsHealth .warn { color: var(--red); }
 
-/* Red dot: the self-only tell that this account is in elevated admin mode.
-   Rendered beside the role on the top chip and in Settings, driven by the
-/* Admin badge: clear and visible, no hidden indicators. */
 .role-note {
   padding: 8px 12px;
   font-size: 13px;
@@ -3499,116 +3929,6 @@ html[data-theme="dark"] .sidebar {
   color: var(--muted, #888);
   margin-top: 4px;
 }
-
-/* ---------- Bulk Action Bar ---------- */
-.bulk-action-bar {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 8px 12px;
-  background: var(--surface-2, #f8f9fa);
-  border: 1px solid var(--line, #e5e7eb);
-  border-radius: 8px;
-  margin-bottom: 8px;
-  flex-wrap: wrap;
-}
-.bulk-select-all {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 13px;
-  cursor: pointer;
-}
-.bulk-count {
-  font-size: 12px;
-  color: var(--muted, #888);
-  min-width: 80px;
-}
-.bulk-actions {
-  display: flex;
-  gap: 6px;
-  margin-left: auto;
-}
-.team-check-head {
-  width: 32px;
-  padding: 4px !important;
-}
-.team-check-cell {
-  width: 32px;
-  text-align: center;
-  padding: 4px !important;
-}
-.team-check-cell input[type="checkbox"] {
-  width: 16px;
-  height: 16px;
-  cursor: pointer;
-  accent-color: var(--accent, #2563eb);
-}
-
-/* ---------- team panel: one panel, vertical scroll only ----------
-   The team table is laid out to the panel's width (fixed columns, wrapping
-   cells) so it never grows a left/right scrollbar. Once the team outgrows the
-   panel the ROWS scroll instead, with the header pinned. Scoped to .team-wrap
-   so every other data table keeps its own horizontal scroll. */
-.table-wrap.team-wrap {
-  overflow-x: hidden;
-  overflow-y: auto;
-  max-height: 62vh;
-}
-.table-wrap.team-wrap table.data { table-layout: fixed; }
-.table-wrap.team-wrap table.data th {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  white-space: normal;
-  box-shadow: inset 0 -1px 0 var(--line);
-}
-.table-wrap.team-wrap table.data td { overflow-wrap: anywhere; }
-.table-wrap.team-wrap .team-edit-cell { min-width: 0; }
-.table-wrap.team-wrap th:nth-child(1) { width: 20%; } /* NAME */
-.table-wrap.team-wrap th:nth-child(2) { width: 22%; } /* CONTACT */
-.table-wrap.team-wrap th:nth-child(3) { width: 13%; } /* ROLE */
-.table-wrap.team-wrap th:nth-child(4) { width: 15%; } /* LAST SIGN-IN */
-.table-wrap.team-wrap th:nth-child(5) { width: 21%; } /* EDIT */
-.table-wrap.team-wrap th:nth-child(6) { width: 9%; }  /* INFO */
-
-/* ---------- team panel: contact number, edit cell, info button ---------- */
-.contact-stack {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.contact-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.contact-svg {
-  width: 16px;
-  height: 16px;
-  color: var(--muted, #666);
-  flex-shrink: 0;
-}
-.contact-text {
-  font-size: 13px;
-  color: var(--text, #333);
-  word-break: break-word;
-}
-.contact-sub {
-  display: block; font-size: 11px; color: var(--muted); margin-top: 2px;
-}
-
-.team-info-cell { text-align: center; }
-.team-info-btn {
-  width: 30px; height: 30px; border-radius: 12px; line-height: 1; font-size: 14px;
-  border: 1px solid var(--line); background: var(--surface, #fff); color: inherit;
-  cursor: pointer; transition: background .15s, border-color .15s;
-}
-.team-info-btn:hover {
-  background: var(--surface-soft);
-  border-color: color-mix(in srgb, var(--blue) 35%, transparent);
-}
-.team-readonly .team-info-btn { opacity: .85; }
 
 /* The one-time first-sign-in nudge. Deliberately gentle: it asks for display
    details and never a permission, and it is gone the first time the member
