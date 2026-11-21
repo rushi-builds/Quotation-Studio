@@ -484,20 +484,24 @@
         return (best && bestD <= 1) ? best : null;
       } catch (e) { return null; }
     })();
+    const bank = f.inverterUnits > 1;
     const dcEff = [];
     if (invRow && invRow.vmaxDc) dcEff.push(invRow.vmaxDc + ' V');
     if (invRow && invRow.efficiency) dcEff.push(invRow.efficiency + ' %');
     const mpptRatio = [];
-    if (invRow && invRow.mppt) mpptRatio.push(invRow.mppt + ' × MPPT');
+    if (invRow && invRow.mppt) mpptRatio.push(invRow.mppt + ' × MPPT' + (bank ? ' per unit' : ''));
     if (Number.isFinite(f.dcAcRatio) && f.dcAcRatio > 0) mpptRatio.push(
       f.dcAcRatio.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' : 1');
+    /* A bank is stated on the rows that already exist - the model carries the
+       unit count and the output carries the total - so a multi-inverter job
+       adds no rows beyond the optimizer line the design actually uses. */
     const invRows = [
       ['Make', s.inverterMake],
-      ['Model', (invRow && invRow.model) || s.inverterModel || '-'],
+      ['Model', ((invRow && invRow.model) || s.inverterModel || '-') + (bank ? ' × ' + f.inverterUnits + ' units' : '')],
       ['Type', invRow ? (invRow.invType === 'String' ? 'Grid-tied string inverter · ' : '') +
         (invRow.phase === 3 ? 'Three-phase' : invRow.phase === 1 ? 'Single-phase' : (invRow.phase || '-')) : '-'],
-      ['Rated Output', f.inverterUnits > 1
-        ? f.inverterUnitKw + ' kW × ' + f.inverterUnits + ' units (' + f.inverterKw + ' kW total)'
+      ['Rated Output', bank
+        ? f.inverterKw + ' kW total (' + f.inverterUnits + ' × ' + f.inverterUnitKw + ' kW)'
         : f.inverterKw + ' kW'],
       ['Max. DC Input & Efficiency', dcEff.length ? dcEff.join(' · ') + ' (per datasheet)' : '-'],
       ['MPPT / DC-AC Ratio', mpptRatio.length ? mpptRatio.join(' · ') : '-'],
@@ -512,8 +516,8 @@
       const oc = st && st.ok ? st.optimizerCounts : null;
       if (oc && oc.total > 0) {
         const at = invRows.findIndex((r) => r[0] === 'Rated Output');
-        invRows.splice(at < 0 ? invRows.length : at + 1, 0, ['Optimizers', oc.total + ' × ' + st.optimizer.model +
-          ' (' + oc.perString + ' per string, ' + oc.perUnit + ' module' + (oc.perUnit === 1 ? '' : 's') + ' each)']);
+        invRows.splice(at < 0 ? invRows.length : at + 1, 0,
+          ['Optimizers', oc.total + ' × ' + st.optimizer.model + ' power optimizers']);
       }
     } catch (e) { /* catalogue unavailable: no optimizer claim */ }
     addRows('INVERTER', invRows);

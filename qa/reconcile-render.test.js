@@ -363,12 +363,9 @@ for (const cap of [1, 2, 2.5, 3, 7, 10, 25, 100]) {
     /* DC/AC is installed array over the WHOLE inverter bank, so read that
        bank off this same table and make the two printed figures agree. */
     const ratedText = (/Rated Output(.*?)Max\. DC Input/.exec(ts) || [])[1] || '';
-    const bankTotal = (() => {
-      const total = /\(([\d.]+) kW total\)/.exec(ratedText);
-      if (total) return parseFloat(total[1]);
-      const unit = /^([\d.]+) kW$/.exec(ratedText.trim());
-      return unit ? parseFloat(unit[1]) : NaN;
-    })();
+    /* "21 kW total (3 × 7 kW)" for a bank, plain "7 kW" for one unit - the
+       first figure is the whole AC output either way. */
+    const bankTotal = parseFloat(ratedText);
     assert.ok(bankTotal > 0, 'tech spec must print a Rated Output (' + ratedText + ')');
     const dcac = (e.installed / bankTotal).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     assert.ok(ts.includes(dcac + ' : 1'), 'tech spec DC/AC ratio must use the installed array over the inverter bank');
@@ -450,6 +447,64 @@ check('generation is identical on the summary, savings page and assumptions stri
   const gen = num(expected(7, cfg).annualGen) + ' kWh';
   assert.ok(txt('v_exKpis').includes(gen), 'summary KPI');
   assert.equal(txt('v_svChipGen'), gen, 'savings chip');
+});
+console.log('- Reconcile (rendered): inverter bank and optimizers on the tech spec -');
+const invBlock = (ts) => ts.slice(ts.indexOf('INVERTER'));
+check('one inverter keeps the plain rating and no unit count', () => {
+  setInput('capacity', 7);
+  setInput('inverterCount', '');
+  const ts = txt('v_tsTable');
+  const rated = (/Rated Output(.*?)Max\. DC Input/.exec(ts) || [])[1] || '';
+  assert.ok(/^[\d.]+ kW$/.test(rated.trim()), 'single unit rated output: ' + rated);
+  assert.ok(!/×\s*\d+\s*units/.test(invBlock(ts)), 'no unit count on a single inverter');
+});
+check('a bank rides on the existing rows: model × units, total output, no extra rows', () => {
+  setInput('inverterCount', '3');
+  const ts = txt('v_tsTable');
+  const block = invBlock(ts);
+  const model = (/Model(.*?)Type/.exec(block) || [])[1] || '';
+  const rated = (/Rated Output(.*?)Max\. DC Input/.exec(block) || [])[1] || '';
+  const f = w.Finance.compute(w.Render.lastState);
+  assert.equal(f.inverterUnits, 3, 'the design must bank three units');
+  assert.ok(model.includes('× 3 units'), 'model row states the bank: ' + model);
+  assert.ok(rated.includes(f.inverterKw + ' kW total (' + f.inverterUnits + ' × ' + f.inverterUnitKw + ' kW)'),
+    'rated output states total and unit size: ' + rated);
+  assert.ok(!/Inverter 2|Unit 2/.test(block), 'the bank adds no per-unit rows');
+  setInput('inverterCount', '');
+});
+check('optimizers print only when used, named by model with no per-unit wording', () => {
+  /* Simulate a synced catalogue: the Excel optimizer block plus the pairing
+     columns on the Sungrow row. Resolved through the store's own merge, so
+     the page reads it exactly like a real workbook. */
+  const cat = w.EquipmentStore.cat();
+  const inv = cat.inverters.find((r) => String(r.make) === 'Sungrow' && String(r.model) === 'SG7.0RT');
+  assert.ok(inv, 'shipped Sungrow row must exist');
+  cat.optimizers.push({ model: 'P505', type: 'P-Series (1 module)', ratedW: 505, maxIoutA: 15, minPo3ph: 8, maxPo3ph: 22, maxKwStr3ph: 8.5, source: 'qa stub' });
+  inv.optModel = 'P505'; inv.optRatedW = 505; inv.optMin = 8; inv.optMax = 22; inv.optMaxKw = 8.5; inv.optBusV = 400;
+  const mode = d.getElementById('optimizerSystem');
+  mode.value = 'auto';
+  mode.dispatchEvent(new w.Event('change', { bubbles: true }));
+  setInput('capacity', 7);
+  /* banked too: the customer page must still show one optimizer line */
+  setInput('inverterCount', '3');
+  const ts = txt('v_tsTable');
+  const block = invBlock(ts);
+  const f = w.Finance.compute(w.Render.lastState);
+  const st = w.Engineering.string(w.Render.lastState, { moduleCount: f.moduleCount });
+  assert.ok(st && st.ok && st.optimizerCounts && st.optimizerCounts.total > 0, 'engine must derive an optimizer count');
+  const line = st.optimizerCounts.total + ' × ' + st.optimizer.model + ' power optimizers';
+  assert.ok(block.includes('Optimizers'), 'optimizer row present once the design uses them');
+  assert.ok(block.includes(line), 'optimizer row names the model ("' + line + '"), got: ' +
+    (/Optimizers(.*?)(Protection|Monitoring|Organisation)/.exec(block) || [])[1]);
+  assert.ok(!/per string|modules? each/i.test(block), 'no per-unit wording on the customer page');
+  /* switching the system off removes the row and touches nothing else */
+  mode.value = 'none';
+  mode.dispatchEvent(new w.Event('change', { bubbles: true }));
+  setInput('inverterCount', '');
+  setInput('capacity', 7);
+  assert.ok(!invBlock(txt('v_tsTable')).includes('Optimizers'), 'no optimizer row when the design does not use them');
+  cat.optimizers.pop();
+  delete inv.optModel; delete inv.optRatedW; delete inv.optMin; delete inv.optMax; delete inv.optMaxKw; delete inv.optBusV;
 });
 check('no runtime errors during the whole sweep', () => {
   assert.equal(pageErrors.length, bootErrors, pageErrors.join(' | '));
