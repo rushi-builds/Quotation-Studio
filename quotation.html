@@ -454,6 +454,18 @@
             <div class="hint">Only where the roof needs module-level MPPT; the design then follows the optimizer’s published limits.</div>
           </div>
         </div>
+        <div class="field" id="inverterMixedField">
+          <label class="briefing-setting"><input type="checkbox" id="inverterMixed"> Mixed-rating inverter bank (units of different kW)</label>
+          <div class="hint" id="inverterMixedNote">Unticked: one inverter model sized from the fields above. Ticked: list each unit below and the design follows the strictest datasheet limit across the whole bank.</div>
+        </div>
+        <div class="field" id="inverterBankField" hidden>
+          <label>Bank units</label>
+          <div id="inverterBankEditor" class="inverter-bank-editor"></div>
+          <button type="button" class="link-btn" id="inverterBankAdd">Add another unit</button>
+          <div class="hint" id="inverterBankSummary"></div>
+          <div class="hint" id="inverterBankWarning" hidden></div>
+          <input type="hidden" id="inverterBank" value="">
+        </div>
         <div class="field" id="optimizerModelField" hidden>
           <label for="optimizerModel">Optimizer model</label>
           <select id="optimizerModel">

@@ -506,6 +506,90 @@ check('optimizers print only when used, named by model with no per-unit wording'
   cat.optimizers.pop();
   delete inv.optModel; delete inv.optRatedW; delete inv.optMin; delete inv.optMax; delete inv.optMaxKw; delete inv.optBusV;
 });
+check('mixed bank: 20 + 17 + 10 kW units drive one total and the strictest limits', () => {
+  const toggle = d.getElementById('inverterMixed');
+  toggle.checked = true;
+  toggle.dispatchEvent(new w.Event('change', { bubbles: true }));
+  assert.equal(d.getElementById('inverterBankField').hidden, false, 'the bank editor opens');
+  assert.ok(d.getElementById('inverterBankEditor').querySelectorAll('.inverter-bank-row').length >= 1,
+    'checking the box seeds the first unit from the single-inverter selection');
+  assert.equal(d.getElementById('inverterModel').closest('.field').hidden, true,
+    'the single-model controls step aside while the bank governs');
+
+  const bank = [
+    { make: 'Sungrow', model: 'SG20RT', qty: 1 },
+    { make: 'Sungrow', model: 'SG17RT', qty: 1 },
+    { make: 'Sungrow', model: 'SG10RT', qty: 1 }
+  ];
+  d.getElementById('inverterBank').value = JSON.stringify(bank);
+  w.EquipmentStore.bankRender();
+  assert.equal(d.getElementById('inverterBankEditor').querySelectorAll('.inverter-bank-row').length, 3,
+    'one editor row per bank unit');
+  assert.ok(/47 kW total/.test(txt('inverterBankSummary')), 'summary states the bank total: ' + txt('inverterBankSummary'));
+
+  setInput('capacity', 50);
+  const state = w.Render.lastState;
+  const plan = w.Engineering.inverterBankPlan(state);
+  assert.ok(plan && plan.ok, 'every unit resolves to a catalogue row');
+  assert.equal(plan.count, 3);
+  assert.equal(plan.totalKw, 47);
+  assert.equal(plan.mpptTotal, 6, 'MPPT inputs add up across the units');
+  assert.equal(plan.vmax, 1100);
+  assert.equal(plan.mpptMin, 160);
+  assert.equal(plan.maxIscA, 32, 'the shared Isc limit is the strictest unit');
+  assert.equal(plan.phase, 3);
+
+  /* The frozen finance module forms the rating as unit × count, so the mixed
+     bank must arrive there as the true total on a single "unit". */
+  assert.equal(state.inverterMixed, true);
+  assert.equal(state.inverterKw, '47');
+  const f = w.Finance.compute(state);
+  assert.equal(f.inverterUnits, 1, 'the bank must not be multiplied by a typed count');
+  assert.equal(f.inverterKw, 47);
+  assert.equal(f.inverterUnitKw, 47, 'no averaged unit is invented');
+
+  const st = w.Engineering.string(state, { moduleCount: f.moduleCount });
+  assert.ok(st.ok, 'the bank supplies the DC window the single fields no longer do');
+  const pool = st.inverterBank.units;
+  assert.equal(pool.length, 3);
+  assert.equal(st.inverterBank.unplaced, 0, 'every string fits inside the bank');
+  pool.forEach((u) => assert.ok(u.cap === null || u.kwp <= u.cap + 1e-9,
+    u.model + ' carries ' + u.kwp.toFixed(2) + ' kWp, above its ' + u.cap + ' kW maximum DC input'));
+  assert.ok(pool.filter((u) => u.strings > 0).length >= 2, 'strings are shared across the units');
+
+  const ts = txt('v_tsTable');
+  const block = invBlock(ts);
+  const make = (/Make([\s\S]*?)Model/.exec(block) || [])[1] || '';
+  const model = (/Model([\s\S]*?)Type/.exec(block) || [])[1] || '';
+  const type = (/Type([\s\S]*?)Rated Output/.exec(block) || [])[1] || '';
+  const rated = (/Rated Output([\s\S]*?)Max\. DC Input/.exec(block) || [])[1] || '';
+  const mppt = (/MPPT \/ DC-AC Ratio([\s\S]*?)Protection/.exec(block) || [])[1] || '';
+  assert.ok(make.includes('Sungrow'), 'make row: ' + make);
+  assert.ok(model.includes('SG20RT') && model.includes('SG17RT') && model.includes('SG10RT'),
+    'model row names every unit: ' + model);
+  assert.ok(type.includes('inverters') && type.includes('Three-phase'), 'type row: ' + type);
+  assert.ok(rated.includes('47 kW total (20 + 17 + 10 kW)'), 'rated output: ' + rated);
+  assert.ok(mppt.includes('6 MPPT inputs total'), 'MPPT row: ' + mppt);
+  assert.ok(!/Inverter 2|Unit 2/.test(block), 'the mixed bank adds no per-unit rows');
+
+  /* An unknown unit must not silently replace the single inverter. */
+  d.getElementById('inverterBank').value = JSON.stringify([{ make: 'Sungrow', model: 'SG999RT', qty: 1 }]);
+  w.EquipmentStore.bankRender();
+  setInput('capacity', 50);
+  assert.equal(w.Render.lastState.inverterMixed, false, 'an unresolved unit falls back to the single path');
+  assert.ok(/Not in the catalogue/.test(txt('inverterBankWarning')), 'the editor says which unit is unknown');
+
+  /* Switching the bank off restores the single-inverter controls. */
+  toggle.checked = false;
+  toggle.dispatchEvent(new w.Event('change', { bubbles: true }));
+  d.getElementById('inverterBank').value = '';
+  setInput('capacity', 7);
+  assert.equal(d.getElementById('inverterBankField').hidden, true);
+  assert.equal(d.getElementById('inverterModel').closest('.field').hidden, false, 'single-model controls return');
+  const back = w.Render.lastState;
+  assert.equal(back.inverterMixed, false);
+  assert.notEqual(back.inverterKw, '47', 'the single inverter rating is used again');
+});
 check('no runtime errors during the whole sweep', () => {
   assert.equal(pageErrors.length, bootErrors, pageErrors.join(' | '));
 });

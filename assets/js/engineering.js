@@ -239,6 +239,80 @@
   }
 
   /* ---------------------------------------------------------------------
+     3a-bis. MIXED-RATING BANKS
+     ---------------------------------------------------------------------
+     Some sites need units of different ratings (a 20 kW plus a 17 kW plus
+     a 10 kW, say). Each row names its own make/model and quantity; the
+     rating and every limit come from that model's own catalogue row, and
+     the array must satisfy the STRICTEST unit - nothing is averaged.
+     A row the catalogue cannot identify leaves the bank unverified, so the
+     single-inverter path stays in charge instead of guessed figures.
+  */
+  const firstNum = (v) => {
+    const m = String(v == null ? '' : v).match(/-?\d+(\.\d+)?/);
+    return m ? parseFloat(m[0]) : null;
+  };
+
+  function bankRows(s) {
+    if (!s || !s.inverterMixed) return [];
+    let raw = s.inverterBank;
+    if (typeof raw === 'string') {
+      try { raw = JSON.parse(raw || '[]'); } catch (e) { raw = []; }
+    }
+    if (!Array.isArray(raw)) return [];
+    return raw.map((r) => ({
+      make: String((r && r.make) || '').trim(),
+      model: String((r && r.model) || '').trim(),
+      qty: Math.max(1, Math.round(num(r && r.qty, 1)))
+    })).filter((r) => r.make && r.model);
+  }
+
+  function inverterBankPlan(s) {
+    const rows = bankRows(s);
+    if (!rows.length) return null;
+    const es = root.EquipmentStore;
+    const missing = [];
+    const units = rows.map((r) => {
+      let row = null;
+      try {
+        row = es && typeof es.datasheetRow === 'function'
+          ? es.datasheetRow('inverters', r.make, r.model) : null;
+      } catch (e) { row = null; }
+      const kw = row ? num(row.kw, 0) : 0;
+      if (!row || !(kw > 0)) missing.push(r.make + ' ' + r.model);
+      return { make: r.make, model: row ? String(row.model || r.model) : r.model, qty: r.qty, row, kw: kw > 0 ? kw : 0 };
+    });
+    if (missing.length) return { ok: false, reason: 'unknown-unit', missing, units };
+    const low = (key) => {
+      const v = units.map((u) => num(u.row[key], 0)).filter((x) => x > 0);
+      return v.length ? Math.min.apply(null, v) : null;
+    };
+    const high = (key) => {
+      const v = units.map((u) => num(u.row[key], 0)).filter((x) => x > 0);
+      return v.length ? Math.max.apply(null, v) : null;
+    };
+    const iscVals = units.map((u) => firstNum(u.row.maxIscA)).filter((v) => v !== null && v > 0);
+    const phases = units.map((u) => num(u.row.phase, 0)).filter((v) => v > 0);
+    return {
+      ok: true,
+      units,
+      count: units.reduce((n, u) => n + u.qty, 0),
+      totalKw: units.reduce((n, u) => n + u.qty * u.kw, 0),
+      mpptTotal: units.reduce((n, u) => n + u.qty * Math.max(1, num(u.row.mppt, 1)), 0),
+      /* One array feeds every unit, so the shared window is the intersection
+         of the datasheet windows: low Vmax, high MPPT floor, low ceiling. */
+      vmax: low('vmaxDc'),
+      mpptMin: high('mpptMin'),
+      mpptMax: low('mpptMax'),
+      maxIscA: iscVals.length ? Math.min.apply(null, iscVals) : null,
+      phase: phases.length && phases.every((p) => p === phases[0]) ? phases[0] : 0,
+      phases: [...new Set(phases)],
+      limitGaps: units.filter((u) => !(num(u.row.vmaxDc, 0) > 0) || !(num(u.row.mpptMin, 0) > 0))
+        .map((u) => u.model)
+    };
+  }
+
+  /* ---------------------------------------------------------------------
      3a. INVERTERS (N units) AND OPTIMIZERS (optional)
      ---------------------------------------------------------------------
      A rooftop is often more than one inverter. The count defaults to the
@@ -256,20 +330,36 @@
     const mode = String(s.optimizerSystem || 'none').toLowerCase();
     const out = { active: mode === 'auto' || mode === 'manual', mode: mode === 'manual' ? 'manual' : 'auto', ok: false };
     if (!out.active) { out.mode = 'none'; return out; }
-    const inv = inverterRow(s);
-    const phase = inv && num(inv.phase, 0) ? num(inv.phase) : 1;
-    out.inverter = inv ? String(inv.model || '') : '';
+    const bp = inverterBankPlan(s);
+    const bank = bp && bp.ok ? bp : null;
+    const inv = bank ? null : inverterRow(s);
+    const phase = bank ? (bank.phase || 1) : (inv && num(inv.phase, 0) ? num(inv.phase) : 1);
+    out.inverter = bank ? 'mixed bank' : (inv ? String(inv.model || '') : '');
     out.phase = phase;
+    /* Optimizer string limits are published per phase; a bank that mixes
+       phases has no single table to judge against, so it is reported
+       rather than assigned one phase's numbers. */
+    if (bank && bank.phase === 0) { out.reason = 'mixed-phase'; return out; }
     if (mode === 'auto') {
+      let src = inv;
+      if (bank) {
+        /* Auto takes the pairing every unit publishes. A bank whose units
+           pair different optimizers has no single auto answer. */
+        const pairs = [...new Set(bank.units.map((u) => String(u.row.optModel || '')).filter(Boolean))];
+        if (!pairs.length) { out.reason = 'no-data'; return out; }
+        if (pairs.length > 1) { out.reason = 'mixed-pairing'; out.pairModels = pairs; return out; }
+        out.pairedModel = pairs[0];
+        src = bank.units.find((u) => String(u.row.optModel || '') === pairs[0]).row;
+      }
       /* Auto is the inverter's own published pairing, never a guess. */
-      if (!inv || !inv.optModel) { out.reason = 'no-data'; return out; }
-      const db = optimizerRows().find((r) => String(r.model) === String(inv.optModel)) || null;
-      out.model = String(inv.optModel);
-      out.ratedW = num(inv.optRatedW, null);
-      out.minPerString = num(inv.optMin, null);
-      out.maxPerString = num(inv.optMax, null);
-      out.maxKwString = num(inv.optMaxKw, null);
-      out.busV = num(inv.optBusV, null);
+      if (!src || !src.optModel) { out.reason = 'no-data'; return out; }
+      const db = optimizerRows().find((r) => String(r.model) === String(src.optModel)) || null;
+      out.model = String(src.optModel);
+      out.ratedW = num(src.optRatedW, null);
+      out.minPerString = num(src.optMin, null);
+      out.maxPerString = num(src.optMax, null);
+      out.maxKwString = num(src.optMaxKw, null);
+      out.busV = num(src.optBusV, null);
       out.modulesPerUnit = db ? modulesPerOptimizer(db) : 1;
       out.maxIout = db ? num(db.maxIoutA, null) : null;
       out.dbSource = db ? String(db.source || '') : '';
@@ -288,11 +378,14 @@
     out.minPerString = phase === 3 ? num(db.minPo3ph, null) : num(db.minPo1ph, null);
     out.maxPerString = phase === 3 ? num(db.maxPo3ph, null) : num(db.maxPo1ph, null);
     out.maxKwString = phase === 3 ? num(db.maxKwStr3ph, null) : num(db.maxKwStr1ph, null);
-    out.busV = inv ? num(inv.optBusV, null) : null;
+    out.busV = bank ? num(bank.units[0].row.optBusV, null) : (inv ? num(inv.optBusV, null) : null);
     out.dbSource = String(db.source || '');
     out.ratedSource = 'optimizer database';
-    out.pairedModel = inv && inv.optModel ? String(inv.optModel) : '';
-    out.mismatch = !!out.pairedModel && out.pairedModel !== name;
+    const paired = bank
+      ? [...new Set(bank.units.map((u) => String(u.row.optModel || '')).filter(Boolean))]
+      : (inv && inv.optModel ? [String(inv.optModel)] : []);
+    out.pairedModel = paired.join(' / ');
+    out.mismatch = paired.length > 0 && !paired.includes(name);
     out.ok = out.ratedW !== null && out.maxPerString !== null && out.minPerString !== null && out.maxKwString !== null;
     if (!out.ok) out.reason = 'no-phase-rating';
     return out;
@@ -305,6 +398,8 @@
     if (pl.reason === 'no-model') return 'Optimizers are on but no model is selected. Choose an optimizer model, or switch Optimizer System to Auto.';
     if (pl.reason === 'unknown-model') return 'Optimizer ' + pl.model + ' is not in the workbook optimizer database, so its limits cannot be checked. Sync the catalogue or pick a listed model.';
     if (pl.reason === 'no-phase-rating') return 'The optimizer database row for ' + pl.model + ' has no published string limits for this inverter’s phase, so the design cannot be checked against it.';
+    if (pl.reason === 'mixed-pairing') return 'The bank units pair different optimizers (' + (pl.pairModels || []).join(', ') + '), so Auto has no single answer. Choose one published optimizer model in Manual, or use units that share a pairing.';
+    if (pl.reason === 'mixed-phase') return 'This bank mixes single- and three-phase units, and the optimizer’s published per-string limits are stated per phase. Confirm the optimizer for a mixed-phase bank with the manufacturer before quoting.';
     return 'Optimizers are on but the design cannot be checked with the current selection.';
   }
 
@@ -329,17 +424,25 @@
   function string(s, opts) {
     const o = opts || {};
     const plan = o.optimizer || optimizerPlan(s);
+    const bankPlan = inverterBankPlan(s);
+    const bank = bankPlan && bankPlan.ok ? bankPlan : null;
     const need = [];
-    ['moduleVoc', 'moduleVmp', 'moduleIsc', 'moduleImp', 'inverterVmaxDc', 'mpptMinV']
+    ['moduleVoc', 'moduleVmp', 'moduleIsc', 'moduleImp']
       .forEach((k) => { if (!has(s[k])) need.push(k); });
-    const out = { ok: need.length === 0, missing: need, optimizer: plan };
+    /* A mixed bank publishes its own DC window per unit; the single-inverter
+       fields are only required when there is no complete bank to read. */
+    if (!(bank && bank.vmax > 0) && !has(s.inverterVmaxDc)) need.push('inverterVmaxDc');
+    if (!(bank && bank.mpptMin > 0) && !has(s.mpptMinV)) need.push('mpptMinV');
+    const out = { ok: need.length === 0, missing: need, optimizer: plan, bank };
     if (!out.ok) return out;
     const modules = o.moduleCount || num(s.moduleCount, 0);
     const moduleWp = num(s.moduleWattage, 0);
     const voc = num(s.moduleVoc), vmp = num(s.moduleVmp), isc = num(s.moduleIsc), imp = num(s.moduleImp);
     const bVocPct = num(s.moduleVocBetaPct, -0.27), bVmpPct = num(s.moduleVmpBetaPct, -0.36);
-    const vmax = num(s.inverterVmaxDc), mpptMin = num(s.mpptMinV);
-    const mpptMax = has(s.mpptMaxV) ? num(s.mpptMaxV) : null;
+    const vmax = bank && bank.vmax > 0 ? bank.vmax : num(s.inverterVmaxDc);
+    const mpptMin = bank && bank.mpptMin > 0 ? bank.mpptMin : num(s.mpptMinV);
+    const mpptMax = bank ? (bank.mpptMax > 0 ? bank.mpptMax : null)
+      : (has(s.mpptMaxV) ? num(s.mpptMaxV) : null);
     const tMin = num(s.minAmbientC, 0);            // cell ≈ ambient at dawn
     const tMaxCell = num(s.maxCellC, 65);
     /* The string voltage at STC that still fits under Vmax once the cold
@@ -409,32 +512,89 @@
        Isc (STC). The 1.25 factor below belongs to cable/protection sizing and
        must not be applied again here - doing so double-counts the margin and
        blocks sound arrays (e.g. one 13.9 A string against a 16 A input). */
-    const mpptCount = inverterMpptCount(s);
+    const mpptCount = bank ? bank.mpptTotal : inverterMpptCount(s);
     out.mpptCount = mpptCount;
     /* Whole-system sharing across N units. Auto picks the smallest N the
        inverter datasheet supports (max DC power, MPPT inputs); a typed count
        overrides it and is judged by the same two limits. */
     const inv = inverterRow(s);
     const kwp = (modules * moduleWp) / 1000;
-    const maxDcKw = inv ? num(inv.maxDcKw, 0) : 0;
-    const unitKw = num(s.inverterKw, 0) || (inv ? num(inv.kw, 0) : 0);
-    const byPower = (maxDcKw > 0 && kwp > 0) ? Math.ceil(kwp / maxDcKw) : 1;
-    const byInputs = (out.strings > 0 && mpptCount > 0) ? Math.ceil(out.strings / mpptCount) : 1;
-    out.autoInverterCount = Math.max(1, byPower, byInputs);
-    out.inverterCount = Math.max(1, Math.round(o.count || num(s.inverterCount, 0)) || out.autoInverterCount);
-    out.stringsPerInverter = out.strings > 0 ? Math.ceil(out.strings / out.inverterCount) : 0;
-    out.parallelStringsPerMppt = Math.max(1, Math.ceil(out.stringsPerInverter / mpptCount));
-    /* Under an optimizer the string current is the optimizer's published
-       output current, not the module Isc. */
-    out.mpptCurrent = (usesOpt && plan.maxIout > 0 ? plan.maxIout : isc) * out.parallelStringsPerMppt;
-    out.inverterMaxCurrentA = has(s.inverterMaxCurrentA) ? num(s.inverterMaxCurrentA) : null;
-    out.iscOverload = out.strings > 0 && out.inverterMaxCurrentA !== null && out.mpptCurrent > out.inverterMaxCurrentA;
-    out.kwpPerInverter = out.inverterCount > 0 ? kwp / out.inverterCount : kwp;
-    out.inverterKw = unitKw;
-    out.maxDcKw = maxDcKw;
-    out.perUnitOverloaded = maxDcKw > 0 && out.kwpPerInverter > maxDcKw + 1e-9;
-    out.mpptShort = out.stringsPerInverter > mpptCount;
-    out.designCurrentPerInverter = out.iscDesignPerString * out.stringsPerInverter;
+    if (bank) {
+      /* Mixed bank: units are not interchangeable, so every string is placed
+         on the unit with the most remaining DC headroom that can still take
+         it, and each unit is judged against its own maximum DC input power. */
+      const stringKwp = out.seriesPerString > 0 ? (out.seriesPerString * moduleWp) / 1000 : 0;
+      const pool = [];
+      bank.units.forEach((u) => {
+        const cap = num(u.row.maxDcKw, 0);
+        for (let i = 0; i < u.qty; i += 1) {
+          pool.push({ make: u.make, model: u.model, kw: u.kw, cap: cap > 0 ? cap : null, strings: 0, kwp: 0 });
+        }
+      });
+      let unplaced = 0;
+      for (let i = 0; i < out.strings; i += 1) {
+        let pick = null, bestRoom = -Infinity;
+        pool.forEach((u) => {
+          if (u.cap !== null && u.kwp + stringKwp > u.cap + 1e-9) return;
+          const room = u.cap === null ? Infinity : u.cap - u.kwp;
+          if (room > bestRoom) { bestRoom = room; pick = u; }
+        });
+        if (!pick) { unplaced += 1; continue; }
+        pick.strings += 1;
+        pick.kwp += stringKwp;
+      }
+      out.autoInverterCount = bank.count;
+      /* The frozen finance module forms the rating as unit × count; a mixed
+         bank reports its true total in one figure (the state carries the
+         bank total as the rating) rather than an imaginary averaged unit. */
+      out.inverterCount = 1;
+      out.inverterBank = {
+        count: bank.count,
+        totalKw: bank.totalKw,
+        mpptTotal: mpptCount,
+        vmax: bank.vmax,
+        mpptMin: bank.mpptMin,
+        mpptMax: bank.mpptMax,
+        maxIscA: bank.maxIscA,
+        phase: bank.phase,
+        limitGaps: bank.limitGaps,
+        stringKwp,
+        unplaced,
+        units: pool
+      };
+      out.stringsPerInverter = out.strings;
+      out.parallelStringsPerMppt = out.strings > 0 ? Math.ceil(out.strings / Math.max(1, mpptCount)) : 0;
+      out.mpptCurrent = (usesOpt && plan.maxIout > 0 ? plan.maxIout : isc) * out.parallelStringsPerMppt;
+      out.inverterMaxCurrentA = bank.maxIscA !== null ? bank.maxIscA
+        : (has(s.inverterMaxCurrentA) ? num(s.inverterMaxCurrentA) : null);
+      out.iscOverload = out.strings > 0 && out.inverterMaxCurrentA !== null && out.mpptCurrent > out.inverterMaxCurrentA;
+      out.kwpPerInverter = pool.length ? pool.reduce((m, u) => Math.max(m, u.kwp), 0) : kwp;
+      out.inverterKw = bank.totalKw;
+      out.maxDcKw = null;
+      out.perUnitOverloaded = unplaced > 0;
+      out.mpptShort = out.strings > mpptCount;
+      out.designCurrentPerInverter = out.iscDesignPerString * out.strings;
+    } else {
+      const maxDcKw = inv ? num(inv.maxDcKw, 0) : 0;
+      const unitKw = num(s.inverterKw, 0) || (inv ? num(inv.kw, 0) : 0);
+      const byPower = (maxDcKw > 0 && kwp > 0) ? Math.ceil(kwp / maxDcKw) : 1;
+      const byInputs = (out.strings > 0 && mpptCount > 0) ? Math.ceil(out.strings / mpptCount) : 1;
+      out.autoInverterCount = Math.max(1, byPower, byInputs);
+      out.inverterCount = Math.max(1, Math.round(o.count || num(s.inverterCount, 0)) || out.autoInverterCount);
+      out.stringsPerInverter = out.strings > 0 ? Math.ceil(out.strings / out.inverterCount) : 0;
+      out.parallelStringsPerMppt = Math.max(1, Math.ceil(out.stringsPerInverter / mpptCount));
+      /* Under an optimizer the string current is the optimizer's published
+         output current, not the module Isc. */
+      out.mpptCurrent = (usesOpt && plan.maxIout > 0 ? plan.maxIout : isc) * out.parallelStringsPerMppt;
+      out.inverterMaxCurrentA = has(s.inverterMaxCurrentA) ? num(s.inverterMaxCurrentA) : null;
+      out.iscOverload = out.strings > 0 && out.inverterMaxCurrentA !== null && out.mpptCurrent > out.inverterMaxCurrentA;
+      out.kwpPerInverter = out.inverterCount > 0 ? kwp / out.inverterCount : kwp;
+      out.inverterKw = unitKw;
+      out.maxDcKw = maxDcKw;
+      out.perUnitOverloaded = maxDcKw > 0 && out.kwpPerInverter > maxDcKw + 1e-9;
+      out.mpptShort = out.stringsPerInverter > mpptCount;
+      out.designCurrentPerInverter = out.iscDesignPerString * out.stringsPerInverter;
+    }
     out.dcVoltageV = out.seriesPerString * vmp;     // nominal string voltage at STC
     out.moduleImp = imp;
     out.optimizerActive = plan.active;
@@ -694,10 +854,44 @@
       if (st.mpptShort) {
         blocking.push({
           id: 'inverterCount',
-          message: st.strings + ' strings across ' + st.inverterCount + ' inverter' +
-            (st.inverterCount === 1 ? '' : 's') + ' leaves ' + st.stringsPerInverter +
-            ' strings per unit against ' + st.mpptCount + ' MPPT input' + (st.mpptCount === 1 ? '' : 's') + '.'
+          message: st.inverterBank
+            ? st.strings + ' strings across the bank’s ' + st.mpptCount + ' MPPT input' +
+              (st.mpptCount === 1 ? '' : 's') + ' needs more than one string on an input - check the per-MPPT pairing.'
+            : st.strings + ' strings across ' + st.inverterCount + ' inverter' +
+              (st.inverterCount === 1 ? '' : 's') + ' leaves ' + st.stringsPerInverter +
+              ' strings per unit against ' + st.mpptCount + ' MPPT input' + (st.mpptCount === 1 ? '' : 's') + '.'
         });
+      }
+      const bk = st.inverterBank;
+      if (bk) {
+        const grouped = [];
+        bk.units.forEach((u) => {
+          const g = grouped.find((x) => x.model === u.model && x.kw === u.kw);
+          if (g) { g.units += 1; g.strings += u.strings; }
+          else grouped.push({ model: u.model, kw: u.kw, units: 1, strings: u.strings });
+        });
+        if (bk.unplaced > 0) {
+          blocking.push({
+            id: 'inverterCount',
+            message: bk.unplaced + ' string' + (bk.unplaced === 1 ? '' : 's') +
+              ' cannot be placed on any unit without exceeding that unit’s maximum DC input power. ' +
+              'The mixed bank is too small for this array - add a unit or reduce the array.'
+          });
+        }
+        notes.push({
+          id: 'inverterCount',
+          message: 'Mixed inverter bank: ' + bk.count + ' units, ' + bk.totalKw + ' kW total (' +
+            grouped.map((g) => (g.units > 1 ? g.units + ' × ' : '') + g.model + ' ' + g.kw + ' kW').join(', ') +
+            '); strings placed ' + grouped.map((g) => (g.units > 1 ? g.units + ' × ' : '') + g.model + ': ' + g.strings).join(', ') +
+            '; ' + bk.mpptTotal + ' MPPT inputs; shared DC window ' + bk.vmax + ' V max, MPPT floor ' + bk.mpptMin + ' V' +
+            (bk.maxIscA !== null ? ', ' + bk.maxIscA + ' A per-MPPT Isc limit' : '') + '.'
+        });
+        if (bk.limitGaps.length) {
+          advisory.push({
+            id: 'inverterCount',
+            message: bk.limitGaps.join(', ') + ' publish no DC voltage window in the catalogue, so the shared window uses the strictest published figures. Verify the missing limits on that datasheet.'
+          });
+        }
       }
       const pl = st.optimizer;
       if (pl && pl.active && !pl.ok) {
@@ -815,7 +1009,7 @@
 
   root.Engineering = {
     report, wind, shadow, layout, string, cable, earthing, lightning, roofLoad,
-    optimizerPlan, optimizerPlanCounts, inverterMpptCount,
+    optimizerPlan, optimizerPlanCounts, inverterMpptCount, inverterBankPlan,
     voltageDrop, electrodeOhm, solarAltitude, moduleAreaEach,
     K2, LPL, RHO_CU_70, WINTER_DECLINATION, ZONE_FACTOR,
     k2For

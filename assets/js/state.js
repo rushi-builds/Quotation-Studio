@@ -55,6 +55,10 @@
     inverterKw: '',
     /* Blank = the smallest inverter bank the datasheet supports. */
     inverterCount: '',
+    /* Mixed-rating bank: the listed units govern the design instead of the
+       single inverter above. Empty = the single-inverter path. */
+    inverterMixed: false,
+    inverterBank: '',
     optimizerSystem: 'none',
     optimizerModel: '',
     mountMake: 'Hot-Dip GI / Aluminum-ARS Solartech make',
@@ -236,6 +240,8 @@
     if (typeof root.EquipmentStore?.syncModels === 'function') root.EquipmentStore.syncModels(vals || {});
     /* The optimizer controls hide/disable themselves from the restored mode. */
     if (typeof root.EquipmentStore?.syncOptimizerUI === 'function') root.EquipmentStore.syncOptimizerUI();
+    /* The mixed-rating bank editor follows the restored toggle and rows. */
+    if (typeof root.EquipmentStore?.syncBankUI === 'function') root.EquipmentStore.syncBankUI();
     /* The pricing block repaints from whatever mode the form now holds, and
        follows the band again if the proposal was saved on auto. */
     if (root.PricingAuto && typeof root.PricingAuto.refresh === 'function') root.PricingAuto.refresh();
