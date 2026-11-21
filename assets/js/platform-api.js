@@ -379,8 +379,7 @@
     },
     setTeamRole(userId, role, roleCustom) {
       const body = { userId, role };
-      const title = String(roleCustom == null ? '' : roleCustom).trim();
-      if (title) body.roleCustom = title;
+      if (roleCustom != null) body.roleCustom = String(roleCustom).trim();
       return request('POST', '/api/team/role', body);
     },
     /** Remove a member and everything they own. Owner/admin only; the server
