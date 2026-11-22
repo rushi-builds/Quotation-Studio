@@ -93,6 +93,7 @@
       inverters: Array.isArray(d.inverters) ? d.inverters : [],
       structures: legacySeed().structures,
       cables: Array.isArray(d.cables) ? d.cables : [],
+      optimizers: Array.isArray(d.optimizers) ? d.optimizers : [],
       version: d.version || ''
     };
   }
@@ -184,7 +185,9 @@
         inverters: (synced ? c.inverters : b.inverters).slice(),
         structures: b.structures.slice(), // Not imported: no structure table in this sync.
         cables: (synced ? c.cables : b.cables).slice(),
-        optimizers: (synced ? c.optimizers : []).slice()
+        /* The optimizer database ships with the bundled catalogue too, so a
+           fresh install can pair optimizers before the first Excel sync. */
+        optimizers: (synced ? c.optimizers : (b.optimizers || [])).slice()
       };
     }
     return merged;

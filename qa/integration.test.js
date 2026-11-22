@@ -143,7 +143,8 @@ t('Excel catalogue modules in catalog', w.EquipmentStore.cat().modules.length >=
   w.EquipmentStore.cat().modules.length);
 t('module dropdown lists makes, equivalents and Custom', d.getElementById('moduleMake').options.length === 14,
   d.getElementById('moduleMake').options.length);
-t('inverter dropdown lists makes, equivalents and Custom', d.getElementById('inverterMake').options.length === 7,
+t('inverter dropdown lists makes, equivalents and Custom', d.getElementById('inverterMake').options.length === 8
+  && [...d.getElementById('inverterMake').options].some((o) => o.value === 'SolarEdge'),
   d.getElementById('inverterMake').options.length);
 t('structure dropdown includes catalog and Custom', d.getElementById('mountMake').options.length === 3);
 t('Excel-first catalogue has no local add/edit/delete controls', d.querySelectorAll('#eqCatalog .eq-add, #eqCatalog input, #eqCatalog .eq-del').length === 0);
