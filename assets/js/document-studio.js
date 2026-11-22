@@ -222,23 +222,41 @@
   }
   name.title=value;
  }
+ function pageHasEdits(id){
+  const v=variant(id);
+  return !!(Object.keys(v.texts).length||v.hidden.length||v.blocks.some(b=>!b.removed));
+ }
+ function ensureSample(id){
+  if(!samples.has(id)){
+   const page=$(id);
+   if(page)samples.set(id,scan(page,id));
+  }
+  return samples.get(id);
+ }
+ function ensureAllSamples(){
+  pageList().forEach(p=>ensureSample(p.id));
+ }
  function applyDetailed(){
+  samples.clear();
   syncCoverPreparer();
   layoutErrors.length=0;status='';
-  const originals=root.Render.PAGES.slice();
-  originals.forEach(p=>{
-   const page=$(p.id);if(!page)return;
-   apply(page,p.id,index=>{
-    const id=p.id+'-continuation-'+index,created=createPage(id,p.title+' · continued',p.id);
-    const previous=$(p.id+'-continuation-'+(index-1))?.closest('.page-wrap');if(previous)previous.after(created.closest('.page-wrap'));
-    const record={id,title:p.title+' · continued',nav:p.nav+' +'+index,render:()=>{},visible:s=>!config(p.id).excluded&&sourceEnabled(p.id,s)};
-    const at=root.Render.PAGES.indexOf(p)+index;root.Render.PAGES.splice(at,0,record);extensions.push(record);return created;
+  if(hasEdits()){
+   const originals=root.Render.PAGES.slice();
+   originals.forEach(p=>{
+    if(!pageHasEdits(p.id))return;
+    const page=$(p.id);if(!page)return;
+    apply(page,p.id,index=>{
+     const id=p.id+'-continuation-'+index,created=createPage(id,p.title+' · continued',p.id);
+     const previous=$(p.id+'-continuation-'+(index-1))?.closest('.page-wrap');if(previous)previous.after(created.closest('.page-wrap'));
+     const record={id,title:p.title+' · continued',nav:p.nav+' +'+index,render:()=>{},visible:s=>!config(p.id).excluded&&sourceEnabled(p.id,s)};
+     const at=root.Render.PAGES.indexOf(p)+index;root.Render.PAGES.splice(at,0,record);extensions.push(record);return created;
+    });
    });
-  });
+  }
   if(CONTENT[KEY]){reindex();const label=$('downloadLabel');if(label&&$('pdfFormat')?.value==='full')label.textContent='Generate & Download PDF ('+root.Render.lastVisible.length+' Pages)';}
   if(hasEdits())updateDocumentLabels();
   updateStatus();
-  if(!ownEdit&&$('documentStudio'))buildEditor();
+  if(!ownEdit&&$('documentStudio')&&$('advancedPanel')?.open)buildEditor();
  }
  root.Render.renderAll=function(...args){reset();installCustom();return originalRender.apply(root.Render,args);};
  document.addEventListener('qs:rendered',applyDetailed);
@@ -310,7 +328,7 @@
   }
   const custom=customPages().find(p=>p.id===selected);
   if(custom)field(host,'New page title',custom.title,value=>{change(()=>{CONTENT[KEY].customPages.find(p=>p.id===selected).title=value.slice(0,300);});});
-  const sample=samples.get(selected);
+  const sample=ensureSample(selected);
   if(!sample){host.append(el('p','hint','Enable this optional system/report in its original controls to populate this page.'));return;}
   const sections=el('details','doc-editor-panel');sections.open=false;sections.append(el('summary','','Sections & cards'));
   const hidden=new Set(variant(selected).hidden||[]);
@@ -423,7 +441,9 @@
  function boot(){
   const panel=$('advancedPanel');if(panel){
    const host=el('section','document-studio');host.id='documentStudio';
-   const legacy=el('details','doc-editor-panel');legacy.append(el('summary','','Template wording & project photographs'),$('advContainer'));panel.append(host,legacy);buildEditor();
+   const legacy=el('details','doc-editor-panel');legacy.append(el('summary','','Template wording & project photographs'),$('advContainer'));panel.append(host,legacy);
+   if(panel.open)buildEditor();
+   panel.addEventListener('toggle',()=>{if(panel.open&&!host.childElementCount)buildEditor();else if(panel.open)buildEditor();});
   }
   const preflight=root.__qsPreflight;if(preflight){for(const name of ['run','issues']){const original=preflight[name];preflight[name]=function(...args){const value=original.apply(preflight,args),errors=$('pdfFormat')?.value==='power'?powerErrors:layoutErrors;return {...value,blocking:[...(value.blocking||[]),...errors.map(e=>({id:'advancedPanel',message:e.message}))]};};}}
   let gatePending=false;
@@ -441,9 +461,9 @@
   },true);
  }
  document.addEventListener('DOMContentLoaded',boot);
- function setText(id,key,value){const item=samples.get(id)?.texts.find(t=>t.key===key);if(!item||item.locked)throw new Error('Live/calculated output is protected. Use the original quotation input.');if(typeof value!=='string'||value.length>20000)throw new Error('Use up to 20,000 characters per text entry.');edit(id,v=>{v.texts||={};v.texts[key]={from:item.from,value};});}
+ function setText(id,key,value){const item=ensureSample(id)?.texts.find(t=>t.key===key);if(!item||item.locked)throw new Error('Live/calculated output is protected. Use the original quotation input.');if(typeof value!=='string'||value.length>20000)throw new Error('Use up to 20,000 characters per text entry.');edit(id,v=>{v.texts||={};v.texts[key]={from:item.from,value};});}
  function addTextBlock(id,title,body,kind='text'){if(!['text','list'].includes(kind)||typeof body!=='string'||body.length>100000)throw new Error('Use text/list sections up to 100,000 characters.');const blockId=uid();edit(id,v=>{v.blocks||=[];v.blocks.push({id:blockId,title:String(title).slice(0,300),body,kind});});return blockId;}
- function searchEntries(){const result=[];for(const [pageId,sample] of samples){if(pageId.startsWith('power'))continue;const page=pageList().find(p=>p.id===pageId);if(!page)continue;for(const t of sample.texts){if(t.locked)continue;result.push({label:t.label,section:page.title+' › Page text',activate(){report='full';selected=pageId;$('advancedPanel').open=true;buildEditor();const row=[...$('documentStudio').querySelectorAll('[data-doc-text-key]')].find(e=>e.dataset.docTextKey===t.key);if(row){row.closest('details').open=true;row.scrollIntoView({block:'center'});row.querySelector('textarea').focus({preventScroll:true});}}});}}return result;}
+ function searchEntries(){ensureAllSamples();const result=[];for(const [pageId,sample] of samples){if(pageId.startsWith('power'))continue;const page=pageList().find(p=>p.id===pageId);if(!page)continue;for(const t of sample.texts){if(t.locked)continue;result.push({label:t.label,section:page.title+' › Page text',activate(){report='full';selected=pageId;$('advancedPanel').open=true;buildEditor();const row=[...$('documentStudio').querySelectorAll('[data-doc-text-key]')].find(e=>e.dataset.docTextKey===t.key);if(row){row.closest('details').open=true;row.scrollIntoView({block:'center'});row.querySelector('textarea').focus({preventScroll:true});}}});}}return result;}
  const loadedImages=new Set();let imageFrame=0;
  document.addEventListener('load',event=>{const image=event.target;if(!hasEdits()||!image.matches?.('.preview-panel img,#sharePages img')||!image.complete||!image.naturalWidth||loadedImages.has(image.currentSrc||image.src))return;loadedImages.add(image.currentSrc||image.src);cancelAnimationFrame(imageFrame);imageFrame=requestAnimationFrame(()=>root.Render.renderAll(root.QS_SHARE?root.Render.lastState:undefined));},true);
  // Read-only presentation metadata for the builder review centre. Counts use
@@ -478,5 +498,5 @@
   root.__qsPreflight?.reveal?.('advancedPanel');panel.open=true;buildEditor();
   const picker=$('documentStudio').querySelector('[aria-label="Page to edit"]');picker?.scrollIntoView({block:'center',behavior:'instant'});picker?.focus({preventScroll:true});return true;
  }
- root.DocumentStudio={overview,openEditor,searchEntries,inventory:id=>samples.get(id),setText,addTextBlock,hideBlock:(id,key)=>edit(id,v=>{v.hidden=[...new Set([...(v.hidden||[]),key])];}),excludePage:(id,excluded)=>edit(id,(v,c)=>{c.excluded=!!excluded;}),exportPdf:exportDocument,refresh:refreshEditor,hasEdits,scan,store,errors:format=>(format==='power'?powerErrors:layoutErrors).slice(),restorePage:id=>edit(id,(v,c)=>{c.excluded=false;c.variants={};})};
+ root.DocumentStudio={overview,openEditor,searchEntries,inventory:id=>ensureSample(id),setText,addTextBlock,hideBlock:(id,key)=>edit(id,v=>{v.hidden=[...new Set([...(v.hidden||[]),key])];}),excludePage:(id,excluded)=>edit(id,(v,c)=>{c.excluded=!!excluded;}),exportPdf:exportDocument,refresh:refreshEditor,hasEdits,scan,store,errors:format=>(format==='power'?powerErrors:layoutErrors).slice(),restorePage:id=>edit(id,(v,c)=>{c.excluded=false;c.variants={};})};
 })(window);

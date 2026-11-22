@@ -1029,37 +1029,44 @@
     return bestSingle;
   }
 
+  function runBatched(fn) {
+    if (typeof root.__qsBatchUserPick === 'function') return root.__qsBatchUserPick(fn);
+    return fn();
+  }
+
   function applyBankSmartFix(fix) {
     if (!fix) return;
-    const modeEl = $('inverterBankMode');
-    if (modeEl) { modeEl.value = 'auto'; fire(modeEl); }
-    if (fix.kind === 'bank') {
-      const el = $('inverterBank');
-      if (el) el.value = JSON.stringify(fix.rows);
-      bankRender();
-      fire(el);
-      return;
-    }
-    if (fix.kind === 'single') {
-      const makeSel = $('inverterMake'), modelSel = $('inverterModel'), countEl = $('inverterCount');
-      const toggle = $('inverterMixed'), mixedSel = $('inverterMixedSelect');
-      if (makeSel && [...makeSel.options].some((o) => o.value === fix.make)) {
-        makeSel.value = fix.make;
-        makeSel.dispatchEvent(new Event('change', { bubbles: true }));
+    runBatched(() => {
+      const modeEl = $('inverterBankMode');
+      if (modeEl) { modeEl.value = 'auto'; fire(modeEl); }
+      if (fix.kind === 'bank') {
+        const el = $('inverterBank');
+        if (el) el.value = JSON.stringify(fix.rows);
+        bankRender();
+        fire(el);
+        return;
       }
-      if (modelSel && [...modelSel.options].some((o) => o.value === fix.model)) {
-        modelSel.value = fix.model;
-        modelSel.dispatchEvent(new Event('change', { bubbles: true }));
+      if (fix.kind === 'single') {
+        const makeSel = $('inverterMake'), modelSel = $('inverterModel'), countEl = $('inverterCount');
+        const toggle = $('inverterMixed'), mixedSel = $('inverterMixedSelect');
+        if (makeSel && [...makeSel.options].some((o) => o.value === fix.make)) {
+          makeSel.value = fix.make;
+          makeSel.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+        if (modelSel && [...modelSel.options].some((o) => o.value === fix.model)) {
+          modelSel.value = fix.model;
+          modelSel.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+        if (countEl) { countEl.value = '1'; fire(countEl); }
+        const bankEl = $('inverterBank');
+        if (bankEl) bankEl.value = '';
+        if (mixedSel) mixedSel.value = 'no';
+        if (toggle) {
+          toggle.checked = false;
+          toggle.dispatchEvent(new Event('change', { bubbles: true }));
+        }
       }
-      if (countEl) { countEl.value = '1'; fire(countEl); }
-      const bankEl = $('inverterBank');
-      if (bankEl) bankEl.value = '';
-      if (mixedSel) mixedSel.value = 'no';
-      if (toggle) {
-        toggle.checked = false;
-        toggle.dispatchEvent(new Event('change', { bubbles: true }));
-      }
-    }
+    });
   }
 
   function bankSeedRow() {
@@ -1425,7 +1432,7 @@
     }
     if (autoBtn && modeInput && !autoBtn.dataset.wired) {
       autoBtn.dataset.wired = '1';
-      autoBtn.addEventListener('click', () => {
+      autoBtn.addEventListener('click', () => runBatched(() => {
         modeInput.value = 'auto';
         fire(modeInput);
         if (!$('inverterMixed') || !$('inverterMixed').checked) { syncBankModeUI(); return; }
@@ -1436,15 +1443,15 @@
         if (el) el.value = JSON.stringify(solved);
         bankRender();
         fire(el);
-      });
+      }));
     }
     if (manBtn && modeInput && !manBtn.dataset.wired) {
       manBtn.dataset.wired = '1';
-      manBtn.addEventListener('click', () => {
+      manBtn.addEventListener('click', () => runBatched(() => {
         modeInput.value = 'manual';
         fire(modeInput);
         bankSummary();
-      });
+      }));
     }
     if (capEl && !capEl.dataset.bankWired) {
       capEl.dataset.bankWired = '1';
@@ -1465,7 +1472,7 @@
     }
     if (add && !add.dataset.wired) {
       add.dataset.wired = '1';
-      add.addEventListener('click', () => {
+      add.addEventListener('click', () => runBatched(() => {
         const host = $('inverterBankEditor');
         if (!host) return;
         const keep = bankReadDom();
@@ -1483,7 +1490,7 @@
           if (el) el.value = JSON.stringify(keep);
           bankRender();
         }
-      });
+      }));
     }
     if (!root.__qsBankRenderSync) {
       root.__qsBankRenderSync = true;

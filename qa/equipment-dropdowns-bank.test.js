@@ -299,8 +299,75 @@ const check = (name, ok) => { assert(ok, name); passed++; console.log('  ✓ ' +
       return document.getElementById('inverterBankMode').value === 'manual' && plan.totalKw === 37;
     }));
 
+    // Coalesced non-blocking dropdown picks + scroll-resilient menu open
+    await page.setViewport({ width: 1440, height: 900 });
+    await page.evaluate(() => {
+      StateStore.applyForm(StateStore.DEFAULTS);
+      Render.renderAll();
+      document.querySelector('[data-section="moduleMake"]').open = true;
+    });
+    const perfCheck = await page.evaluate(async () => {
+      const orig = window.Render.renderAll.bind(window.Render);
+      let renders = 0;
+      window.Render.renderAll = function (...args) {
+        renders++;
+        return orig(...args);
+      };
+      try {
+        const sel = document.getElementById('moduleMake');
+        sel.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+        const pick = [...document.querySelectorAll('.qs-dd-menu .qs-dd-item')]
+          .find((b) => !b.classList.contains('is-selected') && !b.classList.contains('is-custom-opt') && b.textContent.trim() === 'Adani');
+        if (!pick) return { ok: false };
+        const t0 = performance.now();
+        pick.click();
+        const clickMs = performance.now() - t0;
+        const syncState = {
+          menuClosed: !document.querySelector('.qs-dd-menu'),
+          val: sel.value,
+          trig: sel._qsTrigger.querySelector('.qs-dd-label').textContent,
+          rendersDuringClick: renders,
+          clickMs: +clickMs.toFixed(2),
+        };
+        await new Promise((r) => setTimeout(r, 450));
+        return {
+          ok: syncState.menuClosed &&
+            syncState.val === 'Adani' &&
+            syncState.trig === 'Adani' &&
+            syncState.rendersDuringClick === 0 &&
+            renders === 1 &&
+            window.Render.lastState.moduleMake === 'Adani',
+          syncState,
+          rendersAfter: renders,
+        };
+      } finally {
+        window.Render.renderAll = orig;
+      }
+    });
+    check('dropdown pick updates UI immediately and coalesces preview work into 1 deferred render', perfCheck.ok);
+
+    await page.evaluate(() => {
+      document.querySelector('.form-panel').scrollTop = 1380;
+    });
+    await page.click('#inverterMake');
+    await page.waitForSelector('.qs-dd-menu .qs-dd-item');
+    const bottomEdgeOpen = await page.evaluate(() => !!document.querySelector('.qs-dd-menu .qs-dd-item'));
+    await page.keyboard.press('Escape');
+    check('clicking a dropdown near the sidebar bottom edge keeps its menu open reliably', bottomEdgeOpen);
+
     // Mobile 360px layout check + search exclusion
     await page.setViewport({ width: 360, height: 800, hasTouch: true, isMobile: true });
+    await page.evaluate(() => {
+      StateStore.applyForm({
+        capacity: '50',
+        inverterMixed: true,
+        inverterBank: JSON.stringify([
+          { make: 'Sungrow', model: 'SG20RT', qty: 1 },
+          { make: 'Sungrow', model: 'SG17RT', qty: 1 },
+        ]),
+      });
+      Render.renderAll();
+    });
     check('Bank editor and styled dropdown triggers fit 360px mobile viewport without overflow', await page.evaluate(() => {
       const triggers = [...document.querySelectorAll('.inverter-bank-row .qs-dd-trigger')];
       return document.documentElement.scrollWidth <= window.innerWidth &&

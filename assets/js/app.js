@@ -567,14 +567,47 @@
   /* Rendering the full preview is expensive, so form activity coalesces:
      keystrokes render on a short trailing debounce, select changes render
      on the next tick. One burst of equipment updates = one render pass. */
-  let pendingRender = 0;
+  let pendingRender = 0, pendingFrame = 0;
+  let batchUserPick = false;
+  function cancelPendingRender() {
+    if (pendingFrame && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(pendingFrame);
+      pendingFrame = 0;
+    }
+    if (pendingRender) {
+      clearTimeout(pendingRender);
+      pendingRender = 0;
+    }
+  }
   function scheduleRender(delay) {
-    if (pendingRender) clearTimeout(pendingRender);
+    cancelPendingRender();
     pendingRender = setTimeout(() => {
       pendingRender = 0;
       window.Render.renderAll();
     }, delay);
   }
+  /* Coalesce multi-event user selections (rounded dropdown picks, bank quick-fix,
+     bank mode/unit actions) so controls settle synchronously in a few ms, the
+     browser paints immediately, and one preview render follows right after. */
+  window.__qsBatchUserPick = (fn) => {
+    const prev = batchUserPick;
+    batchUserPick = true;
+    try { fn(); }
+    finally {
+      batchUserPick = prev;
+      if (!prev) {
+        cancelPendingRender();
+        if (typeof requestAnimationFrame === 'function' && document.visibilityState !== 'hidden') {
+          pendingFrame = requestAnimationFrame(() => {
+            pendingFrame = 0;
+            scheduleRender(0);
+          });
+        } else {
+          scheduleRender(0);
+        }
+      }
+    }
+  };
   function wireForm() {
     const form = $('quoteForm');
     if (!form) return;
@@ -582,8 +615,9 @@
        events (equipment cascades, tests, harnesses) render at once. */
     const onActivity = (e, delay) => {
       if (e.target && e.target.type === 'file') return;
+      if (batchUserPick) { scheduleSave(); return; }
       if (e.isTrusted) scheduleRender(delay);
-      else window.Render.renderAll();
+      else { cancelPendingRender(); window.Render.renderAll(); }
       scheduleSave();
     };
     form.addEventListener('input', (e) => onActivity(e, 120));

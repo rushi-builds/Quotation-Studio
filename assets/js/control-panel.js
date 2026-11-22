@@ -451,6 +451,7 @@
     }
     const feedback = element('div', 'studio-feedback'); feedback.setAttribute('role', 'status');
     feedback.hidden = true; panel.insertBefore(feedback, form);
+    const numberInputs = [...form.querySelectorAll('input[type="number"]')];
     let lastIssues = {blocking: [], advisory: []}, lastReviewNotes = [];
     function collect() {
       /* Two levels: blocking issues would print a wrong document, advisories
@@ -475,12 +476,13 @@
       const refIssue = referenceIssue(window.Render.lastState || window.Render.readState());
       if (refIssue) advisory.push({ id: 'propRef', message: refIssue });
       const handled = new Set(['capacity','costPerWp',...pay,...loan]);
-      form.querySelectorAll('input[type="number"]').forEach(input => {
+      const grossTotal = $('subsidyOverride')?.value !== '' ? window.Finance.compute(window.Render.lastState).grossTotal : Infinity;
+      numberInputs.forEach(input => {
         if (handled.has(input.id)) return;
         let invalid = input.validity.badInput || input.validity.rangeUnderflow || input.validity.rangeOverflow;
         if (['moduleWattage','treeFactor'].includes(input.id)) invalid ||= !(Number(input.value) > 0);
         if (input.id === 'degradation') invalid ||= Number(input.value) >= 100;
-        if (input.id === 'subsidyOverride' && input.value !== '') invalid ||= Number(input.value) > window.Finance.compute(window.Render.lastState).grossTotal;
+        if (input.id === 'subsidyOverride' && input.value !== '') invalid ||= Number(input.value) > grossTotal;
         input.setAttribute('aria-invalid', String(invalid));
         if (invalid) advisory.push({id:input.id,message:'Check ' + (input.labels?.[0]?.textContent || input.id) + ': the value is outside the expected range.'});
       });
@@ -778,7 +780,7 @@
       no: 'Single inverter',
       yes: 'Combine multiple inverters'
     };
-    let activeMenu = null, activeSelect = null;
+    let activeMenu = null, activeSelect = null, menuOpenedAt = 0;
 
     function selectTone(sel) {
       return sel?.closest?.('[data-tone]')?.dataset.tone || 'slate';
@@ -800,18 +802,27 @@
     function syncTrigger(sel) {
       const trig = sel?._qsTrigger;
       if (!trig) return;
-      trig.dataset.tone = selectTone(sel);
-      trig.querySelector('.qs-dd-label').textContent = selectDisplayText(sel);
-      trig.classList.toggle('is-disabled', !!sel.disabled);
-      trig.classList.toggle('is-open', activeSelect === sel);
+      const tone = selectTone(sel);
+      const label = selectDisplayText(sel);
+      const disabled = !!sel.disabled;
+      const open = activeSelect === sel;
+      const key = `${tone}\0${disabled ? 1 : 0}\0${open ? 1 : 0}\0${label}`;
+      if (trig._qsKey === key) return;
+      trig._qsKey = key;
+      trig.dataset.tone = tone;
+      (trig._qsLabelEl || trig.querySelector('.qs-dd-label')).textContent = label;
+      trig.classList.toggle('is-disabled', disabled);
+      trig.classList.toggle('is-open', open);
     }
 
     let scanBankFn = null;
     function syncAllTriggers() {
       if (scanBankFn) scanBankFn();
-      ENHANCED_SELECTS.forEach((sel) => {
-        if (sel.isConnected) syncTrigger(sel);
-      });
+      for (let i = ENHANCED_SELECTS.length - 1; i >= 0; i--) {
+        const sel = ENHANCED_SELECTS[i];
+        if (!sel.isConnected) { ENHANCED_SELECTS.splice(i, 1); continue; }
+        syncTrigger(sel);
+      }
     }
 
     function closeMenu(returnFocus) {
@@ -832,13 +843,20 @@
       if (!trig) return;
       const opts = [...sel.options].filter((o) => !o.hidden);
       if (!opts.length) return;
+      /* Measure trigger geometry before building/appending the menu so opening
+         only triggers a single layout pass. */
+      const rect = trig.getBoundingClientRect();
+      const tone = selectTone(sel);
       const menu = element('div', 'qs-dd-menu');
-      menu.dataset.tone = selectTone(sel);
+      menu.dataset.tone = tone;
       menu.setAttribute('role', 'listbox');
       menu.setAttribute('aria-label', sel.labels?.[0]?.textContent || sel.getAttribute('aria-label') || sel.id || 'Options');
+      const frag = document.createDocumentFragment();
+      let chosen = null;
       opts.forEach((opt) => {
         const isCustomOpt = opt.hasAttribute('data-custom');
         const btn = element('button', 'qs-dd-item' + (opt.selected ? ' is-selected' : '') + (isCustomOpt ? ' is-custom-opt' : ''));
+        if (opt.selected) chosen = btn;
         btn.type = 'button';
         btn.setAttribute('role', 'option');
         btn.setAttribute('aria-selected', String(!!opt.selected));
@@ -861,24 +879,24 @@
           if (idx >= 0) sel.selectedIndex = idx;
           opt.selected = true;
           closeMenu(false);
-          sel.dispatchEvent(new Event('input', { bubbles: true }));
-          sel.dispatchEvent(new Event('change', { bubbles: true }));
+          const applyPick = () => {
+            sel.dispatchEvent(new Event('input', { bubbles: true }));
+            sel.dispatchEvent(new Event('change', { bubbles: true }));
+            syncAllTriggers();
+          };
+          if (typeof window.__qsBatchUserPick === 'function') window.__qsBatchUserPick(applyPick);
+          else applyPick();
           if (isCustomOpt) {
             const customInput = $(sel.id + 'Custom');
             if (customInput && !customInput.disabled) customInput.focus();
           } else {
             sel.focus({ preventScroll: true });
           }
-          syncAllTriggers();
         });
-        menu.append(btn);
+        frag.append(btn);
       });
-      document.body.append(menu);
-      activeMenu = menu;
-      activeSelect = sel;
-      syncTrigger(sel);
+      menu.append(frag);
 
-      const rect = trig.getBoundingClientRect();
       const minW = (sel.id === 'optimizerSystem' || sel.id === 'inverterMixedSelect') ? Math.max(rect.width, 250) : rect.width;
       const width = Math.min(Math.max(rect.width, minW), window.innerWidth - 16);
       const left = Math.min(Math.max(8, rect.left), Math.max(8, window.innerWidth - width - 8));
@@ -895,8 +913,18 @@
         menu.style.bottom = (window.innerHeight - rect.top + 6) + 'px';
         menu.style.maxHeight = Math.max(120, Math.min(280, spaceAbove)) + 'px';
       }
-      const chosen = menu.querySelector('.qs-dd-item.is-selected');
-      if (chosen) chosen.scrollIntoView({ block: 'nearest' });
+      document.body.append(menu);
+      activeMenu = menu;
+      activeSelect = sel;
+      menuOpenedAt = performance.now();
+      syncTrigger(sel);
+      if (chosen) {
+        if (typeof requestAnimationFrame === 'function') {
+          requestAnimationFrame(() => { if (chosen.isConnected) chosen.scrollIntoView({ block: 'nearest' }); });
+        } else {
+          chosen.scrollIntoView({ block: 'nearest' });
+        }
+      }
 
       menu.addEventListener('keydown', (e) => {
         const items = [...menu.querySelectorAll('.qs-dd-item:not(:disabled)')];
@@ -916,6 +944,7 @@
       trig.setAttribute('aria-hidden', 'true');
       trig.dataset.tone = selectTone(sel);
       trig.innerHTML = '<span class="qs-dd-label"></span><span class="qs-dd-chev" aria-hidden="true"></span>';
+      trig._qsLabelEl = trig.querySelector('.qs-dd-label');
       sel._qsTrigger = trig;
       const bankRow = sel.closest('.inverter-bank-row');
       if (bankRow) {
@@ -974,7 +1003,10 @@
         closeMenu(false);
       }, true);
       window.addEventListener('resize', () => closeMenu(false));
-      panel.addEventListener('scroll', () => closeMenu(false), { passive: true });
+      panel.addEventListener('scroll', () => {
+        if (!activeMenu || performance.now() - menuOpenedAt < 100) return;
+        closeMenu(false);
+      }, { passive: true });
     }
     upgradeEquipmentSelects();
 

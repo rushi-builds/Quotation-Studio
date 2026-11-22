@@ -20,46 +20,97 @@
  };
  for(const def of Object.values(definitions))def.items=def.items.map(([icon,label])=>[icon,label.includes('\n')?label:label.replace(/ (\S+)$/,'\n$1')]);
  const palettes=['warm','sage','lavender','blue'];
- const visible=n=>n.getClientRects().length&&getComputedStyle(n).visibility!=='hidden';
+ const visible=n=>(!n.hidden)&&!!(n.getClientRects().length&&getComputedStyle(n).visibility!=='hidden');
+ function maxDescendantBottom(roots,topPx,scale){
+  let maxBottom=0;
+  for(const rootNode of roots){
+   const nodes=[rootNode,...rootNode.querySelectorAll('*')];
+   for(const n of nodes){
+    if(n.hidden)continue;
+    const r=n.getBoundingClientRect();
+    if(!r.width&&!r.height&&!n.getClientRects().length)continue;
+    const b=(r.bottom-topPx)/scale;
+    if(b<=maxBottom)continue;
+    if(getComputedStyle(n).visibility!=='hidden')maxBottom=b;
+   }
+  }
+  return maxBottom;
+ }
  function sync(){
   if(!root.Render?.lastState||!root.ProposalMarks)return;
   /* Pages 5 and 6 have their own layout (proposal-v2.js), which draws its own
      system overview, specification cards, heading accent and value row. It is
      loaded on every page that loads this file, so there is no fallback path. */
+  const entries=[];
   for(const [id,def] of Object.entries(definitions)){
    if(root.ProposalV2&&(id==='pageSolution'||id==='pageTechSpec'))continue;
    const page=document.getElementById(id);if(!page)continue;
    let band=page.querySelector(':scope>.proposal-value-footer');
    if(!band){band=document.createElement('aside');band.className='proposal-value-footer pv-quiet';band.setAttribute('aria-label','Our approach');band.dataset.docAdded='true';page.append(band);}
-   // Hide before measuring: the decoration must never influence available space.
-   band.hidden=true;
-   const body=page.querySelector(':scope>.pg-body'),foot=page.querySelector(':scope>.pg-foot'),rect=page.getBoundingClientRect();
+   // Phase 1 (write): hide all bands upfront so geometry reads never interleave with writes.
+   if(!band.hidden)band.hidden=true;
+   entries.push({id,def,page,band,body:page.querySelector(':scope>.pg-body'),foot:page.querySelector(':scope>.pg-foot')});
+  }
+  // Phase 2 (read): measure all candidate pages in a single layout pass.
+  const active=[];
+  for(const entry of entries){
+   const {id,def,page,band,body,foot}=entry;
+   const rect=page.getBoundingClientRect();
    if(!body||!foot||rect.width<=0||!visible(page)||page.scrollHeight>page.clientHeight+2)continue;
-   band.replaceChildren();
-   const list=document.createElement('ul');list.className='pv-values';list.style.gridTemplateColumns='repeat('+def.items.length+',minmax(0,1fr))';if(id==='pageTerms')list.id='v_tmFooterValues';
-   const content=CONTENT[def.contentKey||id];
-   def.items.forEach(([icon,label],i)=>{
-    const item=content?.footerValues?.[i],text=String(item?.label??label);if(!text.trim())return;
-    const li=document.createElement('li'),mark=document.createElement('span'),copy=document.createElement('span');
-    mark.className='pv-mark';mark.setAttribute('aria-hidden','true');mark.innerHTML=root.ProposalMarks.get(item?.icon||icon,26,palettes[i%4]);
-    copy.className='pv-label';copy.textContent=text;li.append(mark,copy);list.append(li);
-   });
-   if(!list.children.length)continue;
-   list.style.gridTemplateColumns='repeat('+list.children.length+',minmax(0,1fr))';
-   band.append(list);band.hidden=false;
    const scale=rect.width/page.offsetWidth;
-   // Attach every fitting icon row directly to the contact footer. Closing copy
-   // stays in ordinary body flow above the icons, never underneath them.
    const limit=(foot.getBoundingClientRect().top-rect.top)/scale;
-   const top=limit-band.offsetHeight;
    const furniture=[...page.children].filter(n=>!n.matches('.pg-body,.pg-head,.pg-foot,.proposal-value-footer,script,style'));
    const roots=[...body.children,...furniture].filter(n=>visible(n)&&!n.matches('.spacer'));
-   // Measure actual descendants too: floated/absolute content must be protected.
-   const contentNodes=roots.flatMap(n=>[n,...n.querySelectorAll('*')]).filter(visible);
-   const bottom=Math.max(0,...contentNodes.map(n=>(n.getBoundingClientRect().bottom-rect.top)/scale));
-   band.style.top=top+'px';
-   if(top-bottom<24||top<70||band.scrollWidth>band.clientWidth+1||list.scrollHeight>list.clientHeight+1||[...list.querySelectorAll('.pv-label')].some(n=>n.scrollWidth>n.clientWidth+1||n.getBoundingClientRect().bottom>band.getBoundingClientRect().bottom+1))band.hidden=true;
+   const bottom=maxDescendantBottom(roots,rect.top,scale);
+   active.push({id,def,band,limit,bottom});
   }
+  // Phase 3 (write): populate (if changed) and unhide all qualifying bands before reading heights.
+  const shown=[];
+  for(const item of active){
+   const {id,def,band}=item;
+   const content=CONTENT[def.contentKey||id];
+   const resolved=[];
+   def.items.forEach(([icon,label],i)=>{
+    const cfg=content?.footerValues?.[i],text=String(cfg?.label??label);
+    if(text.trim())resolved.push([cfg?.icon||icon,text,i]);
+   });
+   if(!resolved.length)continue;
+   const sig=id+'\0'+resolved.map(([ic,tx])=>ic+'\x01'+tx).join('\x02');
+   let list=band.firstElementChild;
+   if(band._qsSig!==sig||!list||!list.classList.contains('pv-values')){
+    band.replaceChildren();
+    list=document.createElement('ul');list.className='pv-values';
+    if(id==='pageTerms')list.id='v_tmFooterValues';
+    list.style.gridTemplateColumns='repeat('+resolved.length+',minmax(0,1fr))';
+    resolved.forEach(([ic,tx,i])=>{
+     const li=document.createElement('li'),mark=document.createElement('span'),copy=document.createElement('span');
+     mark.className='pv-mark';mark.setAttribute('aria-hidden','true');mark.innerHTML=root.ProposalMarks.get(ic,26,palettes[i%4]);
+     copy.className='pv-label';copy.textContent=tx;li.append(mark,copy);list.append(li);
+    });
+    band.append(list);
+    band._qsSig=sig;
+   }
+   band.hidden=false;
+   item.list=list;
+   shown.push(item);
+  }
+  // Phase 4 (read): measure band heights together, then Phase 5 (write): apply positions / discard tight gaps.
+  for(const item of shown)item.top=item.limit-item.band.offsetHeight;
+  const check=[];
+  for(const item of shown){
+   if(item.top-item.bottom<24||item.top<70){item.band.hidden=true;continue;}
+   item.band.style.top=item.top+'px';
+   check.push(item);
+  }
+  // Phase 6 (read) + Phase 7 (write): detect horizontal or vertical label overflow together.
+  const hideOverflow=[];
+  for(const {band,list} of check){
+   const bandBottom=band.getBoundingClientRect().bottom;
+   if(band.scrollWidth>band.clientWidth+1||list.scrollHeight>list.clientHeight+1||[...list.querySelectorAll('.pv-label')].some(n=>n.scrollWidth>n.clientWidth+1||n.getBoundingClientRect().bottom>bandBottom+1)){
+    hideOverflow.push(band);
+   }
+  }
+  for(const band of hideOverflow)band.hidden=true;
  }
  const previous=root.Render.renderAll;
  root.Render.renderAll=function(...args){const result=previous.apply(this,args);sync();return result;};
