@@ -355,6 +355,59 @@ const check = (name, ok) => { assert(ok, name); passed++; console.log('  ✓ ' +
     await page.keyboard.press('Escape');
     check('clicking a dropdown near the sidebar bottom edge keeps its menu open reliably', bottomEdgeOpen);
 
+    // Stepper +/- controls, shared limit chips, and zero label truncation on desktop
+    await page.evaluate(() => {
+      document.querySelector('[data-section="moduleMake"]').open = true;
+      StateStore.applyForm({
+        capacity: '7',
+        inverterMixed: true,
+        inverterBankMode: 'auto',
+        inverterBank: JSON.stringify([
+          { make: 'Sungrow', model: 'SG3.0RT', qty: 1 },
+          { make: 'Sungrow', model: 'SG3.0RT', qty: 1 },
+          { make: 'Sungrow', model: 'SG3.0RT', qty: 1 },
+        ]),
+      });
+      Render.renderAll();
+    });
+    const bankCardCheck = await page.evaluate(() => {
+      const dec0 = document.querySelector('.inverter-bank-row .bank-qty-dec');
+      const chips = [...document.querySelectorAll('#inverterBankSummary .bank-limit-chip')].map((c) => c.textContent);
+      const labels = [...document.querySelectorAll('.inverter-bank-row .qs-dd-label')];
+      const noTruncate = labels.every((l) => l.scrollWidth <= l.clientWidth + 1);
+      return {
+        decDisabledAt1: !!dec0?.disabled,
+        chips,
+        targetDotMode: document.getElementById('inverterBankTarget')?.dataset.mode,
+        targetHasMiddot: document.getElementById('inverterBankTarget')?.textContent.includes('Auto mode · Target 7 kW · Selected 9 kW'),
+        noTruncate,
+      };
+    });
+    await page.click('.inverter-bank-row .bank-qty-inc');
+    const afterInc = await page.evaluate(() => ({
+      qty: document.querySelector('.inverter-bank-row .inverter-bank-qty')?.value,
+      decDisabled: !!document.querySelector('.inverter-bank-row .bank-qty-dec')?.disabled,
+      totalChip: [...document.querySelectorAll('#inverterBankSummary .bank-limit-chip')].map((c) => c.textContent).join(' | '),
+    }));
+    await page.click('.inverter-bank-row .bank-qty-dec');
+    const afterDec = await page.evaluate(() => ({
+      qty: document.querySelector('.inverter-bank-row .inverter-bank-qty')?.value,
+      decDisabled: !!document.querySelector('.inverter-bank-row .bank-qty-dec')?.disabled,
+    }));
+    check('bank card renders shared limit pill chips, Auto dot line, and untruncated unit rows',
+      bankCardCheck.decDisabledAt1 &&
+      bankCardCheck.targetDotMode === 'auto' &&
+      bankCardCheck.targetHasMiddot &&
+      bankCardCheck.chips.includes('3 units') &&
+      bankCardCheck.chips.includes('9 kW total') &&
+      bankCardCheck.chips.includes('6 MPPT inputs') &&
+      bankCardCheck.noTruncate
+    );
+    check('bank stepper +/- buttons increment/decrement quantity and keep summary synced',
+      afterInc.qty === '2' && !afterInc.decDisabled && afterInc.totalChip.includes('12 kW total') &&
+      afterDec.qty === '1' && afterDec.decDisabled
+    );
+
     // Mobile 360px layout check + search exclusion
     await page.setViewport({ width: 360, height: 800, hasTouch: true, isMobile: true });
     await page.evaluate(() => {
@@ -368,12 +421,14 @@ const check = (name, ok) => { assert(ok, name); passed++; console.log('  ✓ ' +
       });
       Render.renderAll();
     });
-    check('Bank editor and styled dropdown triggers fit 360px mobile viewport without overflow', await page.evaluate(() => {
+    check('Bank editor and styled dropdown triggers fit 360px mobile viewport without overflow or clipping', await page.evaluate(() => {
       const triggers = [...document.querySelectorAll('.inverter-bank-row .qs-dd-trigger')];
+      const labels = [...document.querySelectorAll('.inverter-bank-row .qs-dd-label')];
       return document.documentElement.scrollWidth <= window.innerWidth &&
         document.querySelectorAll('.inverter-bank-row').length === 2 &&
         triggers.length === 4 &&
-        triggers.every((r) => r.getBoundingClientRect().width >= 65 && r.getBoundingClientRect().height >= 36);
+        triggers.every((r) => r.getBoundingClientRect().width >= 65 && r.getBoundingClientRect().height >= 36) &&
+        labels.every((l) => l.scrollWidth <= l.clientWidth + 1);
     }));
 
     check('no runtime page errors during dropdown and bank suite', errors.length === 0);

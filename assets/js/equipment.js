@@ -1133,13 +1133,16 @@
     if (autoBtn) { autoBtn.classList.toggle('is-active', mode === 'auto'); autoBtn.setAttribute('aria-pressed', String(mode === 'auto')); }
     if (manBtn) { manBtn.classList.toggle('is-active', mode === 'manual'); manBtn.setAttribute('aria-pressed', String(mode === 'manual')); }
     if (line) {
+      line.dataset.mode = mode;
       const target = targetBankKw();
       if (mode === 'auto') {
         line.textContent = (plan && plan.ok)
-          ? 'Auto mode - Target ' + target + ' kW · Selected ' + plan.totalKw + ' kW (' + (plan.phase ? plan.phase + '-phase' : 'mixed phase') + ')'
-          : 'Auto mode - Target ' + target + ' kW · Auto-matches units & phase';
+          ? 'Auto mode · Target ' + target + ' kW · Selected ' + plan.totalKw + ' kW (' + (plan.phase ? plan.phase + '-phase' : 'mixed phase') + ')'
+          : 'Auto mode · Target ' + target + ' kW · Auto-matches units & phase';
       } else {
-        line.textContent = 'Manual mode - Pick any inverter model and quantity freely (target ' + target + ' kW).';
+        line.textContent = (plan && plan.ok)
+          ? 'Manual mode · Target ' + target + ' kW · Selected ' + plan.totalKw + ' kW (' + (plan.phase ? plan.phase + '-phase' : 'mixed phase') + ')'
+          : 'Manual mode · Target ' + target + ' kW · Pick any model & quantity freely';
       }
     }
   }
@@ -1163,14 +1166,32 @@
       modelSel.className = 'inverter-bank-model';
       modelSel.setAttribute('aria-label', 'Unit ' + (i + 1) + ' model');
       bankFillModels(modelSel, makeSel.value, row.model);
+      const qtyWrap = document.createElement('div');
+      qtyWrap.className = 'bank-qty-stepper';
+      const dec = document.createElement('button');
+      dec.type = 'button';
+      dec.className = 'bank-qty-btn bank-qty-dec';
+      dec.textContent = '−';
+      dec.setAttribute('aria-label', 'Decrease unit ' + (i + 1) + ' quantity');
       const qty = document.createElement('input');
       qty.type = 'number'; qty.min = '1'; qty.step = '1';
       qty.value = String(row.qty || 1);
       qty.className = 'inverter-bank-qty';
       qty.setAttribute('aria-label', 'Unit ' + (i + 1) + ' quantity');
+      const inc = document.createElement('button');
+      inc.type = 'button';
+      inc.className = 'bank-qty-btn bank-qty-inc';
+      inc.textContent = '+';
+      inc.setAttribute('aria-label', 'Increase unit ' + (i + 1) + ' quantity');
+      const syncDecState = () => {
+        const v = Math.max(1, Math.round(numOf(qty.value) || 1));
+        dec.disabled = v <= 1;
+      };
+      syncDecState();
+      qtyWrap.append(dec, qty, inc);
       const remove = document.createElement('button');
-      remove.type = 'button'; remove.className = 'link-btn danger inverter-bank-remove';
-      remove.textContent = '×';
+      remove.type = 'button'; remove.className = 'link-btn inverter-bank-remove';
+      remove.innerHTML = '<svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" aria-hidden="true"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7"/></svg>';
       remove.setAttribute('aria-label', 'Remove unit ' + (i + 1));
       makeSel.addEventListener('change', () => {
         bankFillModels(modelSel, makeSel.value, '');
@@ -1200,7 +1221,24 @@
         }
         bankCommit();
       });
-      qty.addEventListener('change', () => {
+      dec.addEventListener('click', () => runBatched(() => {
+        const cur = Math.max(1, Math.round(numOf(qty.value) || 1));
+        if (cur <= 1) return;
+        qty.value = String(cur - 1);
+        syncDecState();
+        qty.dispatchEvent(new Event('change', { bubbles: true }));
+      }));
+      inc.addEventListener('click', () => runBatched(() => {
+        const cur = Math.max(1, Math.round(numOf(qty.value) || 1));
+        qty.value = String(cur + 1);
+        syncDecState();
+        qty.dispatchEvent(new Event('change', { bubbles: true }));
+      }));
+      qty.addEventListener('input', syncDecState);
+      qty.addEventListener('change', () => runBatched(() => {
+        const cleanQty = Math.max(1, Math.round(numOf(qty.value) || 1));
+        qty.value = String(cleanQty);
+        syncDecState();
         if (bankMode() === 'auto') {
           const current = bankReadDom();
           if (current.length > 1) {
@@ -1213,8 +1251,8 @@
           }
         }
         bankCommit();
-      });
-      remove.addEventListener('click', () => {
+      }));
+      remove.addEventListener('click', () => runBatched(() => {
         line.remove();
         if (bankMode() === 'auto') {
           const remaining = bankReadDom();
@@ -1232,8 +1270,8 @@
           return;
         }
         bankCommit();
-      });
-      line.append(makeSel, modelSel, qty, remove);
+      }));
+      line.append(makeSel, modelSel, qtyWrap, remove);
       return line;
     }));
     if (!list.length) {
@@ -1247,6 +1285,34 @@
     /* A seeded first row must reach the design too, not only the screen. */
     if (!rows.length && list.length) bankCommit();
     else bankSummary();
+  }
+
+  function renderBankLimits(note, plan) {
+    if (!note) return;
+    if (!plan || !plan.ok) {
+      note.replaceChildren();
+      return;
+    }
+    const chips = [
+      plan.count + ' ' + (plan.count === 1 ? 'unit' : 'units'),
+      plan.totalKw + ' kW total',
+      plan.mpptTotal + ' MPPT inputs'
+    ];
+    if (plan.vmax > 0) chips.push('Vmax ' + plan.vmax + ' V');
+    if (plan.mpptMin > 0) chips.push('MPPT window ' + plan.mpptMin + (plan.mpptMax > 0 ? '–' + plan.mpptMax : '') + ' V');
+    if (plan.maxIscA !== null) chips.push('Isc limit ' + plan.maxIscA + ' A per MPPT');
+    const label = document.createElement('span');
+    label.className = 'bank-limits-label';
+    label.textContent = 'Strictest shared limits:';
+    const list = document.createElement('div');
+    list.className = 'bank-limits-chips';
+    chips.forEach((txt) => {
+      const chip = document.createElement('span');
+      chip.className = 'bank-limit-chip';
+      chip.textContent = txt;
+      list.append(chip);
+    });
+    note.replaceChildren(label, list);
   }
 
   function renderBankStatus(warn, status, message, offerFix) {
@@ -1286,31 +1352,24 @@
       : null;
     syncBankModeUI(plan);
     if (!plan) {
-      note.textContent = '';
+      renderBankLimits(note, null);
       if (warn) { warn.hidden = true; warn.replaceChildren(); warn.removeAttribute('data-status'); }
       return;
     }
     if (!plan.ok) {
-      note.textContent = '';
+      renderBankLimits(note, null);
       renderBankStatus(warn, 'error',
         'Not in the catalogue: ' + plan.missing.join(', ') +
         '. Sync the equipment catalogue or pick another model — the design keeps the single inverter until every unit resolves.',
         true);
       return;
     }
-    const parts = [
-      plan.count + ' units · ' + plan.totalKw + ' kW total',
-      plan.mpptTotal + ' MPPT inputs'
-    ];
-    if (plan.vmax > 0) parts.push('Vmax ' + plan.vmax + ' V');
-    if (plan.mpptMin > 0) parts.push('MPPT window ' + plan.mpptMin + (plan.mpptMax > 0 ? '–' + plan.mpptMax : '') + ' V');
-    if (plan.maxIscA !== null) parts.push('Isc limit ' + plan.maxIscA + ' A per MPPT');
-    note.textContent = 'Strictest shared limits: ' + parts.join(' · ') + '.';
+    renderBankLimits(note, plan);
     if (!warn) return;
     if (plan.phases.length > 1) {
       renderBankStatus(warn, 'error',
         'Phase mismatch: mixes single-phase and three-phase units (' + plan.phases.join(' + ') +
-        '-phase). One array feeds one grid point - use units of the same phase.',
+        '-phase). One array feeds one grid point — use units of the same phase.',
         true);
       return;
     }
@@ -1339,7 +1398,7 @@
       }
       if (st.perUnitOverloaded) {
         renderBankStatus(warn, 'error',
-          st.inverterBank.unplaced + ' string(s) exceed unit DC power limit - add capacity or upsize units.', true);
+          st.inverterBank.unplaced + ' string(s) exceed unit DC power limit — add capacity or upsize units.', true);
         return;
       }
       if (st.iscOverload) {
@@ -1352,13 +1411,13 @@
     if (plan.limitGaps.length) {
       renderBankStatus(warn, 'warn',
         plan.limitGaps.join(', ') +
-        ' missing DC input limits in catalogue - verify voltage & MPPT limits on datasheet.', true);
+        ' missing DC input limits in catalogue — verify voltage & MPPT limits on datasheet.', true);
       return;
     }
     if (st && st.ok && st.mpptShort) {
       renderBankStatus(warn, 'warn',
         st.strings + ' strings share ' + st.mpptCount +
-        ' MPPT inputs (' + st.parallelStringsPerMppt + ' per input) - verify parallel string current.', true);
+        ' MPPT inputs (' + st.parallelStringsPerMppt + ' per input) — verify parallel string current.', true);
       return;
     }
     const ratio = (ctx.installedKwp > 0 && plan.totalKw > 0) ? (ctx.installedKwp / plan.totalKw) : 1;
@@ -1377,9 +1436,9 @@
     } else {
       renderBankStatus(warn, 'ok',
         (targetKw > 0)
-          ? 'All OK - ' + plan.totalKw + ' kW bank fits ' + targetKw + ' kW system (' +
+          ? 'All OK — ' + plan.totalKw + ' kW bank fits ' + targetKw + ' kW system (' +
             plan.phase + '-phase, DC/AC ' + ratio.toFixed(2) + ', all limits pass).'
-          : 'All OK - ' + plan.totalKw + ' kW bank verified (' + plan.phase + '-phase, ' + plan.mpptTotal + ' MPPT inputs).',
+          : 'All OK — ' + plan.totalKw + ' kW bank verified (' + plan.phase + '-phase, ' + plan.mpptTotal + ' MPPT inputs).',
         false);
     }
   }
