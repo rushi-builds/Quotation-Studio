@@ -514,6 +514,9 @@
     else if (invRow && invRow.mppt) mpptRatio.push(invRow.mppt + ' × MPPT' + (bank ? ' per unit' : ''));
     if (Number.isFinite(f.dcAcRatio) && f.dcAcRatio > 0) mpptRatio.push(
       f.dcAcRatio.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' : 1');
+    /* With no installed array the ratio is undefined; say so instead of
+       leaving the cell as a bare MPPT count. */
+    else if (mpptRatio.length) mpptRatio.push('-');
     const invTypeText = (() => {
       if (mixed) {
         const phases = unitNumbers(mixed.units.map((u) => u.row.phase));
@@ -1519,16 +1522,19 @@
 
   function readState() {
     const g = (id) => { const el = $(id); return el ? el.value : ''; };
-    /* A blank rated-kW field means "take it from the datasheet": every model
-       in the catalogue publishes its own AC rating, and a bank of N units
-       must be sized on that figure rather than on the contracted capacity. */
-    const inverterKw = g('inverterKw') || (function () {
+    /* A bank of N units must be sized on each unit's datasheet AC rating,
+       so a blank rated-kW field takes that figure when a bank is requested.
+       A single unit keeps the historical "blank means contracted capacity". */
+    const typedCount = parseInt(g('inverterCount'), 10);
+    const banked = ($('inverterMixed') && $('inverterMixed').checked)
+      || (Number.isFinite(typedCount) && typedCount > 1);
+    const inverterKw = g('inverterKw') || (banked ? (function () {
       try {
         const row = (root.EquipmentStore && typeof root.EquipmentStore.datasheetRow === 'function')
           ? root.EquipmentStore.datasheetRow('inverters', g('inverterMake'), g('inverterModel')) : null;
         return row && row.kw != null && row.kw !== '' ? String(row.kw) : '';
       } catch (e) { return ''; }
-    })();
+    })() : '');
     const state = {
       ...root.Bess.readForm(),
       ...root.AdditionalSystems.readForm(),

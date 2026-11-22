@@ -176,15 +176,19 @@
     const clearanceSource = manualClearance > 0 ? 'manual' : (derived ? 'derived' : 'fallback');
     const inverterUnitKw = num(s.inverterKw) || (capacity > 0 ? capacity : 0);
     /* A bank of N identical units is judged per unit for its DC fit and as a
-       bank for the published DC/AC ratio. The count comes from the same
-       engineering pass the staff panel uses (typed count wins, otherwise the
-       smallest bank the datasheet supports). */
+       bank for the published DC/AC ratio. It only forms when the unit rating
+       or the count was actually specified - a blank rated-kW field keeps the
+       historical "rated as the contracted capacity" reading, so an existing
+       quotation never inflates its rating on an auto-bank suggestion. */
     const engString = (GLOBAL.Engineering && typeof GLOBAL.Engineering.string === 'function')
       ? GLOBAL.Engineering.string(s, { moduleCount }) : null;
     const typedUnits = parseInt(s.inverterCount, 10);
-    const inverterUnits = Math.max(1,
-      (engString && engString.ok && engString.inverterCount > 0) ? engString.inverterCount
-        : (Number.isFinite(typedUnits) && typedUnits > 0 ? typedUnits : 1));
+    const bankRequested = (Number.isFinite(typedUnits) && typedUnits > 1) || num(s.inverterKw) > 0;
+    const inverterUnits = bankRequested
+      ? ((engString && engString.ok && engString.inverterCount > 0)
+        ? engString.inverterCount
+        : (Number.isFinite(typedUnits) && typedUnits > 1 ? typedUnits : 1))
+      : 1;
     const inverterKw = inverterUnitKw * inverterUnits;
     const dcAcRatio = (installedKwp > 0 && inverterKw > 0) ? installedKwp / inverterKw : 0;
 
