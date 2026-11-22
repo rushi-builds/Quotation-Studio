@@ -525,7 +525,7 @@ check('mixed bank: 20 + 17 + 10 kW units drive one total and the strictest limit
   w.EquipmentStore.bankRender();
   assert.equal(d.getElementById('inverterBankEditor').querySelectorAll('.inverter-bank-row').length, 3,
     'one editor row per bank unit');
-  assert.ok(/47 kW total/.test(txt('inverterBankSummary')), 'summary states the bank total: ' + txt('inverterBankSummary'));
+  assert.ok(/TOTAL POWER\s*47 kW|47 kW total/.test(txt('inverterBankSummary')), 'summary states the bank total: ' + txt('inverterBankSummary'));
 
   setInput('capacity', 50);
   const state = w.Render.lastState;

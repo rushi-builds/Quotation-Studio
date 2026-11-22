@@ -1293,26 +1293,33 @@
       note.replaceChildren();
       return;
     }
-    const chips = [
-      plan.count + ' ' + (plan.count === 1 ? 'unit' : 'units'),
-      plan.totalKw + ' kW total',
-      plan.mpptTotal + ' MPPT inputs'
+    const fmtKw = (n) => String(Math.round(n * 100) / 100);
+    const items = [
+      ['UNITS', String(plan.count)],
+      ['TOTAL POWER', fmtKw(plan.totalKw) + ' kW'],
+      ['MPPT INPUTS', String(plan.mpptTotal)],
+      ['VMAX', plan.vmax > 0 ? plan.vmax + ' V' : '—'],
+      ['MPPT WINDOW', plan.mpptMin > 0 ? plan.mpptMin + (plan.mpptMax > 0 ? '–' + plan.mpptMax : '') + ' V' : '—'],
+      ['ISC LIMIT', plan.maxIscA !== null ? plan.maxIscA + ' A / MPPT' : '—']
     ];
-    if (plan.vmax > 0) chips.push('Vmax ' + plan.vmax + ' V');
-    if (plan.mpptMin > 0) chips.push('MPPT window ' + plan.mpptMin + (plan.mpptMax > 0 ? '–' + plan.mpptMax : '') + ' V');
-    if (plan.maxIscA !== null) chips.push('Isc limit ' + plan.maxIscA + ' A per MPPT');
     const label = document.createElement('span');
     label.className = 'bank-limits-label';
-    label.textContent = 'Strictest shared limits:';
-    const list = document.createElement('div');
-    list.className = 'bank-limits-chips';
-    chips.forEach((txt) => {
-      const chip = document.createElement('span');
-      chip.className = 'bank-limit-chip';
-      chip.textContent = txt;
-      list.append(chip);
+    label.textContent = 'STRICTEST SHARED LIMITS';
+    const grid = document.createElement('div');
+    grid.className = 'bank-limits-grid';
+    items.forEach(([k, v]) => {
+      const tile = document.createElement('div');
+      tile.className = 'bank-limit-tile';
+      const keyEl = document.createElement('span');
+      keyEl.className = 'bank-limit-k';
+      keyEl.textContent = k;
+      const valEl = document.createElement('strong');
+      valEl.className = 'bank-limit-v';
+      valEl.textContent = v;
+      tile.append(keyEl, valEl);
+      grid.append(tile);
     });
-    note.replaceChildren(label, list);
+    note.replaceChildren(label, grid);
   }
 
   function renderBankStatus(warn, status, message, offerFix) {

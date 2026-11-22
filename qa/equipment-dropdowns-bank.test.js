@@ -355,7 +355,7 @@ const check = (name, ok) => { assert(ok, name); passed++; console.log('  ✓ ' +
     await page.keyboard.press('Escape');
     check('clicking a dropdown near the sidebar bottom edge keeps its menu open reliably', bottomEdgeOpen);
 
-    // Stepper +/- controls, shared limit chips, and zero label truncation on desktop
+    // Stepper +/- controls, shared limit KPI tiles, and zero label truncation on desktop
     await page.evaluate(() => {
       document.querySelector('[data-section="moduleMake"]').open = true;
       StateStore.applyForm({
@@ -372,12 +372,20 @@ const check = (name, ok) => { assert(ok, name); passed++; console.log('  ✓ ' +
     });
     const bankCardCheck = await page.evaluate(() => {
       const dec0 = document.querySelector('.inverter-bank-row .bank-qty-dec');
-      const chips = [...document.querySelectorAll('#inverterBankSummary .bank-limit-chip')].map((c) => c.textContent);
+      const tiles = [...document.querySelectorAll('#inverterBankSummary .bank-limit-tile')].map((t) => ({
+        k: t.querySelector('.bank-limit-k')?.textContent || '',
+        v: t.querySelector('.bank-limit-v')?.textContent || '',
+        clipped: (() => {
+          const vEl = t.querySelector('.bank-limit-v');
+          return !vEl || vEl.scrollWidth > vEl.clientWidth + 1;
+        })(),
+      }));
       const labels = [...document.querySelectorAll('.inverter-bank-row .qs-dd-label')];
       const noTruncate = labels.every((l) => l.scrollWidth <= l.clientWidth + 1);
       return {
         decDisabledAt1: !!dec0?.disabled,
-        chips,
+        tiles,
+        limitHeading: document.querySelector('#inverterBankSummary .bank-limits-label')?.textContent || '',
         targetDotMode: document.getElementById('inverterBankTarget')?.dataset.mode,
         targetHasMiddot: document.getElementById('inverterBankTarget')?.textContent.includes('Auto mode · Target 7 kW · Selected 9 kW'),
         noTruncate,
@@ -387,24 +395,27 @@ const check = (name, ok) => { assert(ok, name); passed++; console.log('  ✓ ' +
     const afterInc = await page.evaluate(() => ({
       qty: document.querySelector('.inverter-bank-row .inverter-bank-qty')?.value,
       decDisabled: !!document.querySelector('.inverter-bank-row .bank-qty-dec')?.disabled,
-      totalChip: [...document.querySelectorAll('#inverterBankSummary .bank-limit-chip')].map((c) => c.textContent).join(' | '),
+      powerVal: [...document.querySelectorAll('#inverterBankSummary .bank-limit-tile')].map((t) => t.textContent).join(' | '),
     }));
     await page.click('.inverter-bank-row .bank-qty-dec');
     const afterDec = await page.evaluate(() => ({
       qty: document.querySelector('.inverter-bank-row .inverter-bank-qty')?.value,
       decDisabled: !!document.querySelector('.inverter-bank-row .bank-qty-dec')?.disabled,
     }));
-    check('bank card renders shared limit pill chips, Auto dot line, and untruncated unit rows',
+    check('bank card renders 3x2 shared limit KPI tiles, Auto dot line, and untruncated unit rows',
       bankCardCheck.decDisabledAt1 &&
       bankCardCheck.targetDotMode === 'auto' &&
       bankCardCheck.targetHasMiddot &&
-      bankCardCheck.chips.includes('3 units') &&
-      bankCardCheck.chips.includes('9 kW total') &&
-      bankCardCheck.chips.includes('6 MPPT inputs') &&
+      bankCardCheck.limitHeading === 'STRICTEST SHARED LIMITS' &&
+      bankCardCheck.tiles.length === 6 &&
+      bankCardCheck.tiles.some((t) => t.k === 'UNITS' && t.v === '3') &&
+      bankCardCheck.tiles.some((t) => t.k === 'TOTAL POWER' && t.v === '9 kW') &&
+      bankCardCheck.tiles.some((t) => t.k === 'MPPT INPUTS' && t.v === '6') &&
+      bankCardCheck.tiles.every((t) => !t.clipped) &&
       bankCardCheck.noTruncate
     );
     check('bank stepper +/- buttons increment/decrement quantity and keep summary synced',
-      afterInc.qty === '2' && !afterInc.decDisabled && afterInc.totalChip.includes('12 kW total') &&
+      afterInc.qty === '2' && !afterInc.decDisabled && afterInc.powerVal.includes('12 kW') &&
       afterDec.qty === '1' && afterDec.decDisabled
     );
 
@@ -421,14 +432,16 @@ const check = (name, ok) => { assert(ok, name); passed++; console.log('  ✓ ' +
       });
       Render.renderAll();
     });
-    check('Bank editor and styled dropdown triggers fit 360px mobile viewport without overflow or clipping', await page.evaluate(() => {
+    check('Bank editor, KPI tiles, and styled dropdown triggers fit 360px mobile viewport without overflow or clipping', await page.evaluate(() => {
       const triggers = [...document.querySelectorAll('.inverter-bank-row .qs-dd-trigger')];
       const labels = [...document.querySelectorAll('.inverter-bank-row .qs-dd-label')];
+      const tileVals = [...document.querySelectorAll('#inverterBankSummary .bank-limit-v')];
       return document.documentElement.scrollWidth <= window.innerWidth &&
         document.querySelectorAll('.inverter-bank-row').length === 2 &&
         triggers.length === 4 &&
         triggers.every((r) => r.getBoundingClientRect().width >= 65 && r.getBoundingClientRect().height >= 36) &&
-        labels.every((l) => l.scrollWidth <= l.clientWidth + 1);
+        labels.every((l) => l.scrollWidth <= l.clientWidth + 1) &&
+        tileVals.every((v) => v.scrollWidth <= v.clientWidth + 1);
     }));
 
     check('no runtime page errors during dropdown and bank suite', errors.length === 0);
