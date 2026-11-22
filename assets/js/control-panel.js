@@ -774,7 +774,15 @@
       auto: 'Uses inverter datasheet model',
       manual: 'Choose or type custom model'
     };
+    const MIXED_SUBTITLES = {
+      no: 'Single inverter',
+      yes: 'Combine multiple inverters'
+    };
     let activeMenu = null, activeSelect = null;
+
+    function selectTone(sel) {
+      return sel?.closest?.('[data-tone]')?.dataset.tone || 'slate';
+    }
 
     function selectDisplayText(sel) {
       const opt = sel.selectedOptions?.[0] || sel.options?.[sel.selectedIndex] || sel.options?.[0];
@@ -792,6 +800,7 @@
     function syncTrigger(sel) {
       const trig = sel?._qsTrigger;
       if (!trig) return;
+      trig.dataset.tone = selectTone(sel);
       trig.querySelector('.qs-dd-label').textContent = selectDisplayText(sel);
       trig.classList.toggle('is-disabled', !!sel.disabled);
       trig.classList.toggle('is-open', activeSelect === sel);
@@ -824,6 +833,7 @@
       const opts = [...sel.options].filter((o) => !o.hidden);
       if (!opts.length) return;
       const menu = element('div', 'qs-dd-menu');
+      menu.dataset.tone = selectTone(sel);
       menu.setAttribute('role', 'listbox');
       menu.setAttribute('aria-label', sel.labels?.[0]?.textContent || sel.getAttribute('aria-label') || sel.id || 'Options');
       opts.forEach((opt) => {
@@ -836,6 +846,8 @@
         const copy = element('span', 'qs-dd-item-copy');
         if (sel.id === 'optimizerSystem' && OPT_SUBTITLES[opt.value]) {
           copy.append(element('strong', '', opt.textContent), element('small', '', OPT_SUBTITLES[opt.value]));
+        } else if (sel.id === 'inverterMixedSelect' && MIXED_SUBTITLES[opt.value]) {
+          copy.append(element('strong', '', opt.textContent), element('small', '', MIXED_SUBTITLES[opt.value]));
         } else if (isCustomOpt) {
           copy.append(element('strong', '', opt.textContent || 'Custom…'), element('span', 'qs-dd-badge', 'Type own'));
         } else {
@@ -867,7 +879,7 @@
       syncTrigger(sel);
 
       const rect = trig.getBoundingClientRect();
-      const minW = sel.id === 'optimizerSystem' ? Math.max(rect.width, 250) : rect.width;
+      const minW = (sel.id === 'optimizerSystem' || sel.id === 'inverterMixedSelect') ? Math.max(rect.width, 250) : rect.width;
       const width = Math.min(Math.max(rect.width, minW), window.innerWidth - 16);
       const left = Math.min(Math.max(8, rect.left), Math.max(8, window.innerWidth - width - 8));
       const spaceBelow = window.innerHeight - rect.bottom - 12;
@@ -902,6 +914,7 @@
       trig.type = 'button';
       trig.tabIndex = -1;
       trig.setAttribute('aria-hidden', 'true');
+      trig.dataset.tone = selectTone(sel);
       trig.innerHTML = '<span class="qs-dd-label"></span><span class="qs-dd-chev" aria-hidden="true"></span>';
       sel._qsTrigger = trig;
       const bankRow = sel.closest('.inverter-bank-row');
@@ -925,6 +938,11 @@
         openMenu(sel);
       });
       sel.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && activeMenu) {
+          e.preventDefault();
+          closeMenu(true);
+          return;
+        }
         if (sel.disabled) return;
         if ([' ', 'Enter', 'ArrowDown', 'ArrowUp', 'F4'].includes(e.key)) {
           e.preventDefault();
@@ -935,6 +953,7 @@
       sel.addEventListener('blur', () => trig.classList.remove('is-focused'));
       sel.addEventListener('change', () => syncAllTriggers());
       sel.addEventListener('input', () => syncAllTriggers());
+      sel.addEventListener('qs:sync', () => syncTrigger(sel));
       const customPartner = sel.id ? $(sel.id + 'Custom') : null;
       if (customPartner) customPartner.addEventListener('input', () => syncTrigger(sel));
       const obs = new MutationObserver(() => syncTrigger(sel));
@@ -942,7 +961,7 @@
     }
 
     function upgradeEquipmentSelects() {
-      ['moduleMake', 'moduleModel', 'moduleTech', 'inverterMake', 'inverterModel', 'optimizerSystem', 'optimizerModel', 'mountMake', 'cableMake', 'roofType'].forEach((id) => upgradeSelect($(id)));
+      ['moduleMake', 'moduleModel', 'moduleTech', 'inverterMake', 'inverterModel', 'optimizerSystem', 'optimizerModel', 'inverterMixedSelect', 'mountMake', 'cableMake', 'roofType'].forEach((id) => upgradeSelect($(id)));
       const bankEditor = $('inverterBankEditor');
       if (bankEditor) {
         scanBankFn = () => bankEditor.querySelectorAll('select').forEach(upgradeSelect);

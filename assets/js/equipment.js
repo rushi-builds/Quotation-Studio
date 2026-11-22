@@ -773,6 +773,97 @@
     return [...byKw.values()].sort((a, b) => (numOf(a.kw) || 0) - (numOf(b.kw) || 0));
   }
 
+  function bankBaseState(capOverride) {
+    let base = {};
+    try {
+      if (root.StateStore && typeof root.StateStore.collectForm === 'function') base = root.StateStore.collectForm();
+    } catch (e) { base = {}; }
+    if (!base.capacity && $('capacity')) base.capacity = $('capacity').value;
+    if (capOverride > 0) base.capacity = String(capOverride);
+    if (!base.moduleWattage && $('moduleWattage')) base.moduleWattage = $('moduleWattage').value;
+    if (!base.moduleVoc && $('moduleVoc')) base.moduleVoc = $('moduleVoc').value;
+    if (!base.moduleVmp && $('moduleVmp')) base.moduleVmp = $('moduleVmp').value;
+    if (!base.moduleIsc && $('moduleIsc')) base.moduleIsc = $('moduleIsc').value;
+    if (!base.moduleImp && $('moduleImp')) base.moduleImp = $('moduleImp').value;
+    const cap = numOf(base.capacity);
+    const watt = numOf(base.moduleWattage);
+    let moduleCount = 0;
+    try {
+      if (root.Finance && typeof root.Finance.compute === 'function' && cap > 0 && watt > 0) {
+        const fc = root.Finance.compute(base);
+        if (fc && fc.moduleCount > 0) moduleCount = fc.moduleCount;
+      }
+    } catch (e) { moduleCount = 0; }
+    if (!moduleCount && cap > 0 && watt > 0) moduleCount = Math.ceil((cap * 1000) / watt);
+    const installedKwp = (moduleCount > 0 && watt > 0) ? (moduleCount * watt) / 1000 : (cap || 0);
+    return { base, targetKw: cap || 0, watt: watt || 0, moduleCount, installedKwp };
+  }
+
+  function evalBankConfig(rows, ctx) {
+    if (!rows || !rows.length || !root.Engineering || typeof root.Engineering.inverterBankPlan !== 'function') {
+      return { ok: false };
+    }
+    const bankVal = JSON.stringify(rows);
+    const plan = root.Engineering.inverterBankPlan({ inverterMixed: true, inverterBank: bankVal });
+    if (!plan || !plan.ok || plan.phases.length > 1 || (plan.limitGaps && plan.limitGaps.length)) {
+      return { ok: false, plan };
+    }
+    let st = null;
+    try {
+      if (typeof root.Engineering.string === 'function' && ctx.moduleCount > 0) {
+        const sObj = Object.assign({}, ctx.base, { inverterMixed: true, inverterBank: bankVal });
+        st = root.Engineering.string(sObj, { moduleCount: ctx.moduleCount });
+      }
+    } catch (e) { st = null; }
+    if (st && st.ok && (
+      st.impossible || st.overVoltage || st.belowMppt || st.perUnitOverloaded || st.iscOverload || st.mpptShort ||
+      st.optimizerTooLong || st.optimizerTooShort || st.optimizerOverPower || st.optimizerUnderRated
+    )) {
+      return { ok: false, plan, st };
+    }
+    const ratio = (ctx.installedKwp > 0 && plan.totalKw > 0) ? (ctx.installedKwp / plan.totalKw) : 1;
+    if (ctx.targetKw > 0) {
+      if (ratio > 1.35 || ratio < 0.75) return { ok: false, plan, st, ratio };
+      if (Math.abs(plan.totalKw - ctx.targetKw) > Math.max(1, ctx.targetKw * 0.12) && (ratio > 1.25 || ratio < 0.85)) {
+        return { ok: false, plan, st, ratio };
+      }
+    }
+    return { ok: true, plan, st, ratio };
+  }
+
+  function evalSingleInverter(make, row, ctx) {
+    if (!row || !(numOf(row.kw) > 0) || !root.Engineering || typeof root.Engineering.string !== 'function') {
+      return { ok: false };
+    }
+    const kw = numOf(row.kw);
+    const sObj = Object.assign({}, ctx.base, {
+      inverterMixed: false,
+      inverterBank: '',
+      inverterMake: make,
+      inverterModel: String(row.model),
+      inverterKw: String(kw),
+      inverterCount: '1',
+      inverterVmaxDc: row.vmax !== undefined && row.vmax !== null && row.vmax !== '' ? String(row.vmax) : ctx.base.inverterVmaxDc,
+      mpptMinV: row.mpptMin !== undefined && row.mpptMin !== null && row.mpptMin !== '' ? String(row.mpptMin) : ctx.base.mpptMinV,
+      mpptMaxV: row.mpptMax !== undefined && row.mpptMax !== null && row.mpptMax !== '' ? String(row.mpptMax) : ctx.base.mpptMaxV,
+      inverterMaxCurrentA: row.maxIscA !== undefined && row.maxIscA !== null && row.maxIscA !== '' ? String(row.maxIscA) : ctx.base.inverterMaxCurrentA,
+      inverterMpptCount: row.mppt !== undefined && row.mppt !== null && row.mppt !== '' ? String(row.mppt) : ctx.base.inverterMpptCount
+    });
+    let st = null;
+    try {
+      if (ctx.moduleCount > 0) st = root.Engineering.string(sObj, { moduleCount: ctx.moduleCount, count: 1 });
+    } catch (e) { st = null; }
+    if (st && st.ok && (
+      st.impossible || st.overVoltage || st.belowMppt || st.perUnitOverloaded || st.iscOverload || st.mpptShort ||
+      st.optimizerTooLong || st.optimizerTooShort || st.optimizerOverPower || st.optimizerUnderRated
+    )) {
+      return { ok: false, st };
+    }
+    const ratio = (ctx.installedKwp > 0 && kw > 0) ? (ctx.installedKwp / kw) : 1;
+    if (ctx.targetKw > 0 && (ratio > 1.35 || ratio < 0.75)) return { ok: false, st, ratio };
+    return { ok: true, st, kw, ratio, phase: numOf(row.phase) || '' };
+  }
+
   function bankAutoSolve(rows, targetKw, fixedIdx) {
     const list = (rows || []).map((r) => ({
       make: String((r && r.make) || '').trim() || bankBaseMake(),
@@ -782,6 +873,7 @@
     if (!list.length) return list;
     const target = targetKw > 0 ? targetKw : targetBankKw();
     const phase = preferredBankPhase(list, fixedIdx);
+    const ctx = bankBaseState(target);
     let fixedSum = 0;
     const adj = [];
     list.forEach((r, idx) => {
@@ -816,7 +908,7 @@
     const tailIdxs = adj.slice(leadStart);
     const tailCands = cands.slice(leadStart);
     const baseSum = fixedSum + leadSum;
-    let bestPick = null, bestScore = Infinity;
+    const ranked = [];
     function score(picked) {
       let total = baseSum, phaseBad = 0, minKw = Infinity, maxKw = -Infinity, orderBad = 0;
       for (let i = 0; i < picked.length; i += 1) {
@@ -838,8 +930,7 @@
     }
     function search(depth, acc) {
       if (depth === tailIdxs.length) {
-        const s = score(acc);
-        if (s < bestScore) { bestScore = s; bestPick = acc.slice(); }
+        ranked.push({ picked: acc.slice(), s: score(acc) });
         return;
       }
       const pool = tailCands[depth];
@@ -851,15 +942,124 @@
       }
     }
     search(0, []);
-    if (bestPick) {
+    ranked.sort((a, b) => a.s - b.s);
+    const applyPicked = (picked) => {
+      const out = list.map((r) => Object.assign({}, r));
       let pIdx = 0;
       for (let i = 0; i < tailIdxs.length; i += 1) {
         if (!tailCands[i].length) continue;
-        list[tailIdxs[i]].model = String(bestPick[pIdx].model);
+        out[tailIdxs[i]].model = String(picked[pIdx].model);
         pIdx += 1;
       }
+      return out;
+    };
+    let chosen = ranked.length ? applyPicked(ranked[0].picked) : list;
+    const probeLimit = Math.min(ranked.length, 28);
+    for (let i = 0; i < probeLimit; i += 1) {
+      const candRows = applyPicked(ranked[i].picked);
+      if (evalBankConfig(candRows, ctx).ok) {
+        chosen = candRows;
+        break;
+      }
     }
-    return list;
+    return chosen;
+  }
+
+  function bankSmartFix() {
+    const ctx = bankBaseState(targetBankKw());
+    const makes = bankMakeList();
+    const rawRows = bankReadDom();
+    const stored = bankStored();
+    const curRows = rawRows.length ? rawRows : (stored.length ? stored : [bankSeedRow()]);
+    const primaryMake = makes.includes(curRows[0] && curRows[0].make) ? curRows[0].make : bankBaseMake();
+    const cleanRows = curRows.map((r) => ({
+      make: makes.includes(r.make) ? r.make : primaryMake,
+      model: r.model,
+      qty: 1
+    }));
+    const attempts = [];
+    if (cleanRows.length >= 2) attempts.push(bankAutoSolve(cleanRows, ctx.targetKw, -1));
+    if (primaryMake && (cleanRows.length !== 2 || cleanRows.some((r) => r.make !== primaryMake))) {
+      attempts.push(bankAutoSolve([{ make: primaryMake, model: '', qty: 1 }, { make: primaryMake, model: '', qty: 1 }], ctx.targetKw, -1));
+    }
+    for (let i = 0; i < attempts.length; i += 1) {
+      const rows = attempts[i];
+      const check = evalBankConfig(rows, ctx);
+      if (check.ok) {
+        const label = rows.map((r) => (r.qty > 1 ? r.qty + '× ' : '') + r.model).join(' + ');
+        return {
+          kind: 'bank',
+          rows,
+          totalKw: check.plan.totalKw,
+          ratio: check.ratio,
+          phase: check.plan.phase,
+          summary: label + ' (' + check.plan.totalKw + ' kW · DC/AC ' + check.ratio.toFixed(2) + ')'
+        };
+      }
+    }
+    const targetPhase = preferredBankPhase([], -1);
+    const singlePool = [];
+    [primaryMake].concat(makes.filter((m) => m !== primaryMake)).filter(Boolean).forEach((m) => {
+      bankCandidates(m, targetPhase).concat(bankCandidates(m, 0)).forEach((r) => {
+        if (!singlePool.some((x) => x.make === m && x.row.model === r.model)) {
+          singlePool.push({ make: m, row: r });
+        }
+      });
+    });
+    let bestSingle = null, bestSingleScore = Infinity;
+    singlePool.forEach((cand) => {
+      const check = evalSingleInverter(cand.make, cand.row, ctx);
+      if (!check.ok) return;
+      const phaseBad = targetPhase && numOf(cand.row.phase) !== targetPhase ? 1 : 0;
+      const makeBad = cand.make !== primaryMake ? 1 : 0;
+      const sc = makeBad * 1000 + phaseBad * 100 + Math.abs(check.kw - ctx.targetKw) * 10 + Math.abs(check.ratio - 1);
+      if (sc < bestSingleScore) {
+        bestSingleScore = sc;
+        bestSingle = {
+          kind: 'single',
+          make: cand.make,
+          model: String(cand.row.model),
+          kw: check.kw,
+          ratio: check.ratio,
+          phase: check.phase,
+          summary: 'Single ' + cand.make + ' ' + cand.row.model + ' (' + check.kw + ' kW · DC/AC ' + check.ratio.toFixed(2) + ')'
+        };
+      }
+    });
+    return bestSingle;
+  }
+
+  function applyBankSmartFix(fix) {
+    if (!fix) return;
+    const modeEl = $('inverterBankMode');
+    if (modeEl) { modeEl.value = 'auto'; fire(modeEl); }
+    if (fix.kind === 'bank') {
+      const el = $('inverterBank');
+      if (el) el.value = JSON.stringify(fix.rows);
+      bankRender();
+      fire(el);
+      return;
+    }
+    if (fix.kind === 'single') {
+      const makeSel = $('inverterMake'), modelSel = $('inverterModel'), countEl = $('inverterCount');
+      const toggle = $('inverterMixed'), mixedSel = $('inverterMixedSelect');
+      if (makeSel && [...makeSel.options].some((o) => o.value === fix.make)) {
+        makeSel.value = fix.make;
+        makeSel.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      if (modelSel && [...modelSel.options].some((o) => o.value === fix.model)) {
+        modelSel.value = fix.model;
+        modelSel.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      if (countEl) { countEl.value = '1'; fire(countEl); }
+      const bankEl = $('inverterBank');
+      if (bankEl) bankEl.value = '';
+      if (mixedSel) mixedSel.value = 'no';
+      if (toggle) {
+        toggle.checked = false;
+        toggle.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    }
   }
 
   function bankSeedRow() {
@@ -1042,6 +1242,34 @@
     else bankSummary();
   }
 
+  function renderBankStatus(warn, status, message, offerFix) {
+    if (!warn) return;
+    warn.hidden = false;
+    warn.dataset.status = status;
+    const body = document.createElement('div');
+    body.className = 'bank-status-body';
+    const msg = document.createElement('p');
+    msg.className = 'bank-status-msg';
+    msg.textContent = message;
+    body.append(msg);
+    const fix = offerFix ? bankSmartFix() : null;
+    if (fix) {
+      const hint = document.createElement('p');
+      hint.className = 'bank-status-fix';
+      hint.textContent = 'Verified fix: ' + fix.summary;
+      body.append(hint);
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.id = 'inverterBankFix';
+      btn.className = 'bank-fix-btn';
+      btn.textContent = 'Fix this';
+      btn.addEventListener('click', () => applyBankSmartFix(fix));
+      warn.replaceChildren(body, btn);
+    } else {
+      warn.replaceChildren(body);
+    }
+  }
+
   function bankSummary() {
     const note = $('inverterBankSummary'), warn = $('inverterBankWarning');
     if (!note) return;
@@ -1052,17 +1280,15 @@
     syncBankModeUI(plan);
     if (!plan) {
       note.textContent = '';
-      if (warn) { warn.hidden = true; warn.textContent = ''; warn.removeAttribute('data-status'); }
+      if (warn) { warn.hidden = true; warn.replaceChildren(); warn.removeAttribute('data-status'); }
       return;
     }
     if (!plan.ok) {
       note.textContent = '';
-      if (warn) {
-        warn.hidden = false;
-        warn.dataset.status = 'error';
-        warn.textContent = 'Not in the catalogue: ' + plan.missing.join(', ') +
-          '. Sync the equipment catalogue or pick another model — the design keeps the single inverter until every unit resolves.';
-      }
+      renderBankStatus(warn, 'error',
+        'Not in the catalogue: ' + plan.missing.join(', ') +
+        '. Sync the equipment catalogue or pick another model — the design keeps the single inverter until every unit resolves.',
+        true);
       return;
     }
     const parts = [
@@ -1075,91 +1301,93 @@
     note.textContent = 'Strictest shared limits: ' + parts.join(' · ') + '.';
     if (!warn) return;
     if (plan.phases.length > 1) {
-      warn.hidden = false;
-      warn.dataset.status = 'error';
-      warn.textContent = 'Phase mismatch: mixes single-phase and three-phase units (' + plan.phases.join(' + ') +
-        '-phase). One array feeds one grid point - use units of the same phase.';
+      renderBankStatus(warn, 'error',
+        'Phase mismatch: mixes single-phase and three-phase units (' + plan.phases.join(' + ') +
+        '-phase). One array feeds one grid point - use units of the same phase.',
+        true);
       return;
     }
-    const targetKw = numOf(($('capacity') || {}).value);
-    const watt = numOf(($('moduleWattage') || {}).value);
-    const moduleCount = (targetKw > 0 && watt > 0) ? Math.ceil((targetKw * 1000) / watt) : 0;
+    const ctx = bankBaseState();
+    const targetKw = ctx.targetKw;
+    const moduleCount = ctx.moduleCount;
     let st = null;
     try {
       if (root.Engineering && typeof root.Engineering.string === 'function' && moduleCount > 0) {
-        const sObj = root.StateStore && typeof root.StateStore.collectForm === 'function'
-          ? root.StateStore.collectForm() : {};
-        sObj.inverterMixed = true;
-        sObj.inverterBank = bankVal;
+        const sObj = Object.assign({}, ctx.base, { inverterMixed: true, inverterBank: bankVal });
         st = root.Engineering.string(sObj, { moduleCount });
       }
     } catch (e) { st = null; }
     if (st && st.ok) {
       if (st.impossible || st.overVoltage) {
-        warn.hidden = false; warn.dataset.status = 'error';
-        warn.textContent = 'Over-voltage: cold string reaches ' + Math.round(st.vocColdString || st.vocColdPerModule) +
-          ' V above bank Vmax (' + plan.vmax + ' V).';
+        renderBankStatus(warn, 'error',
+          'Over-voltage: cold string reaches ' + Math.round(st.vocColdString || st.vocColdPerModule) +
+          ' V above bank Vmax (' + plan.vmax + ' V).', true);
         return;
       }
       if (st.belowMppt) {
-        warn.hidden = false; warn.dataset.status = 'error';
-        warn.textContent = 'Low voltage: hot string (' + Math.round(st.vmpHotString) +
-          ' V) drops below bank MPPT floor (' + plan.mpptMin + ' V).';
+        renderBankStatus(warn, 'error',
+          'Low voltage: hot string (' + Math.round(st.vmpHotString) +
+          ' V) drops below bank MPPT floor (' + plan.mpptMin + ' V).', true);
         return;
       }
       if (st.perUnitOverloaded) {
-        warn.hidden = false; warn.dataset.status = 'error';
-        warn.textContent = st.inverterBank.unplaced + ' string(s) exceed unit DC power limit - add capacity or upsize units.';
+        renderBankStatus(warn, 'error',
+          st.inverterBank.unplaced + ' string(s) exceed unit DC power limit - add capacity or upsize units.', true);
         return;
       }
       if (st.iscOverload) {
-        warn.hidden = false; warn.dataset.status = 'error';
-        warn.textContent = 'Current overload: MPPT short-circuit current (' + st.mpptCurrent.toFixed(1) +
-          ' A) exceeds bank limit (' + st.inverterMaxCurrentA + ' A per MPPT).';
+        renderBankStatus(warn, 'error',
+          'Current overload: MPPT short-circuit current (' + st.mpptCurrent.toFixed(1) +
+          ' A) exceeds bank limit (' + st.inverterMaxCurrentA + ' A per MPPT).', true);
         return;
       }
     }
     if (plan.limitGaps.length) {
-      warn.hidden = false; warn.dataset.status = 'warn';
-      warn.textContent = plan.limitGaps.join(', ') +
-        ' missing DC input limits in catalogue - verify voltage & MPPT limits on datasheet.';
+      renderBankStatus(warn, 'warn',
+        plan.limitGaps.join(', ') +
+        ' missing DC input limits in catalogue - verify voltage & MPPT limits on datasheet.', true);
       return;
     }
     if (st && st.ok && st.mpptShort) {
-      warn.hidden = false; warn.dataset.status = 'warn';
-      warn.textContent = st.strings + ' strings share ' + st.mpptCount +
-        ' MPPT inputs (' + st.parallelStringsPerMppt + ' per input) - verify parallel string current.';
+      renderBankStatus(warn, 'warn',
+        st.strings + ' strings share ' + st.mpptCount +
+        ' MPPT inputs (' + st.parallelStringsPerMppt + ' per input) - verify parallel string current.', true);
       return;
     }
-    const installedKwp = (moduleCount > 0 && watt > 0) ? (moduleCount * watt) / 1000 : (targetKw || 0);
-    const ratio = (installedKwp > 0 && plan.totalKw > 0) ? (installedKwp / plan.totalKw) : 1;
+    const ratio = (ctx.installedKwp > 0 && plan.totalKw > 0) ? (ctx.installedKwp / plan.totalKw) : 1;
     if (targetKw > 0 && ratio > 1.35) {
-      warn.hidden = false; warn.dataset.status = 'error';
-      warn.textContent = 'Undersized bank: ' + plan.totalKw + ' kW inverter for ' + targetKw +
-        ' kW system (DC/AC ' + ratio.toFixed(2) + ' > 1.35). Add or upsize units.';
+      renderBankStatus(warn, 'error',
+        'Undersized bank: ' + plan.totalKw + ' kW inverter for ' + targetKw +
+        ' kW system (DC/AC ' + ratio.toFixed(2) + ' > 1.35). Add or upsize units.', true);
     } else if (targetKw > 0 && ratio < 0.75) {
-      warn.hidden = false; warn.dataset.status = 'warn';
-      warn.textContent = 'Oversized bank: ' + plan.totalKw + ' kW inverter for ' + targetKw +
-        ' kW system (DC/AC ' + ratio.toFixed(2) + ' < 0.75). Downsize units or switch to Auto.';
+      renderBankStatus(warn, 'warn',
+        'Oversized bank: ' + plan.totalKw + ' kW inverter for ' + targetKw +
+        ' kW system (DC/AC ' + ratio.toFixed(2) + ' < 0.75). Downsize units or switch to Auto.', true);
     } else if (targetKw > 0 && Math.abs(plan.totalKw - targetKw) > Math.max(1, targetKw * 0.12) && (ratio > 1.25 || ratio < 0.85)) {
-      warn.hidden = false; warn.dataset.status = 'warn';
-      warn.textContent = 'Capacity mismatch: ' + plan.totalKw + ' kW inverter vs ' + targetKw +
-        ' kW system (DC/AC ' + ratio.toFixed(2) + '). Adjust units or click Auto.';
+      renderBankStatus(warn, 'warn',
+        'Capacity mismatch: ' + plan.totalKw + ' kW inverter vs ' + targetKw +
+        ' kW system (DC/AC ' + ratio.toFixed(2) + '). Adjust units or click Auto.', true);
     } else {
-      warn.hidden = false; warn.dataset.status = 'ok';
-      warn.textContent = (targetKw > 0)
-        ? 'All OK - ' + plan.totalKw + ' kW bank fits ' + targetKw + ' kW system (' +
-          plan.phase + '-phase, DC/AC ' + ratio.toFixed(2) + ', all limits pass).'
-        : 'All OK - ' + plan.totalKw + ' kW bank verified (' + plan.phase + '-phase, ' + plan.mpptTotal + ' MPPT inputs).';
+      renderBankStatus(warn, 'ok',
+        (targetKw > 0)
+          ? 'All OK - ' + plan.totalKw + ' kW bank fits ' + targetKw + ' kW system (' +
+            plan.phase + '-phase, DC/AC ' + ratio.toFixed(2) + ', all limits pass).'
+          : 'All OK - ' + plan.totalKw + ' kW bank verified (' + plan.phase + '-phase, ' + plan.mpptTotal + ' MPPT inputs).',
+        false);
     }
   }
 
   /* The bank replaces the single-model controls: they stay in the DOM (so a
      saved proposal keeps its values) but cannot govern a mixed design. */
   function syncBankUI() {
-    const toggle = $('inverterMixed'), field = $('inverterBankField');
+    const toggle = $('inverterMixed'), mixedSel = $('inverterMixedSelect'), field = $('inverterBankField');
     if (!toggle || !field) return;
     const on = !!toggle.checked;
+    if (mixedSel) {
+      const want = on ? 'yes' : 'no';
+      if (mixedSel.value !== want) mixedSel.value = want;
+      mixedSel.dispatchEvent(new Event('qs:sync'));
+    }
     field.hidden = !on;
     ['inverterKw', 'inverterMake', 'inverterModel', 'inverterCount'].forEach((id) => {
       const el = $(id);
@@ -1171,12 +1399,24 @@
   }
 
   function wireBank() {
-    const toggle = $('inverterMixed'), add = $('inverterBankAdd');
+    const toggle = $('inverterMixed'), mixedSel = $('inverterMixedSelect'), add = $('inverterBankAdd');
     const autoBtn = $('inverterBankModeAuto'), manBtn = $('inverterBankModeManual');
     const modeInput = $('inverterBankMode'), capEl = $('capacity');
+    if (mixedSel && toggle && !mixedSel.dataset.wired) {
+      mixedSel.dataset.wired = '1';
+      mixedSel.addEventListener('change', () => {
+        const want = mixedSel.value === 'yes';
+        if (toggle.checked !== want) {
+          toggle.checked = want;
+          toggle.dispatchEvent(new Event('change', { bubbles: true }));
+        } else {
+          syncBankUI();
+        }
+      });
+    }
     if (toggle && !toggle.dataset.wired) {
       toggle.dataset.wired = '1';
-      /* Checking the box seeds the bank from whatever single inverter was
+      /* Enabling multi inverters seeds the bank from whatever single inverter was
          selected, so the first design pass already matches the screen. */
       toggle.addEventListener('change', () => {
         if (toggle.checked && !bankStored().length) bankRender();
@@ -1263,5 +1503,5 @@
     return { count: ['modules','inverters','structures','cables'].reduce((n, kind) => n + u[kind].length, 0) };
   }
 
-  root.EquipmentStore = { cat, datasheetRow, save, refreshSelects, setValue, syncModels, wire, renderManager, legacyInfo, importCloud, cloudInfo, optimizerRows, refreshOptimizerSelect, syncOptimizerUI, syncBankUI, syncBankModeUI, bankRender, KEY, CLOUD_KEY };
+  root.EquipmentStore = { cat, datasheetRow, save, refreshSelects, setValue, syncModels, wire, renderManager, legacyInfo, importCloud, cloudInfo, optimizerRows, refreshOptimizerSelect, syncOptimizerUI, syncBankUI, syncBankModeUI, bankRender, bankSmartFix, KEY, CLOUD_KEY };
 })(typeof self !== 'undefined' ? self : this);

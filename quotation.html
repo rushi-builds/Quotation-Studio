@@ -462,7 +462,12 @@
           <div class="hint" id="optimizerSystemHint" hidden>Auto: inverter’s paired optimizer.</div>
         </div>
         <div class="field" id="inverterMixedField">
-          <label class="briefing-setting inverter-mixed-toggle" for="inverterMixed"><input type="checkbox" id="inverterMixed"><span>Mixed-rating inverter bank (units of different kW)</span></label>
+          <label for="inverterMixedSelect">Multi inverters</label>
+          <select id="inverterMixedSelect" aria-describedby="equipmentEntryHint">
+            <option value="no">No</option>
+            <option value="yes">Yes</option>
+          </select>
+          <input type="checkbox" id="inverterMixed" class="qs-sr-toggle" tabindex="-1" aria-label="Multi inverters (bank mode)">
         </div>
         <div class="field" id="inverterBankField" hidden>
           <div class="inverter-bank-head">

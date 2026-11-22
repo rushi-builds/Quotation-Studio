@@ -34,8 +34,35 @@ const check = (name, ok) => { assert(ok, name); passed++; console.log('  ✓ ' +
         const wrap = document.getElementById(id + 'CustomWrap');
         const trig = el.previousElementSibling;
         return el && wrap && el.nextElementSibling === wrap && trig && trig.classList.contains('qs-dd-trigger');
-      });
+      }) && document.getElementById('inverterMixedSelect').previousElementSibling.classList.contains('qs-dd-trigger');
     }));
+
+    // Tone-matched ultra-light dropdown colours per card (no loud global orange)
+    await page.click('#moduleMake');
+    await page.waitForSelector('.qs-dd-menu .qs-dd-item.is-selected');
+    const toneCheck = await page.evaluate(() => {
+      const trig = document.getElementById('moduleMake')._qsTrigger;
+      const menu = document.querySelector('.qs-dd-menu');
+      const sel = menu.querySelector('.qs-dd-item.is-selected');
+      return {
+        trigTone: trig.dataset.tone,
+        menuTone: menu.dataset.tone,
+        bg: getComputedStyle(sel).backgroundColor,
+        color: getComputedStyle(sel).color,
+        optTone: document.getElementById('optimizerSystem')._qsTrigger.dataset.tone,
+        mountTone: document.getElementById('mountMake')._qsTrigger.dataset.tone,
+        cableTone: document.getElementById('cableMake')._qsTrigger.dataset.tone,
+      };
+    });
+    await page.keyboard.press('Escape');
+    check('dropdowns inherit ultra-light card tone instead of uniform orange',
+      toneCheck.trigTone === 'mint' &&
+      toneCheck.menuTone === 'mint' &&
+      toneCheck.bg === 'rgb(229, 243, 237)' &&
+      toneCheck.optTone === 'blue' &&
+      toneCheck.mountTone === 'sand' &&
+      toneCheck.cableTone === 'lavender'
+    );
 
     // Rich 2-line Optimizer system menu
     await page.click('#optimizerSystem');
@@ -44,6 +71,7 @@ const check = (name, ok) => { assert(ok, name); passed++; console.log('  ✓ ' +
       const menu = document.querySelector('.qs-dd-menu');
       return {
         radius: parseFloat(getComputedStyle(menu).borderRadius),
+        tone: menu.dataset.tone,
         items: [...menu.querySelectorAll('.qs-dd-item')].map((b) => ({
           title: b.querySelector('strong')?.textContent || '',
           sub: b.querySelector('small')?.textContent || '',
@@ -51,7 +79,8 @@ const check = (name, ok) => { assert(ok, name); passed++; console.log('  ✓ ' +
         })),
       };
     });
-    check('Optimizer system opens rounded popover menu with clear 2-line labels', optMenu.radius >= 10 &&
+    check('Optimizer system opens tone-matched rounded menu with clear 2-line labels', optMenu.radius >= 10 &&
+      optMenu.tone === 'blue' &&
       optMenu.items.length === 3 &&
       optMenu.items[0].title === 'None' &&
       optMenu.items[1].title === 'Auto - Inverter paired' &&
@@ -92,21 +121,48 @@ const check = (name, ok) => { assert(ok, name); passed++; console.log('  ✓ ' +
 
     // New proposal resets custom optimizer back to None and hides custom box
     await page.evaluate(() => { StateStore.applyForm(StateStore.DEFAULTS); Render.renderAll(); });
-    check('applyForm(DEFAULTS) cleanly resets optimizer mode and custom wrap', await page.evaluate(() =>
+    check('applyForm(DEFAULTS) cleanly resets optimizer mode, Multi inverters dropdown, and custom wrap', await page.evaluate(() =>
       document.getElementById('optimizerSystem').value === 'none' &&
+      document.getElementById('inverterMixedSelect').value === 'no' &&
+      !document.getElementById('inverterMixed').checked &&
       document.getElementById('optimizerModelField').hidden &&
       document.getElementById('optimizerModelCustomWrap').hidden &&
       document.getElementById('optimizerModelCustom').disabled
     ));
 
-    // Mixed-rating bank Auto splitting on 25 kW Sungrow
+    // Multi inverters Yes / No dropdown matching Optimizer system style
     await page.evaluate(() => {
       const cap = document.getElementById('capacity');
       cap.value = '25';
       cap.dispatchEvent(new Event('input', { bubbles: true }));
     });
-    await page.click('#inverterMixed');
+    await page.click('#inverterMixedSelect');
+    await page.waitForSelector('.qs-dd-menu .qs-dd-item');
+    const mixedMenu = await page.evaluate(() => {
+      const menu = document.querySelector('.qs-dd-menu');
+      return {
+        tone: menu.dataset.tone,
+        items: [...menu.querySelectorAll('.qs-dd-item')].map((b) => ({
+          title: b.querySelector('strong')?.textContent || '',
+          sub: b.querySelector('small')?.textContent || '',
+        })),
+      };
+    });
+    await page.evaluate(() => document.querySelectorAll('.qs-dd-menu .qs-dd-item')[1].click());
     await page.waitForFunction(() => !document.getElementById('inverterBankField').hidden);
+    const mixedState = await page.evaluate(() => ({
+      selVal: document.getElementById('inverterMixedSelect').value,
+      chk: document.getElementById('inverterMixed').checked,
+    }));
+    check('Multi inverters Yes/No dropdown uses blue 2-line styling and enables bank cleanly',
+      mixedMenu.tone === 'blue' &&
+      mixedMenu.items.length === 2 &&
+      mixedMenu.items[0].title === 'No' &&
+      mixedMenu.items[1].title === 'Yes' &&
+      mixedState.selVal === 'yes' &&
+      mixedState.chk
+    );
+
     await page.click('#inverterBankAdd');
     await page.waitForFunction(() => document.querySelectorAll('#inverterBankEditor .inverter-bank-row').length === 2);
 
@@ -116,8 +172,74 @@ const check = (name, ok) => { assert(ok, name); passed++; console.log('  ✓ ' +
       return document.getElementById('inverterBankMode').value === 'auto' &&
         document.getElementById('inverterBankModeAuto').classList.contains('is-active') &&
         plan.ok && plan.totalKw === 25 && plan.phase === 3 &&
-        warn.dataset.status === 'ok' && !warn.hidden;
+        warn.dataset.status === 'ok' && !warn.hidden &&
+        !document.getElementById('inverterBankFix');
     }));
+
+    // Fix this one-click engineering fix on 7 kW oversized 14 kW bank (image-8 scenario)
+    await page.evaluate(() => {
+      StateStore.applyForm({
+        capacity: '7',
+        inverterMixed: true,
+        inverterBankMode: 'manual',
+        inverterBank: JSON.stringify([
+          { make: 'Sungrow', model: 'SG7.0RT', qty: 1 },
+          { make: 'Sungrow', model: 'SG7.0RT', qty: 1 },
+        ]),
+      });
+      Render.renderAll();
+    });
+    check('7 kW oversized 14 kW bank shows Fix this inside warning with verified multi-unit solution', await page.evaluate(() => {
+      const warn = document.getElementById('inverterBankWarning');
+      const fixBtn = document.getElementById('inverterBankFix');
+      return warn.dataset.status === 'warn' &&
+        warn.textContent.includes('Oversized bank') &&
+        fixBtn && fixBtn.textContent.trim() === 'Fix this' &&
+        warn.textContent.includes('SG5.0RT + SG3.0RT');
+    }));
+    await page.click('#inverterBankFix');
+    await page.waitForFunction(() => document.getElementById('inverterBankWarning').dataset.status === 'ok');
+    check('Clicking Fix this updates bank units to SG5.0RT + SG3.0RT (8 kW) and clears warning to All OK', await page.evaluate(() => {
+      const plan = Engineering.inverterBankPlan(Render.readState());
+      return plan.ok && plan.totalKw === 8 &&
+        document.getElementById('inverterBankMode').value === 'auto' &&
+        document.getElementById('inverterBankWarning').dataset.status === 'ok' &&
+        !document.getElementById('inverterBankFix');
+    }));
+
+    // Fix this falls back cleanly to Single inverter when multi-unit is impossible (3 kW + 2 Sungrow units)
+    await page.evaluate(() => {
+      StateStore.applyForm({
+        capacity: '3',
+        inverterMixed: true,
+        inverterBankMode: 'manual',
+        inverterBank: JSON.stringify([
+          { make: 'Sungrow', model: 'SG3.0RT', qty: 1 },
+          { make: 'Sungrow', model: 'SG3.0RT', qty: 1 },
+        ]),
+      });
+      Render.renderAll();
+    });
+    await page.click('#inverterBankFix');
+    await page.waitForFunction(() => document.getElementById('inverterMixedSelect').value === 'no');
+    check('Fix this switches Multi inverters to No and selects single SG3.0RT when bank sizing cannot fit 3 kW', await page.evaluate(() => {
+      const st = Render.readState();
+      return !st.inverterMixed &&
+        !document.getElementById('inverterMixed').checked &&
+        document.getElementById('inverterMixedSelect')._qsTrigger.querySelector('.qs-dd-label').textContent === 'No' &&
+        document.getElementById('inverterBankField').hidden &&
+        st.inverterModel === 'SG3.0RT';
+    }));
+
+    // Re-enable 25 kW bank and verify pinning + Manual phase error + Auto healing
+    await page.evaluate(() => {
+      const cap = document.getElementById('capacity');
+      cap.value = '25';
+      cap.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await page.select('#inverterMixedSelect', 'yes');
+    await page.click('#inverterBankAdd');
+    await page.waitForFunction(() => document.querySelectorAll('#inverterBankEditor .inverter-bank-row').length === 2);
 
     // Pin one unit in Auto mode -> companion balances automatically
     await page.evaluate(() => {
@@ -144,11 +266,12 @@ const check = (name, ok) => { assert(ok, name); passed++; console.log('  ✓ ' +
       models[1].value = sp.value;
       models[1].dispatchEvent(new Event('change', { bubbles: true }));
     });
-    check('Manual single+three phase mix triggers error health card naming phase mismatch', await page.evaluate(() => {
+    check('Manual single+three phase mix triggers error health card with Fix this button', await page.evaluate(() => {
       const warn = document.getElementById('inverterBankWarning');
       return document.getElementById('inverterBankMode').value === 'manual' &&
         warn.dataset.status === 'error' &&
-        warn.textContent.toLowerCase().includes('phase');
+        warn.textContent.toLowerCase().includes('phase') &&
+        !!document.getElementById('inverterBankFix');
     }));
 
     await page.click('#inverterBankModeAuto');
