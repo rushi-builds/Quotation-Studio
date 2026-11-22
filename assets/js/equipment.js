@@ -460,6 +460,10 @@
   }
 
   function setValue(id, value) {
+    if (id === 'optimizerModel') {
+      setOptimizerValue(value == null ? '' : String(value));
+      return true;
+    }
     if (!FIELDS.includes(id) || !$(id)) return false;
     if (MODEL_OF[id]) {
       syncModelSelect(id, { value: value == null ? '' : String(value), auto: false });
@@ -523,6 +527,23 @@
       optMode.dataset.wired = '1';
       optMode.addEventListener('change', syncOptimizerUI);
     }
+    const optSel = $('optimizerModel'), optInput = $('optimizerModelCustom');
+    if (optSel && optInput && !optSel.dataset.customWired) {
+      optSel.dataset.customWired = '1';
+      optSel.addEventListener('input', () => syncCustom(optSel));
+      optSel.addEventListener('change', (event) => {
+        syncCustom(optSel);
+        if (isCustom(optSel) && event.isTrusted) optInput.focus();
+      });
+      const updateOpt = () => {
+        const manual = optSel.querySelector('option[data-custom]');
+        if (!manual) return;
+        manual.value = optInput.value;
+        manual.selected = true;
+      };
+      optInput.addEventListener('input', updateOpt);
+      optInput.addEventListener('change', updateOpt);
+    }
 
     FIELDS.forEach((id) => {
       const sel = $(id), input = $(id + 'Custom');
@@ -567,32 +588,86 @@
   /* ------------------------------------------------------------------ */
   /* The optimizer list comes from the workbook's own optimizer database.
      Auto mode leaves the select disabled (the inverter datasheet names the
-     optimizer); Manual mode lets the user choose from this list. */
+     optimizer); Manual mode lets the user choose from this list or pick Custom…. */
   function optimizerRows() { return (cat().optimizers || []).slice(); }
 
-  function refreshOptimizerSelect() {
-    const sel = $('optimizerModel');
+  function setOptimizerValue(value) {
+    const sel = $('optimizerModel'), input = $('optimizerModelCustom');
     if (!sel) return;
-    const current = sel.value;
+    if (!sel.querySelector('option[data-custom]')) refreshOptimizerSelect();
+    const rows = optimizerRows();
+    const v = value == null ? '' : String(value);
+    const manual = sel.querySelector('option[data-custom]');
+    if (v && rows.some((r) => String(r.model) === v)) {
+      sel.value = v;
+      if (input) input.value = '';
+      if (manual) manual.value = '';
+    } else if (v !== '' && manual) {
+      if (input) input.value = v;
+      manual.value = v;
+      manual.selected = true;
+    } else {
+      if (input) input.value = '';
+      if (manual) manual.value = '';
+      if (rows.length) sel.value = String(rows[0].model);
+      else sel.value = '';
+    }
+    syncOptimizerUI();
+  }
+
+  function refreshOptimizerSelect() {
+    const sel = $('optimizerModel'), input = $('optimizerModelCustom');
+    if (!sel) return;
+    const wasCustom = isCustom(sel);
+    const current = wasCustom && input && input.value !== '' ? input.value : sel.value;
     const rows = optimizerRows();
     const options = rows.map((r) => new Option(
       r.model + ' · ' + (r.ratedW != null ? r.ratedW + ' W · ' : '') + (r.type || ''), r.model));
     if (!options.length) options.push(new Option('Sync the catalogue to load optimizer models', ''));
-    sel.replaceChildren(...options);
-    if (current && rows.some((r) => String(r.model) === current)) sel.value = current;
-    else if (!rows.length) sel.value = '';
+    const manual = new Option('Custom…', input ? input.value : '');
+    manual.setAttribute('data-custom', '');
+    sel.replaceChildren(...options, manual);
+    if (wasCustom) {
+      manual.value = current;
+      manual.selected = true;
+    } else if (current && rows.some((r) => String(r.model) === current)) {
+      sel.value = current;
+    } else if (current && current !== '') {
+      if (input) input.value = current;
+      manual.value = current;
+      manual.selected = true;
+    } else if (!rows.length) {
+      sel.value = '';
+    }
     syncOptimizerUI();
   }
 
   function syncOptimizerUI() {
     const mode = $('optimizerSystem'), field = $('optimizerModelField'), model = $('optimizerModel');
+    const wrap = $('optimizerModelCustomWrap'), input = $('optimizerModelCustom');
     if (!mode || !field || !model) return;
     const active = mode.value !== 'none';
     field.hidden = !active;
     model.disabled = !active || mode.value === 'auto';
     const hint = $('optimizerSystemHint');
     if (hint) hint.hidden = mode.value !== 'auto';
-    if (mode.value === 'auto') syncOptimizerAuto();
+    if (mode.value === 'auto') {
+      if (wrap) wrap.hidden = true;
+      if (input) input.disabled = true;
+      syncOptimizerAuto();
+    } else if (mode.value === 'manual') {
+      const manual = model.querySelector('option[data-custom]');
+      if (!model.value && !isCustom(model) && optimizerRows().length) {
+        model.value = String(optimizerRows()[0].model);
+      }
+      if (manual && isCustom(model) && input && input.value !== '' && manual.value === '') {
+        manual.value = input.value;
+      }
+      syncCustom(model);
+    } else {
+      if (wrap) wrap.hidden = true;
+      if (input) input.disabled = true;
+    }
   }
 
   /* Auto displays the optimizer the selected inverter's own datasheet row
@@ -608,14 +683,17 @@
     const row = datasheetRow('inverters',
       makeSel ? makeSel.value : '', modelSel ? modelSel.value : '', kw === null ? 0 : kw);
     const paired = row && row.optModel ? String(row.optModel) : '';
-    if (paired && !Array.from(model.options).some((o) => o.value === paired)) {
-      model.append(new Option(paired + ' (paired)', paired));
+    if (paired && !Array.from(model.options).some((o) => !o.hasAttribute('data-custom') && o.value === paired)) {
+      const customOpt = model.querySelector('option[data-custom]');
+      const opt = new Option(paired + ' (paired)', paired);
+      if (customOpt) model.insertBefore(opt, customOpt);
+      else model.append(opt);
     }
     model.value = paired;
     if (hint) {
       hint.textContent = paired
-        ? 'Auto: ' + paired + ' — the optimizer this inverter’s datasheet pairs with.'
-        : 'Auto: this inverter’s datasheet does not publish an optimizer. Switch to Manual to choose one.';
+        ? 'Auto: ' + paired + ' - inverter’s paired optimizer.'
+        : 'Auto: no paired optimizer listed. Switch to Manual to pick or enter one.';
     }
   }
 
@@ -651,8 +729,143 @@
     return makes.includes(basis) ? basis : (makes[0] || '');
   }
 
+  function bankMode() {
+    const el = $('inverterBankMode');
+    return el && el.value === 'manual' ? 'manual' : 'auto';
+  }
+
+  function targetBankKw() {
+    const cap = numOf($('capacity') ? $('capacity').value : '');
+    if (cap !== null && cap > 0) return cap;
+    const kw = numOf($('inverterKw') ? $('inverterKw').value : '');
+    return kw !== null && kw > 0 ? kw : 7;
+  }
+
+  function preferredBankPhase(rows, fixedIdx) {
+    if (fixedIdx >= 0 && rows[fixedIdx]) {
+      const fixedRow = datasheetRow('inverters', rows[fixedIdx].make, rows[fixedIdx].model);
+      if (fixedRow && numOf(fixedRow.phase) > 0) return numOf(fixedRow.phase);
+    }
+    const target = targetBankKw();
+    if (target > 10) return 3;
+    const makeSel = $('inverterMake'), modelSel = $('inverterModel');
+    const kw = numOf($('inverterKw') ? $('inverterKw').value : '');
+    const single = datasheetRow('inverters', makeSel ? makeSel.value : '', modelSel ? modelSel.value : '', kw === null ? 0 : kw);
+    if (single && numOf(single.phase) > 0) return numOf(single.phase);
+    return target >= 6 ? 3 : 1;
+  }
+
+  function bankCandidates(make, targetPhase) {
+    const all = bankModelRows(make).filter((r) => numOf(r.kw) > 0);
+    if (!all.length) return [];
+    const phased = targetPhase ? all.filter((r) => numOf(r.phase) === targetPhase) : [];
+    const pool = phased.length ? phased : all;
+    /* Keep one representative per kW step, preferring standard String models
+       over Hybrid/MV variants so Auto selections look clean and practical. */
+    const byKw = new Map();
+    const rank = (r) => (r.invType === 'String' ? 2 : 0) + (r.hybrid === 'No' ? 2 : 0) +
+      (!/\bMV\b/i.test(String(r.model)) ? 1 : 0) + (numOf(r.mppt) || 0) * 0.01;
+    pool.forEach((r) => {
+      const key = String(numOf(r.kw));
+      const prev = byKw.get(key);
+      if (!prev || rank(r) > rank(prev)) byKw.set(key, r);
+    });
+    return [...byKw.values()].sort((a, b) => (numOf(a.kw) || 0) - (numOf(b.kw) || 0));
+  }
+
+  function bankAutoSolve(rows, targetKw, fixedIdx) {
+    const list = (rows || []).map((r) => ({
+      make: String((r && r.make) || '').trim() || bankBaseMake(),
+      model: String((r && r.model) || '').trim(),
+      qty: Math.max(1, Math.round(numOf(r && r.qty) || 1))
+    }));
+    if (!list.length) return list;
+    const target = targetKw > 0 ? targetKw : targetBankKw();
+    const phase = preferredBankPhase(list, fixedIdx);
+    let fixedSum = 0;
+    const adj = [];
+    list.forEach((r, idx) => {
+      if (idx === fixedIdx) {
+        const info = datasheetRow('inverters', r.make, r.model);
+        if (info && numOf(info.kw) > 0) {
+          fixedSum += numOf(info.kw) * r.qty;
+          return;
+        }
+      }
+      adj.push(idx);
+    });
+    if (!adj.length) return list;
+    const cands = adj.map((idx) => bankCandidates(list[idx].make, phase));
+    /* For >3 adjustable rows, fill leading slots greedily toward an even share,
+       then run exact combinatorial search on the last up to 3 rows. */
+    let leadSum = 0;
+    const leadStart = Math.max(0, adj.length - 3);
+    for (let k = 0; k < leadStart; k += 1) {
+      const pool = cands[k];
+      if (!pool.length) continue;
+      const slotsLeft = adj.length - k;
+      const aim = Math.max(0.5, (target - fixedSum - leadSum) / slotsLeft) / list[adj[k]].qty;
+      let best = pool[0], bestErr = Infinity;
+      pool.forEach((r) => {
+        const d = Math.abs(numOf(r.kw) - aim);
+        if (d < bestErr) { bestErr = d; best = r; }
+      });
+      list[adj[k]].model = String(best.model);
+      leadSum += numOf(best.kw) * list[adj[k]].qty;
+    }
+    const tailIdxs = adj.slice(leadStart);
+    const tailCands = cands.slice(leadStart);
+    const baseSum = fixedSum + leadSum;
+    let bestPick = null, bestScore = Infinity;
+    function score(picked) {
+      let total = baseSum, phaseBad = 0, minKw = Infinity, maxKw = -Infinity, orderBad = 0;
+      for (let i = 0; i < picked.length; i += 1) {
+        const cand = picked[i], qty = list[tailIdxs[i]].qty;
+        const kw = numOf(cand.kw) || 0;
+        total += kw * qty;
+        if (phase && numOf(cand.phase) !== phase) phaseBad += 1;
+        if (kw < minKw) minKw = kw;
+        if (kw > maxKw) maxKw = kw;
+        if (i > 0 && list[tailIdxs[i]].qty === list[tailIdxs[i - 1]].qty && kw > (numOf(picked[i - 1].kw) || 0)) {
+          orderBad += 1;
+        }
+      }
+      const err = Math.abs(total - target);
+      const spread = picked.length > 1 ? (maxKw - minKw) : 0;
+      const ratio = total > 0 ? target / total : 99;
+      const outBand = (err > 0.05 && (ratio > 1.3 || ratio < 0.78)) ? 20 : 0;
+      return phaseBad * 10000 + err * 100 + outBand + spread * 0.05 + orderBad * 0.001;
+    }
+    function search(depth, acc) {
+      if (depth === tailIdxs.length) {
+        const s = score(acc);
+        if (s < bestScore) { bestScore = s; bestPick = acc.slice(); }
+        return;
+      }
+      const pool = tailCands[depth];
+      if (!pool.length) { search(depth + 1, acc); return; }
+      for (let i = 0; i < pool.length; i += 1) {
+        acc.push(pool[i]);
+        search(depth + 1, acc);
+        acc.pop();
+      }
+    }
+    search(0, []);
+    if (bestPick) {
+      let pIdx = 0;
+      for (let i = 0; i < tailIdxs.length; i += 1) {
+        if (!tailCands[i].length) continue;
+        list[tailIdxs[i]].model = String(bestPick[pIdx].model);
+        pIdx += 1;
+      }
+    }
+    return list;
+  }
+
   function bankSeedRow() {
     const make = bankBaseMake();
+    const solved = bankAutoSolve([{ make, model: '', qty: 1 }], targetBankKw(), -1);
+    if (solved[0] && solved[0].model) return solved[0];
     const rows = bankModelRows(make);
     const single = $('inverterModel') ? $('inverterModel').value : '';
     const typed = numOf($('inverterKw') ? $('inverterKw').value : '');
@@ -707,6 +920,23 @@
     }
   }
 
+  function syncBankModeUI(plan) {
+    const autoBtn = $('inverterBankModeAuto'), manBtn = $('inverterBankModeManual'), line = $('inverterBankTarget');
+    const mode = bankMode();
+    if (autoBtn) { autoBtn.classList.toggle('is-active', mode === 'auto'); autoBtn.setAttribute('aria-pressed', String(mode === 'auto')); }
+    if (manBtn) { manBtn.classList.toggle('is-active', mode === 'manual'); manBtn.setAttribute('aria-pressed', String(mode === 'manual')); }
+    if (line) {
+      const target = targetBankKw();
+      if (mode === 'auto') {
+        line.textContent = (plan && plan.ok)
+          ? 'Auto mode - Target ' + target + ' kW · Selected ' + plan.totalKw + ' kW (' + (plan.phase ? plan.phase + '-phase' : 'mixed phase') + ')'
+          : 'Auto mode - Target ' + target + ' kW · Auto-matches units & phase';
+      } else {
+        line.textContent = 'Manual mode - Pick any inverter model and quantity freely (target ' + target + ' kW).';
+      }
+    }
+  }
+
   function bankRender() {
     const host = $('inverterBankEditor');
     if (!host) return;
@@ -735,10 +965,67 @@
       remove.type = 'button'; remove.className = 'link-btn danger inverter-bank-remove';
       remove.textContent = '×';
       remove.setAttribute('aria-label', 'Remove unit ' + (i + 1));
-      makeSel.addEventListener('change', () => { bankFillModels(modelSel, makeSel.value, ''); bankCommit(); });
-      modelSel.addEventListener('change', bankCommit);
-      qty.addEventListener('change', bankCommit);
-      remove.addEventListener('click', () => { line.remove(); bankCommit(); });
+      makeSel.addEventListener('change', () => {
+        bankFillModels(modelSel, makeSel.value, '');
+        if (bankMode() === 'auto') {
+          const current = bankReadDom();
+          const fixed = current.length > 1 ? -1 : i;
+          const solved = bankAutoSolve(current, targetBankKw(), fixed);
+          const el = $('inverterBank');
+          if (el) el.value = JSON.stringify(solved);
+          bankRender();
+          fire(el);
+          return;
+        }
+        bankCommit();
+      });
+      modelSel.addEventListener('change', () => {
+        if (bankMode() === 'auto') {
+          const current = bankReadDom();
+          if (current.length > 1) {
+            const solved = bankAutoSolve(current, targetBankKw(), i);
+            const el = $('inverterBank');
+            if (el) el.value = JSON.stringify(solved);
+            bankRender();
+            fire(el);
+            return;
+          }
+        }
+        bankCommit();
+      });
+      qty.addEventListener('change', () => {
+        if (bankMode() === 'auto') {
+          const current = bankReadDom();
+          if (current.length > 1) {
+            const solved = bankAutoSolve(current, targetBankKw(), i);
+            const el = $('inverterBank');
+            if (el) el.value = JSON.stringify(solved);
+            bankRender();
+            fire(el);
+            return;
+          }
+        }
+        bankCommit();
+      });
+      remove.addEventListener('click', () => {
+        line.remove();
+        if (bankMode() === 'auto') {
+          const remaining = bankReadDom();
+          const el = $('inverterBank');
+          if (remaining.length) {
+            const solved = bankAutoSolve(remaining, targetBankKw(), -1);
+            if (el) el.value = JSON.stringify(solved);
+            bankRender();
+            fire(el);
+          } else {
+            if (el) el.value = '';
+            bankRender();
+            fire(el);
+          }
+          return;
+        }
+        bankCommit();
+      });
       line.append(makeSel, modelSel, qty, remove);
       return line;
     }));
@@ -758,18 +1045,21 @@
   function bankSummary() {
     const note = $('inverterBankSummary'), warn = $('inverterBankWarning');
     if (!note) return;
+    const bankVal = ($('inverterBank') || {}).value || '';
     const plan = (root.Engineering && typeof root.Engineering.inverterBankPlan === 'function')
-      ? root.Engineering.inverterBankPlan({ inverterMixed: true, inverterBank: ($('inverterBank') || {}).value || '' })
+      ? root.Engineering.inverterBankPlan({ inverterMixed: true, inverterBank: bankVal })
       : null;
+    syncBankModeUI(plan);
     if (!plan) {
       note.textContent = '';
-      if (warn) { warn.hidden = true; warn.textContent = ''; }
+      if (warn) { warn.hidden = true; warn.textContent = ''; warn.removeAttribute('data-status'); }
       return;
     }
     if (!plan.ok) {
       note.textContent = '';
       if (warn) {
         warn.hidden = false;
+        warn.dataset.status = 'error';
         warn.textContent = 'Not in the catalogue: ' + plan.missing.join(', ') +
           '. Sync the equipment catalogue or pick another model — the design keeps the single inverter until every unit resolves.';
       }
@@ -786,14 +1076,81 @@
     if (!warn) return;
     if (plan.phases.length > 1) {
       warn.hidden = false;
-      warn.textContent = 'This bank mixes single-phase and three-phase units (' + plan.phases.join(' + ') +
-        '-phase). One array feeds one grid point — use units of the same phase.';
-    } else if (plan.limitGaps.length) {
-      warn.hidden = false;
+      warn.dataset.status = 'error';
+      warn.textContent = 'Phase mismatch: mixes single-phase and three-phase units (' + plan.phases.join(' + ') +
+        '-phase). One array feeds one grid point - use units of the same phase.';
+      return;
+    }
+    const targetKw = numOf(($('capacity') || {}).value);
+    const watt = numOf(($('moduleWattage') || {}).value);
+    const moduleCount = (targetKw > 0 && watt > 0) ? Math.ceil((targetKw * 1000) / watt) : 0;
+    let st = null;
+    try {
+      if (root.Engineering && typeof root.Engineering.string === 'function' && moduleCount > 0) {
+        const sObj = root.StateStore && typeof root.StateStore.collectForm === 'function'
+          ? root.StateStore.collectForm() : {};
+        sObj.inverterMixed = true;
+        sObj.inverterBank = bankVal;
+        st = root.Engineering.string(sObj, { moduleCount });
+      }
+    } catch (e) { st = null; }
+    if (st && st.ok) {
+      if (st.impossible || st.overVoltage) {
+        warn.hidden = false; warn.dataset.status = 'error';
+        warn.textContent = 'Over-voltage: cold string reaches ' + Math.round(st.vocColdString || st.vocColdPerModule) +
+          ' V above bank Vmax (' + plan.vmax + ' V).';
+        return;
+      }
+      if (st.belowMppt) {
+        warn.hidden = false; warn.dataset.status = 'error';
+        warn.textContent = 'Low voltage: hot string (' + Math.round(st.vmpHotString) +
+          ' V) drops below bank MPPT floor (' + plan.mpptMin + ' V).';
+        return;
+      }
+      if (st.perUnitOverloaded) {
+        warn.hidden = false; warn.dataset.status = 'error';
+        warn.textContent = st.inverterBank.unplaced + ' string(s) exceed unit DC power limit - add capacity or upsize units.';
+        return;
+      }
+      if (st.iscOverload) {
+        warn.hidden = false; warn.dataset.status = 'error';
+        warn.textContent = 'Current overload: MPPT short-circuit current (' + st.mpptCurrent.toFixed(1) +
+          ' A) exceeds bank limit (' + st.inverterMaxCurrentA + ' A per MPPT).';
+        return;
+      }
+    }
+    if (plan.limitGaps.length) {
+      warn.hidden = false; warn.dataset.status = 'warn';
       warn.textContent = plan.limitGaps.join(', ') +
-        ' publish no DC input limit in the catalogue, so the bank cannot be verified against it.';
+        ' missing DC input limits in catalogue - verify voltage & MPPT limits on datasheet.';
+      return;
+    }
+    if (st && st.ok && st.mpptShort) {
+      warn.hidden = false; warn.dataset.status = 'warn';
+      warn.textContent = st.strings + ' strings share ' + st.mpptCount +
+        ' MPPT inputs (' + st.parallelStringsPerMppt + ' per input) - verify parallel string current.';
+      return;
+    }
+    const installedKwp = (moduleCount > 0 && watt > 0) ? (moduleCount * watt) / 1000 : (targetKw || 0);
+    const ratio = (installedKwp > 0 && plan.totalKw > 0) ? (installedKwp / plan.totalKw) : 1;
+    if (targetKw > 0 && ratio > 1.35) {
+      warn.hidden = false; warn.dataset.status = 'error';
+      warn.textContent = 'Undersized bank: ' + plan.totalKw + ' kW inverter for ' + targetKw +
+        ' kW system (DC/AC ' + ratio.toFixed(2) + ' > 1.35). Add or upsize units.';
+    } else if (targetKw > 0 && ratio < 0.75) {
+      warn.hidden = false; warn.dataset.status = 'warn';
+      warn.textContent = 'Oversized bank: ' + plan.totalKw + ' kW inverter for ' + targetKw +
+        ' kW system (DC/AC ' + ratio.toFixed(2) + ' < 0.75). Downsize units or switch to Auto.';
+    } else if (targetKw > 0 && Math.abs(plan.totalKw - targetKw) > Math.max(1, targetKw * 0.12) && (ratio > 1.25 || ratio < 0.85)) {
+      warn.hidden = false; warn.dataset.status = 'warn';
+      warn.textContent = 'Capacity mismatch: ' + plan.totalKw + ' kW inverter vs ' + targetKw +
+        ' kW system (DC/AC ' + ratio.toFixed(2) + '). Adjust units or click Auto.';
     } else {
-      warn.hidden = true; warn.textContent = '';
+      warn.hidden = false; warn.dataset.status = 'ok';
+      warn.textContent = (targetKw > 0)
+        ? 'All OK - ' + plan.totalKw + ' kW bank fits ' + targetKw + ' kW system (' +
+          plan.phase + '-phase, DC/AC ' + ratio.toFixed(2) + ', all limits pass).'
+        : 'All OK - ' + plan.totalKw + ' kW bank verified (' + plan.phase + '-phase, ' + plan.mpptTotal + ' MPPT inputs).';
     }
   }
 
@@ -815,6 +1172,8 @@
 
   function wireBank() {
     const toggle = $('inverterMixed'), add = $('inverterBankAdd');
+    const autoBtn = $('inverterBankModeAuto'), manBtn = $('inverterBankModeManual');
+    const modeInput = $('inverterBankMode'), capEl = $('capacity');
     if (toggle && !toggle.dataset.wired) {
       toggle.dataset.wired = '1';
       /* Checking the box seeds the bank from whatever single inverter was
@@ -824,16 +1183,72 @@
         syncBankUI();
       });
     }
+    if (autoBtn && modeInput && !autoBtn.dataset.wired) {
+      autoBtn.dataset.wired = '1';
+      autoBtn.addEventListener('click', () => {
+        modeInput.value = 'auto';
+        fire(modeInput);
+        if (!$('inverterMixed') || !$('inverterMixed').checked) { syncBankModeUI(); return; }
+        let keep = bankReadDom();
+        if (!keep.length) keep = [bankSeedRow()];
+        const solved = bankAutoSolve(keep, targetBankKw(), -1);
+        const el = $('inverterBank');
+        if (el) el.value = JSON.stringify(solved);
+        bankRender();
+        fire(el);
+      });
+    }
+    if (manBtn && modeInput && !manBtn.dataset.wired) {
+      manBtn.dataset.wired = '1';
+      manBtn.addEventListener('click', () => {
+        modeInput.value = 'manual';
+        fire(modeInput);
+        bankSummary();
+      });
+    }
+    if (capEl && !capEl.dataset.bankWired) {
+      capEl.dataset.bankWired = '1';
+      capEl.addEventListener('input', (e) => {
+        if (!$('inverterMixed') || !$('inverterMixed').checked) return;
+        if (e.isTrusted && bankMode() === 'auto') {
+          let keep = bankReadDom();
+          if (!keep.length) keep = [bankSeedRow()];
+          const solved = bankAutoSolve(keep, targetBankKw(), -1);
+          const el = $('inverterBank');
+          if (el) el.value = JSON.stringify(solved);
+          bankRender();
+          fire(el);
+        } else {
+          bankSummary();
+        }
+      });
+    }
     if (add && !add.dataset.wired) {
       add.dataset.wired = '1';
       add.addEventListener('click', () => {
         const host = $('inverterBankEditor');
         if (!host) return;
         const keep = bankReadDom();
-        keep.push(bankSeedRow());
-        const el = $('inverterBank');
-        if (el) el.value = JSON.stringify(keep);
-        bankRender();
+        if (bankMode() === 'auto') {
+          const nextMake = keep.length ? keep[keep.length - 1].make : bankBaseMake();
+          keep.push({ make: nextMake, model: '', qty: 1 });
+          const solved = bankAutoSolve(keep, targetBankKw(), -1);
+          const el = $('inverterBank');
+          if (el) el.value = JSON.stringify(solved);
+          bankRender();
+          fire(el);
+        } else {
+          keep.push(bankSeedRow());
+          const el = $('inverterBank');
+          if (el) el.value = JSON.stringify(keep);
+          bankRender();
+        }
+      });
+    }
+    if (!root.__qsBankRenderSync) {
+      root.__qsBankRenderSync = true;
+      document.addEventListener('qs:rendered', () => {
+        if ($('inverterMixed') && $('inverterMixed').checked) bankSummary();
       });
     }
   }
@@ -848,5 +1263,5 @@
     return { count: ['modules','inverters','structures','cables'].reduce((n, kind) => n + u[kind].length, 0) };
   }
 
-  root.EquipmentStore = { cat, datasheetRow, save, refreshSelects, setValue, syncModels, wire, renderManager, legacyInfo, importCloud, cloudInfo, optimizerRows, refreshOptimizerSelect, syncOptimizerUI, syncBankUI, bankRender, KEY, CLOUD_KEY };
+  root.EquipmentStore = { cat, datasheetRow, save, refreshSelects, setValue, syncModels, wire, renderManager, legacyInfo, importCloud, cloudInfo, optimizerRows, refreshOptimizerSelect, syncOptimizerUI, syncBankUI, syncBankModeUI, bankRender, KEY, CLOUD_KEY };
 })(typeof self !== 'undefined' ? self : this);

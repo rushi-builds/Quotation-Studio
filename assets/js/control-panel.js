@@ -683,8 +683,8 @@
     }
     function searchEntries() {
       const native = [...panel.querySelectorAll('input,select,textarea,button,a[href],a[aria-disabled],summary')].filter(input =>
-        !input.closest('.studio-search,.studio-overview,.studio-feedback,#legacyProposalManagement') &&
-        !input.matches('[type="hidden"],#systemEnabled,#bessEnabled,#systemTemplate,[data-bess-choice],[data-system-choice]')
+        !input.closest('.studio-search,.studio-overview,.studio-feedback,#legacyProposalManagement,.qs-dd-menu') &&
+        !input.matches('[type="hidden"],#systemEnabled,#bessEnabled,#systemTemplate,[data-bess-choice],[data-system-choice],.qs-dd-trigger,.qs-dd-item')
       ).map(entryFor).filter(Boolean);
       const documentText = (window.DocumentStudio?.searchEntries?.() || []).map(item=>({...item,options:[],text:normalize(item.label+' '+item.section),primary:normalize(item.label)}));
       return [...native,...documentText];
@@ -764,7 +764,203 @@
         (next < 0 ? searchInput : buttons[Math.min(next, buttons.length - 1)])?.focus();
       }
     });
-    document.addEventListener('qs:rendered', update);window.AdditionalSystems.sync(window.Render.lastState||window.Render.readState());update();
+    /* Rounded accessible dropdown menus for Equipment & Mixed-Bank selects.
+       Keeps every original <select> intact in the DOM (and before its
+       *CustomWrap sibling) while replacing the harsh native rectangular popup
+       with a rounded menu aligned to the trigger. */
+    const ENHANCED_SELECTS = [];
+    const OPT_SUBTITLES = {
+      none: 'Standard string inverter',
+      auto: 'Uses inverter datasheet model',
+      manual: 'Choose or type custom model'
+    };
+    let activeMenu = null, activeSelect = null;
+
+    function selectDisplayText(sel) {
+      const opt = sel.selectedOptions?.[0] || sel.options?.[sel.selectedIndex] || sel.options?.[0];
+      if (!opt) {
+        if (sel.id === 'optimizerModel' && $('optimizerSystem')?.value === 'auto') return 'No paired optimizer';
+        return 'Select…';
+      }
+      if (opt.hasAttribute('data-custom')) {
+        const typed = ($(sel.id + 'Custom') || {}).value || opt.value || '';
+        return typed ? 'Custom: ' + typed : (opt.textContent || 'Custom…');
+      }
+      return opt.textContent || '';
+    }
+
+    function syncTrigger(sel) {
+      const trig = sel?._qsTrigger;
+      if (!trig) return;
+      trig.querySelector('.qs-dd-label').textContent = selectDisplayText(sel);
+      trig.classList.toggle('is-disabled', !!sel.disabled);
+      trig.classList.toggle('is-open', activeSelect === sel);
+    }
+
+    let scanBankFn = null;
+    function syncAllTriggers() {
+      if (scanBankFn) scanBankFn();
+      ENHANCED_SELECTS.forEach((sel) => {
+        if (sel.isConnected) syncTrigger(sel);
+      });
+    }
+
+    function closeMenu(returnFocus) {
+      if (activeMenu) { activeMenu.remove(); activeMenu = null; }
+      const prev = activeSelect;
+      activeSelect = null;
+      if (prev) {
+        syncTrigger(prev);
+        if (returnFocus) prev.focus({ preventScroll: true });
+      }
+    }
+
+    function openMenu(sel) {
+      if (!sel || sel.disabled) return;
+      if (activeSelect === sel && activeMenu) { closeMenu(false); return; }
+      closeMenu(false);
+      const trig = sel._qsTrigger;
+      if (!trig) return;
+      const opts = [...sel.options].filter((o) => !o.hidden);
+      if (!opts.length) return;
+      const menu = element('div', 'qs-dd-menu');
+      menu.setAttribute('role', 'listbox');
+      menu.setAttribute('aria-label', sel.labels?.[0]?.textContent || sel.getAttribute('aria-label') || sel.id || 'Options');
+      opts.forEach((opt) => {
+        const isCustomOpt = opt.hasAttribute('data-custom');
+        const btn = element('button', 'qs-dd-item' + (opt.selected ? ' is-selected' : '') + (isCustomOpt ? ' is-custom-opt' : ''));
+        btn.type = 'button';
+        btn.setAttribute('role', 'option');
+        btn.setAttribute('aria-selected', String(!!opt.selected));
+        btn.disabled = !!opt.disabled;
+        const copy = element('span', 'qs-dd-item-copy');
+        if (sel.id === 'optimizerSystem' && OPT_SUBTITLES[opt.value]) {
+          copy.append(element('strong', '', opt.textContent), element('small', '', OPT_SUBTITLES[opt.value]));
+        } else if (isCustomOpt) {
+          copy.append(element('strong', '', opt.textContent || 'Custom…'), element('span', 'qs-dd-badge', 'Type own'));
+        } else {
+          copy.append(element('span', '', opt.textContent));
+        }
+        const check = element('span', 'qs-dd-check', opt.selected ? '✓' : '');
+        check.setAttribute('aria-hidden', 'true');
+        btn.append(copy, check);
+        btn.addEventListener('click', () => {
+          const idx = [...sel.options].indexOf(opt);
+          if (idx >= 0) sel.selectedIndex = idx;
+          opt.selected = true;
+          closeMenu(false);
+          sel.dispatchEvent(new Event('input', { bubbles: true }));
+          sel.dispatchEvent(new Event('change', { bubbles: true }));
+          if (isCustomOpt) {
+            const customInput = $(sel.id + 'Custom');
+            if (customInput && !customInput.disabled) customInput.focus();
+          } else {
+            sel.focus({ preventScroll: true });
+          }
+          syncAllTriggers();
+        });
+        menu.append(btn);
+      });
+      document.body.append(menu);
+      activeMenu = menu;
+      activeSelect = sel;
+      syncTrigger(sel);
+
+      const rect = trig.getBoundingClientRect();
+      const minW = sel.id === 'optimizerSystem' ? Math.max(rect.width, 250) : rect.width;
+      const width = Math.min(Math.max(rect.width, minW), window.innerWidth - 16);
+      const left = Math.min(Math.max(8, rect.left), Math.max(8, window.innerWidth - width - 8));
+      const spaceBelow = window.innerHeight - rect.bottom - 12;
+      const spaceAbove = rect.top - 12;
+      menu.style.width = width + 'px';
+      menu.style.left = left + 'px';
+      if (spaceBelow >= 175 || spaceBelow >= spaceAbove) {
+        menu.style.top = (rect.bottom + 6) + 'px';
+        menu.style.bottom = 'auto';
+        menu.style.maxHeight = Math.max(120, Math.min(280, spaceBelow)) + 'px';
+      } else {
+        menu.style.top = 'auto';
+        menu.style.bottom = (window.innerHeight - rect.top + 6) + 'px';
+        menu.style.maxHeight = Math.max(120, Math.min(280, spaceAbove)) + 'px';
+      }
+      const chosen = menu.querySelector('.qs-dd-item.is-selected');
+      if (chosen) chosen.scrollIntoView({ block: 'nearest' });
+
+      menu.addEventListener('keydown', (e) => {
+        const items = [...menu.querySelectorAll('.qs-dd-item:not(:disabled)')];
+        const i = items.indexOf(document.activeElement);
+        if (e.key === 'Escape') { e.preventDefault(); closeMenu(true); return; }
+        if (e.key === 'ArrowDown') { e.preventDefault(); (items[Math.min(items.length - 1, Math.max(0, i + 1))] || items[0])?.focus(); }
+        if (e.key === 'ArrowUp') { e.preventDefault(); (items[Math.max(0, i - 1)] || items[0])?.focus(); }
+      });
+    }
+
+    function upgradeSelect(sel) {
+      if (!sel || sel.tagName !== 'SELECT' || sel.dataset.qsDd) return;
+      sel.dataset.qsDd = '1';
+      const trig = element('button', 'qs-dd-trigger');
+      trig.type = 'button';
+      trig.tabIndex = -1;
+      trig.setAttribute('aria-hidden', 'true');
+      trig.innerHTML = '<span class="qs-dd-label"></span><span class="qs-dd-chev" aria-hidden="true"></span>';
+      sel._qsTrigger = trig;
+      const bankRow = sel.closest('.inverter-bank-row');
+      if (bankRow) {
+        const box = element('div', 'qs-dd-box ' + (sel.classList.contains('inverter-bank-make') ? 'bank-make-box' : 'bank-model-box'));
+        sel.before(box);
+        box.append(trig, sel);
+      } else {
+        const host = sel.closest('.field');
+        if (host) host.classList.add('qs-dd-host');
+        sel.before(trig);
+      }
+      sel.classList.add('qs-dd-native');
+      ENHANCED_SELECTS.push(sel);
+      syncTrigger(sel);
+
+      sel.addEventListener('mousedown', (e) => {
+        if (e.button !== 0 || sel.disabled) return;
+        e.preventDefault();
+        sel.focus({ preventScroll: true });
+        openMenu(sel);
+      });
+      sel.addEventListener('keydown', (e) => {
+        if (sel.disabled) return;
+        if ([' ', 'Enter', 'ArrowDown', 'ArrowUp', 'F4'].includes(e.key)) {
+          e.preventDefault();
+          openMenu(sel);
+        }
+      });
+      sel.addEventListener('focus', () => trig.classList.add('is-focused'));
+      sel.addEventListener('blur', () => trig.classList.remove('is-focused'));
+      sel.addEventListener('change', () => syncAllTriggers());
+      sel.addEventListener('input', () => syncAllTriggers());
+      const customPartner = sel.id ? $(sel.id + 'Custom') : null;
+      if (customPartner) customPartner.addEventListener('input', () => syncTrigger(sel));
+      const obs = new MutationObserver(() => syncTrigger(sel));
+      obs.observe(sel, { childList: true, subtree: true, attributes: true, attributeFilter: ['disabled'] });
+    }
+
+    function upgradeEquipmentSelects() {
+      ['moduleMake', 'moduleModel', 'moduleTech', 'inverterMake', 'inverterModel', 'optimizerSystem', 'optimizerModel', 'mountMake', 'cableMake', 'roofType'].forEach((id) => upgradeSelect($(id)));
+      const bankEditor = $('inverterBankEditor');
+      if (bankEditor) {
+        scanBankFn = () => bankEditor.querySelectorAll('select').forEach(upgradeSelect);
+        scanBankFn();
+        new MutationObserver(scanBankFn).observe(bankEditor, { childList: true });
+      }
+      document.addEventListener('mousedown', (e) => {
+        if (!activeMenu) return;
+        if (e.target.closest('.qs-dd-menu') || e.target === activeSelect || e.target.closest?.('.qs-dd-trigger') === activeSelect?._qsTrigger) return;
+        closeMenu(false);
+      }, true);
+      window.addEventListener('resize', () => closeMenu(false));
+      panel.addEventListener('scroll', () => closeMenu(false), { passive: true });
+    }
+    upgradeEquipmentSelects();
+
+    document.addEventListener('qs:rendered', () => { update(); syncAllTriggers(); });
+    window.AdditionalSystems.sync(window.Render.lastState||window.Render.readState());update();syncAllTriggers();
   }
   document.addEventListener('DOMContentLoaded', boot);
 })();

@@ -58,6 +58,7 @@
     /* Mixed-rating bank: the listed units govern the design instead of the
        single inverter above. Empty = the single-inverter path. */
     inverterMixed: false,
+    inverterBankMode: 'auto',
     inverterBank: '',
     optimizerSystem: 'none',
     optimizerModel: '',
@@ -218,6 +219,11 @@
        silently re-price it. */
     if (vals && vals.rateMode === undefined && 'costPerWp' in vals) {
       vals = Object.assign({}, vals, { rateMode: 'manual' });
+    }
+    /* Proposals saved with an explicit mixed-bank unit list before Auto/Manual
+       existed stay manual on reload so their quoted inverter list is preserved. */
+    if (vals && vals.inverterBankMode === undefined && vals.inverterBank) {
+      vals = Object.assign({}, vals, { inverterBankMode: 'manual' });
     }
     Object.keys(vals || {}).forEach((id) => {
       const el = document.getElementById(id);

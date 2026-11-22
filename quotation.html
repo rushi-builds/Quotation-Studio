@@ -445,26 +445,39 @@
           <label for="optimizerSystem">Optimizer system</label>
           <select id="optimizerSystem">
             <option value="none" selected>None</option>
-            <option value="auto">Auto — inverter’s paired optimizer</option>
-            <option value="manual">Manual — choose a model</option>
+            <option value="auto">Auto - Inverter paired</option>
+            <option value="manual">Manual - Pick model</option>
           </select>
         </div>
         <div class="field" id="optimizerModelField" hidden>
           <label for="optimizerModel">Optimizer model</label>
-          <select id="optimizerModel">
+          <select id="optimizerModel" aria-controls="optimizerModelCustomWrap">
             <option value="">Sync the catalogue to load optimizer models</option>
+            <option value="" data-custom>Custom…</option>
           </select>
-          <div class="hint" id="optimizerSystemHint" hidden>Auto: the optimizer this inverter’s datasheet pairs with.</div>
+          <div id="optimizerModelCustomWrap" class="equipment-custom" data-equipment-custom hidden>
+            <label for="optimizerModelCustom">Custom optimizer model</label>
+            <input type="text" id="optimizerModelCustom" data-equipment-custom placeholder="Enter optimizer model name (e.g. P505, TS4-A-O)…" autocomplete="off" spellcheck="false" disabled>
+          </div>
+          <div class="hint" id="optimizerSystemHint" hidden>Auto: inverter’s paired optimizer.</div>
         </div>
         <div class="field" id="inverterMixedField">
           <label class="briefing-setting inverter-mixed-toggle" for="inverterMixed"><input type="checkbox" id="inverterMixed"><span>Mixed-rating inverter bank (units of different kW)</span></label>
         </div>
         <div class="field" id="inverterBankField" hidden>
-          <label>Bank units</label>
+          <div class="inverter-bank-head">
+            <span class="inverter-bank-title">Bank units</span>
+            <div class="bank-mode-switch" role="group" aria-label="Inverter bank sizing mode">
+              <button type="button" id="inverterBankModeAuto" class="bank-mode-btn is-active" aria-pressed="true" aria-label="Inverter bank sizing Auto">Auto</button>
+              <button type="button" id="inverterBankModeManual" class="bank-mode-btn" aria-pressed="false" aria-label="Inverter bank sizing Manual">Manual</button>
+            </div>
+          </div>
+          <p class="bank-target-line" id="inverterBankTarget"></p>
           <div id="inverterBankEditor" class="inverter-bank-editor"></div>
           <button type="button" class="link-btn" id="inverterBankAdd">Add another unit</button>
           <div class="hint" id="inverterBankSummary"></div>
-          <div class="hint" id="inverterBankWarning" hidden></div>
+          <div class="bank-status-card" id="inverterBankWarning" role="status" hidden></div>
+          <input type="hidden" id="inverterBankMode" value="auto">
           <input type="hidden" id="inverterBank" value="">
         </div>
         <div class="field"><label for="mountMake">Mounting structure</label>
