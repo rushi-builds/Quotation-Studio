@@ -374,21 +374,14 @@
           <div class="field"><label>Module length (mm)</label><input type="number" id="moduleLengthMm" value="2272" step="1" min="0"></div>
           <div class="field"><label>Module width (mm)</label><input type="number" id="moduleWidthMm" value="1133" step="1" min="0"></div>
         </div>
-        <div class="row2">
-          <div class="field"><label for="moduleTech">Module technology</label>
-            <select id="moduleTech" aria-describedby="equipmentEntryHint" aria-controls="moduleTechCustomWrap">
-              <option selected>Mono PERC</option>
-              <option value="" data-custom>Custom…</option>
-            </select>
-            <div id="moduleTechCustomWrap" class="equipment-custom" data-equipment-custom hidden>
-              <label for="moduleTechCustom">Custom module technology</label>
-              <input type="text" id="moduleTechCustom" data-equipment-custom placeholder="Enter your own module technology…" autocomplete="off" spellcheck="false" disabled>
-            </div>
-          </div>
-          <div class="field">
-            <label>Inverter rating (kW, blank = auto)</label>
-            <input type="number" id="inverterKw" placeholder="auto" step="0.5" min="0">
-            <div class="hint">Blank = system capacity. DC/AC ratio: Tech Spec.</div>
+        <div class="field"><label for="moduleTech">Module technology</label>
+          <select id="moduleTech" aria-describedby="equipmentEntryHint" aria-controls="moduleTechCustomWrap">
+            <option selected>Mono PERC</option>
+            <option value="" data-custom>Custom…</option>
+          </select>
+          <div id="moduleTechCustomWrap" class="equipment-custom" data-equipment-custom hidden>
+            <label for="moduleTechCustom">Custom module technology</label>
+            <input type="text" id="moduleTechCustom" data-equipment-custom placeholder="Enter your own module technology…" autocomplete="off" spellcheck="false" disabled>
           </div>
         </div>
         <div class="field"><label for="inverterMake">Inverter make</label>
@@ -438,25 +431,33 @@
             <input type="text" id="inverterModelCustom" data-equipment-custom placeholder="Pick a model, or type a kW rating such as 8 to load that product's own values" autocomplete="off" spellcheck="false" disabled>
           </div>
         </div>
-        <div class="row2">
+        <div class="row2 inverter-specs-row">
           <div class="field">
-            <label for="inverterCount">Number of inverters (blank = auto)</label>
-            <input type="number" id="inverterCount" placeholder="auto" step="1" min="1">
-            <div class="hint" id="inverterCountNote">Blank = the smallest bank this inverter’s datasheet supports (DC power and MPPT inputs).</div>
+            <label for="inverterKw">Inverter rating (kW)</label>
+            <input type="number" id="inverterKw" placeholder="auto" step="0.5" min="0">
           </div>
           <div class="field">
-            <label for="optimizerSystem">Optimizer system</label>
-            <select id="optimizerSystem">
-              <option value="none" selected>None</option>
-              <option value="auto">Auto — inverter’s paired optimizer</option>
-              <option value="manual">Manual — choose a model</option>
-            </select>
-            <div class="hint">Only where the roof needs module-level MPPT; the design then follows the optimizer’s published limits.</div>
+            <label for="inverterCount">Number of inverters</label>
+            <input type="number" id="inverterCount" placeholder="auto" step="1" min="1">
           </div>
         </div>
+        <div class="field">
+          <label for="optimizerSystem">Optimizer system</label>
+          <select id="optimizerSystem">
+            <option value="none" selected>None</option>
+            <option value="auto">Auto — inverter’s paired optimizer</option>
+            <option value="manual">Manual — choose a model</option>
+          </select>
+        </div>
+        <div class="field" id="optimizerModelField" hidden>
+          <label for="optimizerModel">Optimizer model</label>
+          <select id="optimizerModel">
+            <option value="">Sync the catalogue to load optimizer models</option>
+          </select>
+          <div class="hint" id="optimizerSystemHint" hidden>Auto: the optimizer this inverter’s datasheet pairs with.</div>
+        </div>
         <div class="field" id="inverterMixedField">
-          <label class="briefing-setting"><input type="checkbox" id="inverterMixed"> Mixed-rating inverter bank (units of different kW)</label>
-          <div class="hint" id="inverterMixedNote">Unticked: one inverter model sized from the fields above. Ticked: list each unit below and the design follows the strictest datasheet limit across the whole bank.</div>
+          <label class="briefing-setting inverter-mixed-toggle" for="inverterMixed"><input type="checkbox" id="inverterMixed"><span>Mixed-rating inverter bank (units of different kW)</span></label>
         </div>
         <div class="field" id="inverterBankField" hidden>
           <label>Bank units</label>
@@ -465,14 +466,6 @@
           <div class="hint" id="inverterBankSummary"></div>
           <div class="hint" id="inverterBankWarning" hidden></div>
           <input type="hidden" id="inverterBank" value="">
-        </div>
-        <div class="field" id="optimizerModelField" hidden>
-          <label for="optimizerModel">Optimizer model</label>
-          <select id="optimizerModel">
-            <option value="">Sync the catalogue to load optimizer models</option>
-          </select>
-          <div class="hint" id="optimizerSystemHint" hidden>Auto: the optimizer this inverter’s datasheet pairs with.</div>
-          <div class="hint" id="optimizerNote">String limits come from the optimizer’s workbook row: optimizers per string and maximum kW per string.</div>
         </div>
         <div class="field"><label for="mountMake">Mounting structure</label>
           <select id="mountMake" aria-describedby="equipmentEntryHint" aria-controls="mountMakeCustomWrap">

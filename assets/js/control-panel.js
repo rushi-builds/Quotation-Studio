@@ -208,7 +208,7 @@
     const mixedRow = $('moduleTech').closest('.row2');
     const equipmentGroups = [
       ['Modules', 'mint', [$('moduleMake').closest('.field'), $('moduleModel').closest('.field'), $('moduleWattage').closest('.row3'), $('moduleTech').closest('.field')]],
-      ['Inverter', 'blue', [$('inverterKw').closest('.field'), $('inverterMake').closest('.field'), $('inverterModel').closest('.field'), $('inverterCount').closest('.row2'), $('inverterMixedField'), $('inverterBankField'), $('optimizerModelField')]],
+      ['Inverter', 'blue', [$('inverterMake').closest('.field'), $('inverterModel').closest('.field'), $('inverterKw').closest('.row2'), $('optimizerSystem').closest('.field'), $('optimizerModelField'), $('inverterMixedField'), $('inverterBankField')]],
       ['Mounting & roof', 'sand', [$('mountMake').closest('.field'), $('roofType').closest('.row2')]],
       ['Cables & protection', 'lavender', [$('cableMake').closest('.field')]],
       ['Generation assumption', 'slate', [$('genFactor').closest('.field')]]

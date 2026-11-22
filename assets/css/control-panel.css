@@ -73,7 +73,7 @@
 .studio-sr-only{position:absolute!important;width:1px!important;height:1px!important;margin:0!important;padding:0!important;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0!important;}
 .studio-ready .field{margin-bottom:13px;min-width:0;}
 .studio-ready .field label{font-size:10px;color:#607085;font-weight:500;margin-bottom:6px;line-height:1.5;}
-.studio-ready .field input,.studio-ready .field select,.studio-ready .field textarea{border-radius:7px;border-color:#dbe2ea;padding:9px 10px;font-size:11px;min-height:36px;background:#fff;color:#263d54;}
+.studio-ready .field input:not([type=checkbox]):not([type=radio]),.studio-ready .field select,.studio-ready .field textarea{border-radius:7px;border-color:#dbe2ea;padding:9px 10px;font-size:11px;min-height:36px;background:#fff;color:#263d54;}
 .studio-ready .field input:disabled{background:#f1f4f7;color:#8090a3;}
 .studio-ready .hint{color:#7b8799;font-size:9.5px;line-height:1.65;}
 .studio-section>fieldset>.hint:first-of-type{margin:0 0 13px;}
@@ -340,11 +340,32 @@ form.qs-mode-essentials #advancedWrap [data-adv]{display:block !important;}
   .form-panel.studio-ready :is(.fm-btn,.studio-search-box button,#studioSearchResults button,#custViewBtn,#downloadBtn,.pdf-format){min-height:44px;}
 }
 
-/* Mixed-rating inverter bank editor (2026-11-21). One row = one catalogue
-   unit: make, model, quantity. The columns never wrap so a 20 + 17 + 10 kW
-   bank stays readable inside the Inverter cluster. */
-.form-panel .inverter-bank-editor{display:flex;flex-direction:column;gap:8px;margin:2px 0 8px;}
-.form-panel .inverter-bank-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.35fr) 56px auto;gap:6px;align-items:center;}
+/* Inverter section rhythm & mixed-rating bank editor. */
+.form-panel .inverter-specs-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin:0 0 13px;align-items:end;}
+.form-panel .inverter-specs-row>.field{margin-bottom:0;min-width:0;}
+.form-panel .inverter-specs-row>.field>label{display:block;margin-bottom:6px;line-height:1.4;}
+.form-panel .inverter-specs-row:not(:has(>.field:not([hidden]))){display:none;}
+.form-panel #optimizerSystemHint{margin-top:6px;color:#4c6075;}
+.form-panel #inverterMixedField{margin:2px 0 0;}
+.form-panel #inverterMixedField:has(#inverterMixed:checked){margin-bottom:12px;}
+.form-panel .inverter-mixed-toggle{display:flex;align-items:center;gap:9px;margin:0;padding:9px 11px;border-radius:8px;border:1px solid #d7e4f3;background:#ffffffcc;font:500 11px/1.35 'Inter',sans-serif;color:#263d54;cursor:pointer;transition:background .15s,border-color .15s;}
+.form-panel .inverter-mixed-toggle:hover{background:#fff;border-color:#c2d5eb;}
+.form-panel .inverter-mixed-toggle input[type=checkbox]{width:15px;height:15px;min-height:0;padding:0;margin:0;flex:none;accent-color:#e98330;cursor:pointer;}
+.form-panel .inverter-mixed-toggle span{min-width:0;}
+.form-panel #inverterBankField{margin-bottom:0;}
+.form-panel .inverter-bank-editor{display:flex;flex-direction:column;gap:8px;margin:2px 0 10px;}
+.form-panel .inverter-bank-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.35fr) 65px auto;gap:6px;align-items:center;}
 .form-panel .inverter-bank-row select,.form-panel .inverter-bank-row input{box-sizing:border-box;width:100%;min-width:0;margin:0;}
-.form-panel .inverter-bank-remove{padding:3px 9px;line-height:1.2;font-size:14px;}
+.form-panel .inverter-bank-remove{min-height:36px;min-width:34px;padding:0 9px;display:inline-flex;align-items:center;justify-content:center;border-radius:8px;line-height:1;font-size:15px;}
+@media(max-width:440px){
+  .form-panel .inverter-bank-row{grid-template-columns:minmax(0,1fr) 72px 34px;}
+  .form-panel .inverter-bank-make{grid-column:1/3;grid-row:1;}
+  .form-panel .inverter-bank-remove{grid-column:3/4;grid-row:1;}
+  .form-panel .inverter-bank-model{grid-column:1/2;grid-row:2;}
+  .form-panel .inverter-bank-qty{grid-column:2/4;grid-row:2;}
+}
+.form-panel #inverterBankAdd{width:100%;min-height:34px;border-radius:8px;background:#fff;border:1px dashed #b9cde2;color:#365b83;font-weight:600;}
+.form-panel #inverterBankAdd:hover{background:#f7fbff;border-color:#93b4d7;}
+.form-panel #inverterBankSummary{margin-top:8px;color:#4c6075;}
+.form-panel #inverterBankWarning{margin-top:6px;color:#a23333;}
 .form-panel .inverter-bank-empty{font:11px/1.5 'Inter',sans-serif;color:#52677c;}
