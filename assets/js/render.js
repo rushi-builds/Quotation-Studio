@@ -51,6 +51,17 @@
 
   const TYPE_LABEL = { residential: 'Residential', rwa: 'RWA / Housing Society', commercial: 'Commercial', industrial: 'Industrial' };
 
+/* A single unit prints as "7 kW"; an identical bank as "7 kW × 3 units";
+     a mixed bank as its real total and unit count. */
+  function inverterBankText(f, s) {
+    const bp = (s && s.inverterMixed && root.Engineering && typeof root.Engineering.inverterBankPlan === 'function')
+      ? root.Engineering.inverterBankPlan(s) : null;
+    if (bp && bp.ok) return bp.totalKw + ' kW (' + bp.count + ' inverters)';
+    if (!(f.inverterUnitKw > 0)) return '-';
+    return f.inverterUnits > 1
+      ? f.inverterUnitKw + ' kW × ' + f.inverterUnits + ' units'
+      : f.inverterUnitKw + ' kW';
+  }
   /* Merge state + finance into the template variable pool. */
   function tplVars(s, f) {
     return {
@@ -59,7 +70,7 @@
       company: s.companyName, companyCaps: s.companyName.toUpperCase(),
       payback: isFinite(f.payback) ? f.payback.toFixed(1) : '-',
       moduleCount: f.moduleCount || '-', moduleWattage: f.moduleWattage || '-',
-      inverterRating: f.inverterKw ? f.inverterKw + ' kW' : '-',
+      inverterRating: inverterBankText(f, s),
       tariff: s.tariff, escalation: s.escalation, degradation: s.degradation,
       genFactor: s.genFactor, validity: s.validityDays + ' days',
       duration: s.durationText, jurisdiction: s.jurisdiction,
@@ -163,7 +174,7 @@
     const tiles = [
       { l: k.capacity, val: s.capacity + ' kWp', icon: 'panel' },
       { l: k.modules, val: f.moduleCount ? f.moduleCount + ' × ' + f.moduleWattage + ' Wp' : '-', icon: 'grid2' },
-      { l: k.inverter, val: f.inverterKw + ' kW', icon: 'bolt' },
+      { l: k.inverter, val: inverterBankText(f, s), icon: 'bolt' },
       { l: k.arrayArea, val: f.arrayArea ? Math.round(f.arrayArea) + ' m²' : '-', icon: 'target' },
       { l: k.technology, val: s.moduleTech || 'To be confirmed', icon: 'panel' },
       { l: k.roof, val: s.roofType || 'To be confirmed', icon: 'home' },
@@ -462,39 +473,99 @@
        auto-pick would have chosen (within its 1 kW tolerance). Equivalent
        and Custom makes resolve through the selector's own logic, so the
        table shows the same datasheet model the selector picked. */
-    const invRow = (() => {
+    /* A mixed-rating bank states each unit by its own datasheet model and the
+       true bank total; everything else resolves the single selected model. */
+    const mixed = (function () {
+      try {
+        if (!s.inverterMixed || !root.Engineering || typeof root.Engineering.inverterBankPlan !== 'function') return null;
+        const bp = root.Engineering.inverterBankPlan(s);
+        return bp && bp.ok ? bp : null;
+      } catch (e) { return null; }
+    })();
+    const invRow = mixed ? null : (() => {
       try {
         const cat = root.EquipmentStore && root.EquipmentStore.cat ? root.EquipmentStore.cat() : (root.CATALOGUE_DATA || {});
         const rows = (cat.inverters || []).filter((r) => r && String(r.make || '') === String(s.inverterMake || ''));
         const exact = rows.find((r) => String(r.model || '') === String(s.inverterModel || '')) || null;
-        if (exact || !s.inverterMake || !(f.inverterKw > 0)) return exact;
+        if (exact || !s.inverterMake || !(f.inverterUnitKw > 0)) return exact;
         if (s.inverterModel || !rows.length) {
           return (root.EquipmentStore && root.EquipmentStore.datasheetRow)
-            ? root.EquipmentStore.datasheetRow('inverters', s.inverterMake, s.inverterModel, f.inverterKw) : null;
+            ? root.EquipmentStore.datasheetRow('inverters', s.inverterMake, s.inverterModel, f.inverterUnitKw) : null;
         }
         let best = null, bestD = Infinity;
-        rows.forEach((r) => { const k = Number(r.kw); if (isFinite(k)) { const d = Math.abs(k - f.inverterKw); if (d < bestD) { bestD = d; best = r; } } });
+        rows.forEach((r) => { const k = Number(r.kw); if (isFinite(k)) { const d = Math.abs(k - f.inverterUnitKw); if (d < bestD) { bestD = d; best = r; } } });
         return (best && bestD <= 1) ? best : null;
       } catch (e) { return null; }
     })();
+    const bank = f.inverterUnits > 1 && !mixed;
+    const unitNumbers = (list) => [...new Set(list.filter((v) => v !== null && v !== undefined && v !== ''))];
     const dcEff = [];
-    if (invRow && invRow.vmaxDc) dcEff.push(invRow.vmaxDc + ' V');
-    if (invRow && invRow.efficiency) dcEff.push(invRow.efficiency + ' %');
+    if (mixed) {
+      const vm = unitNumbers(mixed.units.map((u) => u.row.vmaxDc));
+      const ef = unitNumbers(mixed.units.map((u) => u.row.efficiency));
+      if (vm.length) dcEff.push(vm.join(' / ') + ' V');
+      if (ef.length) dcEff.push(ef.join(' / ') + ' %');
+    } else {
+      if (invRow && invRow.vmaxDc) dcEff.push(invRow.vmaxDc + ' V');
+      if (invRow && invRow.efficiency) dcEff.push(invRow.efficiency + ' %');
+    }
     const mpptRatio = [];
-    if (invRow && invRow.mppt) mpptRatio.push(invRow.mppt + ' × MPPT');
+    if (mixed) mpptRatio.push(mixed.mpptTotal + ' MPPT inputs total');
+    else if (invRow && invRow.mppt) mpptRatio.push(invRow.mppt + ' × MPPT' + (bank ? ' per unit' : ''));
     if (Number.isFinite(f.dcAcRatio) && f.dcAcRatio > 0) mpptRatio.push(
       f.dcAcRatio.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' : 1');
+    /* With no installed array the ratio is undefined; say so instead of
+       leaving the cell as a bare MPPT count. */
+    else if (mpptRatio.length) mpptRatio.push('-');
+    const invTypeText = (() => {
+      if (mixed) {
+        const phases = unitNumbers(mixed.units.map((u) => u.row.phase));
+        const allString = mixed.units.every((u) => u.row.invType === 'String');
+        const phaseText = phases.length === 1
+          ? (phases[0] === 3 ? 'Three-phase' : phases[0] === 1 ? 'Single-phase' : String(phases[0]))
+          : 'Three-phase / Single-phase';
+        return (allString ? 'Grid-tied string inverters · ' : '') + phaseText;
+      }
+      return invRow ? (invRow.invType === 'String' ? 'Grid-tied string inverter · ' : '') +
+        (invRow.phase === 3 ? 'Three-phase' : invRow.phase === 1 ? 'Single-phase' : (invRow.phase || '-')) : '-';
+    })();
+    /* A bank is stated on the rows that already exist - the model carries the
+       unit count and the output carries the total - so a multi-inverter job
+       adds no rows beyond the optimizer line the design actually uses. A
+       mixed bank lists its units in the model cell and the rating sum in the
+       output cell, so it adds no rows either. */
+    const mixedProtection = mixed ? unitNumbers(mixed.units.map((u) => u.row.ip)).join(' / ') : '';
     const invRows = [
-      ['Make', s.inverterMake],
-      ['Model', (invRow && invRow.model) || s.inverterModel || '-'],
-      ['Type', invRow ? (invRow.invType === 'String' ? 'Grid-tied string inverter · ' : '') +
-        (invRow.phase === 3 ? 'Three-phase' : invRow.phase === 1 ? 'Single-phase' : (invRow.phase || '-')) : '-'],
-      ['Rated Output', f.inverterKw + ' kW'],
+      ['Make', mixed ? unitNumbers(mixed.units.map((u) => u.make)).join(' · ') : s.inverterMake],
+      ['Model', mixed
+        ? mixed.units.map((u) => u.model + (u.qty > 1 ? ' × ' + u.qty : '')).join(' · ')
+        : ((invRow && invRow.model) || s.inverterModel || '-') + (bank ? ' × ' + f.inverterUnits + ' units' : '')],
+      ['Type', invTypeText],
+      ['Rated Output', mixed
+        ? mixed.totalKw + ' kW total (' +
+          mixed.units.map((u) => (u.qty > 1 ? u.qty + ' × ' : '') + u.kw).join(' + ') + ' kW)'
+        : (bank
+          ? f.inverterKw + ' kW total (' + f.inverterUnits + ' × ' + f.inverterUnitKw + ' kW)'
+          : f.inverterKw + ' kW')],
       ['Max. DC Input & Efficiency', dcEff.length ? dcEff.join(' · ') + ' (per datasheet)' : '-'],
       ['MPPT / DC-AC Ratio', mpptRatio.length ? mpptRatio.join(' · ') : '-'],
-      ['Protection', invRow && invRow.ip ? invRow.ip + ' (per datasheet)' : '-'],
+      ['Protection', mixed
+        ? (mixedProtection ? mixedProtection + ' (per datasheet)' : '-')
+        : (invRow && invRow.ip ? invRow.ip + ' (per datasheet)' : '-')],
       ['Monitoring', 'Wi-Fi real-time generation monitoring (mobile app)']
     ];
+    /* Optimizers print only when the design actually uses them, with the
+       count the engineering pass derived - never a guessed quantity. */
+    try {
+      const st = (root.Engineering && typeof root.Engineering.string === 'function')
+        ? root.Engineering.string(s, { moduleCount: f.moduleCount }) : null;
+      const oc = st && st.ok ? st.optimizerCounts : null;
+      if (oc && oc.total > 0) {
+        const at = invRows.findIndex((r) => r[0] === 'Rated Output');
+        invRows.splice(at < 0 ? invRows.length : at + 1, 0,
+          ['Optimizers', oc.total + ' × ' + st.optimizer.model + ' power optimizers']);
+      }
+    } catch (e) { /* catalogue unavailable: no optimizer claim */ }
     addRows('INVERTER', invRows);
     // Proposal-stage presentation. Engineering calculations and checks remain
     // in the staff panel; unverified design outputs do not become customer claims.
@@ -562,7 +633,7 @@
     const L = P.diagramLabels;
     const vars = Object.assign({
       moduleCount: f.moduleCount || '-', moduleWattage: f.moduleWattage || '-',
-      inverterRating: f.inverterKw ? f.inverterKw + ' kW' : '-'
+      inverterRating: inverterBankText(f, s)
     }, v || {});
     const navy = '#17354A', muted = '#64788A', dc = '#EC841F', ac = '#347A9A';
     const ctx = document.createElement('canvas').getContext('2d');
@@ -1451,7 +1522,20 @@
 
   function readState() {
     const g = (id) => { const el = $(id); return el ? el.value : ''; };
-    return {
+    /* A bank of N units must be sized on each unit's datasheet AC rating,
+       so a blank rated-kW field takes that figure when a bank is requested.
+       A single unit keeps the historical "blank means contracted capacity". */
+    const typedCount = parseInt(g('inverterCount'), 10);
+    const banked = ($('inverterMixed') && $('inverterMixed').checked)
+      || (Number.isFinite(typedCount) && typedCount > 1);
+    const inverterKw = g('inverterKw') || (banked ? (function () {
+      try {
+        const row = (root.EquipmentStore && typeof root.EquipmentStore.datasheetRow === 'function')
+          ? root.EquipmentStore.datasheetRow('inverters', g('inverterMake'), g('inverterModel')) : null;
+        return row && row.kw != null && row.kw !== '' ? String(row.kw) : '';
+      } catch (e) { return ''; }
+    })() : '');
+    const state = {
       ...root.Bess.readForm(),
       ...root.AdditionalSystems.readForm(),
       companyName: g('companyName'), companyTagline: g('companyTagline'),
@@ -1468,7 +1552,11 @@
       capacity: g('capacity'), genFactor: g('genFactor'),
       moduleMake: g('moduleMake'), moduleWattage: g('moduleWattage'), moduleTech: g('moduleTech'),
       moduleLengthMm: g('moduleLengthMm'), moduleWidthMm: g('moduleWidthMm'),
-      inverterMake: g('inverterMake'), inverterKw: g('inverterKw'),
+      inverterMake: g('inverterMake'), inverterModel: g('inverterModel'), inverterKw,
+      inverterCount: g('inverterCount'),
+      inverterMixed: $('inverterMixed') ? $('inverterMixed').checked : false,
+      inverterBank: g('inverterBank'),
+      optimizerSystem: g('optimizerSystem'), optimizerModel: g('optimizerModel'),
       mountMake: g('mountMake'), cableMake: g('cableMake'),
       roofType: g('roofType'), availableArea: g('availableArea'),
       roofClearanceFactor: g('roofClearanceFactor'),
@@ -1489,6 +1577,19 @@
       briefingEnabled: $('briefingEnabled') ? $('briefingEnabled').checked : true,
       options: (root.__qsOptions || [])
     };
+    /* A mixed-rating bank carries its own units. The frozen finance module
+       forms the rating as unit × count, so the state carries the true bank
+       total as the rating and the count stays one - otherwise it would have
+       to invent one averaged unit that no datasheet publishes. An incomplete
+       bank (a unit the catalogue cannot identify) is left to the editor and
+       never silently replaces the single-inverter path. */
+    if (state.inverterMixed) {
+      const bp = (root.Engineering && typeof root.Engineering.inverterBankPlan === 'function')
+        ? root.Engineering.inverterBankPlan(state) : null;
+      if (bp && bp.ok) state.inverterKw = String(bp.totalKw);
+      else state.inverterMixed = false;
+    }
+    return state;
   }
 
   // Chromium can retain SVG text paint coordinates from the previous ancestor

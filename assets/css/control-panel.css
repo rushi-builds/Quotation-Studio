@@ -339,3 +339,12 @@ form.qs-mode-essentials #advancedWrap [data-adv]{display:block !important;}
   .studio-ready .eng-basis #engineeringDesignNote{font-size:16px;}
   .form-panel.studio-ready :is(.fm-btn,.studio-search-box button,#studioSearchResults button,#custViewBtn,#downloadBtn,.pdf-format){min-height:44px;}
 }
+
+/* Mixed-rating inverter bank editor (2026-11-21). One row = one catalogue
+   unit: make, model, quantity. The columns never wrap so a 20 + 17 + 10 kW
+   bank stays readable inside the Inverter cluster. */
+.form-panel .inverter-bank-editor{display:flex;flex-direction:column;gap:8px;margin:2px 0 8px;}
+.form-panel .inverter-bank-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.35fr) 56px auto;gap:6px;align-items:center;}
+.form-panel .inverter-bank-row select,.form-panel .inverter-bank-row input{box-sizing:border-box;width:100%;min-width:0;margin:0;}
+.form-panel .inverter-bank-remove{padding:3px 9px;line-height:1.2;font-size:14px;}
+.form-panel .inverter-bank-empty{font:11px/1.5 'Inter',sans-serif;color:#52677c;}

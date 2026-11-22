@@ -25,14 +25,16 @@ const check=(name,ok)=>{assert.ok(ok,name);passed++;console.log('  ✓ '+name);}
     check('equipment illustrations load without broken image requests',initial.images.length===7&&initial.images.every(x=>x.complete&&x.width>0));
     await page.evaluate(()=>{StateStore.applyForm({capacity:'15.6',moduleWattage:'620',inverterKw:'12'});Render.renderAll();});
     const changed=await page.$eval(flow,e=>[...e.querySelectorAll('.pv2-node small')].map(x=>x.textContent).join('|'));
-    check('diagram updates module count, wattage and inverter rating',changed.includes('26 × 620 Wp')&&changed.includes('12 kW'));
+    /* 15.6 kWp with a 12 kW unit is two units on this datasheet, so the flow
+       carries the bank total the finance engine states (2 × 12 = 24 kW). */
+    check('diagram updates module count, wattage and inverter rating',changed.includes('26 × 620 Wp')&&changed.includes('24 kW'));
     await page.evaluate(()=>{CONTENT.pageTechSpec.diagramLabels.array='Solar Array';CONTENT.pageTechSpec.diagramLabels.grid='Utility Connection';Render.renderAll();});
     check('custom diagram labels update on the live proposal',/Solar Array/.test(await label(page,'is-panel'))&&/Utility Connection/.test(await label(page,'is-grid')));
     await page.evaluate(()=>{CONTENT.pageTechSpec.diagramLabels.array='<image href="x" onerror="window.diagramInjected=1"/>';Render.renderAll();});
     check('custom labels remain text and cannot inject markup',await page.$eval(flow,e=>!e.querySelector('image,script,foreignObject')&&!window.diagramInjected&&e.querySelector('.is-panel b').textContent.includes('<image')));
     const compact=await page.evaluate(()=>{const h=Experience.buildPowerPages(Render.lastState);try{const f=h.querySelector('#powerPage2 .pv2-overview .pv2-flow');return {nodes:f?.querySelectorAll('.pv2-node').length||0,label:f?.querySelector('.is-panel b')?.textContent||'',values:[...h.querySelectorAll('#powerPage2 .pv2-node small')].map(x=>x.textContent)};}finally{h.remove();}});
     check('compact PDF keeps all seven live flow nodes and current labels',compact.nodes===7&&compact.label.includes('<image'));
-    check('compact PDF flow carries edited system values',compact.values.some(x=>x.includes('26 × 620 Wp'))&&compact.values.some(x=>x==='12 kW'));
+    check('compact PDF flow carries edited system values',compact.values.some(x=>x.includes('26 × 620 Wp'))&&compact.values.some(x=>x==='24 kW'));
     check('retired technical-spec diagram stays hidden, not duplicated',await page.$eval('#v_tsDiagram',e=>getComputedStyle(e.closest('.diagram-box')).display==='none'));
     await page.emulateMediaType('print');
     check('the system flow remains visible in print',await page.$eval(flow,e=>e.checkVisibility()));

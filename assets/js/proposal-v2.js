@@ -294,7 +294,7 @@
     waaree: 'waaree', adani: 'adani', longi: 'longi', tata: 'tata', vikram: 'vikram',
     premier: 'premier', renew: 'renew', renewsys: 'renewsys', panasonic: 'anchor', anchor: 'anchor',
     growatt: 'growatt', fronius: 'fronius', deye: 'deye', huawei: 'huawei', fusionsolar: 'huawei',
-    solis: 'solis', sungrow: 'sungrow',
+    solis: 'solis', sungrow: 'sungrow', solaredge: 'solaredge',
     /* The structure card's own make. Drafted from the owner's mark, not a logo
        of a foreign brand, so it rides the same badge as the rest. */
     ars: 'ars-solartech'
@@ -332,7 +332,8 @@
     sungrow: IMG + 'equipment/cards/inverter-sungrow.webp',
     growatt: IMG + 'equipment/cards/inverter-growatt.webp',
     fronius: IMG + 'equipment/cards/inverter-fronius.webp',
-    deye: IMG + 'equipment/cards/inverter-deye.webp'
+    deye: IMG + 'equipment/cards/inverter-deye.webp',
+    solaredge: IMG + 'equipment/cards/inverter-solaredge.webp'
   };
   /* Where each photograph is cut when the tile takes the height of its rows. The
      inverter shots are lineups lying in the middle band of a tall studio frame, so
@@ -340,6 +341,7 @@
   const FOCUS = {
     'inverter-sungrow': '50% 62%', 'inverter-growatt': '50% 58%', 'inverter-fronius': '50% 62%',
     'inverter-deye': '50% 60%', 'solis-inverter': '50% 60%', 'inverter-huawei': '50% 55%',
+    'inverter-solaredge': '50% 60%',
     'solar-module-card': '40% 50%', 'mount-cabling-protection': '50% 50%', 'design-is-standards': '50% 50%'
   };
   function focusFor(url) {
