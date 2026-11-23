@@ -299,6 +299,18 @@
     }).filter((r) => (r.make && r.model) || (r.custom && r.kw > 0));
   }
 
+  /* Under an active optimizer, the inverter DC input sees the optimizer's
+     regulated output current rather than raw PV module Isc. Some optimizer-paired
+     rows (e.g. SolarEdge SE16K–SE100K + P605) list P605's 14.1 A module-side
+     Isc in maxIscA while the inverter DC input rating is 15 A (maxCurrentA). */
+  function inverterOptimizerInputLimitA(row) {
+    if (!row) return null;
+    const iscLim = strictMinNum(row.maxIscA);
+    const curLim = strictMinNum(row.maxCurrentA);
+    if (curLim !== null && iscLim !== null) return Math.max(curLim, iscLim);
+    return curLim !== null ? curLim : iscLim;
+  }
+
   function inverterBankPlan(s) {
     const rows = bankRows(s);
     if (!rows.length) return null;
@@ -629,7 +641,9 @@
         bank.units.forEach((u) => {
           const cap = num(u.row.maxDcKw, 0);
           const uMppt = Math.max(1, num(u.row.mppt, 1));
-          const uMaxIsc = strictMinNum(u.row.maxIscA);
+          const uMaxIsc = (usesOpt && plan.maxIout > 0)
+            ? inverterOptimizerInputLimitA(u.row)
+            : strictMinNum(u.row.maxIscA);
           for (let i = 0; i < u.qty; i += 1) {
             pool.push({
               make: u.make, model: u.model, kw: u.kw,
@@ -719,6 +733,10 @@
          bank reports its true total in one figure (the state carries the
          bank total as the rating) rather than an imaginary averaged unit. */
       out.inverterCount = 1;
+      const bankOptMaxIsc = (usesOpt && plan.maxIout > 0)
+        ? placed.pool.reduce((m, u) => (u.maxIscA !== null && (m === null || u.maxIscA < m) ? u.maxIscA : m), null)
+        : null;
+      const effectiveBankMaxIsc = bankOptMaxIsc !== null ? bankOptMaxIsc : bank.maxIscA;
       out.inverterBank = {
         count: bank.count,
         totalKw: bank.totalKw,
@@ -726,7 +744,7 @@
         vmax: bank.vmax,
         mpptMin: bank.mpptMin,
         mpptMax: bank.mpptMax,
-        maxIscA: bank.maxIscA,
+        maxIscA: effectiveBankMaxIsc,
         phase: bank.phase,
         limitGaps: bank.limitGaps,
         stringKwp: placed.stringKwp,
@@ -740,7 +758,7 @@
       out.mpptCurrent = placed.worstCurrent;
       out.inverterMaxCurrentA = placed.overloadedIsc !== null
         ? placed.overloadedIsc
-        : (bank.maxIscA !== null ? bank.maxIscA : fallbackMaxIsc);
+        : (effectiveBankMaxIsc !== null ? effectiveBankMaxIsc : fallbackMaxIsc);
       out.iscOverload = out.strings > 0 && placed.overloaded;
       out.kwpPerInverter = placed.pool.length ? placed.pool.reduce((m, u) => Math.max(m, u.kwp), 0) : kwp;
       out.inverterKw = bank.totalKw;
@@ -760,7 +778,17 @@
       /* Under an optimizer the string current is the optimizer's published
          output current, not the module Isc. */
       out.mpptCurrent = (usesOpt && plan.maxIout > 0 ? plan.maxIout : isc) * out.parallelStringsPerMppt;
-      out.inverterMaxCurrentA = has(s.inverterMaxCurrentA) ? num(s.inverterMaxCurrentA) : null;
+      const formMaxIsc = has(s.inverterMaxCurrentA) ? num(s.inverterMaxCurrentA) : null;
+      let effMaxCurrentA = formMaxIsc;
+      if (usesOpt && plan.maxIout > 0 && inv && String(inv.model || '') === String(s.inverterModel || '')) {
+        const rowIsc = strictMinNum(inv.maxIscA);
+        const rowCur = strictMinNum(inv.maxCurrentA);
+        if (rowCur !== null && rowIsc !== null && rowCur > rowIsc &&
+            (formMaxIsc === null || Math.abs(formMaxIsc - rowIsc) < 1e-9)) {
+          effMaxCurrentA = rowCur;
+        }
+      }
+      out.inverterMaxCurrentA = effMaxCurrentA;
       out.iscOverload = out.strings > 0 && out.inverterMaxCurrentA !== null && out.mpptCurrent > out.inverterMaxCurrentA;
       out.kwpPerInverter = out.inverterCount > 0 ? kwp / out.inverterCount : kwp;
       out.inverterKw = unitKw;

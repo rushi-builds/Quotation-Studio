@@ -2396,7 +2396,7 @@
     else bankSummary();
   }
 
-  function renderBankLimits(note, plan) {
+  function renderBankLimits(note, plan, st) {
     if (!note) return;
     if (!plan || !plan.ok) {
       note.replaceChildren();
@@ -2407,13 +2407,16 @@
     const mpptMinVal = plan.mpptMin > 0 ? plan.mpptMin : ($('mpptMinV') ? numOf($('mpptMinV').value) : null);
     const mpptMaxVal = plan.mpptMax > 0 ? plan.mpptMax : ($('mpptMaxV') ? numOf($('mpptMaxV').value) : null);
     const mpptWinDisplay = mpptMinVal > 0 ? mpptMinVal + (mpptMaxVal > 0 ? '–' + mpptMaxVal : '') + (plan.mpptMin > 0 ? ' V' : ' V*') : '—';
+    const maxIscDisplay = (st && st.ok && st.optimizerActive && st.optimizerOk && st.inverterMaxCurrentA !== null)
+      ? st.inverterMaxCurrentA
+      : plan.maxIscA;
     const items = [
       ['UNITS', String(plan.count)],
       ['TOTAL POWER', fmtKw(plan.totalKw) + ' kW'],
       ['MPPT INPUTS', String(plan.mpptTotal)],
       ['VMAX', vMaxDisplay],
       ['MPPT WINDOW', mpptWinDisplay],
-      ['ISC LIMIT', plan.maxIscA !== null ? plan.maxIscA + ' A / MPPT' : '—']
+      ['ISC LIMIT', maxIscDisplay !== null ? maxIscDisplay + ' A / MPPT' : '—']
     ];
     const label = document.createElement('span');
     label.className = 'bank-limits-label';
@@ -2485,15 +2488,6 @@
         true);
       return;
     }
-    renderBankLimits(note, plan);
-    if (!warn) return;
-    if (plan.phases.length > 1) {
-      renderBankStatus(warn, 'error',
-        'Phase mismatch: mixes single-phase and three-phase units (' + plan.phases.join(' + ') +
-        '-phase). One array feeds one grid point — use units of the same phase.',
-        true);
-      return;
-    }
     const ctx = bankBaseState();
     const targetKw = ctx.targetKw;
     const moduleCount = ctx.moduleCount;
@@ -2504,6 +2498,15 @@
         st = root.Engineering.string(sObj, { moduleCount });
       }
     } catch (e) { st = null; }
+    renderBankLimits(note, plan, st);
+    if (!warn) return;
+    if (plan.phases.length > 1) {
+      renderBankStatus(warn, 'error',
+        'Phase mismatch: mixes single-phase and three-phase units (' + plan.phases.join(' + ') +
+        '-phase). One array feeds one grid point — use units of the same phase.',
+        true);
+      return;
+    }
     if (st && st.ok) {
       if (st.impossible || st.overVoltage) {
         renderBankStatus(warn, 'error',

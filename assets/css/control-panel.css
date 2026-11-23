@@ -368,7 +368,8 @@ form.qs-mode-essentials #advancedWrap [data-adv]{display:block !important;}
 .form-panel .bank-qty-btn{appearance:none;border:0;background:transparent;padding:0;margin:0;width:100%;height:100%;min-height:0;display:grid;place-items:center;color:#64748b;font:500 13.5px/1 'Inter',sans-serif;cursor:pointer;transition:background .12s,color .12s;}
 .form-panel .bank-qty-btn:hover:not(:disabled){background:#f4f7fb;color:#0f172a;}
 .form-panel .bank-qty-btn:disabled{color:#94a3b8;opacity:.7;cursor:default;}
-.form-panel .inverter-bank-row .bank-qty-stepper .inverter-bank-qty{width:100%;min-width:0;height:100%;min-height:0;margin:0;padding:0;border:0!important;border-radius:0!important;background:transparent!important;box-shadow:none!important;text-align:center;font:500 11px/1 'Inter',sans-serif;color:#263d54;outline:none;-moz-appearance:textfield;}
+.form-panel .inverter-bank-row .bank-qty-stepper .inverter-bank-qty,
+.form-panel.studio-ready .field .inverter-bank-row .bank-qty-stepper input.inverter-bank-qty{width:100%;min-width:0;height:100%;min-height:0;margin:0;padding:0;border:0!important;border-radius:0!important;background:transparent!important;box-shadow:none!important;text-align:center;font:500 11px/1 'Inter',sans-serif;color:#263d54;outline:none;-moz-appearance:textfield;}
 .form-panel .inverter-bank-row .bank-qty-stepper .inverter-bank-qty::-webkit-inner-spin-button,.form-panel .inverter-bank-row .bank-qty-stepper .inverter-bank-qty::-webkit-outer-spin-button{-webkit-appearance:none;margin:0;}
 .form-panel .inverter-bank-remove{height:var(--qs-dd-h,36px);min-height:var(--qs-dd-h,36px);width:29px;min-width:29px;padding:0;display:inline-flex;align-items:center;justify-content:center;border-radius:8px;border:1px solid #d8e0ea;background:#fff;color:#94a3b8;line-height:1;transition:background .12s,border-color .12s,color .12s;}
 .form-panel .inverter-bank-remove:hover{background:#fef2f2;border-color:#f0c2c2;color:#b91c1c;}
@@ -387,11 +388,14 @@ form.qs-mode-essentials #advancedWrap [data-adv]{display:block !important;}
 .form-panel .bank-row-unpin:hover{color:#1e3a8a;}
 .form-panel .bank-custom-panel{grid-column:1/-1;display:flex;flex-direction:column;gap:6px;padding:8px 9px;border-radius:9px;background:#fff;border:1px solid #d5e0ee;box-shadow:0 1px 2px rgba(15,23,42,.03);box-sizing:border-box;}
 .form-panel .bank-custom-grid{display:flex;flex-wrap:wrap;gap:5px;align-items:center;}
-.form-panel .bank-custom-grid :is(.inverter-bank-make-custom,.inverter-bank-model-custom){flex:1 1 92px;min-width:0;height:32px;min-height:32px;padding:0 8px;margin:0;border:1px solid #d8e0ea;border-radius:7px;background:#f8fafc;color:#1e293b;font:450 11px/1.2 'Inter',sans-serif;box-sizing:border-box;}
-.form-panel .bank-custom-grid :is(.inverter-bank-make-custom,.inverter-bank-model-custom):focus{background:#fff;border-color:#9ec0e6;outline:none;box-shadow:0 0 0 2.5px rgba(114,159,207,.16);}
-.form-panel .bank-custom-kw-wrap{flex:0 0 64px;display:flex;align-items:center;gap:3px;height:32px;min-height:32px;padding:0 6px;border:1px solid #d8e0ea;border-radius:7px;background:#f8fafc;box-sizing:border-box;}
+.form-panel .bank-custom-grid :is(.inverter-bank-make-custom,.inverter-bank-model-custom),
+.form-panel.studio-ready .field .bank-custom-panel .bank-custom-grid input:is(.inverter-bank-make-custom,.inverter-bank-model-custom){flex:1 1 92px;min-width:0;height:32px;min-height:32px;padding:0 8px;margin:0;border:1px solid #d8e0ea;border-radius:7px;background:#f8fafc;color:#1e293b;font:450 11px/1.2 'Inter',sans-serif;box-sizing:border-box;}
+.form-panel .bank-custom-grid :is(.inverter-bank-make-custom,.inverter-bank-model-custom):focus,
+.form-panel.studio-ready .field .bank-custom-panel .bank-custom-grid input:is(.inverter-bank-make-custom,.inverter-bank-model-custom):focus{background:#fff;border-color:#9ec0e6;outline:none;box-shadow:0 0 0 2.5px rgba(114,159,207,.16);}
+.form-panel .bank-custom-kw-wrap{flex:0 0 76px;display:flex;align-items:center;gap:4px;height:32px;min-height:32px;padding:0 7px;border:1px solid #d8e0ea;border-radius:7px;background:#f8fafc;box-sizing:border-box;}
 .form-panel .bank-custom-kw-wrap:focus-within{background:#fff;border-color:#9ec0e6;box-shadow:0 0 0 2.5px rgba(114,159,207,.16);}
-.form-panel .bank-custom-kw-wrap .inverter-bank-kw{width:100%;min-width:0;height:100%;min-height:0;border:0!important;padding:0;margin:0;background:transparent!important;box-shadow:none!important;font:600 11px/1 'Inter',sans-serif;color:#1e293b;text-align:right;outline:none;-moz-appearance:textfield;}
+.form-panel .bank-custom-kw-wrap .inverter-bank-kw,
+.form-panel.studio-ready .field .bank-custom-panel .bank-custom-kw-wrap input.inverter-bank-kw{width:100%;min-width:0;height:100%;min-height:0;border:0!important;padding:0;margin:0;background:transparent!important;box-shadow:none!important;font:600 11px/1 'Inter',sans-serif;color:#1e293b;text-align:right;outline:none;-moz-appearance:textfield;}
 .form-panel .bank-custom-kw-wrap .inverter-bank-kw::-webkit-inner-spin-button,.form-panel .bank-custom-kw-wrap .inverter-bank-kw::-webkit-outer-spin-button{-webkit-appearance:none;margin:0;}
 .form-panel .bank-custom-kw-wrap span{font:600 10px/1 'Inter',sans-serif;color:#64748b;flex:none;}
 .form-panel .inverter-bank-phase,.form-panel .bank-custom-specs-btn{appearance:none;flex:0 0 auto;height:32px;min-height:32px;padding:0 8px;border:1px solid #d8e0ea;border-radius:7px;background:#f8fafc;color:#334155;font:600 10.5px/1 'Inter',sans-serif;cursor:pointer;white-space:nowrap;transition:background .12s,border-color .12s,color .12s;}
@@ -401,8 +405,10 @@ form.qs-mode-essentials #advancedWrap [data-adv]{display:block !important;}
 @media(max-width:440px){.form-panel .bank-custom-specs{grid-template-columns:repeat(2,minmax(0,1fr));}}
 .form-panel .bank-spec-item{display:flex;flex-direction:column;gap:2px;min-width:0;margin:0;}
 .form-panel .bank-spec-item span{font:600 9px/1.2 'Inter',sans-serif;letter-spacing:.03em;text-transform:uppercase;color:#64748b;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
-.form-panel .bank-spec-item input{width:100%;min-width:0;height:28px;min-height:28px;padding:0 6px;margin:0;border:1px solid #d8e0ea;border-radius:6px;background:#f8fafc;color:#1e293b;font:500 10.5px/1 'Inter',sans-serif;box-sizing:border-box;}
-.form-panel .bank-spec-item input:focus{background:#fff;border-color:#9ec0e6;outline:none;}
+.form-panel .bank-spec-item input,
+.form-panel.studio-ready .field .bank-custom-panel .bank-custom-specs .bank-spec-item input{width:100%;min-width:0;height:28px;min-height:28px;padding:0 6px;margin:0;border:1px solid #d8e0ea;border-radius:6px;background:#f8fafc;color:#1e293b;font:500 10.5px/1 'Inter',sans-serif;box-sizing:border-box;}
+.form-panel .bank-spec-item input:focus,
+.form-panel.studio-ready .field .bank-custom-panel .bank-custom-specs .bank-spec-item input:focus{background:#fff;border-color:#9ec0e6;outline:none;}
 .form-panel .bank-custom-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:18px;}
 .form-panel .bank-custom-chip{font:500 10.2px/1.35 'Inter',sans-serif;color:#526478;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .form-panel .bank-custom-chip[data-kind="excel"]{color:#065f46;font-weight:600;}
