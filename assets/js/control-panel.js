@@ -244,7 +244,7 @@
       return box;
     }
     const full = id => [id, true];
-    cluster('custName', 'Customer details', 'blue', [full('custName'), full('custAddress'), full('customerType')]);
+    cluster('custName', 'Customer details', 'blue', [full('custName'), full('custAddress'), full('customerType'), full('coverSystemType')]);
     cluster('custName', 'Site & system', 'mint', ['capacity', 'monthlyBill', full('siteFetchBtn')]);
     cluster('custName', 'Proposal details', 'slate', [full('propRef'), 'propDate', 'propVersion', 'validityDays', 'prepName']);
     const sharing = cluster('custName', 'Sharing & audio', 'lavender', [full('shareUrl')]);
@@ -780,6 +780,10 @@
       no: 'Single inverter',
       yes: 'Combine multiple inverters'
     };
+    const COVER_SYSTEM_SUBTITLES = {
+      auto: 'Inspects roof, optimizer, structure & storage',
+      none: 'Leave System Type off Page 1'
+    };
     let activeMenu = null, activeSelect = null, menuOpenedAt = 0;
 
     function selectTone(sel) {
@@ -795,6 +799,10 @@
       if (opt.hasAttribute('data-custom')) {
         const typed = ($(sel.id + 'Custom') || {}).value || opt.value || '';
         return typed ? 'Custom: ' + typed : (opt.textContent || 'Custom…');
+      }
+      if (sel.id === 'coverSystemType' && opt.value === 'auto') {
+        const detected = window.DocumentStudio?.detectSystemType?.(window.Render?.lastState || window.Render?.readState?.());
+        return detected ? 'Auto · ' + detected : (opt.textContent || 'Auto');
       }
       return opt.textContent || '';
     }
@@ -866,6 +874,9 @@
           copy.append(element('strong', '', opt.textContent), element('small', '', OPT_SUBTITLES[opt.value]));
         } else if (sel.id === 'inverterMixedSelect' && MIXED_SUBTITLES[opt.value]) {
           copy.append(element('strong', '', opt.textContent), element('small', '', MIXED_SUBTITLES[opt.value]));
+        } else if (sel.id === 'coverSystemType' && COVER_SYSTEM_SUBTITLES[opt.value]) {
+          const title = opt.value === 'auto' ? 'Auto — Detect from proposal' : opt.textContent;
+          copy.append(element('strong', '', title), element('small', '', COVER_SYSTEM_SUBTITLES[opt.value]));
         } else if (isCustomOpt) {
           copy.append(element('strong', '', opt.textContent || 'Custom…'), element('span', 'qs-dd-badge', 'Type own'));
         } else {
@@ -897,7 +908,7 @@
       });
       menu.append(frag);
 
-      const minW = (sel.id === 'optimizerSystem' || sel.id === 'inverterMixedSelect') ? Math.max(rect.width, 250) : rect.width;
+      const minW = (sel.id === 'optimizerSystem' || sel.id === 'inverterMixedSelect' || sel.id === 'coverSystemType') ? Math.max(rect.width, 250) : rect.width;
       const width = Math.min(Math.max(rect.width, minW), window.innerWidth - 16);
       const left = Math.min(Math.max(8, rect.left), Math.max(8, window.innerWidth - width - 8));
       const spaceBelow = window.innerHeight - rect.bottom - 12;
@@ -990,7 +1001,7 @@
     }
 
     function upgradeEquipmentSelects() {
-      ['moduleMake', 'moduleModel', 'moduleTech', 'inverterMake', 'inverterModel', 'optimizerSystem', 'optimizerModel', 'inverterMixedSelect', 'mountMake', 'cableMake', 'roofType'].forEach((id) => upgradeSelect($(id)));
+      ['coverSystemType', 'moduleMake', 'moduleModel', 'moduleTech', 'inverterMake', 'inverterModel', 'optimizerSystem', 'optimizerModel', 'inverterMixedSelect', 'mountMake', 'cableMake', 'roofType'].forEach((id) => upgradeSelect($(id)));
       const bankEditor = $('inverterBankEditor');
       if (bankEditor) {
         scanBankFn = () => bankEditor.querySelectorAll('select').forEach(upgradeSelect);

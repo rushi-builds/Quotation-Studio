@@ -21,7 +21,7 @@
 <link rel="stylesheet" href="assets/css/experience.css?v=power-scope-warranty3">
 <link rel="stylesheet" href="assets/css/control-panel.css?v=start-first-fold2">
 <link rel="stylesheet" href="assets/css/studio-assistant.css?v=knowledge3">
-<link rel="stylesheet" href="assets/css/document-studio.css?v=document-studio2">
+<link rel="stylesheet" href="assets/css/document-studio.css?v=document-studio3">
 <link rel="stylesheet" href="assets/css/proposal-review.css?v=review-live-items1">
 <link rel="stylesheet" href="assets/css/closing.css?v=closing-pdffix1">
 <link rel="stylesheet" href="assets/css/terms.css?v=terms-corner3">
@@ -92,6 +92,27 @@
         </details>
         <div class="field"><label>Customer name</label><input type="text" id="custName" value="" placeholder="Enter customer name"></div>
         <div class="field"><label for="custAddress">Customer address</label><input type="text" id="custAddress" value="" placeholder="Enter site address"></div>
+        <div class="field" id="coverSystemTypeField">
+          <label for="coverSystemType">System type (cover)</label>
+          <select id="coverSystemType" aria-controls="coverSystemTypeCustomWrap" aria-describedby="coverSystemTypeHint">
+            <option value="auto" selected>Auto — Detect from proposal</option>
+            <option value="Rooftop Solar">Rooftop Solar</option>
+            <option value="Rooftop Solar (Optimizer-Based)">Rooftop Solar (Optimizer-Based)</option>
+            <option value="Elevated Rooftop Solar">Elevated Rooftop Solar</option>
+            <option value="Elevated Solar (Optimizer-Based)">Elevated Solar (Optimizer-Based)</option>
+            <option value="Ground-Mounted Solar">Ground-Mounted Solar</option>
+            <option value="Tin-Shed Rooftop Solar">Tin-Shed Rooftop Solar</option>
+            <option value="Solar Carport">Solar Carport</option>
+            <option value="Rooftop Solar + BESS">Rooftop Solar + BESS</option>
+            <option value="none">Hide from cover</option>
+            <option value="" data-custom>Custom…</option>
+          </select>
+          <div id="coverSystemTypeCustomWrap" class="equipment-custom" data-equipment-custom hidden>
+            <label for="coverSystemTypeCustom">Custom system type</label>
+            <input type="text" id="coverSystemTypeCustom" data-equipment-custom placeholder="e.g. Rooftop Solar · Zero Export" autocomplete="off" spellcheck="false" maxlength="72" disabled>
+          </div>
+          <div class="hint" id="coverSystemTypeHint">Auto inspects roof, optimizer, structure &amp; storage.</div>
+        </div>
         <div class="field"><label>Site data</label>
           <button type="button" class="link-btn" id="siteFetchBtn">Fetch location</button>
           <div class="hint" id="siteFetchStatus">Review location suggestions before applying. Existing values are kept.</div></div>
@@ -515,6 +536,7 @@
               <option>Tin / Metal Sheet</option>
               <option>Elevated / Carport</option>
               <option>Sheet + RCC (mixed)</option>
+              <option>Ground-Mounted</option>
               <option value="" data-custom>Custom…</option>
             </select>
             <div id="roofTypeCustomWrap" class="equipment-custom" data-equipment-custom hidden>
@@ -895,6 +917,7 @@
               <span id="v_coverPrepLabel" class="ktm-cover__preparer-label"></span>
               <span id="v_coverPrepBy" class="ktm-cover__preparer-name"></span>
             </div>
+            <div id="v_coverSystemType" class="cover-system-type" hidden><small>SYSTEM TYPE</small><span id="v_coverSystemTypeName"></span></div>
             <div id="v_coverSystem" class="cover-system-label" hidden><small>ADDITIONAL SCOPE</small><span id="v_coverSystemName"></span></div>
             <span class="ktm-cover__value ktm-cover__capacity-kpi" id="v_coverBadgeKwp" data-cover-font="49" aria-label="Project capacity"></span>
             <span class="ktm-cover__cost-icon" aria-hidden="true">☀</span>
@@ -1625,9 +1648,9 @@ fill="#fff"/><path fill="#25d366" d="m79 434 25.7-93.9a181.1 181.2 0 1170.3 68.7
 <script src="assets/js/charts.js?v=chart-ticks1"></script>
 <script src="assets/js/model.js"></script>
 <script src="assets/js/rate-model.js?v=1"></script>
-<script src="assets/js/state.js?v=document-editor-state1"></script>
+<script src="assets/js/state.js?v=document-editor-state2"></script>
 <script src="assets/js/catalogue-data.js?v=excel-v37"></script>
-<script src="assets/js/equipment.js?v=excel-catalogue1"></script>
+<script src="assets/js/equipment.js?v=excel-catalogue2"></script>
 <script src="assets/js/proposal-marks.js?v=premium-marks1"></script>
 <script src="assets/js/render.js?v=sysdiagram1"></script>
 <script src="assets/js/editor.js?v=footer-values14"></script>
@@ -1641,12 +1664,12 @@ fill="#fff"/><path fill="#25d366" d="m79 434 25.7-93.9a181.1 181.2 0 1170.3 68.7
 <script src="assets/js/custom-art.js?v=custom-art1"></script>
 <script src="assets/js/app.js?v=feedback-preview2"></script>
 <script src="assets/js/pricing-auto.js?v=1"></script>
-<script src="assets/js/control-panel.js?v=review-notes1"></script>
+<script src="assets/js/control-panel.js?v=review-notes2"></script>
 <script src="assets/js/excel-catalogue.js?v=excel-lock-info1"></script>
 <script src="assets/js/assistant-actions.js?v=knowledge3"></script>
 <script src="assets/js/assistant-chat.js?v=knowledge3"></script>
 <script src="assets/js/studio-assistant.js?v=knowledge3"></script>
-<script src="assets/js/document-studio.js?v=vivid-doc2"></script>
+<script src="assets/js/document-studio.js?v=vivid-doc3"></script>
 <script src="assets/js/proposal-values.js?v=sol16"></script>
 <script src="assets/js/proposal-v2.js?v=pv2-3"></script>
 <script src="assets/js/proposal-review.js?v=review-live-items1"></script>

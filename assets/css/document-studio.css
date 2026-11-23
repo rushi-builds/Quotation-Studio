@@ -53,3 +53,10 @@
 .ktm-cover__preparer[hidden]{display:none!important;}
 .ktm-cover__preparer-label{flex:none;font-size:8px;font-weight:500;letter-spacing:.035em;opacity:.8;}
 .ktm-cover__preparer-name{flex:1;min-width:0;max-height:100%;line-height:1.15;font-weight:600;overflow-wrap:anywhere;overflow:hidden;white-space:normal;}
+/* System Type label below Date : (clear of the 82% footer edge and diagonal right boundary). */
+.cover-system-type{position:absolute;z-index:2;top:79.05%;left:6.604%;width:40.5%;color:#f9fafb;font:600 9.5px/1.15 'Inter',Arial,sans-serif;overflow-wrap:anywhere;background:transparent;}
+.cover-system-type[hidden]{display:none!important;}
+.cover-system-type small{display:block;margin-bottom:1px;color:#f3bd78;font:600 6px/1.15 'Inter',Arial,sans-serif;letter-spacing:.1em;text-transform:uppercase;}
+.ktm-cover__artwork.has-system-pair .cover-system-type{top:79.05%;left:6.604%;width:18.2%;font-size:8.5px;}
+.ktm-cover__artwork.has-system-pair .cover-system-label{top:79.05%;left:25.6%;width:21.6%;font-size:8.5px;}
+

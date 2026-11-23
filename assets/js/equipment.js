@@ -459,9 +459,32 @@
     return pick;
   }
 
+  function setCoverSystemTypeValue(value) {
+    const sel = $('coverSystemType'), input = $('coverSystemTypeCustom');
+    if (!sel) return;
+    const v = value == null || value === '' ? 'auto' : String(value);
+    const manual = sel.querySelector('option[data-custom]');
+    const builtIn = [...sel.options].some((o) => !o.hasAttribute('data-custom') && o.value === v);
+    if (builtIn) {
+      sel.value = v;
+      if (input) input.value = '';
+      if (manual) manual.value = '';
+    } else if (manual) {
+      if (input) input.value = v;
+      manual.value = v;
+      manual.selected = true;
+    }
+    syncCustom(sel);
+    sel.dispatchEvent(new Event('qs:sync'));
+  }
+
   function setValue(id, value) {
     if (id === 'optimizerModel') {
       setOptimizerValue(value == null ? '' : String(value));
+      return true;
+    }
+    if (id === 'coverSystemType') {
+      setCoverSystemTypeValue(value);
       return true;
     }
     if (!FIELDS.includes(id) || !$(id)) return false;
@@ -518,10 +541,30 @@
       fillSelect(sel, value, custom, false);
     });
     refreshOptimizerSelect();
+    if ($('coverSystemType')) syncCustom($('coverSystemType'));
     if ($('inverterMixed') && $('inverterMixed').checked) bankRender();
   }
 
   function wire() {
+    const coverSysSel = $('coverSystemType'), coverSysInput = $('coverSystemTypeCustom');
+    if (coverSysSel && coverSysInput && !coverSysSel.dataset.customWired) {
+      coverSysSel.dataset.customWired = '1';
+      coverSysSel.addEventListener('input', () => syncCustom(coverSysSel));
+      coverSysSel.addEventListener('change', (event) => {
+        syncCustom(coverSysSel);
+        if (isCustom(coverSysSel) && event.isTrusted) coverSysInput.focus();
+      });
+      const updateCoverSys = () => {
+        const manual = coverSysSel.querySelector('option[data-custom]');
+        if (!manual) return;
+        manual.value = coverSysInput.value;
+        manual.selected = true;
+        coverSysSel.dispatchEvent(new Event('qs:sync'));
+      };
+      coverSysInput.addEventListener('input', updateCoverSys);
+      coverSysInput.addEventListener('change', updateCoverSys);
+      syncCustom(coverSysSel);
+    }
     const optMode = $('optimizerSystem');
     if (optMode && !optMode.dataset.wired) {
       optMode.dataset.wired = '1';

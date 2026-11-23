@@ -73,7 +73,7 @@
    const source=sources.find(([key,value])=>!['propVersion','validityDays'].includes(key)&&(value.trim()===text||!authored&&text.includes(value.trim())));
    const numeric=/[0-9₹%]/.test(text)&&!strings.has(text)&&staticText.get(staticKey)!==text;
    const graphic=!!parent.closest('svg,canvas');
-   const live=chrome||!!source||numeric||!!parent.closest('[data-head-ref],[data-foot-company],.ht-v,.kpi-v,.sp-metric>strong,.sp-row>b,.sp-price,.metric-value,.inv-total-value,.ktm-cover__preparer');
+   const live=chrome||!!source||numeric||!!parent.closest('[data-head-ref],[data-foot-company],.ht-v,.kpi-v,.sp-metric>strong,.sp-row>b,.sp-price,.metric-value,.inv-total-value,.ktm-cover__preparer,.cover-system-type');
    const key=path(parent,page)+'::'+[...parent.childNodes].indexOf(node);
    texts.push({key,node,from:node.nodeValue,label:text,locked:live||graphic,reason:graphic?'Diagram / chart output':chrome?'Live page furniture':source?'Linked quotation input':numeric?'Live / derived value':'Calculated value',source:source?.[0]});
   }
@@ -222,6 +222,136 @@
   }
   name.title=value;
  }
+ // Full-proposal synchronous system-type detector (<0.1ms): inspects roof,
+ // mounting structure, optimizer/microinverter mode, mixed inverter bank,
+ // supplemental EPC systems, battery storage and non-default engineering notes.
+ function detectCoverSystemType(state){
+  const s=state||{};
+  const addlOn=s.systemEnabled===true||s.systemEnabled==='true';
+  const bessOn=root.Bess&&typeof root.Bess.enabled==='function'
+   ?root.Bess.enabled(s)
+   :(s.bessEnabled===true||s.bessEnabled==='true');
+  const tpl=String(s.systemTemplate||'').trim().toLowerCase();
+  const roof=String(s.roofType||'').trim();
+  const mount=String(s.mountMake||'').trim();
+  const optMode=String(s.optimizerSystem||'none').trim().toLowerCase();
+  const optModel=String(s.optimizerModel||'').trim();
+  const invMake=String(s.inverterMake||'').trim();
+  const invModel=String(s.inverterModel||'').trim();
+  const invMixed=s.inverterMixed===true||s.inverterMixed==='true';
+  const invBankRaw=String(s.inverterBank||'');
+  const defaultEngNote='Proposal-stage design: Equipment and commercial details are presented in this quotation.';
+  const rawEngNote=String(s.engineeringDesignNote||'').trim();
+  const engNote=rawEngNote.startsWith(defaultEngNote)?'':rawEngNote;
+  const sysText=addlOn?[s.systemName,s.systemPurpose,s.systemEquipment,s.systemRoofing].filter(Boolean).join(' '):'';
+  const corpus=[roof,mount,sysText,engNote].filter(Boolean).join(' ');
+
+  let base='Rooftop Solar';
+  if(addlOn&&tpl==='carport') base='Solar Carport';
+  else if(addlOn&&tpl==='pergola') base='Solar Pergola';
+  else if(addlOn&&tpl==='canopy') base='Elevated Solar Canopy';
+  else if(addlOn&&tpl==='weatherproof') base='Leak-Proof Rooftop Solar';
+  else if(/\bagrivoltaic\b/i.test(corpus)) base='Agrivoltaic Solar';
+  else if(/\bground[\s-]*mount(?:ed)?\b|\bopen[\s-]*land\b|\bground\s+array\b/i.test(roof)||
+   (!/\brcc\b|\bterrace\b|\btin\b|\bsheet\b/i.test(roof)&&/\bground[\s-]*mount(?:ed)?\b|\bopen[\s-]*land\b/i.test(corpus))){
+   base=/\btrack(?:er|ing)\b/i.test(corpus)?'Ground-Mounted Solar Tracking':'Ground-Mounted Solar';
+  }else if(/\bfloating\b/i.test(corpus)&&!/\brcc\b|\bterrace\b|\btin\b|\bsheet\b/i.test(roof)){
+   base='Floating Solar';
+  }else if(/\bcarport\b/i.test(roof)&&!/\belevated\b/i.test(roof)){
+   base='Solar Carport';
+  }else if(/\bpergola\b/i.test(corpus)&&!/\brcc\b|\bterrace\b|\btin\b|\bsheet\b/i.test(roof)){
+   base='Solar Pergola';
+  }else if(/\belevated\b|\bhigh[\s-]*rise\b|\bsuper[\s-]*structure\b|\bwalkway\b/i.test(roof+' '+mount+' '+engNote+' '+sysText)){
+   base='Elevated Rooftop Solar';
+  }else if(/\btin\b|\bsheet\b|\bshed\b|\bpeb\b/i.test(roof)){
+   base=/\brcc\b|\bmixed\b/i.test(roof)?'Rooftop Solar (Sheet + RCC)':'Tin-Shed Rooftop Solar';
+  }else if(addlOn&&tpl==='custom'){
+   if(/\bground[\s-]*mount/i.test(sysText)) base='Ground-Mounted Solar';
+   else if(/\bcarport\b/i.test(sysText)) base='Solar Carport';
+   else if(/\bpergola\b/i.test(sysText)) base='Solar Pergola';
+   else if(/\belevated\b/i.test(sysText)) base='Elevated Rooftop Solar';
+   else if(/\bleak[\s-]*proof\b|\bwaterproof\b/i.test(sysText)) base='Leak-Proof Rooftop Solar';
+  }
+
+  let invBankRows=[];
+  if(invMixed&&invBankRaw){
+   try{const parsed=JSON.parse(invBankRaw);if(Array.isArray(parsed))invBankRows=parsed;}catch(_){}
+  }
+  const ds=root.EquipmentStore?.datasheetRow;
+  const invRow=typeof ds==='function'?ds('inverters',invMake,invModel,Number(s.inverterKw||s.capacity)||0):null;
+  const bankHybrid=invBankRows.some(u=>{
+   if(/\bhybrid\b/i.test(String(u?.model||'')))return true;
+   const r=typeof ds==='function'?ds('inverters',u?.make,u?.model,0):null;
+   return r?.hybrid==='Yes';
+  });
+  const isHybridInv=(invRow?.hybrid==='Yes')||bankHybrid||/\bhybrid\b/i.test(invModel);
+  const invCorpus=[invMake,invModel,invBankRows.map(u=>[u?.make,u?.model].join(' ')).join(' ')].join(' ');
+  const hasOptimizer=(optMode==='auto'||optMode==='manual')||(optMode!=='none'&&/\boptimizer\b/i.test(optModel+' '+engNote));
+  const hasMicro=/\bmicro[\s-]*inverter\b|\benphase\b|\bhoymiles\b/i.test(invCorpus);
+
+  let label=base;
+  if(hasOptimizer){
+   label=base.replace(/^Elevated Rooftop Solar$/,'Elevated Solar')+' (Optimizer-Based)';
+  }else if(hasMicro){
+   label+=' (Microinverter)';
+  }
+
+  if(bessOn){
+   if(label==='Rooftop Solar'&&(isHybridInv||String(s.bessCoupling||'').toLowerCase()==='dc')) label='Hybrid Rooftop Solar + BESS';
+   else label+=' + BESS';
+  }else if(isHybridInv){
+   label+=' (Hybrid-Ready)';
+  }
+  return label;
+ }
+ function resolveCoverSystemType(state){
+  const raw=String((state||{}).coverSystemType??'auto').trim();
+  if(raw==='none')return '';
+  if(!raw||raw.toLowerCase()==='auto')return detectCoverSystemType(state);
+  return raw;
+ }
+ function syncCoverSystemType(stateArg){
+  const state=stateArg||root.Render?.lastState||root.Render?.readState?.()||{};
+  const detected=detectCoverSystemType(state);
+  const text=resolveCoverSystemType(state);
+  const mode=String(state.coverSystemType??'auto').trim();
+  const hint=$('coverSystemTypeHint');
+  if(hint){
+   if(mode==='none') hint.textContent='Hidden from Page 1 cover.';
+   else if(!mode||mode.toLowerCase()==='auto') hint.textContent='Auto: '+detected;
+   else hint.textContent='Cover override · Auto: '+detected;
+  }
+  const sel=$('coverSystemType');
+  if(sel) sel.dispatchEvent(new Event('qs:sync'));
+  const box=$('v_coverSystemType'),label=$('v_coverSystemTypeName'),artwork=$('coverArtwork')?.parentElement;
+  if(!box||!label||!artwork)return text;
+  label.textContent=text;
+  box.hidden=!text;
+  const scopeBox=$('v_coverSystem');
+  const paired=Boolean(text&&scopeBox&&!scopeBox.hidden);
+  artwork.classList.toggle('has-system-pair',paired);
+  box.style.fontSize='';
+  if(scopeBox)scopeBox.style.fontSize='';
+  const artHeight=artwork.clientHeight;
+  if(artHeight>0){
+   const artRect=artwork.getBoundingClientRect();
+   const maxBottom=artRect.top+artRect.height*0.818;
+   const maxRight=artRect.left+artRect.width*0.478;
+   const fitBox=(node,startSize)=>{
+    if(!node||node.hidden)return;
+    let size=startSize;
+    let rect=node.getBoundingClientRect();
+    while(size>6.5&&(rect.bottom>maxBottom||rect.right>maxRight)){
+     size=Math.max(6.5,size-0.25);
+     node.style.fontSize=size+'px';
+     rect=node.getBoundingClientRect();
+    }
+   };
+   fitBox(box,paired?8.5:9.5);
+   if(paired)fitBox(scopeBox,8.5);
+  }
+  return text;
+ }
  function pageHasEdits(id){
   const v=variant(id);
   return !!(Object.keys(v.texts).length||v.hidden.length||v.blocks.some(b=>!b.removed));
@@ -239,6 +369,7 @@
  function applyDetailed(){
   samples.clear();
   syncCoverPreparer();
+  syncCoverSystemType();
   layoutErrors.length=0;status='';
   if(hasEdits()){
    const originals=root.Render.PAGES.slice();
@@ -439,6 +570,8 @@
  const legacyExport=root.Exporter.exportPdf;
  root.Exporter.exportPdf=function(callback,options){return hasEdits()?exportDocument(options?.format||'full',callback):legacyExport.apply(this,arguments);};
  function boot(){
+  syncCoverPreparer();
+  syncCoverSystemType();
   const panel=$('advancedPanel');if(panel){
    const host=el('section','document-studio');host.id='documentStudio';
    const legacy=el('details','doc-editor-panel');legacy.append(el('summary','','Template wording & project photographs'),$('advContainer'));panel.append(host,legacy);
@@ -498,5 +631,5 @@
   root.__qsPreflight?.reveal?.('advancedPanel');panel.open=true;buildEditor();
   const picker=$('documentStudio').querySelector('[aria-label="Page to edit"]');picker?.scrollIntoView({block:'center',behavior:'instant'});picker?.focus({preventScroll:true});return true;
  }
- root.DocumentStudio={overview,openEditor,searchEntries,inventory:id=>ensureSample(id),setText,addTextBlock,hideBlock:(id,key)=>edit(id,v=>{v.hidden=[...new Set([...(v.hidden||[]),key])];}),excludePage:(id,excluded)=>edit(id,(v,c)=>{c.excluded=!!excluded;}),exportPdf:exportDocument,refresh:refreshEditor,hasEdits,scan,store,errors:format=>(format==='power'?powerErrors:layoutErrors).slice(),restorePage:id=>edit(id,(v,c)=>{c.excluded=false;c.variants={};})};
+ root.DocumentStudio={overview,openEditor,searchEntries,inventory:id=>ensureSample(id),setText,addTextBlock,hideBlock:(id,key)=>edit(id,v=>{v.hidden=[...new Set([...(v.hidden||[]),key])];}),excludePage:(id,excluded)=>edit(id,(v,c)=>{c.excluded=!!excluded;}),exportPdf:exportDocument,refresh:refreshEditor,hasEdits,scan,store,errors:format=>(format==='power'?powerErrors:layoutErrors).slice(),restorePage:id=>edit(id,(v,c)=>{c.excluded=false;c.variants={};}),detectSystemType:detectCoverSystemType,resolveSystemType:resolveCoverSystemType};
 })(window);

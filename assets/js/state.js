@@ -27,6 +27,7 @@
     prepName: '',
     /* ---- Customer & proposal ---- */
     customerType: 'residential',
+    coverSystemType: 'auto',
     custName: '',
     /* Audio greeting honourific: auto-detect from the name (salutation.js),
        or a fixed sir / ma'am / ji / none. */
