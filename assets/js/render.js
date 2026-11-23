@@ -499,11 +499,13 @@
     })();
     const bank = f.inverterUnits > 1 && !mixed;
     const unitNumbers = (list) => [...new Set(list.filter((v) => v !== null && v !== undefined && v !== ''))];
+    const mixedAllDatasheet = mixed ? mixed.units.every((u) => !u.isCustom) : true;
     const dcEff = [];
     if (mixed) {
       const vm = unitNumbers(mixed.units.map((u) => u.row.vmaxDc));
       const ef = unitNumbers(mixed.units.map((u) => u.row.efficiency));
       if (vm.length) dcEff.push(vm.join(' / ') + ' V');
+      else if (s.inverterVmaxDc) dcEff.push(s.inverterVmaxDc + ' V (design basis)');
       if (ef.length) dcEff.push(ef.join(' / ') + ' %');
     } else {
       if (invRow && invRow.vmaxDc) dcEff.push(invRow.vmaxDc + ' V');
@@ -523,7 +525,7 @@
         const allString = mixed.units.every((u) => u.row.invType === 'String');
         const phaseText = phases.length === 1
           ? (phases[0] === 3 ? 'Three-phase' : phases[0] === 1 ? 'Single-phase' : String(phases[0]))
-          : 'Three-phase / Single-phase';
+          : (phases.length > 1 ? 'Three-phase / Single-phase' : '-');
         return (allString ? 'Grid-tied string inverters · ' : '') + phaseText;
       }
       return invRow ? (invRow.invType === 'String' ? 'Grid-tied string inverter · ' : '') +
@@ -547,7 +549,7 @@
         : (bank
           ? f.inverterKw + ' kW total (' + f.inverterUnits + ' × ' + f.inverterUnitKw + ' kW)'
           : f.inverterKw + ' kW')],
-      ['Max. DC Input & Efficiency', dcEff.length ? dcEff.join(' · ') + ' (per datasheet)' : '-'],
+      ['Max. DC Input & Efficiency', dcEff.length ? dcEff.join(' · ') + (mixedAllDatasheet ? ' (per datasheet)' : ' (per datasheet / specified rating)') : '-'],
       ['MPPT / DC-AC Ratio', mpptRatio.length ? mpptRatio.join(' · ') : '-'],
       ['Protection', mixed
         ? (mixedProtection ? mixedProtection + ' (per datasheet)' : '-')
