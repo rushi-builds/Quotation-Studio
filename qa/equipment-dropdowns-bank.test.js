@@ -1033,6 +1033,65 @@ const check = (name, ok) => { assert(ok, name); passed++; console.log('  ✓ ' +
     check('saved options preserve single vs mixed-bank inverter ratings independently', auditChecks.optOk);
     check('duplicate model names across rating bins resolve exact option row by wattage', auditChecks.dupInitOk && auditChecks.dupPickOk);
 
+    // Custom bank row layout metrics (no input padding/height clipping) and SolarEdge SE25K + Auto P605 bank status
+    await page.evaluate(() => {
+      StateStore.applyForm(StateStore.DEFAULTS);
+      StateStore.applyForm({
+        capacity: '25',
+        inverterMixed: true,
+        inverterBankMode: 'manual',
+        inverterBank: JSON.stringify([{ make: 'SolarEdge', model: '25', custom: true, kw: 25, qty: 1 }]),
+        optimizerSystem: 'auto',
+      });
+      Render.renderAll();
+    });
+    const customUiMetrics = await page.evaluate(() => {
+      const wrap = document.querySelector('#inverterBankEditor .bank-custom-kw-wrap');
+      const kwInp = document.querySelector('#inverterBankEditor .inverter-bank-kw');
+      const modInp = document.querySelector('#inverterBankEditor .inverter-bank-model-custom');
+      const qtyInp = document.querySelector('#inverterBankEditor .inverter-bank-qty');
+      const phBtn = document.querySelector('#inverterBankEditor .inverter-bank-phase');
+      const kwCs = kwInp ? getComputedStyle(kwInp) : null;
+      const modCs = modInp ? getComputedStyle(modInp) : null;
+      const qtyCs = qtyInp ? getComputedStyle(qtyInp) : null;
+      const phCs = phBtn ? getComputedStyle(phBtn) : null;
+      const wrapRect = wrap ? wrap.getBoundingClientRect() : null;
+      const fixText = document.getElementById('inverterBankWarning')?.querySelector('.bank-status-fix')?.textContent || '';
+      return {
+        wrapWidth: wrapRect ? wrapRect.width : 0,
+        kwPadL: kwCs ? parseFloat(kwCs.paddingLeft) : -1,
+        kwPadR: kwCs ? parseFloat(kwCs.paddingRight) : -1,
+        modHeight: modCs ? parseFloat(modCs.height) : -1,
+        phHeight: phCs ? parseFloat(phCs.height) : -1,
+        qtyPadL: qtyCs ? parseFloat(qtyCs.paddingLeft) : -1,
+        fixText,
+      };
+    });
+    check('custom bank kW wrapper keeps zero inner padding, >=72px width, and aligned 32px row controls',
+      customUiMetrics.wrapWidth >= 72 &&
+      customUiMetrics.kwPadL === 0 &&
+      customUiMetrics.kwPadR === 0 &&
+      Math.abs(customUiMetrics.modHeight - customUiMetrics.phHeight) <= 1 &&
+      customUiMetrics.qtyPadL === 0
+    );
+    check('SolarEdge 25 kW custom Fix this recommends SE25K when optimizerSystem=auto',
+      customUiMetrics.fixText.includes('SE25K')
+    );
+    await page.click('#inverterBankFix');
+    await page.waitForFunction(() => document.getElementById('inverterBankWarning').dataset.status === 'ok');
+    const se25Status = await page.evaluate(() => ({
+      rows: JSON.parse(document.getElementById('inverterBank').value || '[]'),
+      status: document.getElementById('inverterBankWarning').dataset.status,
+      iscTile: [...document.querySelectorAll('#inverterBankSummary .bank-limit-tile')].find((t) =>
+        t.querySelector('.bank-limit-k')?.textContent === 'ISC LIMIT'
+      )?.querySelector('.bank-limit-v')?.textContent || '',
+    }));
+    check('SolarEdge SE25K + P605 passes mixed bank with 15 A / MPPT limit and zero blocking error',
+      se25Status.rows[0]?.model === 'SE25K' &&
+      se25Status.status === 'ok' &&
+      se25Status.iscTile === '15 A / MPPT'
+    );
+
     check('no runtime page errors during dropdown and bank suite', errors.length === 0);
     console.log(`\n${passed} passed, 0 failed`);
   } finally {

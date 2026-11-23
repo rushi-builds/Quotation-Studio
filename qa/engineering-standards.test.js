@@ -483,6 +483,59 @@ check('an optimizer string is judged by optimizer count and kW, not the cold-Voc
   } finally { globalThis.EquipmentStore = had; }
 });
 
+check('SolarEdge SE25K paired with P605 uses 15 A DC input limit (not P605 14.1 A Isc) and catches 18 A overload', () => {
+  const had = globalThis.EquipmentStore;
+  const se25 = {
+    make: 'SolarEdge', model: 'SE25K', kw: 25, phase: 3, mppt: 3, maxDcKw: 33.75,
+    vmaxDc: 900, mpptMin: 750, mpptMax: 900, maxCurrentA: '15', maxIscA: '14.1',
+    optModel: 'P605', optMin: 14, optMax: 30, optMaxKw: 11.25, optBusV: 750, optRatedW: 605
+  };
+  const opts = [
+    { model: 'P605', type: 'P-Series (1 module)', ratedW: 605, maxIscA: 14.1, maxIoutA: 15, minPo3ph: 14, maxPo3ph: 30, maxKwStr3ph: 11.25, source: 'DS' },
+    { model: 'P850', type: 'P-Series (2 modules)', ratedW: 850, maxIscA: 14.1, maxIoutA: 18, minPo3ph: 14, maxPo3ph: 30, maxKwStr3ph: 13.5, source: 'DS' }
+  ];
+  globalThis.EquipmentStore = {
+    datasheetRow: (kind, _mk, model) => kind === 'inverters' && model === 'SE25K' ? se25 : null,
+    optimizerRows: () => opts
+  };
+  try {
+    const base = {
+      ...MOD, moduleWattage: '545', moduleVoc: '49.76', moduleVmp: '41.9', moduleIsc: '13.9', moduleImp: '13.02',
+      capacity: '25', optimizerSystem: 'auto'
+    };
+    const single = E.string({
+      ...base, inverterMake: 'SolarEdge', inverterModel: 'SE25K', inverterKw: '25',
+      inverterVmaxDc: '900', mpptMinV: '750', mpptMaxV: '900', inverterMaxCurrentA: '14.1', inverterCount: '1'
+    }, { moduleCount: 46 });
+    assert.equal(single.mpptCurrent, 15);
+    assert.equal(single.inverterMaxCurrentA, 15);
+    assert.equal(single.iscOverload, false, 'SE25K + P605 15 A must pass single-inverter check');
+
+    const bank = E.string({
+      ...base, inverterMixed: true,
+      inverterBank: JSON.stringify([{ make: 'SolarEdge', model: 'SE25K', qty: 1 }])
+    }, { moduleCount: 46 });
+    assert.equal(bank.mpptCurrent, 15);
+    assert.equal(bank.inverterMaxCurrentA, 15);
+    assert.equal(bank.inverterBank.maxIscA, 15);
+    assert.equal(bank.iscOverload, false, 'SE25K + P605 15 A must pass mixed-bank check');
+
+    const manualLower = E.string({
+      ...base, inverterMake: 'SolarEdge', inverterModel: 'SE25K', inverterKw: '25',
+      inverterVmaxDc: '900', mpptMinV: '750', mpptMaxV: '900', inverterMaxCurrentA: '12', inverterCount: '1'
+    }, { moduleCount: 46 });
+    assert.equal(manualLower.inverterMaxCurrentA, 12, 'manual form override stays respected');
+    assert.equal(manualLower.iscOverload, true);
+
+    const p850 = E.string({
+      ...base, optimizerSystem: 'manual', optimizerModel: 'P850',
+      inverterMixed: true, inverterBank: JSON.stringify([{ make: 'SolarEdge', model: 'SE25K', qty: 1 }])
+    }, { moduleCount: 46 });
+    assert.equal(p850.mpptCurrent, 18);
+    assert.equal(p850.iscOverload, true, '18 A P850 still triggers current overload on 15 A SE25K');
+  } finally { globalThis.EquipmentStore = had; }
+});
+
 check('optimizers requested without a published pairing are reported, never silently dropped', () => {
   const had = globalThis.EquipmentStore;
   globalThis.EquipmentStore = {
