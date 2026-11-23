@@ -158,8 +158,8 @@ check('with no artwork uploaded, nothing changes - the existing markup path is u
 
 /* ---------------------------- 5b. compact PDF uses source proposal sheets */
 
-check('the compact report keeps the agreed seven-page order and composes page 4 from original scope/warranty content',
-  /POWER_BASE_PAGES=\['pageCover','pageSolution','pageTechSpec','pageScope','pageSavings','pageInvestment','pageClosing'\]/.test(experience) &&
+check('the compact report keeps the agreed nine-page order and composes page 4 from original scope/warranty content',
+  /POWER_BASE_PAGES=\['pageCover','pageSolution','pageTechSpec','pageScope','pageSavings','pageInvestment','pageWhyKtm','pageProjects','pageClosing'\]/.test(experience) &&
   /const copy=source\.cloneNode\(true\)/.test(experience) &&
   /copy\.id='powerPage'\+\(index\+1\)/.test(experience));
 
@@ -168,7 +168,7 @@ check('page 3 is the Technical Specification sheet itself, not reconstructed mar
   /const number=copy\.querySelector\('\.pf-right'\)/.test(experience) &&
   /Page '\+\(index\+1\)\+' of '\+POWER_PAGE_COUNT/.test(experience));
 
-check('optional reports never replace one of the seven selected pages from the main proposal',
+check('optional reports never replace one of the nine selected pages from the main proposal',
   /POWER_STYLE_PAGES=\[\.\.\.POWER_BASE_PAGES\]/.test(experience) &&
   /function powerSourcePages\(\)\{return \[\.\.\.POWER_BASE_PAGES\];\}/.test(experience));
 

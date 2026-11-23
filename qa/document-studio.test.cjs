@@ -55,7 +55,11 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await p.evaluate(()=>DocumentStudio.exportPdf('full'));const download=await downloadPromise;const file=path.join(folder,'continuations.pdf');await download.saveAs(file);
   const pageCount=(fs.readFileSync(file,'latin1').match(/\/Type \/Page\b/g)||[]).length;assert(pageCount>1);
   await p.locator('[aria-label="Document format to edit"]').selectOption('power');
-  assert.equal(await p.locator('[aria-label="Page to edit"] option').count(),6);
+  assert.equal(await p.locator('[aria-label="Page to edit"] option').count(),9);
+  await p.locator('[aria-label="Page to edit"]').selectOption('power7');
+  assert.match(await p.locator('#documentStudio').textContent(),/Why Choose KTM/);
+  await p.locator('[aria-label="Page to edit"]').selectOption('power8');
+  assert.match(await p.locator('#documentStudio').textContent(),/Projects That Speak for Themselves/);
   assert.deepEqual(errors,[]);console.log('PASS: actual multi-page PDF, Power page inventory and zero browser errors');
  }finally{await b.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

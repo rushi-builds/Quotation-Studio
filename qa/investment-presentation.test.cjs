@@ -25,7 +25,9 @@ const battery = require('./bess-fixture.js');
       ['negative effective cost', { subsidyOverride: '99999999' }], ['state top-up', { stateTopUp: '10000' }],
       ['residential BOM', bom], ['commercial BOM', { ...bom, customerType: 'commercial' }],
       ['industrial BOM', { ...bom, customerType: 'industrial' }],
-      ['commercial BOM payment warning', { ...bom, customerType: 'commercial', payCompletion: '5' }], ['RWA BOM', { ...bom, customerType: 'rwa' }],
+      ['commercial BOM payment warning', { ...bom, customerType: 'commercial', payCompletion: '5' }],
+      ['commercial BOM payment warning + battery', { ...bom, customerType: 'commercial', payCompletion: '5', ...battery, bessSpecMode: 'manual', bessInclude: true }],
+      ['RWA BOM', { ...bom, customerType: 'rwa' }],
       ['battery and additional system', { ...battery, bessSpecMode: 'manual', bessInclude: true, systemEnabled: true, systemInclude: true, systemTemplate: 'custom', systemName: 'EV charger', systemPrice: '150000' }]
     ];
     async function checkView(view, builder) {

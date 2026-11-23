@@ -57,6 +57,22 @@
      prices are allowed to sit anywhere above it. */
   const ABSOLUTE_FLOOR = Math.min.apply(null, Object.keys(BANDS).map(function (k) { return BANDS[k].floor; }));
 
+  /* Default electricity tariff (₹/unit) by customer category.
+     Quotation spells housing societies `rwa`; gallery spells them `society`. */
+  const TARIFFS = {
+    residential: 9.5,
+    rwa: 15,
+    society: 15,
+    commercial: 10,
+    industrial: 10
+  };
+
+  function tariffFor(type) {
+    return Object.prototype.hasOwnProperty.call(TARIFFS, type)
+      ? TARIFFS[type]
+      : TARIFFS.residential;
+  }
+
   /* The quotation spells the housing society as `rwa`; the gallery spells it
      `society`. Both are subsidy band. */
   function bandOf(type) {
@@ -80,5 +96,5 @@
     return Math.min(Math.max(rate, band.floor), ANCHOR);
   }
 
-  return { anchor: ANCHOR, absoluteFloor: ABSOLUTE_FLOOR, bands: BANDS, bandOf: bandOf, ratePerWp: ratePerWp };
+  return { anchor: ANCHOR, absoluteFloor: ABSOLUTE_FLOOR, bands: BANDS, bandOf: bandOf, ratePerWp: ratePerWp, tariffs: TARIFFS, tariffFor: tariffFor };
 }));

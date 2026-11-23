@@ -4,7 +4,7 @@
 (function(root) {
   const $=id=>document.getElementById(id);
   let busy=false;
-  const powerPageCount=()=>root.Experience?.POWER_PAGE_COUNT||7;
+  const powerPageCount=()=>root.Experience?.POWER_PAGE_COUNT||9;
   const pageLabel=n=>n+' '+(n===1?'Page':'Pages');
   const formats={bess:{title:'BESS Report',ids:['pageBessOverview','pageBessAssessment']},system:{title:'Additional System Report',ids:['pageSystemOverview','pageSystemDetail']},'system-power':{title:'System Power Proposal',ids:['pageSystemOverview']}};
   function formatsFor(s) {
@@ -228,7 +228,7 @@
      Every asset is fetched once per export, never once per page. */
   const vendorCapture=root.html2canvas;
   const assetCache=new Map();
-  let cssCache=null;
+  const sheetCache=new Map();
   const absoluteUrl=url=>{ try{ return new URL(url,document.baseURI).href; }catch(e){ return url; } };
   const readAsDataUrl=blob=>new Promise((resolve,reject)=>{
     const reader=new FileReader();
@@ -258,28 +258,37 @@
   }
   function cacheSet(key,value) { assetCache.set(key,value); }
   /* Fonts and background artwork live inside the stylesheets, so the sheets
-     themselves are inlined: an SVG image may not fetch anything. */
+     themselves are inlined: an SVG image may not fetch anything. Cache each
+     stylesheet by URL (and each inline stylesheet by its own rules) so
+     dynamic Power Proposal source-page aliases are never dropped or leaked
+     across exports in different formats. */
   async function inlinedCss() {
-    if(cssCache!==null) return cssCache;
     const parts=[];
     for(const sheet of [...document.styleSheets]) {
       const base=sheet.href||document.baseURI;
-      let text='';
+      if(sheet.href&&sheetCache.has(sheet.href)) { parts.push(sheetCache.get(sheet.href)); continue; }
+      let raw='', key='';
       try {
-        text=sheet.href
-          ? await (await fetch(sheet.href,{credentials:'same-origin'})).text()
-          : [...sheet.cssRules].map(rule=>rule.cssText).join('\n');
+        if(sheet.href) {
+          key=sheet.href;
+          raw=await (await fetch(sheet.href,{credentials:'same-origin'})).text();
+        } else {
+          raw=[...sheet.cssRules].map(rule=>rule.cssText).join('\n');
+          key='inline:'+raw;
+        }
       } catch(e) { continue; }
+      if(sheetCache.has(key)) { parts.push(sheetCache.get(key)); continue; }
+      let text=raw;
       const refs=[...new Set([...text.matchAll(/url\(\s*(['"]?)([^'")]+)\1\s*\)/g)].map(m=>m[2]))];
       for(const ref of refs) {
         if(/^data:/i.test(ref)) continue;
         const data=await inlineAsset(new URL(ref,base).href);
         if(data) text=text.split(ref).join(data);
       }
+      sheetCache.set(key,text);
       parts.push(text);
     }
-    cssCache=parts.join('\n');
-    return cssCache;
+    return parts.join('\n');
   }
   /* XML serialisation cannot carry named HTML entities. */
   const NAMED={nbsp:'&#160;',copy:'&#169;',reg:'&#174;',middot:'&#183;',bull:'&#8226;',ndash:'&#8211;',mdash:'&#8212;',lsquo:'&#8216;',rsquo:'&#8217;',ldquo:'&#8220;',rdquo:'&#8221;',hellip:'&#8230;',times:'&#215;',deg:'&#176;',rarr:'&#8594;',larr:'&#8592;',uarr:'&#8593;',darr:'&#8595;',euro:'&#8364;',pound:'&#163;',yen:'&#165;',laquo:'&#171;',raquo:'&#187;'};

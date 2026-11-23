@@ -517,10 +517,13 @@
       if (!window.Engineering || typeof window.Engineering.report !== 'function') return { blocking: [], advisory: [] };
       state = state || window.Render.lastState || window.Render.readState();
       f = f || window.Finance.compute(state);
-      const phases = f.isCommercialOrInd ? 3 : 1;
+      const bp = state.inverterMixed && window.Engineering && typeof window.Engineering.inverterBankPlan === 'function'
+        ? window.Engineering.inverterBankPlan(state) : null;
+      const phases = (bp && bp.ok && bp.phase) ? bp.phase : (f.isCommercialOrInd ? 3 : 1);
       const acVoltageV = phases === 3 ? 415 : 230;
-      const acCurrentA = f.inverterKw > 0
-        ? (f.inverterKw * 1000) / (acVoltageV * (phases === 3 ? Math.sqrt(3) : 1)) : 0;
+      const bankKw = (bp && bp.ok && bp.totalKw > 0) ? bp.totalKw : f.inverterKw;
+      const acCurrentA = bankKw > 0
+        ? (bankKw * 1000) / (acVoltageV * (phases === 3 ? Math.sqrt(3) : 1)) : 0;
       let out;
       try {
         out = window.Engineering.report(state, {
@@ -790,6 +793,16 @@
       return sel?.closest?.('[data-tone]')?.dataset.tone || 'slate';
     }
 
+    function customInputForSelect(sel) {
+      if (!sel) return null;
+      if (sel.id) return $(sel.id + 'Custom');
+      const bankRow = sel.closest && sel.closest('.inverter-bank-row');
+      if (!bankRow) return null;
+      if (sel.classList.contains('inverter-bank-make')) return bankRow.querySelector('.inverter-bank-make-custom');
+      if (sel.classList.contains('inverter-bank-model')) return bankRow.querySelector('.inverter-bank-model-custom');
+      return null;
+    }
+
     function selectDisplayText(sel) {
       const opt = sel.selectedOptions?.[0] || sel.options?.[sel.selectedIndex] || sel.options?.[0];
       if (!opt) {
@@ -797,7 +810,8 @@
         return 'Select…';
       }
       if (opt.hasAttribute('data-custom')) {
-        const typed = ($(sel.id + 'Custom') || {}).value || opt.value || '';
+        if (opt.dataset.matchedModel) return opt.dataset.matchedModel;
+        const typed = (customInputForSelect(sel) || {}).value || opt.value || '';
         return typed ? 'Custom: ' + typed : (opt.textContent || 'Custom…');
       }
       if (sel.id === 'coverSystemType' && opt.value === 'auto') {
@@ -886,6 +900,10 @@
         check.setAttribute('aria-hidden', 'true');
         btn.append(copy, check);
         btn.addEventListener('click', () => {
+          const bankRowBefore = sel.closest && sel.closest('.inverter-bank-row');
+          const bankHost = bankRowBefore && bankRowBefore.parentElement;
+          const bankIdxBefore = bankHost ? [...bankHost.querySelectorAll('.inverter-bank-row')].indexOf(bankRowBefore) : -1;
+          const isBankMake = sel.classList.contains('inverter-bank-make');
           const idx = [...sel.options].indexOf(opt);
           if (idx >= 0) sel.selectedIndex = idx;
           opt.selected = true;
@@ -898,10 +916,19 @@
           if (typeof window.__qsBatchUserPick === 'function') window.__qsBatchUserPick(applyPick);
           else applyPick();
           if (isCustomOpt) {
-            const customInput = $(sel.id + 'Custom');
+            let customInput = customInputForSelect(sel);
+            if ((!customInput || !customInput.isConnected) && bankIdxBefore >= 0 && bankHost && bankHost.isConnected) {
+              const rowNow = bankHost.querySelectorAll('.inverter-bank-row')[bankIdxBefore];
+              customInput = rowNow && rowNow.querySelector(isBankMake ? '.inverter-bank-make-custom' : '.inverter-bank-model-custom');
+            }
             if (customInput && !customInput.disabled) customInput.focus();
           } else {
-            sel.focus({ preventScroll: true });
+            let targetSel = sel;
+            if (!targetSel.isConnected && bankIdxBefore >= 0 && bankHost && bankHost.isConnected) {
+              const rowNow = bankHost.querySelectorAll('.inverter-bank-row')[bankIdxBefore];
+              targetSel = (rowNow && rowNow.querySelector(isBankMake ? '.inverter-bank-make' : '.inverter-bank-model')) || targetSel;
+            }
+            if (targetSel && targetSel.isConnected) targetSel.focus({ preventScroll: true });
           }
         });
         frag.append(btn);

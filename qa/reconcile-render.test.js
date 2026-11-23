@@ -149,7 +149,7 @@ console.log('- Reconcile (rendered): the shipped defaults are pinned -');
    whatever the default became), so BOTH sources are pinned explicitly. */
 const REVIEWED = {
   capacity: '7', genFactor: '1460', costPerWp: '63.6', gstPercent: '8.9',
-  tariff: '10', escalation: '4', degradation: '0.5',
+  tariff: '9.5', escalation: '4', degradation: '0.5',
   co2Factor: '0.71', treeFactor: '22', moduleWattage: '545',
   moduleLengthMm: '2272', moduleWidthMm: '1133',
   /* Waaree Bi-55-545 datasheet figures - the shipped template module */
@@ -571,6 +571,32 @@ check('mixed bank: 20 + 17 + 10 kW units drive one total and the strictest limit
   assert.ok(rated.includes('47 kW total (20 + 17 + 10 kW)'), 'rated output: ' + rated);
   assert.ok(mppt.includes('6 MPPT inputs total'), 'MPPT row: ' + mppt);
   assert.ok(!/Inverter 2|Unit 2/.test(block), 'the mixed bank adds no per-unit rows');
+
+  /* Custom units & kW shorthand parsing resolve cleanly while keeping unknown non-custom models rejected. */
+  const kwMatch = w.EquipmentStore.datasheetRow('inverters', 'Sungrow', '10kw');
+  assert.ok(kwMatch && kwMatch.model === 'SG10RT', '10kw shorthand matches Sungrow SG10RT');
+  const fronius3ph = w.EquipmentStore.datasheetRow('inverters', 'Fronius', '10kw', { phase: 3 });
+  const fronius1ph = w.EquipmentStore.datasheetRow('inverters', 'Fronius', '10kw', { phase: 1 });
+  assert.equal(fronius3ph && fronius3ph.phase, 3, 'phase-hinted Fronius 10kw picks 3-phase Symo');
+  assert.equal(fronius1ph && fronius1ph.phase, 1, 'phase-hinted Fronius 10kw picks 1-phase Primo');
+  assert.equal(w.EquipmentStore.strictMinNum('41.25 / 22'), 22, 'slash maxIscA uses strict minimum input');
+  assert.equal(w.EquipmentStore.strictMinNum('40.5/24.8'), 24.8, 'compact slash maxIscA uses strict minimum input');
+
+  const mixedCustomState = Object.assign({}, w.Render.lastState, {
+    capacity: '25',
+    inverterMixed: true,
+    inverterBank: JSON.stringify([
+      { make: 'Sungrow', model: '10kw', kw: 10, custom: true, qty: 1 },
+      { make: 'Solis', model: 'S5-15K', kw: 15, phase: 3, mppt: 2, maxDcKw: 22.5, vmaxDc: 1100, mpptMin: 180, mpptMax: 1000, maxIscA: '40', custom: true, customMake: true, qty: 1 }
+    ])
+  });
+  const mixedCustomPlan = w.Engineering.inverterBankPlan(mixedCustomState);
+  assert.equal(mixedCustomPlan.ok, true);
+  assert.equal(mixedCustomPlan.totalKw, 25);
+  assert.equal(mixedCustomPlan.phase, 3);
+  assert.equal(mixedCustomPlan.units[0].model, 'SG10RT', 'Sungrow 10kw resolves to full Excel SG10RT specs');
+  assert.equal(mixedCustomPlan.units[1].make, 'Solis');
+  assert.equal(mixedCustomPlan.hasCustomUnits, true);
 
   /* An unknown unit must not silently replace the single inverter. */
   d.getElementById('inverterBank').value = JSON.stringify([{ make: 'Sungrow', model: 'SG999RT', qty: 1 }]);

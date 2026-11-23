@@ -58,7 +58,7 @@ const OUT = __dirname + '/shots';
   t('cover personalised', kv.coverName.includes('QA Customer'), kv.coverName);
   /* 7 kWp × ₹63,600/kWp (default) × 1.089 (8.9% CBIC composite GST) − ₹78,000 (PM Surya Ghar >3 kWp tier) = ₹4,06,823 */
   t('hero net ₹4,06,823', kv.heroNet === '₹4,06,823', kv.heroNet);
-  t('payback ~3.7', /^3\.7/.test(kv.payback), kv.payback);
+  t('payback ~3.9', /^3\.9/.test(kv.payback), kv.payback);
   t('page numbering', kv.pgnum === 'Page 14 of 15', kv.pgnum);
   t('8 KPI tiles', kv.kpis === 8, kv.kpis);
 
@@ -89,8 +89,13 @@ const OUT = __dirname + '/shots';
   await new Promise((r) => setTimeout(r, 300));
   const subCap = await page.$eval('#v_inCostSubCap', (e) => e.textContent);
   t('commercial subsidy caption', subCap.includes('Not applicable'), subCap);
+  t('commercial customer type auto-sets ₹10/unit tariff', await page.$eval('#tariff', (e) => e.value === '10'));
+  await page.select('#customerType', 'rwa');
+  await new Promise((r) => setTimeout(r, 200));
+  t('housing society (rwa) customer type auto-sets ₹15/unit tariff', await page.$eval('#tariff', (e) => e.value === '15'));
   await page.select('#customerType', 'residential');
   await new Promise((r) => setTimeout(r, 200));
+  t('residential customer type restores ₹9.5/unit tariff', await page.$eval('#tariff', (e) => e.value === '9.5'));
 
   await page.type('#bomModules', '300000');
   await page.type('#bomInverter', '80000');

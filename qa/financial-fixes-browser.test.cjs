@@ -35,7 +35,7 @@ const {chromium}=require('playwright'),pkg=require('@sparticuz/chromium'),bundle
    finally {jspdf.jsPDF=Native;window.html2canvas=originalCapture;}
   },format);
   const pdf={power:await runExport('power'),full:await runExport('full')};
-  assert.equal(pdf.power.pages,7);assert.equal(pdf.full.pages,16);assert.ok(pdf.full.bytes>10000&&pdf.power.bytes>10000);
+  assert.equal(pdf.power.pages,9);assert.equal(pdf.full.pages,16);assert.ok(pdf.full.bytes>10000&&pdf.power.bytes>10000);
   for(const text of [pdf.power.power,pdf.full.investment]) {assert.ok(text.includes('₹6,00,000'));assert.ok(text.includes('₹5,75,400'));assert.ok(!text.includes('₹-78,000'));}
   console.log('PASS: persisted builder/Customer View/print/real detailed and power PDFs agree; 0% EMI and export preflight supported.');
   for(const value of ['0','653400','99999999']) {

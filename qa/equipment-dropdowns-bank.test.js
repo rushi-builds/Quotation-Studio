@@ -176,7 +176,7 @@ const check = (name, ok) => { assert(ok, name); passed++; console.log('  ✓ ' +
         !document.getElementById('inverterBankFix');
     }));
 
-    // Fix this one-click engineering fix on 7 kW oversized 14 kW bank (image-8 scenario)
+    // Fix this one-click engineering fix on 7 kW oversized 14 kW bank
     await page.evaluate(() => {
       StateStore.applyForm({
         capacity: '7',
@@ -195,13 +195,16 @@ const check = (name, ok) => { assert(ok, name); passed++; console.log('  ✓ ' +
       return warn.dataset.status === 'warn' &&
         warn.textContent.includes('Oversized bank') &&
         fixBtn && fixBtn.textContent.trim() === 'Fix this' &&
-        warn.textContent.includes('SG5.0RT + SG3.0RT');
+        warn.textContent.includes('SG4.0RT + SG3.0RT');
     }));
     await page.click('#inverterBankFix');
     await page.waitForFunction(() => document.getElementById('inverterBankWarning').dataset.status === 'ok');
-    check('Clicking Fix this updates bank units to SG5.0RT + SG3.0RT (8 kW) and clears warning to All OK', await page.evaluate(() => {
+    check('Clicking Fix this updates bank units to SG4.0RT + SG3.0RT (7 kW) and clears warning to All OK', await page.evaluate(() => {
       const plan = Engineering.inverterBankPlan(Render.readState());
-      return plan.ok && plan.totalKw === 8 &&
+      const st = Engineering.string(Render.readState(), { moduleCount: 13 });
+      return plan.ok && plan.totalKw === 7 &&
+        st.ok && st.inverterBank.unplaced === 0 &&
+        st.inverterBank.units.every((u) => u.strings >= 1) &&
         document.getElementById('inverterBankMode').value === 'auto' &&
         document.getElementById('inverterBankWarning').dataset.status === 'ok' &&
         !document.getElementById('inverterBankFix');
@@ -443,6 +446,592 @@ const check = (name, ok) => { assert(ok, name); passed++; console.log('  ✓ ' +
         labels.every((l) => l.scrollWidth <= l.clientWidth + 1) &&
         tileVals.every((v) => v.scrollWidth <= v.clientWidth + 1);
     }));
+
+    // Multi-row pinning + 3-unit Auto solve (10 -> 10+15 -> 10+10+5) on 25 kW
+    await page.setViewport({ width: 1440, height: 900 });
+    await page.evaluate(() => {
+      StateStore.applyForm(StateStore.DEFAULTS);
+      const cap = document.getElementById('capacity');
+      cap.value = '25';
+      cap.dispatchEvent(new Event('input', { bubbles: true }));
+      Render.renderAll();
+      document.querySelector('[data-section="moduleMake"]').open = true;
+    });
+    await page.select('#inverterMixedSelect', 'yes');
+    await page.evaluate(() => {
+      const m0 = document.querySelector('#inverterBankEditor .inverter-bank-model');
+      m0.value = 'SG10RT';
+      m0.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await page.click('#inverterBankAdd');
+    await page.waitForFunction(() => document.querySelectorAll('#inverterBankEditor .inverter-bank-row').length === 2);
+    check('25 kW: pinning Row 1 at 10 kW and adding unit 2 auto-solves to 10 + 15 kW with pin badge', await page.evaluate(() => {
+      const plan = Engineering.inverterBankPlan(Render.readState());
+      const rows = JSON.parse(document.getElementById('inverterBank').value || '[]');
+      const pinBadge = document.querySelector('.inverter-bank-row .bank-pin-badge')?.textContent || '';
+      return plan.ok && plan.totalKw === 25 &&
+        rows.length === 2 &&
+        rows[0].model === 'SG10RT' && !!rows[0].pinned &&
+        rows[1].model === 'SG15RT' && !rows[1].pinned &&
+        pinBadge.includes('10 kW');
+    }));
+    await page.click('#inverterBankAdd');
+    await page.waitForFunction(() => document.querySelectorAll('#inverterBankEditor .inverter-bank-row').length === 3);
+    check('25 kW: adding unit 3 keeps Row 1 pinned at 10 kW and splits remaining 15 kW cleanly into 10 + 5 kW', await page.evaluate(() => {
+      const plan = Engineering.inverterBankPlan(Render.readState());
+      const rows = JSON.parse(document.getElementById('inverterBank').value || '[]');
+      const kws = rows.map((r) => EquipmentStore.resolveBankUnit(r).row.kw);
+      return plan.ok && plan.totalKw === 25 &&
+        rows.length === 3 &&
+        rows[0].model === 'SG10RT' && !!rows[0].pinned &&
+        kws[0] === 10 && kws[1] === 10 && kws[2] === 5 &&
+        document.getElementById('inverterBankWarning').dataset.status === 'ok';
+    }));
+    await page.evaluate(() => {
+      const models = document.querySelectorAll('#inverterBankEditor .inverter-bank-model');
+      models[1].value = 'SG8.0RT';
+      models[1].dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    check('25 kW: picking Row 2 = 8 kW pins both Row 1 (10) & Row 2 (8) and solves Row 3 to 7 kW', await page.evaluate(() => {
+      const plan = Engineering.inverterBankPlan(Render.readState());
+      const rows = JSON.parse(document.getElementById('inverterBank').value || '[]');
+      const kws = rows.map((r) => EquipmentStore.resolveBankUnit(r).row.kw);
+      return plan.ok && plan.totalKw === 25 &&
+        !!rows[0].pinned && !!rows[1].pinned && !rows[2].pinned &&
+        kws[0] === 10 && kws[1] === 8 && kws[2] === 7;
+    }));
+    await page.click('.inverter-bank-row .bank-row-unpin');
+    check('Unpin button releases Row 1 pin and keeps Auto bank balanced at 25 kW', await page.evaluate(() => {
+      const plan = Engineering.inverterBankPlan(Render.readState());
+      const rows = JSON.parse(document.getElementById('inverterBank').value || '[]');
+      return plan.ok && plan.totalKw === 25 && !rows[0].pinned;
+    }));
+
+    // Custom... make & model in bank rows + kW shorthand (10kw) + live non-focus-stealing typing
+    await page.evaluate(() => {
+      StateStore.applyForm({
+        capacity: '25',
+        inverterMixed: true,
+        inverterBankMode: 'auto',
+        inverterBank: JSON.stringify([
+          { make: 'Sungrow', model: 'SG15RT', qty: 1 },
+          { make: 'Sungrow', model: 'SG10RT', qty: 1 },
+        ]),
+      });
+      Render.renderAll();
+    });
+    await page.evaluate(() => {
+      const model0 = document.querySelector('#inverterBankEditor .inverter-bank-model');
+      model0._qsTrigger.click();
+      model0.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+    });
+    await page.waitForSelector('.qs-dd-menu .qs-dd-item.is-custom-opt');
+    await page.click('.qs-dd-menu .qs-dd-item.is-custom-opt');
+    await page.waitForSelector('.inverter-bank-row .inverter-bank-model-custom');
+    const focusAfterCustomPick = await page.evaluate(() =>
+      document.activeElement && document.activeElement.classList.contains('inverter-bank-model-custom')
+    );
+    await page.keyboard.type('10kw');
+    const afterTypingCustomKw = await page.evaluate(() => {
+      const row0 = document.querySelectorAll('#inverterBankEditor .inverter-bank-row')[0];
+      const chip = row0.querySelector('.bank-custom-chip')?.textContent || '';
+      const kwVal = row0.querySelector('.inverter-bank-kw')?.value || '';
+      const trigText = row0.querySelector('.inverter-bank-model')?._qsTrigger?.querySelector('.qs-dd-label')?.textContent || '';
+      const plan = Engineering.inverterBankPlan(Render.readState());
+      const rows = JSON.parse(document.getElementById('inverterBank').value || '[]');
+      return {
+        stillFocused: document.activeElement && document.activeElement.classList.contains('inverter-bank-model-custom'),
+        chip,
+        kwVal,
+        trigText,
+        applyLabel: row0.querySelector('.bank-row-apply')?.textContent || '',
+        applyHidden: row0.querySelector('.bank-row-apply')?.hidden,
+        totalKw: plan.totalKw,
+        companionModel: rows[1] && rows[1].model,
+        status: document.getElementById('inverterBankWarning').dataset.status,
+      };
+    });
+    check('Custom... in bank model keeps focus while typing 10kw, surfaces SG10RT · 10 kW in top dropdown, and auto-balances companion to 15 kW',
+      focusAfterCustomPick &&
+      afterTypingCustomKw.stillFocused &&
+      afterTypingCustomKw.chip.includes('SG10RT') &&
+      afterTypingCustomKw.kwVal === '10' &&
+      afterTypingCustomKw.trigText === 'SG10RT · 10 kW' &&
+      afterTypingCustomKw.applyHidden === false &&
+      afterTypingCustomKw.applyLabel === 'Use SG10RT' &&
+      afterTypingCustomKw.totalKw === 25 &&
+      afterTypingCustomKw.companionModel === 'SG15RT' &&
+      afterTypingCustomKw.status === 'ok'
+    );
+
+    // Pressing Enter promotes the matched Excel model and closes the custom panel
+    await page.keyboard.press('Enter');
+    const afterPromoteEnter = await page.evaluate(() => {
+      const row0 = document.querySelectorAll('#inverterBankEditor .inverter-bank-row')[0];
+      const rows = JSON.parse(document.getElementById('inverterBank').value || '[]');
+      return {
+        customPanelCount: row0.querySelectorAll('.bank-custom-panel').length,
+        hasCustomClass: row0.classList.contains('has-custom'),
+        trigText: row0.querySelector('.inverter-bank-model')?._qsTrigger?.querySelector('.qs-dd-label')?.textContent || '',
+        model: rows[0] && rows[0].model,
+        customFlag: !!(rows[0] && rows[0].custom),
+      };
+    });
+    check('Enter on Excel-matched custom kW promotes straight to SG10RT and closes custom panel',
+      afterPromoteEnter.customPanelCount === 0 &&
+      !afterPromoteEnter.hasCustomClass &&
+      afterPromoteEnter.trigText === 'SG10RT · 10 kW' &&
+      afterPromoteEnter.model === 'SG10RT' &&
+      afterPromoteEnter.customFlag === false
+    );
+
+    // Manual mode: (a) typing 5kw + selecting another catalogue model closes custom panel cleanly;
+    // (b) typing 10 in the right kW box matches SG10RT directly; (c) 11kw stays Custom: 11kw
+    await page.evaluate(() => {
+      StateStore.applyForm({
+        capacity: '115',
+        inverterMixed: true,
+        inverterBankMode: 'manual',
+        inverterBank: JSON.stringify([
+          { make: 'Sungrow', model: 'SG5.0RT', qty: 1 },
+        ]),
+      });
+      Render.renderAll();
+    });
+    await page.evaluate(() => {
+      const model0 = document.querySelector('#inverterBankEditor .inverter-bank-model');
+      model0._qsTrigger.click();
+      model0.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+    });
+    await page.waitForSelector('.qs-dd-menu .qs-dd-item.is-custom-opt');
+    await page.click('.qs-dd-menu .qs-dd-item.is-custom-opt');
+    await page.waitForSelector('.inverter-bank-row .inverter-bank-model-custom');
+    await page.keyboard.type('5kw');
+    const manual5kwMatch = await page.evaluate(() => {
+      const row0 = document.querySelectorAll('#inverterBankEditor .inverter-bank-row')[0];
+      return {
+        trigText: row0.querySelector('.inverter-bank-model')?._qsTrigger?.querySelector('.qs-dd-label')?.textContent || '',
+        kwPlaceholder: row0.querySelector('.inverter-bank-kw')?.placeholder || '',
+      };
+    });
+    await page.evaluate(() => {
+      const model0 = document.querySelector('#inverterBankEditor .inverter-bank-model');
+      model0._qsTrigger.click();
+      model0.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+    });
+    await page.waitForSelector('.qs-dd-menu .qs-dd-item');
+    await page.evaluate(() => {
+      const item = [...document.querySelectorAll('.qs-dd-menu .qs-dd-item')].find((b) => (b.textContent || '').includes('SG110CX'));
+      if (item) item.click();
+    });
+    const afterSelectOtherInManual = await page.evaluate(() => {
+      const row0 = document.querySelectorAll('#inverterBankEditor .inverter-bank-row')[0];
+      const rows = JSON.parse(document.getElementById('inverterBank').value || '[]');
+      return {
+        customPanels: document.querySelectorAll('#inverterBankEditor .bank-custom-panel').length,
+        hasCustomClass: row0.classList.contains('has-custom'),
+        trigText: row0.querySelector('.inverter-bank-model')?._qsTrigger?.querySelector('.qs-dd-label')?.textContent || '',
+        model: rows[0] && rows[0].model,
+        customFlag: !!(rows[0] && rows[0].custom),
+        kwField: rows[0] && rows[0].kw,
+      };
+    });
+    // Also test typing into kW input directly + non-catalogue 11kw staying Custom: 11kw
+    await page.evaluate(() => {
+      const model0 = document.querySelector('#inverterBankEditor .inverter-bank-model');
+      model0._qsTrigger.click();
+      model0.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+    });
+    await page.waitForSelector('.qs-dd-menu .qs-dd-item.is-custom-opt');
+    await page.click('.qs-dd-menu .qs-dd-item.is-custom-opt');
+    await page.waitForSelector('.inverter-bank-row .inverter-bank-kw');
+    await page.focus('.inverter-bank-row .inverter-bank-kw');
+    await page.keyboard.type('10');
+    const afterKwBoxOnly = await page.evaluate(() => {
+      const row0 = document.querySelectorAll('#inverterBankEditor .inverter-bank-row')[0];
+      return {
+        trigText: row0.querySelector('.inverter-bank-model')?._qsTrigger?.querySelector('.qs-dd-label')?.textContent || '',
+        chip: row0.querySelector('.bank-custom-chip')?.textContent || '',
+        applyLabel: row0.querySelector('.bank-row-apply')?.textContent || '',
+      };
+    });
+    await page.evaluate(() => {
+      const inp = document.querySelector('.inverter-bank-row .inverter-bank-model-custom');
+      const kwInp = document.querySelector('.inverter-bank-row .inverter-bank-kw');
+      if (kwInp) kwInp.value = '';
+      if (inp) {
+        inp.focus();
+        inp.value = '11kw';
+        inp.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+    });
+    const afterCustom11kw = await page.evaluate(() => {
+      const row0 = document.querySelectorAll('#inverterBankEditor .inverter-bank-row')[0];
+      return {
+        trigText: row0.querySelector('.inverter-bank-model')?._qsTrigger?.querySelector('.qs-dd-label')?.textContent || '',
+        applyHidden: row0.querySelector('.bank-row-apply')?.hidden,
+        panelOpen: row0.querySelectorAll('.bank-custom-panel').length === 1,
+      };
+    });
+    check('Manual Custom... fixes: 5kw matches SG5.0RT, re-selecting catalogue SG110CX cancels/closes panel, kW-only 10 matches SG10RT, 11kw stays Custom: 11kw',
+      manual5kwMatch.trigText === 'SG5.0RT · 5 kW' &&
+      manual5kwMatch.kwPlaceholder === '0' &&
+      afterSelectOtherInManual.customPanels === 0 &&
+      !afterSelectOtherInManual.hasCustomClass &&
+      afterSelectOtherInManual.trigText === 'SG110CX · 110 kW' &&
+      afterSelectOtherInManual.model === 'SG110CX' &&
+      !afterSelectOtherInManual.customFlag &&
+      afterSelectOtherInManual.kwField == null &&
+      afterKwBoxOnly.trigText === 'SG10RT · 10 kW' &&
+      afterKwBoxOnly.chip.includes('SG10RT') &&
+      afterKwBoxOnly.applyLabel === 'Use SG10RT' &&
+      afterCustom11kw.trigText === 'Custom: 11kw' &&
+      afterCustom11kw.applyHidden === true &&
+      afterCustom11kw.panelOpen
+    );
+
+    // Switching Make back from Custom... to a catalogue make in Manual mode also cancels/closes custom panel,
+    // and leaving focus after typing 10kw promotes to SG10RT cleanly
+    await page.evaluate(() => {
+      const make0 = document.querySelector('#inverterBankEditor .inverter-bank-make');
+      make0._qsTrigger.click();
+      make0.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+    });
+    await page.waitForSelector('.qs-dd-menu .qs-dd-item.is-custom-opt');
+    await page.click('.qs-dd-menu .qs-dd-item.is-custom-opt');
+    await page.waitForSelector('.inverter-bank-row .inverter-bank-make-custom');
+    await page.evaluate(() => {
+      const make0 = document.querySelector('#inverterBankEditor .inverter-bank-make');
+      make0._qsTrigger.click();
+      make0.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+    });
+    await page.waitForSelector('.qs-dd-menu .qs-dd-item');
+    await page.evaluate(() => {
+      const item = [...document.querySelectorAll('.qs-dd-menu .qs-dd-item')].find((b) => (b.textContent || '').includes('Sungrow'));
+      if (item) item.click();
+    });
+    const afterMakeSwitch = await page.evaluate(() => ({
+      customPanels: document.querySelectorAll('#inverterBankEditor .bank-custom-panel').length,
+      make: JSON.parse(document.getElementById('inverterBank').value || '[]')[0]?.make || '',
+    }));
+    await page.evaluate(() => {
+      const model0 = document.querySelector('#inverterBankEditor .inverter-bank-model');
+      model0._qsTrigger.click();
+      model0.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+    });
+    await page.waitForSelector('.qs-dd-menu .qs-dd-item.is-custom-opt');
+    await page.click('.qs-dd-menu .qs-dd-item.is-custom-opt');
+    await page.waitForSelector('.inverter-bank-row .inverter-bank-model-custom');
+    await page.keyboard.type('10kw');
+    await page.click('#inverterBankModeManual');
+    await new Promise((r) => setTimeout(r, 80));
+    const afterBlurPromote = await page.evaluate(() => ({
+      customPanels: document.querySelectorAll('#inverterBankEditor .bank-custom-panel').length,
+      row0: JSON.parse(document.getElementById('inverterBank').value || '[]')[0] || null,
+    }));
+    check('Switching Make closes custom panel in Manual mode & blurring 10kw promotes to SG10RT',
+      afterMakeSwitch.customPanels === 0 &&
+      afterMakeSwitch.make === 'Sungrow' &&
+      afterBlurPromote.customPanels === 0 &&
+      afterBlurPromote.row0 &&
+      afterBlurPromote.row0.model === 'SG10RT' &&
+      !afterBlurPromote.row0.custom
+    );
+
+    // Custom make + explicit custom kW + optional Specs rendering on Tech Spec & 360px mobile safety
+    await page.evaluate(() => {
+      StateStore.applyForm({
+        capacity: '25',
+        inverterMixed: true,
+        inverterBankMode: 'manual',
+        inverterBank: JSON.stringify([
+          { make: 'Solis', model: 'S5-GR3P12.5K', kw: 12.5, phase: 3, mppt: 2, maxDcKw: 18, vmaxDc: 1100, mpptMin: 180, mpptMax: 1000, maxIscA: '40', efficiency: 98.4, custom: true, customMake: true, qty: 1 },
+          { make: 'Sungrow', model: 'SG12RT', qty: 1 },
+        ]),
+      });
+      Render.renderAll();
+    });
+    await page.setViewport({ width: 360, height: 800, hasTouch: true, isMobile: true });
+    const customRowDiag = await page.evaluate(() => {
+      const plan = Engineering.inverterBankPlan(Render.readState());
+      const tsText = document.getElementById('v_tsTable')?.textContent || '';
+      const row0 = document.querySelectorAll('#inverterBankEditor .inverter-bank-row')[0];
+      const makeInp = row0 && row0.querySelector('.inverter-bank-make-custom');
+      const kwInp = row0 && row0.querySelector('.inverter-bank-kw');
+      return {
+        planOk: !!plan.ok,
+        totalKw: plan.totalKw,
+        hasCustom: !!plan.hasCustomUnits,
+        tsHasSolis: tsText.includes('Solis'),
+        tsHasModel: tsText.includes('S5-GR3P12.5K'),
+        status: document.getElementById('inverterBankWarning').dataset.status,
+        makeVal: makeInp && makeInp.value,
+        kwVal: kwInp && kwInp.value,
+        noOverflow: document.documentElement.scrollWidth <= window.innerWidth,
+        scrollW: document.documentElement.scrollWidth,
+        innerW: window.innerWidth,
+      };
+    });
+    if (!customRowDiag.planOk || customRowDiag.totalKw !== 24.5 || !customRowDiag.hasCustom ||
+        !customRowDiag.tsHasSolis || !customRowDiag.tsHasModel || customRowDiag.status !== 'ok' ||
+        customRowDiag.makeVal !== 'Solis' || customRowDiag.kwVal !== '12.5' || !customRowDiag.noOverflow) {
+      console.error('customRowDiag:', customRowDiag);
+    }
+    check('Custom make/model + Specs row renders cleanly in Tech Spec, passes engineering, and fits 360px viewport',
+      customRowDiag.planOk && customRowDiag.totalKw === 24.5 && customRowDiag.hasCustom &&
+      customRowDiag.tsHasSolis && customRowDiag.tsHasModel &&
+      customRowDiag.status === 'ok' &&
+      customRowDiag.makeVal === 'Solis' && customRowDiag.kwVal === '12.5' &&
+      customRowDiag.noOverflow
+    );
+
+    // Healthy-unit-preserving smart Fix when one unit is unknown/broken
+    await page.setViewport({ width: 1440, height: 900 });
+    await page.evaluate(() => {
+      StateStore.applyForm({
+        capacity: '25',
+        inverterMixed: true,
+        inverterBankMode: 'manual',
+        inverterBank: JSON.stringify([
+          { make: 'Sungrow', model: 'SG10RT', qty: 1 },
+          { make: 'Sungrow', model: 'SG999RT', qty: 1 },
+        ]),
+      });
+      Render.renderAll();
+    });
+    await page.click('#inverterBankFix');
+    await page.waitForFunction(() => document.getElementById('inverterBankWarning').dataset.status === 'ok');
+    check('Fix this preserves healthy Row 1 (SG10RT) and repairs broken Row 2 (SG999RT -> SG15RT)', await page.evaluate(() => {
+      const plan = Engineering.inverterBankPlan(Render.readState());
+      const rows = JSON.parse(document.getElementById('inverterBank').value || '[]');
+      return plan.ok && plan.totalKw === 25 &&
+        rows[0].model === 'SG10RT' && rows[1].model === 'SG15RT';
+    }));
+
+    // Fix this still appears on oversized 35 kW / 25 kW bank even when Manual optimizer (S440 / P850) mismatches
+    for (const optModel of ['S440', 'P850']) {
+      await page.evaluate((m) => {
+        StateStore.applyForm(StateStore.DEFAULTS);
+        document.querySelector('[data-section="moduleMake"]').open = true;
+        StateStore.applyForm({
+          capacity: '25',
+          optimizerSystem: 'manual',
+          optimizerModel: m,
+          inverterMixed: true,
+          inverterBankMode: 'manual',
+          inverterBank: JSON.stringify([
+            { make: 'Sungrow', model: 'SG20RT', qty: 1 },
+            { make: 'Sungrow', model: 'SG15RT', qty: 1 },
+          ]),
+        });
+        Render.renderAll();
+      }, optModel);
+      const fixDiag = await page.evaluate(() => {
+        const warn = document.getElementById('inverterBankWarning');
+        const btn = document.getElementById('inverterBankFix');
+        const fixHint = warn.querySelector('.bank-status-fix')?.textContent || '';
+        const t0 = performance.now();
+        const f = EquipmentStore.bankSmartFix();
+        const ms = performance.now() - t0;
+        return {
+          status: warn.dataset.status,
+          msg: warn.querySelector('.bank-status-msg')?.textContent || '',
+          hasBtn: !!btn,
+          fixHint,
+          summary: f?.summary || '',
+          ms,
+        };
+      });
+      check(`25 kW oversized 35 kW bank shows Verified fix + Fix this under manual ${optModel} optimizer`,
+        fixDiag.status === 'warn' &&
+        fixDiag.msg.includes('Oversized bank: 35 kW inverter for 25 kW system') &&
+        fixDiag.hasBtn &&
+        fixDiag.fixHint.includes('Verified fix: SG15RT + SG10RT (25 kW') &&
+        fixDiag.fixHint.includes('also update optimizer ' + optModel)
+      );
+      if (optModel === 'S440') {
+        check('Manual S440 fast-path keeps bankSmartFix responsive (< 50 ms)', fixDiag.ms < 50);
+      }
+      await page.click('#inverterBankFix');
+      await page.waitForFunction(() => document.getElementById('inverterBankWarning').dataset.status === 'ok');
+      check(`Clicking Fix this resolves 35 kW bank to 25 kW (SG15RT + SG10RT) under manual ${optModel}`, await page.evaluate(() => {
+        const plan = Engineering.inverterBankPlan(Render.readState());
+        return document.getElementById('inverterBankMode').value === 'auto' &&
+          plan.ok && plan.totalKw === 25 &&
+          document.getElementById('inverterBankWarning').dataset.status === 'ok' &&
+          !document.getElementById('inverterBankFix');
+      }));
+    }
+
+    // Manual 25 kW (10 + 10 + 5 kW): Fix this preserves exact unit wattages (10 + 10 + 5), unit count (3),
+    // and Manual mode when repairing wrong/incompatible model choices
+    for (const scenario of [
+      {
+        label: 'wrong 1-phase 5 kW model (SG5.0RS -> SG5.0RT)',
+        rows: [
+          { make: 'Sungrow', model: 'SG10RT', qty: 1 },
+          { make: 'Sungrow', model: 'SG10RT', qty: 1 },
+          { make: 'Sungrow', model: 'SG5.0RS', qty: 1 },
+        ],
+      },
+      {
+        label: 'wrong 3-phase 10 kW model failing MPPT floor (SE10K -> SG10RT)',
+        rows: [
+          { make: 'Sungrow', model: 'SG10RT', qty: 1 },
+          { make: 'SolarEdge', model: 'SE10K', qty: 1 },
+          { make: 'Sungrow', model: 'SG5.0RT', qty: 1 },
+        ],
+      },
+      {
+        label: 'two wrong models across 10 + 10 + 5 kW (SE10K + Primo 5.0-1)',
+        rows: [
+          { make: 'Sungrow', model: 'SG10RT', qty: 1 },
+          { make: 'SolarEdge', model: 'SE10K', qty: 1 },
+          { make: 'Fronius', model: 'Primo 5.0-1', qty: 1 },
+        ],
+      },
+    ]) {
+      await page.evaluate((rws) => {
+        StateStore.applyForm(StateStore.DEFAULTS);
+        StateStore.applyForm({
+          capacity: '25',
+          inverterMixed: true,
+          inverterBankMode: 'manual',
+          inverterBank: JSON.stringify(rws),
+        });
+        Render.renderAll();
+      }, scenario.rows);
+      const before = await page.evaluate(() => ({
+        status: document.getElementById('inverterBankWarning').dataset.status,
+        hint: document.getElementById('inverterBankWarning').querySelector('.bank-status-fix')?.textContent || '',
+        hasBtn: !!document.getElementById('inverterBankFix'),
+      }));
+      await page.click('#inverterBankFix');
+      await page.waitForFunction(() => document.getElementById('inverterBankWarning').dataset.status === 'ok');
+      const after = await page.evaluate(() => {
+        const rows = JSON.parse(document.getElementById('inverterBank').value || '[]');
+        const kws = rows.map((r) => EquipmentStore.resolveBankUnit(r).row?.kw || 0);
+        const plan = Engineering.inverterBankPlan(Render.readState());
+        return {
+          mode: document.getElementById('inverterBankMode').value,
+          count: rows.length,
+          kws,
+          models: rows.map((r) => r.model),
+          totalKw: plan.totalKw,
+          status: document.getElementById('inverterBankWarning').dataset.status,
+        };
+      });
+      check(`Manual 10+10+5 Fix this keeps [10,10,5] kW & Manual mode for ${scenario.label}`,
+        (before.status === 'error' || before.status === 'warn') &&
+        before.hasBtn &&
+        before.hint.includes('keeps your unit wattages') &&
+        after.mode === 'manual' &&
+        after.count === 3 &&
+        after.kws[0] === 10 && after.kws[1] === 10 && after.kws[2] === 5 &&
+        after.totalKw === 25 &&
+        after.status === 'ok'
+      );
+    }
+
+    // Catalogue integrity, strictMinNum maxIscA, duplicate-model rating-bin disambiguation,
+    // mixed-bank inverterCount normalization, and mixed-bank Saved Options parity
+    const auditChecks = await page.evaluate(() => {
+      const cat = window.CATALOGUE_DATA;
+      const modKeys = new Set(cat.modules.map((m) => m.make + '|' + m.model));
+      const renew = cat.modules.filter((m) => m.make === 'RenewSys');
+      const avaada = cat.modules.filter((m) => m.make === 'Avaada Electro');
+      const ctrl = cat.cables.find((c) => c.category === 'Control');
+      const catOk = cat.modules.length === 248 &&
+        modKeys.size === 248 &&
+        renew.length === 34 &&
+        renew.some((m) => m.model === 'DESERV Extreme 144X 565') &&
+        avaada.length === 42 &&
+        avaada.some((m) => m.model === 'AVN72M10G 585') &&
+        ctrl && ctrl.size === 2.5 && ctrl.core === '2C' && ctrl.material === 'Cu' && ctrl.ampacity === null;
+
+      // strictMinNum on split MPPT Isc ("41.25 / 22" -> "22")
+      StateStore.applyForm(StateStore.DEFAULTS);
+      StateStore.applyForm({ inverterMake: 'Fronius', inverterModel: 'Primo GEN24 3.0' });
+      const invSel = document.getElementById('inverterModel');
+      invSel.dispatchEvent(new Event('change', { bubbles: true }));
+      const strictIscOk = document.getElementById('inverterMaxCurrentA').value === '22';
+
+      // Mixed-bank inverterCount='1' in readState even when engString.ok is false
+      StateStore.applyForm({
+        capacity: '25',
+        inverterCount: '2',
+        inverterMixed: true,
+        inverterBankMode: 'manual',
+        inverterBank: JSON.stringify([
+          { make: 'Sungrow', model: 'SG10RT', qty: 2 },
+          { make: 'Sungrow', model: 'SG5.0RT', qty: 1 },
+        ]),
+        moduleVoc: '',
+      });
+      const rs = Render.readState();
+      const fin = Finance.compute(rs);
+      const bankCountOk = rs.inverterKw === '25' && rs.inverterCount === '1' && fin.inverterKw === 25;
+
+      // Saved Options preserve inverterMixed / inverterBank independently
+      StateStore.applyForm(StateStore.DEFAULTS);
+      window.__qsOptions = [];
+      document.getElementById('optName').value = 'Single 10';
+      StateStore.applyForm({ capacity: '10', inverterMake: 'Sungrow', inverterModel: 'SG10RT', inverterKw: '10', inverterMixed: false });
+      document.getElementById('optSave').click();
+      document.getElementById('optName').value = 'Bank 25';
+      StateStore.applyForm({
+        capacity: '25',
+        inverterMixed: true,
+        inverterBankMode: 'manual',
+        inverterBank: JSON.stringify([
+          { make: 'Sungrow', model: 'SG10RT', qty: 2 },
+          { make: 'Sungrow', model: 'SG5.0RT', qty: 1 },
+        ]),
+      });
+      document.getElementById('optSave').click();
+      Render.renderAll();
+      const applyBtns = [...document.querySelectorAll('#optList button[data-act="apply"]')];
+      applyBtns[0].click();
+      const opt0Fin = Finance.compute(Render.readState());
+      const opt0Mixed = document.getElementById('inverterMixed').checked;
+      applyBtns[1].click();
+      const opt1Fin = Finance.compute(Render.readState());
+      const opt1Mixed = document.getElementById('inverterMixed').checked;
+      const optOk = window.__qsOptions.length === 2 &&
+        window.__qsOptions[0].fields.inverterMixed === false &&
+        window.__qsOptions[1].fields.inverterMixed === true &&
+        !opt0Mixed && opt0Fin.inverterKw === 10 &&
+        opt1Mixed && opt1Fin.inverterKw === 25 &&
+        document.querySelectorAll('#v_opTable tbody tr').length === 10;
+
+      // Duplicate model names in an imported cloud catalogue disambiguate by rating
+      EquipmentStore.importCloud({
+        modules: cat.modules.concat([
+          { make: 'DupMake', series: 'X', model: 'DUP-MOD', wp: 565, voc: 50.1, vmp: 42.1, isc: 14.1, imp: 13.42, lengthMm: 2278, widthMm: 1134, tempCoefVoc: -0.25 },
+          { make: 'DupMake', series: 'X', model: 'DUP-MOD', wp: 600, voc: 52.8, vmp: 44.6, isc: 14.4, imp: 13.45, lengthMm: 2278, widthMm: 1134, tempCoefVoc: -0.25 }
+        ]),
+        inverters: cat.inverters,
+        cables: cat.cables,
+        optimizers: cat.optimizers,
+      });
+      StateStore.applyForm({ moduleMake: 'DupMake', moduleModel: 'DUP-MOD', moduleWattage: '600' });
+      const modSel = document.getElementById('moduleModel');
+      const dupInitOk = modSel.selectedIndex >= 0 &&
+        modSel.options[modSel.selectedIndex].textContent.includes('600 Wp') &&
+        EquipmentStore.datasheetRow('modules', 'DupMake', 'DUP-MOD', 600)?.wp === 600;
+      const opt565 = [...modSel.options].find((o) => o.textContent.includes('565 Wp'));
+      if (opt565) { opt565.selected = true; modSel.dispatchEvent(new Event('change', { bubbles: true })); }
+      const dupPickOk = document.getElementById('moduleWattage').value === '565' && document.getElementById('moduleVoc').value === '50.1';
+      EquipmentStore.importCloud({ modules: cat.modules, inverters: cat.inverters, cables: cat.cables, optimizers: cat.optimizers });
+      localStorage.removeItem(EquipmentStore.CLOUD_KEY);
+
+      return { catOk, strictIscOk, bankCountOk, optOk, dupInitOk, dupPickOk };
+    });
+    check('built-in catalogue clean (248 modules, 0 collisions, unshifted Control cables)', auditChecks.catOk);
+    check('Fronius split maxIscA uses strictMinNum (22 A, not 41.25 A)', auditChecks.strictIscOk);
+    check('mixed-bank readState resets inverterCount=1 even when engString.ok is false', auditChecks.bankCountOk);
+    check('saved options preserve single vs mixed-bank inverter ratings independently', auditChecks.optOk);
+    check('duplicate model names across rating bins resolve exact option row by wattage', auditChecks.dupInitOk && auditChecks.dupPickOk);
 
     check('no runtime page errors during dropdown and bank suite', errors.length === 0);
     console.log(`\n${passed} passed, 0 failed`);

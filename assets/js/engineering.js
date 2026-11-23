@@ -252,6 +252,19 @@
     const m = String(v == null ? '' : v).match(/-?\d+(\.\d+)?/);
     return m ? parseFloat(m[0]) : null;
   };
+  const strictMinNum = (v) => {
+    const m = String(v == null ? '' : v).match(/\d+(?:\.\d+)?/g);
+    if (!m) return null;
+    const nums = m.map(Number).filter((x) => Number.isFinite(x) && x > 0);
+    return nums.length ? Math.min.apply(null, nums) : null;
+  };
+  const parseKwText = (v) => {
+    const m = /^\s*(\d+(?:\.\d+)?)\s*(?:k\s*w)?\s*$/i.exec(String(v == null ? '' : v));
+    if (!m) return null;
+    const n = parseFloat(m[1]);
+    return Number.isFinite(n) && n > 0 ? n : null;
+  };
+  const cleanNum = (n) => Math.round(n * 1000) / 1000;
 
   function bankRows(s) {
     if (!s || !s.inverterMixed) return [];
@@ -260,27 +273,102 @@
       try { raw = JSON.parse(raw || '[]'); } catch (e) { raw = []; }
     }
     if (!Array.isArray(raw)) return [];
-    return raw.map((r) => ({
-      make: String((r && r.make) || '').trim(),
-      model: String((r && r.model) || '').trim(),
-      qty: Math.max(1, Math.round(num(r && r.qty, 1)))
-    })).filter((r) => r.make && r.model);
+    return raw.map((r) => {
+      const make = String((r && r.make) || '').trim();
+      const model = String((r && r.model) || '').trim();
+      const kw = num(r && r.kw, 0);
+      const custom = !!(r && r.custom);
+      const customMake = !!(r && r.customMake);
+      return {
+        make: make || (custom || customMake ? 'Custom' : ''),
+        model: model || (kw > 0 ? cleanNum(kw) + ' kW' : ''),
+        qty: Math.max(1, Math.round(num(r && r.qty, 1))),
+        custom, customMake,
+        kw: kw > 0 ? kw : 0,
+        phase: num(r && r.phase, 0),
+        mppt: num(r && r.mppt, 0),
+        maxDcKw: num(r && r.maxDcKw, 0),
+        vmaxDc: num(r && r.vmaxDc, 0),
+        mpptMin: num(r && r.mpptMin, 0),
+        mpptMax: num(r && r.mpptMax, 0),
+        maxIscA: r && r.maxIscA != null && r.maxIscA !== '' ? String(r.maxIscA) : '',
+        efficiency: num(r && r.efficiency, 0),
+        ip: r && r.ip ? String(r.ip) : '',
+        invType: r && r.invType ? String(r.invType) : ''
+      };
+    }).filter((r) => (r.make && r.model) || (r.custom && r.kw > 0));
   }
 
   function inverterBankPlan(s) {
     const rows = bankRows(s);
     if (!rows.length) return null;
     const es = root.EquipmentStore;
+    /* Infer dominant phase from any explicit or catalogue-matched rows so bare
+       kW custom entries (e.g. Fronius 10kw beside a 3-phase bank) pick the
+       same-phase datasheet row instead of defaulting to single-phase. */
+    let hintPhase = num(s && s.capacity, 0) > 10 ? 3 : 0;
+    for (let i = 0; i < rows.length; i += 1) {
+      const r = rows[i];
+      if (r.phase === 1 || r.phase === 3) { hintPhase = r.phase; break; }
+      if (!r.custom && es && typeof es.datasheetRow === 'function') {
+        try {
+          const probe = es.datasheetRow('inverters', r.make, r.model);
+          if (probe && num(probe.phase, 0) > 0) { hintPhase = num(probe.phase, 0); break; }
+        } catch (e) { /* ignore */ }
+      }
+    }
     const missing = [];
     const units = rows.map((r) => {
       let row = null;
+      let isCustom = false;
       try {
-        row = es && typeof es.datasheetRow === 'function'
-          ? es.datasheetRow('inverters', r.make, r.model) : null;
+        if (es && typeof es.resolveBankUnit === 'function') {
+          const res = es.resolveBankUnit(r, { phase: hintPhase });
+          if (res && res.ok) {
+            row = res.row;
+            isCustom = !!res.isCustom;
+          }
+        } else if (es && typeof es.datasheetRow === 'function') {
+          row = es.datasheetRow('inverters', r.make, r.model, hintPhase > 0 ? { phase: hintPhase } : undefined);
+          if (row && r.custom && r.kw > 0 && Math.abs(num(row.kw, 0) - r.kw) > 0.05) row = null;
+        }
       } catch (e) { row = null; }
+      if (!row) {
+        const parsedKw = r.kw > 0 ? r.kw : (r.custom || r.customMake || /^(custom|other)$/i.test(r.make) ? parseKwText(r.model) : null);
+        if (parsedKw && parsedKw > 0) {
+          isCustom = true;
+          const phase = (r.phase === 1 || r.phase === 3) ? r.phase
+            : (hintPhase === 1 || hintPhase === 3 ? hintPhase : (parsedKw >= 6 ? 3 : 1));
+          const mppt = r.mppt > 0 ? r.mppt : (parsedKw >= 30 ? 4 : parsedKw >= 5 ? 2 : 1);
+          row = {
+            make: r.make || 'Custom',
+            model: r.model || (cleanNum(parsedKw) + ' kW'),
+            invType: r.invType || 'String',
+            hybrid: 'No',
+            kw: parsedKw,
+            phase,
+            mppt,
+            maxDcKw: r.maxDcKw > 0 ? r.maxDcKw : null,
+            vmaxDc: r.vmaxDc > 0 ? r.vmaxDc : null,
+            mpptMin: r.mpptMin > 0 ? r.mpptMin : null,
+            mpptMax: r.mpptMax > 0 ? r.mpptMax : null,
+            maxIscA: r.maxIscA || null,
+            efficiency: r.efficiency > 0 ? r.efficiency : null,
+            ip: r.ip || '',
+            _custom: true
+          };
+        }
+      }
       const kw = row ? num(row.kw, 0) : 0;
       if (!row || !(kw > 0)) missing.push(r.make + ' ' + r.model);
-      return { make: r.make, model: row ? String(row.model || r.model) : r.model, qty: r.qty, row, kw: kw > 0 ? kw : 0 };
+      return {
+        make: r.make || (row && row.make) || 'Custom',
+        model: row ? String(row.model || r.model) : r.model,
+        qty: r.qty,
+        row,
+        kw: kw > 0 ? cleanNum(kw) : 0,
+        isCustom
+      };
     });
     if (missing.length) return { ok: false, reason: 'unknown-unit', missing, units };
     const low = (key) => {
@@ -291,14 +379,20 @@
       const v = units.map((u) => num(u.row[key], 0)).filter((x) => x > 0);
       return v.length ? Math.max.apply(null, v) : null;
     };
-    const iscVals = units.map((u) => firstNum(u.row.maxIscA)).filter((v) => v !== null && v > 0);
+    const iscVals = units.map((u) => strictMinNum(u.row.maxIscA)).filter((v) => v !== null && v > 0);
     const phases = units.map((u) => num(u.row.phase, 0)).filter((v) => v > 0);
+    const hasCustomUnits = units.some((u) => u.isCustom || !!u.row._custom);
     return {
       ok: true,
       units,
       count: units.reduce((n, u) => n + u.qty, 0),
-      totalKw: units.reduce((n, u) => n + u.qty * u.kw, 0),
+      totalKw: cleanNum(units.reduce((n, u) => n + u.qty * u.kw, 0)),
       mpptTotal: units.reduce((n, u) => n + u.qty * Math.max(1, num(u.row.mppt, 1)), 0),
+      dcInputsTotal: units.reduce((n, u) => n + u.qty * Math.max(1, num(u.row.totalDcInputs, 0) || num(u.row.mppt, 1)), 0),
+      maxDcKwTotal: units.every((u) => num(u.row.maxDcKw, 0) > 0)
+        ? cleanNum(units.reduce((n, u) => n + u.qty * num(u.row.maxDcKw, 0), 0)) : null,
+      acOutputATotal: units.every((u) => num(u.row.acOutputA, 0) > 0)
+        ? cleanNum(units.reduce((n, u) => n + u.qty * num(u.row.acOutputA, 0), 0)) : null,
       /* One array feeds every unit, so the shared window is the intersection
          of the datasheet windows: low Vmax, high MPPT floor, low ceiling. */
       vmax: low('vmaxDc'),
@@ -307,7 +401,9 @@
       maxIscA: iscVals.length ? Math.min.apply(null, iscVals) : null,
       phase: phases.length && phases.every((p) => p === phases[0]) ? phases[0] : 0,
       phases: [...new Set(phases)],
-      limitGaps: units.filter((u) => !(num(u.row.vmaxDc, 0) > 0) || !(num(u.row.mpptMin, 0) > 0))
+      hasCustomUnits,
+      limitGaps: units
+        .filter((u) => !u.isCustom && !(u.row && u.row._custom) && (!(num(u.row.vmaxDc, 0) > 0) || !(num(u.row.mpptMin, 0) > 0)))
         .map((u) => u.model)
     };
   }
@@ -479,34 +575,38 @@
     /* You cannot put more modules in a string than you have ordered, and
        unequal strings on one MPPT drag each other down, so the modules are
        shared out evenly: strings = ceil(N / ceiling), length = ceil(N/strings). */
-    out.strings = (!out.impossible && modules > 0) ? Math.max(1, Math.ceil(modules / ceiling)) : 0;
-    out.seriesPerString = out.strings > 0 ? Math.ceil(modules / out.strings) : 0;
-    out.balancedStrings = out.strings > 0 && modules % out.strings === 0;
-    out.vocColdString = out.seriesPerString * vocPerModuleCold;
-    out.vmpHotString = out.seriesPerString * vmpPerModuleHot;
-    if (usesOpt) {
-      const perUnit = plan.modulesPerUnit || 1;
-      out.optimizerCountPerString = out.seriesPerString > 0 ? Math.ceil(out.seriesPerString / perUnit) : 0;
-      out.stringKwp = (out.seriesPerString * moduleWp) / 1000;
-      out.busVoltageV = plan.busV;
-      /* The inverter regulates the bus, so the cold-Voc wall is not the
-         binding limit; the published optimizer count and kW caps are. */
-      out.overVoltage = false;
-      out.belowMppt = false;
-      out.optimizerTooLong = plan.maxPerString !== null && out.optimizerCountPerString > plan.maxPerString;
-      out.optimizerTooShort = plan.minPerString !== null && out.optimizerCountPerString < plan.minPerString;
-      out.optimizerOverPower = plan.maxKwString !== null && out.stringKwp > plan.maxKwString + 1e-9;
-      out.optimizerUnderRated = plan.ratedW !== null && moduleWp > plan.ratedW;
-      out.feasible = ceiling >= 1;
-    } else {
-      out.overVoltage = out.impossible || out.vocColdString > vmax;
-      out.belowMppt = out.vmpHotString < mpptMin;
-      out.feasible = maxSeries >= minSeries && maxSeries >= 1;
-    }
-    out.vocMarginPct = ((vmax - out.vocColdString) / vmax) * 100;
-    /* IEC 62548 sizes the string cable and its protection for 1.25 × Isc. */
-    out.iscDesignPerString = 1.25 * isc;
-    out.designCurrent = out.iscDesignPerString * out.strings;
+    const calcStringFields = (k) => {
+      out.strings = (!out.impossible && modules > 0) ? Math.max(1, k) : 0;
+      out.seriesPerString = out.strings > 0 ? Math.ceil(modules / out.strings) : 0;
+      out.balancedStrings = out.strings > 0 && modules % out.strings === 0;
+      out.vocColdString = out.seriesPerString * vocPerModuleCold;
+      out.vmpHotString = out.seriesPerString * vmpPerModuleHot;
+      if (usesOpt) {
+        const perUnit = plan.modulesPerUnit || 1;
+        out.optimizerCountPerString = out.seriesPerString > 0 ? Math.ceil(out.seriesPerString / perUnit) : 0;
+        out.stringKwp = (out.seriesPerString * moduleWp) / 1000;
+        out.busVoltageV = plan.busV;
+        /* The inverter regulates the bus, so the cold-Voc wall is not the
+           binding limit; the published optimizer count and kW caps are. */
+        out.overVoltage = false;
+        out.belowMppt = false;
+        out.optimizerTooLong = plan.maxPerString !== null && out.optimizerCountPerString > plan.maxPerString;
+        out.optimizerTooShort = plan.minPerString !== null && out.optimizerCountPerString < plan.minPerString;
+        out.optimizerOverPower = plan.maxKwString !== null && out.stringKwp > plan.maxKwString + 1e-9;
+        out.optimizerUnderRated = plan.ratedW !== null && moduleWp > plan.ratedW;
+        out.feasible = ceiling >= 1;
+      } else {
+        out.overVoltage = out.impossible || out.vocColdString > vmax;
+        out.belowMppt = out.vmpHotString < mpptMin;
+        out.feasible = maxSeries >= minSeries && maxSeries >= 1;
+      }
+      out.vocMarginPct = ((vmax - out.vocColdString) / vmax) * 100;
+      /* IEC 62548 sizes the string cable and its protection for 1.25 × Isc. */
+      out.iscDesignPerString = 1.25 * isc;
+      out.designCurrent = out.iscDesignPerString * out.strings;
+    };
+    const sMin = (!out.impossible && modules > 0) ? Math.max(1, Math.ceil(modules / ceiling)) : 0;
+    calcStringFields(sMin);
     /* The inverter's DC input limit is per MPPT and its datasheet states it as
        a maximum short-circuit current: the input only ever sees the array's own
        Isc (STC). The 1.25 factor below belongs to cable/protection sizing and
@@ -520,29 +620,100 @@
     const inv = inverterRow(s);
     const kwp = (modules * moduleWp) / 1000;
     if (bank) {
-      /* Mixed bank: units are not interchangeable, so every string is placed
-         on the unit with the most remaining DC headroom that can still take
-         it, and each unit is judged against its own maximum DC input power. */
-      const stringKwp = out.seriesPerString > 0 ? (out.seriesPerString * moduleWp) / 1000 : 0;
-      const pool = [];
-      bank.units.forEach((u) => {
-        const cap = num(u.row.maxDcKw, 0);
-        for (let i = 0; i < u.qty; i += 1) {
-          pool.push({ make: u.make, model: u.model, kw: u.kw, cap: cap > 0 ? cap : null, strings: 0, kwp: 0 });
-        }
-      });
-      let unplaced = 0;
-      for (let i = 0; i < out.strings; i += 1) {
-        let pick = null, bestRoom = -Infinity;
-        pool.forEach((u) => {
-          if (u.cap !== null && u.kwp + stringKwp > u.cap + 1e-9) return;
-          const room = u.cap === null ? Infinity : u.cap - u.kwp;
-          if (room > bestRoom) { bestRoom = room; pick = u; }
+      const stringCurrentA = usesOpt && plan.maxIout > 0 ? plan.maxIout : isc;
+      const fallbackMaxIsc = has(s.inverterMaxCurrentA) ? num(s.inverterMaxCurrentA) : null;
+      const placeStrings = (strCount) => {
+        const series = strCount > 0 ? Math.ceil(modules / strCount) : 0;
+        const stringKwp = series > 0 ? (series * moduleWp) / 1000 : 0;
+        const pool = [];
+        bank.units.forEach((u) => {
+          const cap = num(u.row.maxDcKw, 0);
+          const uMppt = Math.max(1, num(u.row.mppt, 1));
+          const uMaxIsc = strictMinNum(u.row.maxIscA);
+          for (let i = 0; i < u.qty; i += 1) {
+            pool.push({
+              make: u.make, model: u.model, kw: u.kw,
+              cap: cap > 0 ? cap : null,
+              softCap: cap > 0 ? cap : Math.max(0.5, u.kw * 1.4),
+              mppt: uMppt,
+              maxIscA: uMaxIsc !== null ? uMaxIsc : fallbackMaxIsc,
+              strings: 0, kwp: 0
+            });
+          }
         });
-        if (!pick) { unplaced += 1; continue; }
-        pick.strings += 1;
-        pick.kwp += stringKwp;
+        let unplaced = 0;
+        for (let i = 0; i < strCount; i += 1) {
+          let pick = null, bestScore = -Infinity;
+          pool.forEach((u) => {
+            if (u.cap !== null && u.kwp + stringKwp > u.cap + 1e-9) return;
+            const freeMppt = u.strings < u.mppt ? 1 : 0;
+            const nextPar = Math.ceil((u.strings + 1) / u.mppt);
+            const curOk = (u.maxIscA === null || stringCurrentA * nextPar <= u.maxIscA) ? 1 : 0;
+            const normRoom = (u.softCap - u.kwp) / Math.max(0.1, u.softCap);
+            const sc = curOk * 100 + freeMppt * 10 + normRoom;
+            if (sc > bestScore) { bestScore = sc; pick = u; }
+          });
+          if (!pick) { unplaced += 1; continue; }
+          pick.strings += 1;
+          pick.kwp += stringKwp;
+        }
+        let maxPar = strCount > 0 ? Math.ceil(strCount / Math.max(1, mpptCount)) : 0;
+        let worstCurrent = stringCurrentA * maxPar;
+        let overloadedIsc = null;
+        let hasParallelUnit = false;
+        pool.forEach((u) => {
+          if (u.strings <= 0) return;
+          const par = Math.ceil(u.strings / u.mppt);
+          const cur = stringCurrentA * par;
+          if (par > maxPar) maxPar = par;
+          if (cur > worstCurrent) worstCurrent = cur;
+          if (u.maxIscA !== null && cur > u.maxIscA) {
+            hasParallelUnit = true;
+            if (overloadedIsc === null || u.maxIscA < overloadedIsc) overloadedIsc = u.maxIscA;
+          }
+        });
+        return { pool, stringKwp, unplaced, maxPar, worstCurrent, overloaded: hasParallelUnit, overloadedIsc };
+      };
+
+      /* In a mixed bank (e.g. 10 + 10 + 5 kW across 46 modules), minimum string
+         count can produce strings heavier than the smallest unit's DC ceiling.
+         Try finer balanced stringing up to total MPPT inputs when that keeps
+         every sub-string within the MPPT voltage window. */
+      let chosenK = sMin;
+      let placed = placeStrings(chosenK);
+      const anyUnitIdle = (pl) => modules >= bank.count * minSeries && bank.count <= mpptCount &&
+        pl.pool.some((u) => u.strings === 0);
+      if (modules > 0 && !out.impossible && (placed.unplaced > 0 || placed.overloaded || anyUnitIdle(placed))) {
+        const capTry = Math.min(modules, Math.max(mpptCount, sMin));
+        let fallbackTrial = null;
+        for (let k = sMin + 1; k <= capTry; k += 1) {
+          const minSub = Math.floor(modules / k);
+          if (usesOpt) {
+            const perUnit = plan.modulesPerUnit || 1;
+            const optCount = Math.ceil(minSub / perUnit);
+            if (plan.minPerString !== null && optCount < plan.minPerString) break;
+          } else if (minSub < minSeries) {
+            break;
+          }
+          const trial = placeStrings(k);
+          if (trial.unplaced === 0 && !trial.overloaded) {
+            if (!fallbackTrial) fallbackTrial = { k, trial };
+            if (!anyUnitIdle(trial)) {
+              chosenK = k;
+              placed = trial;
+              calcStringFields(chosenK);
+              fallbackTrial = null;
+              break;
+            }
+          }
+        }
+        if (fallbackTrial && (placed.unplaced > 0 || placed.overloaded)) {
+          chosenK = fallbackTrial.k;
+          placed = fallbackTrial.trial;
+          calcStringFields(chosenK);
+        }
       }
+
       out.autoInverterCount = bank.count;
       /* The frozen finance module forms the rating as unit × count; a mixed
          bank reports its true total in one figure (the state carries the
@@ -558,20 +729,23 @@
         maxIscA: bank.maxIscA,
         phase: bank.phase,
         limitGaps: bank.limitGaps,
-        stringKwp,
-        unplaced,
-        units: pool
+        stringKwp: placed.stringKwp,
+        unplaced: placed.unplaced,
+        units: placed.pool.map((u) => ({
+          make: u.make, model: u.model, kw: u.kw, cap: u.cap, strings: u.strings, kwp: u.kwp
+        }))
       };
       out.stringsPerInverter = out.strings;
-      out.parallelStringsPerMppt = out.strings > 0 ? Math.ceil(out.strings / Math.max(1, mpptCount)) : 0;
-      out.mpptCurrent = (usesOpt && plan.maxIout > 0 ? plan.maxIout : isc) * out.parallelStringsPerMppt;
-      out.inverterMaxCurrentA = bank.maxIscA !== null ? bank.maxIscA
-        : (has(s.inverterMaxCurrentA) ? num(s.inverterMaxCurrentA) : null);
-      out.iscOverload = out.strings > 0 && out.inverterMaxCurrentA !== null && out.mpptCurrent > out.inverterMaxCurrentA;
-      out.kwpPerInverter = pool.length ? pool.reduce((m, u) => Math.max(m, u.kwp), 0) : kwp;
+      out.parallelStringsPerMppt = placed.maxPar;
+      out.mpptCurrent = placed.worstCurrent;
+      out.inverterMaxCurrentA = placed.overloadedIsc !== null
+        ? placed.overloadedIsc
+        : (bank.maxIscA !== null ? bank.maxIscA : fallbackMaxIsc);
+      out.iscOverload = out.strings > 0 && placed.overloaded;
+      out.kwpPerInverter = placed.pool.length ? placed.pool.reduce((m, u) => Math.max(m, u.kwp), 0) : kwp;
       out.inverterKw = bank.totalKw;
       out.maxDcKw = null;
-      out.perUnitOverloaded = unplaced > 0;
+      out.perUnitOverloaded = placed.unplaced > 0;
       out.mpptShort = out.strings > mpptCount;
       out.designCurrentPerInverter = out.iscDesignPerString * out.strings;
     } else {
@@ -607,10 +781,11 @@
      4. CABLE - IS 732 limits, with the tighter DC target of IEC 62548
      =====================================================================
      ΔU = 2·ρ·L·I/A on a two-wire circuit, √3·ρ·L·I/A on three-phase.
-     ρ is copper at 70 °C (0.0202 Ω·mm²/m), the operating temperature IS 732
+     ρ is copper at 70 °C (0.0206 Ω·mm²/m, ΔT = 70 − 20 = 50 °C from the
+     20 °C reference 0.0172 Ω·mm²/m), the operating temperature IS 732
      works at, not the 20 °C figure on a datasheet.
   */
-  const RHO_CU_70 = 0.0172 * (1 + 0.00393 * 45);
+  const RHO_CU_70 = 0.0172 * (1 + 0.00393 * 50);
 
   function voltageDrop(currentA, lengthM, sizeMm2, voltageV, phases) {
     const R = (RHO_CU_70 * lengthM) / sizeMm2;
@@ -870,6 +1045,12 @@
           if (g) { g.units += 1; g.strings += u.strings; }
           else grouped.push({ model: u.model, kw: u.kw, units: 1, strings: u.strings });
         });
+        if (bk.phase === 0) {
+          blocking.push({
+            id: 'inverterCount',
+            message: 'The mixed inverter bank mixes single-phase and three-phase units. Use units of the same AC phase on one installation.'
+          });
+        }
         if (bk.unplaced > 0) {
           blocking.push({
             id: 'inverterCount',
@@ -878,12 +1059,15 @@
               'The mixed bank is too small for this array - add a unit or reduce the array.'
           });
         }
+        const effVmax = bk.vmax > 0 ? bk.vmax : num(s.inverterVmaxDc, null);
+        const effMpptMin = bk.mpptMin > 0 ? bk.mpptMin : num(s.mpptMinV, null);
         notes.push({
           id: 'inverterCount',
-          message: 'Mixed inverter bank: ' + bk.count + ' units, ' + bk.totalKw + ' kW total (' +
+          message: 'Mixed inverter bank: ' + bk.count + ' ' + (bk.count === 1 ? 'unit' : 'units') + ', ' + bk.totalKw + ' kW total (' +
             grouped.map((g) => (g.units > 1 ? g.units + ' × ' : '') + g.model + ' ' + g.kw + ' kW').join(', ') +
             '); strings placed ' + grouped.map((g) => (g.units > 1 ? g.units + ' × ' : '') + g.model + ': ' + g.strings).join(', ') +
-            '; ' + bk.mpptTotal + ' MPPT inputs; shared DC window ' + bk.vmax + ' V max, MPPT floor ' + bk.mpptMin + ' V' +
+            '; ' + bk.mpptTotal + ' MPPT inputs' +
+            (effVmax !== null && effMpptMin !== null ? '; shared DC window ' + effVmax + ' V max, MPPT floor ' + effMpptMin + ' V' : '') +
             (bk.maxIscA !== null ? ', ' + bk.maxIscA + ' A per-MPPT Isc limit' : '') + '.'
         });
         if (bk.limitGaps.length) {

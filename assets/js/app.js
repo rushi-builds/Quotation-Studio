@@ -51,8 +51,9 @@
   window.__qsLoadActive = loadActiveIntoUI; /* cloud bridge: reload the active proposal into the UI (fresh opens included) */
 
   /* ---------- system options (Good / Better / Best) ---------- */
-  const OPTION_FIELDS = ['capacity', 'genFactor', 'moduleMake', 'moduleWattage', 'moduleTech',
-    'inverterMake', 'inverterKw', 'costPerWp', 'gstPercent', 'tariff', 'escalation',
+  const OPTION_FIELDS = ['capacity', 'genFactor', 'moduleMake', 'moduleModel', 'moduleWattage', 'moduleTech',
+    'inverterMake', 'inverterModel', 'inverterKw', 'inverterCount', 'inverterMixed', 'inverterBankMode', 'inverterBank',
+    'costPerWp', 'gstPercent', 'tariff', 'escalation',
     'degradation', 'subsidyOverride', 'rwaEligibleKwp'];
 
   function optionsList() { return window.__qsOptions || (window.__qsOptions = []); }
@@ -71,8 +72,17 @@
       return;
     }
     list.innerHTML = opts.map((o, i) => {
-      const fin = window.Finance.compute(Object.assign(
-        {}, window.StateStore.collectForm(), o.fields, { options: [] }));
+      const optState = Object.assign(
+        {}, window.StateStore.collectForm(), o.fields, { options: [] });
+      if (optState.inverterMixed) {
+        const bp = (window.Engineering && typeof window.Engineering.inverterBankPlan === 'function')
+          ? window.Engineering.inverterBankPlan(optState) : null;
+        if (bp && bp.ok) {
+          optState.inverterKw = String(bp.totalKw);
+          optState.inverterCount = '1';
+        } else optState.inverterMixed = false;
+      }
+      const fin = window.Finance.compute(optState);
       const summary = o.fields.capacity + ' kWp · ' +
         (isFinite(fin.payback) ? fin.payback.toFixed(1) + ' yr payback' : 'payback -') + ' · ' +
         window.Finance.fmtINRshort(fin.netInvestment);
@@ -97,7 +107,7 @@
           window.StateStore.applyForm(opts2[i].fields);
           Object.keys(opts2[i].fields).forEach((id) => {
             const el = document.getElementById(id);
-            if (el) { el.dispatchEvent(new Event('input', { bubbles: true })); }
+            if (el) { el.dispatchEvent(new Event(el.type === 'checkbox' ? 'change' : 'input', { bubbles: true })); }
           });
           persistOptions();
         } else if (act === 'rec') {

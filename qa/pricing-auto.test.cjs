@@ -196,4 +196,71 @@ t('the pricing-info copy states the rate basis once, correctly', () => {
   assert.doesNotMatch(info, /by 20 kW|by 3 kW/);
 });
 
+/* ---------- Category auto tariff checks ---------- */
+console.log('\nquotation tariff — category defaults, manual override, reset');
+
+const tCtx = page();
+const tField = () => tCtx.d.getElementById('tariff');
+const tMode = () => tCtx.d.getElementById('tariffMode').value;
+
+t('a new proposal starts on residential auto tariff ₹9.5/unit', () => {
+  assert.equal(tMode(), 'auto');
+  assert.equal(tField().value, '9.5');
+  assert.match(tCtx.d.getElementById('tariffAutoPrice').textContent, /Auto ₹9\.5\/unit · residential/);
+  assert.equal(tCtx.d.getElementById('tariffAutoReset').hidden, true);
+});
+
+t('changing customer type updates an auto tariff across all four categories', () => {
+  set(tCtx, 'customerType', 'commercial');
+  assert.equal(tField().value, '10');
+  assert.match(tCtx.d.getElementById('tariffAutoPrice').textContent, /Auto ₹10\/unit · commercial/);
+
+  set(tCtx, 'customerType', 'industrial');
+  assert.equal(tField().value, '10');
+  assert.match(tCtx.d.getElementById('tariffAutoPrice').textContent, /Auto ₹10\/unit · industrial/);
+
+  set(tCtx, 'customerType', 'rwa');
+  assert.equal(tField().value, '15');
+  assert.match(tCtx.d.getElementById('tariffAutoPrice').textContent, /Auto ₹15\/unit · housing society/);
+
+  set(tCtx, 'customerType', 'residential');
+  assert.equal(tField().value, '9.5');
+});
+
+t('typing a custom tariff switches to manual and survives customer-type edits', () => {
+  set(tCtx, 'tariff', '12.5');
+  assert.equal(tMode(), 'manual');
+  assert.equal(tCtx.d.getElementById('tariffAutoReset').hidden, false);
+  assert.match(tCtx.d.getElementById('tariffAutoHint').textContent, /Your tariff/);
+  set(tCtx, 'customerType', 'rwa');
+  assert.equal(tField().value, '12.5', 'manual tariff must not be overwritten');
+});
+
+t('clicking Reset to auto restores the selected category tariff', () => {
+  tCtx.d.getElementById('tariffAutoReset').click();
+  assert.equal(tMode(), 'auto');
+  assert.equal(tField().value, '15', 'reset on rwa must restore ₹15/unit');
+  assert.equal(tCtx.d.getElementById('tariffAutoReset').hidden, true);
+  set(tCtx, 'customerType', 'commercial');
+  assert.equal(tField().value, '10', 'subsequent category change keeps following auto');
+});
+
+t('a legacy proposal with a saved tariff opens as manual and never re-tariffs', () => {
+  tCtx.w.StateStore.applyForm({ custName: 'Legacy Tariff', customerType: 'residential', tariff: '10' });
+  assert.equal(tMode(), 'manual');
+  assert.equal(tField().value, '10');
+  set(tCtx, 'customerType', 'rwa');
+  assert.equal(tField().value, '10', 'opening an older proposal must never overwrite its saved tariff');
+});
+
+t('a saved auto-tariff proposal reopens on auto and persists tariffMode', () => {
+  tCtx.w.StateStore.applyForm({ customerType: 'rwa', tariff: '15', tariffMode: 'auto' });
+  assert.equal(tMode(), 'auto');
+  assert.equal(tField().value, '15');
+  assert.equal(tCtx.w.StateStore.collectForm().tariffMode, 'auto');
+  set(tCtx, 'customerType', 'residential');
+  assert.equal(tField().value, '9.5');
+  assert.equal(tCtx.w.StateStore.collectForm().tariff, '9.5');
+});
+
 console.log(`\n${pass} pricing auto checks passed.`);

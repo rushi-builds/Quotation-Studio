@@ -1,11 +1,11 @@
-/* Public gallery QR, isolated customer scenarios and the compact seven-page Power Proposal.
+/* Public gallery QR, isolated customer scenarios and the compact nine-page Power Proposal.
    No customer data is put in a QR URL; scenarios never write proposal state. */
 'use strict';
 (function(root) {
   const $ = id => document.getElementById(id);
   const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const F = root.Finance;
-  const POWER_PAGE_COUNT = 7;
+  const POWER_PAGE_COUNT = 9;
   const tariffNumber = value => Number.isFinite(Number(value)) ? Math.max(0,Number(value)) : 0;
   const payback = f => Number.isFinite(f.payback) ? f.payback.toFixed(1) + ' years' : 'Not reached within 25 years';
   function publicUrl(value) {
@@ -145,10 +145,10 @@
     [0,4,9,14,19,24].filter(i=>i<data.length).forEach(i=>{const xx=bars?L+(W-L-R)*(i+.5)/data.length:x(i);drawing+='<text x="'+xx+'" y="'+(H-7)+'" text-anchor="middle" font-size="9" fill="#64788a">Yr '+(i+1)+'</text>';});
     return '<svg class="power-series-chart" viewBox="0 0 '+W+' '+H+'" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="'+esc(label)+'" data-series="'+data.join(',')+'"><title>'+esc(label)+'</title>'+drawing+'</svg>';
   }
-  /* Seven A4 sheets extracted from the Detailed Proposal. The original pages are
+  /* Nine A4 sheets extracted from the Detailed Proposal. The original pages are
      cloned, preserving their artwork and shared chrome; only the page-4 extract is
      composed inside its clone from EPC Scope and Warranty source content. */
-  const POWER_BASE_PAGES=['pageCover','pageSolution','pageTechSpec','pageScope','pageSavings','pageInvestment','pageClosing'];
+  const POWER_BASE_PAGES=['pageCover','pageSolution','pageTechSpec','pageScope','pageSavings','pageInvestment','pageWhyKtm','pageProjects','pageClosing'];
   const POWER_STYLE_PAGES=[...POWER_BASE_PAGES];
   function powerSourcePages(){return [...POWER_BASE_PAGES];}
   function prepareScopeWarrantySheet(copy){
