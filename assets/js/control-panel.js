@@ -208,7 +208,7 @@
     const mixedRow = $('moduleTech').closest('.row2');
     const equipmentGroups = [
       ['Modules', 'mint', [$('moduleMake').closest('.field'), $('moduleModel').closest('.field'), $('moduleWattage').closest('.row3'), $('moduleTech').closest('.field')]],
-      ['Inverter', 'blue', [$('inverterKw').closest('.field'), $('inverterMake').closest('.field'), $('inverterModel').closest('.field'), $('inverterCount').closest('.row2'), $('inverterMixedField'), $('inverterBankField'), $('optimizerModelField')]],
+      ['Inverter', 'blue', [$('inverterMake').closest('.field'), $('inverterModel').closest('.field'), $('inverterKw').closest('.row2'), $('optimizerSystem').closest('.field'), $('optimizerModelField'), $('inverterMixedField'), $('inverterBankField')]],
       ['Mounting & roof', 'sand', [$('mountMake').closest('.field'), $('roofType').closest('.row2')]],
       ['Cables & protection', 'lavender', [$('cableMake').closest('.field')]],
       ['Generation assumption', 'slate', [$('genFactor').closest('.field')]]
@@ -244,7 +244,7 @@
       return box;
     }
     const full = id => [id, true];
-    cluster('custName', 'Customer details', 'blue', [full('custName'), full('custAddress'), full('customerType')]);
+    cluster('custName', 'Customer details', 'blue', [full('custName'), full('custAddress'), full('customerType'), full('coverSystemType')]);
     cluster('custName', 'Site & system', 'mint', ['capacity', 'monthlyBill', full('siteFetchBtn')]);
     cluster('custName', 'Proposal details', 'slate', [full('propRef'), 'propDate', 'propVersion', 'validityDays', 'prepName']);
     const sharing = cluster('custName', 'Sharing & audio', 'lavender', [full('shareUrl')]);
@@ -451,6 +451,7 @@
     }
     const feedback = element('div', 'studio-feedback'); feedback.setAttribute('role', 'status');
     feedback.hidden = true; panel.insertBefore(feedback, form);
+    const numberInputs = [...form.querySelectorAll('input[type="number"]')];
     let lastIssues = {blocking: [], advisory: []}, lastReviewNotes = [];
     function collect() {
       /* Two levels: blocking issues would print a wrong document, advisories
@@ -475,12 +476,13 @@
       const refIssue = referenceIssue(window.Render.lastState || window.Render.readState());
       if (refIssue) advisory.push({ id: 'propRef', message: refIssue });
       const handled = new Set(['capacity','costPerWp',...pay,...loan]);
-      form.querySelectorAll('input[type="number"]').forEach(input => {
+      const grossTotal = $('subsidyOverride')?.value !== '' ? window.Finance.compute(window.Render.lastState).grossTotal : Infinity;
+      numberInputs.forEach(input => {
         if (handled.has(input.id)) return;
         let invalid = input.validity.badInput || input.validity.rangeUnderflow || input.validity.rangeOverflow;
         if (['moduleWattage','treeFactor'].includes(input.id)) invalid ||= !(Number(input.value) > 0);
         if (input.id === 'degradation') invalid ||= Number(input.value) >= 100;
-        if (input.id === 'subsidyOverride' && input.value !== '') invalid ||= Number(input.value) > window.Finance.compute(window.Render.lastState).grossTotal;
+        if (input.id === 'subsidyOverride' && input.value !== '') invalid ||= Number(input.value) > grossTotal;
         input.setAttribute('aria-invalid', String(invalid));
         if (invalid) advisory.push({id:input.id,message:'Check ' + (input.labels?.[0]?.textContent || input.id) + ': the value is outside the expected range.'});
       });
@@ -683,8 +685,8 @@
     }
     function searchEntries() {
       const native = [...panel.querySelectorAll('input,select,textarea,button,a[href],a[aria-disabled],summary')].filter(input =>
-        !input.closest('.studio-search,.studio-overview,.studio-feedback,#legacyProposalManagement') &&
-        !input.matches('[type="hidden"],#systemEnabled,#bessEnabled,#systemTemplate,[data-bess-choice],[data-system-choice]')
+        !input.closest('.studio-search,.studio-overview,.studio-feedback,#legacyProposalManagement,.qs-dd-menu') &&
+        !input.matches('[type="hidden"],#systemEnabled,#bessEnabled,#systemTemplate,[data-bess-choice],[data-system-choice],.qs-dd-trigger,.qs-dd-item')
       ).map(entryFor).filter(Boolean);
       const documentText = (window.DocumentStudio?.searchEntries?.() || []).map(item=>({...item,options:[],text:normalize(item.label+' '+item.section),primary:normalize(item.label)}));
       return [...native,...documentText];
@@ -764,7 +766,263 @@
         (next < 0 ? searchInput : buttons[Math.min(next, buttons.length - 1)])?.focus();
       }
     });
-    document.addEventListener('qs:rendered', update);window.AdditionalSystems.sync(window.Render.lastState||window.Render.readState());update();
+    /* Rounded accessible dropdown menus for Equipment & Mixed-Bank selects.
+       Keeps every original <select> intact in the DOM (and before its
+       *CustomWrap sibling) while replacing the harsh native rectangular popup
+       with a rounded menu aligned to the trigger. */
+    const ENHANCED_SELECTS = [];
+    const OPT_SUBTITLES = {
+      none: 'Standard string inverter',
+      auto: 'Uses inverter datasheet model',
+      manual: 'Choose or type custom model'
+    };
+    const MIXED_SUBTITLES = {
+      no: 'Single inverter',
+      yes: 'Combine multiple inverters'
+    };
+    const COVER_SYSTEM_SUBTITLES = {
+      auto: 'Inspects roof, optimizer, structure & storage',
+      none: 'Leave System Type off Page 1'
+    };
+    let activeMenu = null, activeSelect = null, menuOpenedAt = 0;
+
+    function selectTone(sel) {
+      return sel?.closest?.('[data-tone]')?.dataset.tone || 'slate';
+    }
+
+    function selectDisplayText(sel) {
+      const opt = sel.selectedOptions?.[0] || sel.options?.[sel.selectedIndex] || sel.options?.[0];
+      if (!opt) {
+        if (sel.id === 'optimizerModel' && $('optimizerSystem')?.value === 'auto') return 'No paired optimizer';
+        return 'Select…';
+      }
+      if (opt.hasAttribute('data-custom')) {
+        const typed = ($(sel.id + 'Custom') || {}).value || opt.value || '';
+        return typed ? 'Custom: ' + typed : (opt.textContent || 'Custom…');
+      }
+      if (sel.id === 'coverSystemType' && opt.value === 'auto') {
+        const detected = window.DocumentStudio?.detectSystemType?.(window.Render?.lastState || window.Render?.readState?.());
+        return detected ? 'Auto · ' + detected : (opt.textContent || 'Auto');
+      }
+      return opt.textContent || '';
+    }
+
+    function syncTrigger(sel) {
+      const trig = sel?._qsTrigger;
+      if (!trig) return;
+      const tone = selectTone(sel);
+      const label = selectDisplayText(sel);
+      const disabled = !!sel.disabled;
+      const open = activeSelect === sel;
+      const key = `${tone}\0${disabled ? 1 : 0}\0${open ? 1 : 0}\0${label}`;
+      if (trig._qsKey === key) return;
+      trig._qsKey = key;
+      trig.dataset.tone = tone;
+      (trig._qsLabelEl || trig.querySelector('.qs-dd-label')).textContent = label;
+      trig.classList.toggle('is-disabled', disabled);
+      trig.classList.toggle('is-open', open);
+    }
+
+    let scanBankFn = null;
+    function syncAllTriggers() {
+      if (scanBankFn) scanBankFn();
+      for (let i = ENHANCED_SELECTS.length - 1; i >= 0; i--) {
+        const sel = ENHANCED_SELECTS[i];
+        if (!sel.isConnected) { ENHANCED_SELECTS.splice(i, 1); continue; }
+        syncTrigger(sel);
+      }
+    }
+
+    function closeMenu(returnFocus) {
+      if (activeMenu) { activeMenu.remove(); activeMenu = null; }
+      const prev = activeSelect;
+      activeSelect = null;
+      if (prev) {
+        syncTrigger(prev);
+        if (returnFocus) prev.focus({ preventScroll: true });
+      }
+    }
+
+    function openMenu(sel) {
+      if (!sel || sel.disabled) return;
+      if (activeSelect === sel && activeMenu) { closeMenu(false); return; }
+      closeMenu(false);
+      const trig = sel._qsTrigger;
+      if (!trig) return;
+      const opts = [...sel.options].filter((o) => !o.hidden);
+      if (!opts.length) return;
+      /* Measure trigger geometry before building/appending the menu so opening
+         only triggers a single layout pass. */
+      const rect = trig.getBoundingClientRect();
+      const tone = selectTone(sel);
+      const menu = element('div', 'qs-dd-menu');
+      menu.dataset.tone = tone;
+      menu.setAttribute('role', 'listbox');
+      menu.setAttribute('aria-label', sel.labels?.[0]?.textContent || sel.getAttribute('aria-label') || sel.id || 'Options');
+      const frag = document.createDocumentFragment();
+      let chosen = null;
+      opts.forEach((opt) => {
+        const isCustomOpt = opt.hasAttribute('data-custom');
+        const btn = element('button', 'qs-dd-item' + (opt.selected ? ' is-selected' : '') + (isCustomOpt ? ' is-custom-opt' : ''));
+        if (opt.selected) chosen = btn;
+        btn.type = 'button';
+        btn.setAttribute('role', 'option');
+        btn.setAttribute('aria-selected', String(!!opt.selected));
+        btn.disabled = !!opt.disabled;
+        const copy = element('span', 'qs-dd-item-copy');
+        if (sel.id === 'optimizerSystem' && OPT_SUBTITLES[opt.value]) {
+          copy.append(element('strong', '', opt.textContent), element('small', '', OPT_SUBTITLES[opt.value]));
+        } else if (sel.id === 'inverterMixedSelect' && MIXED_SUBTITLES[opt.value]) {
+          copy.append(element('strong', '', opt.textContent), element('small', '', MIXED_SUBTITLES[opt.value]));
+        } else if (sel.id === 'coverSystemType' && COVER_SYSTEM_SUBTITLES[opt.value]) {
+          const title = opt.value === 'auto' ? 'Auto — Detect from proposal' : opt.textContent;
+          copy.append(element('strong', '', title), element('small', '', COVER_SYSTEM_SUBTITLES[opt.value]));
+        } else if (isCustomOpt) {
+          copy.append(element('strong', '', opt.textContent || 'Custom…'), element('span', 'qs-dd-badge', 'Type own'));
+        } else {
+          copy.append(element('span', '', opt.textContent));
+        }
+        const check = element('span', 'qs-dd-check', opt.selected ? '✓' : '');
+        check.setAttribute('aria-hidden', 'true');
+        btn.append(copy, check);
+        btn.addEventListener('click', () => {
+          const idx = [...sel.options].indexOf(opt);
+          if (idx >= 0) sel.selectedIndex = idx;
+          opt.selected = true;
+          closeMenu(false);
+          const applyPick = () => {
+            sel.dispatchEvent(new Event('input', { bubbles: true }));
+            sel.dispatchEvent(new Event('change', { bubbles: true }));
+            syncAllTriggers();
+          };
+          if (typeof window.__qsBatchUserPick === 'function') window.__qsBatchUserPick(applyPick);
+          else applyPick();
+          if (isCustomOpt) {
+            const customInput = $(sel.id + 'Custom');
+            if (customInput && !customInput.disabled) customInput.focus();
+          } else {
+            sel.focus({ preventScroll: true });
+          }
+        });
+        frag.append(btn);
+      });
+      menu.append(frag);
+
+      const minW = (sel.id === 'optimizerSystem' || sel.id === 'inverterMixedSelect' || sel.id === 'coverSystemType') ? Math.max(rect.width, 250) : rect.width;
+      const width = Math.min(Math.max(rect.width, minW), window.innerWidth - 16);
+      const left = Math.min(Math.max(8, rect.left), Math.max(8, window.innerWidth - width - 8));
+      const spaceBelow = window.innerHeight - rect.bottom - 12;
+      const spaceAbove = rect.top - 12;
+      menu.style.width = width + 'px';
+      menu.style.left = left + 'px';
+      if (spaceBelow >= 175 || spaceBelow >= spaceAbove) {
+        menu.style.top = (rect.bottom + 6) + 'px';
+        menu.style.bottom = 'auto';
+        menu.style.maxHeight = Math.max(120, Math.min(280, spaceBelow)) + 'px';
+      } else {
+        menu.style.top = 'auto';
+        menu.style.bottom = (window.innerHeight - rect.top + 6) + 'px';
+        menu.style.maxHeight = Math.max(120, Math.min(280, spaceAbove)) + 'px';
+      }
+      document.body.append(menu);
+      activeMenu = menu;
+      activeSelect = sel;
+      menuOpenedAt = performance.now();
+      syncTrigger(sel);
+      if (chosen) {
+        if (typeof requestAnimationFrame === 'function') {
+          requestAnimationFrame(() => { if (chosen.isConnected) chosen.scrollIntoView({ block: 'nearest' }); });
+        } else {
+          chosen.scrollIntoView({ block: 'nearest' });
+        }
+      }
+
+      menu.addEventListener('keydown', (e) => {
+        const items = [...menu.querySelectorAll('.qs-dd-item:not(:disabled)')];
+        const i = items.indexOf(document.activeElement);
+        if (e.key === 'Escape') { e.preventDefault(); closeMenu(true); return; }
+        if (e.key === 'ArrowDown') { e.preventDefault(); (items[Math.min(items.length - 1, Math.max(0, i + 1))] || items[0])?.focus(); }
+        if (e.key === 'ArrowUp') { e.preventDefault(); (items[Math.max(0, i - 1)] || items[0])?.focus(); }
+      });
+    }
+
+    function upgradeSelect(sel) {
+      if (!sel || sel.tagName !== 'SELECT' || sel.dataset.qsDd) return;
+      sel.dataset.qsDd = '1';
+      const trig = element('button', 'qs-dd-trigger');
+      trig.type = 'button';
+      trig.tabIndex = -1;
+      trig.setAttribute('aria-hidden', 'true');
+      trig.dataset.tone = selectTone(sel);
+      trig.innerHTML = '<span class="qs-dd-label"></span><span class="qs-dd-chev" aria-hidden="true"></span>';
+      trig._qsLabelEl = trig.querySelector('.qs-dd-label');
+      sel._qsTrigger = trig;
+      const bankRow = sel.closest('.inverter-bank-row');
+      if (bankRow) {
+        const box = element('div', 'qs-dd-box ' + (sel.classList.contains('inverter-bank-make') ? 'bank-make-box' : 'bank-model-box'));
+        sel.before(box);
+        box.append(trig, sel);
+      } else {
+        const host = sel.closest('.field');
+        if (host) host.classList.add('qs-dd-host');
+        sel.before(trig);
+      }
+      sel.classList.add('qs-dd-native');
+      ENHANCED_SELECTS.push(sel);
+      syncTrigger(sel);
+
+      sel.addEventListener('mousedown', (e) => {
+        if (e.button !== 0 || sel.disabled) return;
+        e.preventDefault();
+        sel.focus({ preventScroll: true });
+        openMenu(sel);
+      });
+      sel.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && activeMenu) {
+          e.preventDefault();
+          closeMenu(true);
+          return;
+        }
+        if (sel.disabled) return;
+        if ([' ', 'Enter', 'ArrowDown', 'ArrowUp', 'F4'].includes(e.key)) {
+          e.preventDefault();
+          openMenu(sel);
+        }
+      });
+      sel.addEventListener('focus', () => trig.classList.add('is-focused'));
+      sel.addEventListener('blur', () => trig.classList.remove('is-focused'));
+      sel.addEventListener('change', () => syncAllTriggers());
+      sel.addEventListener('input', () => syncAllTriggers());
+      sel.addEventListener('qs:sync', () => syncTrigger(sel));
+      const customPartner = sel.id ? $(sel.id + 'Custom') : null;
+      if (customPartner) customPartner.addEventListener('input', () => syncTrigger(sel));
+      const obs = new MutationObserver(() => syncTrigger(sel));
+      obs.observe(sel, { childList: true, subtree: true, attributes: true, attributeFilter: ['disabled'] });
+    }
+
+    function upgradeEquipmentSelects() {
+      ['coverSystemType', 'moduleMake', 'moduleModel', 'moduleTech', 'inverterMake', 'inverterModel', 'optimizerSystem', 'optimizerModel', 'inverterMixedSelect', 'mountMake', 'cableMake', 'roofType'].forEach((id) => upgradeSelect($(id)));
+      const bankEditor = $('inverterBankEditor');
+      if (bankEditor) {
+        scanBankFn = () => bankEditor.querySelectorAll('select').forEach(upgradeSelect);
+        scanBankFn();
+        new MutationObserver(scanBankFn).observe(bankEditor, { childList: true });
+      }
+      document.addEventListener('mousedown', (e) => {
+        if (!activeMenu) return;
+        if (e.target.closest('.qs-dd-menu') || e.target === activeSelect || e.target.closest?.('.qs-dd-trigger') === activeSelect?._qsTrigger) return;
+        closeMenu(false);
+      }, true);
+      window.addEventListener('resize', () => closeMenu(false));
+      panel.addEventListener('scroll', () => {
+        if (!activeMenu || performance.now() - menuOpenedAt < 100) return;
+        closeMenu(false);
+      }, { passive: true });
+    }
+    upgradeEquipmentSelects();
+
+    document.addEventListener('qs:rendered', () => { update(); syncAllTriggers(); });
+    window.AdditionalSystems.sync(window.Render.lastState||window.Render.readState());update();syncAllTriggers();
   }
   document.addEventListener('DOMContentLoaded', boot);
 })();

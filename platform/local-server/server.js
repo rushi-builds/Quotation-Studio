@@ -1244,9 +1244,9 @@ function parseSignupRole(raw) {
   if (key === 'admin') return { error: 'Admin role is assigned by the system only.' };
   if (key === 'owner') return { role: 'owner', roleCustom: null, roleLabel: 'Owner' };
   if (key === 'manager') return { role: 'manager', roleCustom: null, roleLabel: 'Manager' };
-  if (key === 'sales') return { role: 'sales', roleCustom: null, roleLabel: 'Sales' };
-  if (key === 'production') return { role: 'production', roleCustom: null, roleLabel: 'Production' };
-  if (key === 'site_engineer' || key === 'site engineer') return { role: 'site_engineer', roleCustom: null, roleLabel: 'Site Engineer' };
+  if (key === 'editor' || key === 'sales') return { role: 'sales', roleCustom: null, roleLabel: 'Editor' };
+  if (key === 'production') return { role: 'production', roleCustom: null, roleLabel: 'Editor' };
+  if (key === 'site_engineer' || key === 'site engineer') return { role: 'site_engineer', roleCustom: null, roleLabel: 'Editor' };
   if (key === 'viewer') return { role: 'viewer', roleCustom: null, roleLabel: 'Viewer' };
   return { role: 'custom', roleCustom: typed, roleLabel: typed };
 }
@@ -1279,9 +1279,7 @@ function roleDisplay(u) {
   if (r === 'admin') return 'Admin';
   if (r === 'owner') return 'Owner';
   if (r === 'manager') return 'Manager';
-  if (r === 'sales') return 'Sales';
-  if (r === 'production') return 'Production';
-  if (r === 'site_engineer') return 'Site Engineer';
+  if (r === 'sales' || r === 'editor' || r === 'production' || r === 'site_engineer') return 'Editor';
   if (r === 'viewer') return 'Viewer';
   if (u.role_custom) return String(u.role_custom);
   return u.role || '';
@@ -1704,7 +1702,7 @@ async function handleApi(req, res, url) {
       if (roleKey === 'admin') return sendJson(res, 400, { error: 'Admin role is assigned by the system only.' });
       if (roleKey === 'owner') role = 'owner';
       else if (roleKey === 'manager') role = 'manager';
-      else if (roleKey === 'sales') role = 'sales';
+      else if (roleKey === 'sales' || roleKey === 'editor') role = 'sales';
       else if (roleKey === 'production') role = 'production';
       else if (roleKey === 'site_engineer') role = 'site_engineer';
       else if (roleKey === 'viewer') role = 'viewer';
@@ -1990,10 +1988,17 @@ async function handleApi(req, res, url) {
         name: user.name,
         phone: user.phone || '',
         roleCustom: user.role_custom || null,
+        department: user.department || '',
         instagram: user.instagram_url || '',
         linkedin: user.linkedin_url || '',
         custom: user.custom_url || ''
       };
+      if (body.department != null) {
+        if (!canManageTeam(user)) {
+          return sendJson(res, 403, { error: 'Only admin or manager can change departments.' });
+        }
+        next.department = departmentValue(body.department);
+      }
       if (body.name != null) {
         const name = String(body.name || '').trim().replace(/\s+/g, ' ');
         if (!name) return sendJson(res, 400, { error: 'Name cannot be empty.' });
@@ -2065,6 +2070,7 @@ async function handleApi(req, res, url) {
       user.name = next.name;
       user.phone = next.phone;
       user.role_custom = next.roleCustom;
+      user.department = next.department;
       user.instagram_url = next.instagram;
       user.linkedin_url = next.linkedin;
       user.custom_url = next.custom;
@@ -3430,7 +3436,8 @@ async function handleApi(req, res, url) {
         departments: DEPARTMENTS,
         roles: [
           { id: 'owner', label: 'Owner', canWrite: true, canManageTeam: true },
-          { id: 'sales', label: 'Sales', canWrite: true, canManageTeam: false },
+          { id: 'manager', label: 'Manager', canWrite: true, canManageTeam: true },
+          { id: 'sales', label: 'Editor', canWrite: true, canManageTeam: false },
           { id: 'viewer', label: 'Viewer', canWrite: false, canManageTeam: false },
           { id: 'custom', label: 'Custom title', canWrite: true, canManageTeam: false, acceptsTitle: true }
         ]
@@ -3451,9 +3458,20 @@ async function handleApi(req, res, url) {
       const target = (db.users || []).find((u) => u.id === targetId);
       if (!target) return sendJson(res, 404, { error: 'User not found' });
 
-      /* Admin account cannot be demoted. */
-      if (isAdminEmail(target) && wanted !== 'admin') {
-        return sendJson(res, 403, { error: 'Admin role is permanent and cannot be changed.' });
+      /* Admin account cannot be demoted, but Admin may update or clear their
+         own display title (`roleCustom`). */
+      if (isAdminEmail(target)) {
+        if (wanted !== 'admin' || target.id !== user.id) {
+          return sendJson(res, 403, { error: 'Admin role is permanent and cannot be changed.' });
+        }
+        const adminTitle = rawTitle ? rawTitle.trim().slice(0, 60) : null;
+        target.role = 'admin';
+        target.role_custom = adminTitle;
+        target.updated_at = nowISO();
+        logActivity(db, req, user, 'member.role_changed', 'user', target.id, target.name,
+          adminTitle ? 'Display title set to ' + adminTitle : 'Display title cleared');
+        saveDb(db);
+        return sendJson(res, 200, { member: selfMemberPayload(target) });
       }
       if (wanted === 'admin') {
         return sendJson(res, 400, { error: 'Admin role is assigned by the system only.' });
@@ -3463,7 +3481,7 @@ async function handleApi(req, res, url) {
       let newRole = 'sales', roleCustom = null;
       if (wKey === 'owner') newRole = 'owner';
       else if (wKey === 'manager') newRole = 'manager';
-      else if (wKey === 'sales') newRole = 'sales';
+      else if (wKey === 'sales' || wKey === 'editor') newRole = 'sales';
       else if (wKey === 'production') newRole = 'production';
       else if (wKey === 'site_engineer') newRole = 'site_engineer';
       else if (wKey === 'viewer') newRole = 'viewer';
@@ -3592,9 +3610,10 @@ async function handleApi(req, res, url) {
         if (!target) { results.push({ id: uid, error: 'Not found' }); continue; }
         if (isAdminEmail(target)) { results.push({ id: uid, error: 'Admin cannot be changed' }); continue; }
         if (action === 'role') {
-          const newRole = String(body.role || '').toLowerCase().replace(/\s+/g, '_');
+          let newRole = String(body.role || '').toLowerCase().replace(/\s+/g, '_');
+          if (newRole === 'editor') newRole = 'sales';
           if (['owner','manager','sales','production','site_engineer','viewer'].includes(newRole)) {
-            target.role = newRole; target.updated_at = nowISO();
+            target.role = newRole; target.role_custom = null; target.updated_at = nowISO();
             results.push({ id: uid, ok: true, role: newRole });
           } else { results.push({ id: uid, error: 'Invalid role' }); }
         } else if (action === 'access') {

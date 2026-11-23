@@ -16,17 +16,13 @@
   const QUOTE_PAGE_SIZE = 20;
   let toastTimer = null;
 
-  const ROLE_LABEL = { admin: 'Admin', owner: 'Owner', manager: 'Manager', sales: 'Sales', production: 'Production', site_engineer: 'Site Engineer', viewer: 'Engineer', custom: 'Custom' };
-  /* The four built-in words the SERVER may send, in the vocabulary this UI
-     shows. `viewer` reads "Engineer" on screen everywhere — a label rename
-     only: the stored role, its rank and every gate are untouched. Anything
-     a member typed passes through verbatim, so a custom title is never
-     rewritten. */
-  const SERVER_ROLE_LABEL = { Admin: 'Admin', Owner: 'Owner', Manager: 'Manager', Sales: 'Sales', Production: 'Production', 'Site Engineer': 'Site Engineer', Viewer: 'Engineer', Custom: 'Custom' };
+  const ROLE_LABEL = { admin: 'Admin', owner: 'Owner', manager: 'Manager', editor: 'Editor', sales: 'Editor', production: 'Editor', site_engineer: 'Editor', viewer: 'Viewer', custom: 'Custom' };
+  const SERVER_ROLE_LABEL = { Admin: 'Admin', Owner: 'Owner', Manager: 'Manager', Editor: 'Editor', Sales: 'Editor', Production: 'Editor', 'Site Engineer': 'Editor', Viewer: 'Viewer', Custom: 'Custom' };
   function roleLabel(roleOrUser) {
     if (roleOrUser && typeof roleOrUser === 'object') {
+      const rawRole = String(roleOrUser.role || '').toLowerCase();
+      if (rawRole === 'custom' && roleOrUser.roleCustom) return roleOrUser.roleCustom;
       if (roleOrUser.roleLabel) return SERVER_ROLE_LABEL[roleOrUser.roleLabel] || roleOrUser.roleLabel;
-      if (roleOrUser.role === 'custom' && roleOrUser.roleCustom) return roleOrUser.roleCustom;
       return roleLabel(roleOrUser.role);
     }
     const r = String(roleOrUser || '').toLowerCase();
@@ -112,13 +108,7 @@
     if (!user) return false;
     return user.canManageTeam != null ? !!user.canManageTeam : (user.role === 'admin' || user.role === 'manager');
   }
-  const POWER_LABEL = { admin: 'Admin', owner: 'Owner', manager: 'Manager', sales: 'Sales', production: 'Production', site_engineer: 'Site Engineer', viewer: 'Engineer' };
-  /* S1 — the badge is the STORED role, so it can never read "Admin". The
-     backend already sends `power` derived from `role` alone; this clamps it a
-     second time so that no future backend change can put the word on screen.
-     Every member can see this panel, and an Admin badge would announce the
-     elevation to all of them. Note there is deliberately no 'admin' key in
-     POWER_LABEL either. */
+  const POWER_LABEL = { admin: 'Admin', owner: 'Owner', manager: 'Manager', editor: 'Editor', sales: 'Editor', production: 'Editor', site_engineer: 'Editor', viewer: 'Viewer' };
   function storedPowerWord(m) {
     if (m && m.power) return m.power;
     const r = String((m && m.role) || '').toLowerCase();
@@ -178,15 +168,21 @@
     $('userEmail').textContent = user.email || '';
     $('settingsName').textContent = user.name || '—';
     $('settingsEmail').textContent = user.email || '—';
+    if ($('settingsDept')) {
+      if (user.department) {
+        $('settingsDept').innerHTML = deptBadgeHtml(user.department);
+        $('settingsDept').hidden = false;
+      } else {
+        $('settingsDept').innerHTML = '';
+        $('settingsDept').hidden = true;
+      }
+    }
     if ($('settingsRole')) {
-      /* What a member typed when they signed up IS their role on screen. The
-         stored permission word only stands in when that field was left blank —
-         access is identical either way, because this is a label and not a
-         grant: `viewer` still gates every write wherever it is displayed. */
-      $('settingsRole').textContent = user.roleCustom || roleLabel(user);
+      $('settingsRole').textContent = roleLabel(user);
     }
     if ($('settingsSince')) $('settingsSince').textContent = memberSince(user);
     wireRolePencil();
+    wireProfileRoleControls();
     wireAddMember();
     wireResetPassword();
     wireBulkActions();
@@ -196,13 +192,13 @@
     /* Own pencil stays visible for everyone; only the affordance changes. */
     if ($('btnRoleEdit')) {
       const mine = canManage();
-      $('btnRoleEdit').title = mine ? 'Edit your role' : 'Ask admin to change it';
-      $('btnRoleEdit').setAttribute('aria-label', mine ? 'Edit your role' : 'Ask admin to change it');
+      $('btnRoleEdit').title = mine ? 'Edit role & department' : 'Ask admin to change it';
+      $('btnRoleEdit').setAttribute('aria-label', mine ? 'Edit role & department' : 'Ask admin to change it');
       $('btnRoleEdit').classList.toggle('is-locked', !mine);
     }
     if ($('profileName')) $('profileName').value = user.name || '';
     if ($('profilePhone')) $('profilePhone').value = user.phone || '';
-    if ($('profileTitle')) $('profileTitle').value = user.roleCustom || '';
+    syncProfileRoleFields();
     if ($('profileInstagram')) $('profileInstagram').value = user.instagram || '';
     if ($('profileLinkedin')) $('profileLinkedin').value = user.linkedin || '';
     if ($('profileCustom')) $('profileCustom').value = user.custom || '';
@@ -604,16 +600,143 @@
     return 'Member since ' + t.toLocaleDateString('en-IN', { month: 'short', year: 'numeric' });
   }
 
-  /* Own-role pencil — visible to everyone.
+  function profileDeptOptionsHtml(currentDept, allowSuperAdmin) {
+    const current = String(currentDept || '').trim();
+    const list = [];
+    const seen = new Set();
+    const add = (d) => {
+      const val = String(d || '').trim();
+      if (!val || seen.has(val)) return;
+      if (!allowSuperAdmin && val.toLowerCase() === 'super admin' && val !== current) return;
+      seen.add(val);
+      list.push(val);
+    };
+    if (allowSuperAdmin || current.toLowerCase() === 'super admin') add('Super Admin');
+    TEAM_DEPARTMENTS.forEach(add);
+    const known = list.includes(current);
+    let opts = '<option value=""' + (!current ? ' selected' : '') + '>— Select Department —</option>';
+    opts += list.map((d) =>
+      '<option value="' + escapeHtml(d) + '"' + (current === d ? ' selected' : '') + '>' + escapeHtml(d) + '</option>'
+    ).join('');
+    if (current && !known) {
+      opts += '<option value="' + escapeHtml(current) + '" selected>' + escapeHtml(current) + '</option>';
+    }
+    opts += '<option value="__custom__">Custom — type below</option>';
+    return opts;
+  }
 
-     ONE editor, gated by capability and never by a role string. canManage() is
-     true for an owner and for the designated ADMIN_EMAIL login (whose effective
-     powers already clear the owner gate). Anyone else gets a disabled pencil
-     that says who to ask.
+  function syncProfileRoleFields() {
+    if (!user) return;
+    const manage = canManage();
+    const isAdminUser = !!user.isAdmin;
+    const deptLocked = $('profileDepartmentLocked');
+    const deptSel = $('profileDepartment');
+    const deptCustom = $('profileDepartmentCustom');
+    const roleLocked = $('profileRoleLocked');
+    const roleSel = $('profileRoleSelect');
+    const adminRow = $('profileAdminRoleRow');
+    const titleInp = $('profileTitle');
 
-     There is NO "Admin" dropdown option and no elevation control. Elevation is a
-     TYPED TITLE: the designated admin types admin / Admin / ADMIN into the title
-     Admin role is permanent (system-assigned). */
+    if (deptLocked) {
+      deptLocked.hidden = manage;
+      deptLocked.value = user.department || 'Not assigned';
+    }
+    if (deptSel) {
+      deptSel.hidden = !manage;
+      if (manage) {
+        deptSel.innerHTML = profileDeptOptionsHtml(user.department, isAdminUser);
+        if (deptCustom) {
+          deptCustom.hidden = deptSel.value !== '__custom__';
+          deptCustom.value = '';
+        }
+      }
+    }
+    if (deptCustom && !manage) deptCustom.hidden = true;
+
+    const deptLabel = document.querySelector('#profileDepartmentField label');
+    if (deptLabel) deptLabel.setAttribute('for', manage ? 'profileDepartment' : 'profileDepartmentLocked');
+
+    if (roleLocked) {
+      roleLocked.hidden = manage;
+      roleLocked.value = roleLabel(user);
+    }
+    if (adminRow) adminRow.hidden = !(manage && isAdminUser);
+    if (roleSel) {
+      roleSel.hidden = !(manage && !isAdminUser);
+      if (manage && !isAdminUser) {
+        roleSel.innerHTML = roleOptionsHtml(user.role, user.roleCustom);
+      }
+    }
+    if (titleInp) {
+      if (!manage) {
+        titleInp.hidden = true;
+      } else if (isAdminUser) {
+        titleInp.hidden = false;
+        titleInp.readOnly = false;
+        titleInp.value = user.roleCustom || '';
+        titleInp.placeholder = 'Optional display title (leave blank for Admin)';
+      } else {
+        const isCustom = roleSel ? roleSel.value === 'custom' : String(user.role || '').toLowerCase() === 'custom';
+        titleInp.hidden = !isCustom;
+        titleInp.readOnly = false;
+        titleInp.value = user.roleCustom || '';
+        titleInp.placeholder = 'Type custom role title';
+      }
+    }
+    const roleLabelEl = document.querySelector('#profileRoleField label');
+    if (roleLabelEl) {
+      roleLabelEl.setAttribute('for', !manage ? 'profileRoleLocked' : (isAdminUser ? 'profileTitle' : 'profileRoleSelect'));
+    }
+  }
+
+  function wireProfileRoleControls() {
+    const deptLocked = $('profileDepartmentLocked');
+    const deptSel = $('profileDepartment');
+    const deptCustom = $('profileDepartmentCustom');
+    const roleLocked = $('profileRoleLocked');
+    const roleSel = $('profileRoleSelect');
+    const adminRow = $('profileAdminRoleRow');
+    const titleInp = $('profileTitle');
+
+    if (deptLocked && !deptLocked.dataset.wired) {
+      deptLocked.dataset.wired = '1';
+      deptLocked.addEventListener('click', () => {
+        toast('Your department was set by admin. Ask admin to change it.');
+      });
+    }
+    if (roleLocked && !roleLocked.dataset.wired) {
+      roleLocked.dataset.wired = '1';
+      roleLocked.addEventListener('click', () => {
+        toast('Your role was set when the account was created. Ask admin to change it.');
+      });
+    }
+    if (deptSel && !deptSel.dataset.wired) {
+      deptSel.dataset.wired = '1';
+      deptSel.addEventListener('change', () => {
+        if (!deptCustom) return;
+        const custom = deptSel.value === '__custom__';
+        deptCustom.hidden = !custom;
+        if (custom) { deptCustom.value = ''; deptCustom.focus(); }
+      });
+    }
+    if (roleSel && !roleSel.dataset.wired) {
+      roleSel.dataset.wired = '1';
+      roleSel.addEventListener('change', () => {
+        if (!titleInp) return;
+        const isCustom = roleSel.value === 'custom';
+        titleInp.hidden = !isCustom;
+        if (isCustom) titleInp.focus();
+      });
+    }
+    if (adminRow && !adminRow.dataset.wired) {
+      adminRow.dataset.wired = '1';
+      adminRow.addEventListener('click', () => {
+        if (titleInp && !titleInp.hidden) titleInp.focus();
+        toast('System Admin access stays permanent — edit your Display Title or Department here.');
+      });
+    }
+  }
+
   function wireRolePencil() {
     const btn = $('btnRoleEdit');
     const box = $('roleEditor');
@@ -622,7 +745,7 @@
     btn.addEventListener('click', () => {
       if (!canManage()) {
         btn.title = 'Ask admin to change it';
-        toast('Ask admin to change it');
+        toast('Your role & department were set by admin. Ask admin to change it.');
         return;
       }
       if (!box.hidden) { box.hidden = true; box.replaceChildren(); return; }
@@ -631,16 +754,32 @@
     });
   }
 
-  /* Role editor: Only admin can edit roles. Users see their role as read-only. */
   function wireRoleEditor(box, btn) {
-    /* Only admin can edit roles — everyone else sees read-only display */
-    if (!(user && user.isAdmin)) {
+    if (!canManage()) {
       const note = document.createElement('div');
       note.className = 'role-note';
       note.textContent = 'Your role is set by admin. Contact admin to change it.';
       box.append(note);
       return;
     }
+
+    const isAdminUser = !!(user && user.isAdmin);
+    const deptSel = document.createElement('select');
+    deptSel.className = 'role-select';
+    deptSel.setAttribute('aria-label', 'Your department');
+    deptSel.innerHTML = profileDeptOptionsHtml(user && user.department, isAdminUser);
+
+    const deptCustom = document.createElement('input');
+    deptCustom.type = 'text';
+    deptCustom.className = 'role-title';
+    deptCustom.maxLength = 40;
+    deptCustom.placeholder = 'Type custom department';
+    deptCustom.hidden = deptSel.value !== '__custom__';
+    deptCustom.setAttribute('aria-label', 'Custom department');
+    deptSel.addEventListener('change', () => {
+      deptCustom.hidden = deptSel.value !== '__custom__';
+      if (!deptCustom.hidden) deptCustom.focus();
+    });
 
     const sel = document.createElement('select');
     sel.className = 'role-select';
@@ -652,37 +791,27 @@
     title.maxLength = 60;
     title.setAttribute('aria-label', 'Display title');
 
-    /* Admin cannot change their own role — it's permanent. */
-    if (user && user.isAdmin) {
-      const note = document.createElement('div');
-      note.className = 'role-note';
-      note.textContent = 'Admin role is permanent.';
-      box.append(note);
-      return;
-    }
+    const adminChip = document.createElement('span');
+    adminChip.className = 'role-perm-chip';
+    adminChip.textContent = 'Admin (permanent)';
+    adminChip.title = 'System Admin permission is permanent';
 
-    ['owner', 'manager', 'sales', 'production', 'site_engineer', 'viewer'].forEach((r) => {
-      const o = document.createElement('option');
-      o.value = r; o.textContent = roleLabel(r);
-      if (user.role === r) o.selected = true;
-      sel.append(o);
-    });
-    const customOpt = document.createElement('option');
-    customOpt.value = 'custom';
-    customOpt.textContent = 'Custom — type below';
-    if (user.role === 'custom') customOpt.selected = true;
-    sel.append(customOpt);
-
-    title.value = user.roleCustom || '';
-    function syncTitle() {
-      const v = sel.value;
-      const titleable = v === 'custom';
-      title.hidden = !titleable;
-      title.disabled = false;
-      title.placeholder = 'Type a title (for example Project lead)';
+    if (!isAdminUser) {
+      sel.innerHTML = roleOptionsHtml(user.role, user.roleCustom).replace('<option value="">— Select Role —</option>', '');
+      title.value = user.roleCustom || '';
+      const syncTitle = () => {
+        const titleable = sel.value === 'custom';
+        title.hidden = !titleable;
+        title.disabled = false;
+        title.placeholder = 'Type custom role title';
+      };
+      sel.addEventListener('change', syncTitle);
+      syncTitle();
+    } else {
+      title.hidden = false;
+      title.value = user.roleCustom || '';
+      title.placeholder = 'Optional title (blank = none)';
     }
-    sel.addEventListener('change', syncTitle);
-    syncTitle();
 
     const save = document.createElement('button');
     save.type = 'button'; save.className = 'role-save'; save.textContent = 'Save';
@@ -691,38 +820,69 @@
     cancel.addEventListener('click', () => { box.hidden = true; box.replaceChildren(); btn.focus(); });
 
     save.addEventListener('click', async () => {
-      const v = sel.value;
+      let nextDept = deptSel.value;
+      if (nextDept === '__custom__') {
+        nextDept = deptCustom.value.trim();
+        if (!nextDept) { toast('Enter a department name'); deptCustom.focus(); return; }
+      }
+      const prevDept = String((user && user.department) || '');
       const t = title.value.trim();
-      if (v === 'custom' && !t) { toast('Enter a title, or pick a power level'); return; }
-      const titleToSend = t;
+      if (!isAdminUser && sel.value === 'custom' && !t) {
+        toast('Enter a custom role title, or pick a permission level');
+        title.focus();
+        return;
+      }
+
       save.disabled = true;
       try {
-        const out = await api.setTeamRole(user.id, v, titleToSend);
-        const m = (out && out.member) || null;
-        if (m) {
-          user.role = m.role;
-          user.roleCustom = m.roleCustom || null;
-          user.roleLabel = m.roleLabel || roleLabel(m.role);
-          if (m.isAdmin != null) user.isAdmin = !!m.isAdmin;
-          user.canWrite = m.canWrite != null ? !!m.canWrite : user.canWrite;
-          user.canManageTeam = m.canManageTeam != null ? !!m.canManageTeam : user.canManageTeam;
+        if (nextDept !== prevDept) {
+          const deptOut = await api.setTeamDepartment(user.id, nextDept);
+          if (deptOut && deptOut.member) user.department = deptOut.member.department || '';
+          else user.department = nextDept;
+        }
+        if (isAdminUser) {
+          const out = await api.setTeamRole(user.id, 'admin', t);
+          if (out && out.member) {
+            user.roleCustom = out.member.roleCustom || null;
+            user.roleLabel = out.member.roleLabel || 'Admin';
+          } else {
+            user.roleCustom = t || null;
+          }
         } else {
-          user.role = (v === 'custom' && t) ? 'custom' : v;
-          user.roleCustom = (v === 'custom' && t) ? t : null;
-          user.roleLabel = user.roleCustom || roleLabel(v);
+          const v = sel.value;
+          const out = await api.setTeamRole(user.id, v, v === 'custom' ? t : '');
+          const m = (out && out.member) || null;
+          if (m) {
+            user.role = m.role;
+            user.roleCustom = m.roleCustom || null;
+            user.roleLabel = m.roleLabel || roleLabel(m.role);
+            if (m.isAdmin != null) user.isAdmin = !!m.isAdmin;
+            user.canWrite = m.canWrite != null ? !!m.canWrite : user.canWrite;
+            user.canManageTeam = m.canManageTeam != null ? !!m.canManageTeam : user.canManageTeam;
+          } else {
+            user.role = (v === 'custom' && t) ? 'custom' : v;
+            user.roleCustom = (v === 'custom' && t) ? t : null;
+            user.roleLabel = user.roleCustom || roleLabel(v);
+          }
         }
         box.hidden = true; box.replaceChildren();
         showApp();
         refreshTeamPanel();
-        toast('Role saved');
+        if (window.QSDashHome && window.QSDashHome.refresh) window.QSDashHome.refresh();
+        toast('Profile role & department updated');
       } catch (err) {
         save.disabled = false;
-        toast(err.message || 'Could not change role');
+        toast(err.message || 'Could not update profile');
       }
     });
 
-    box.replaceChildren(sel, title, save, cancel);
-    sel.focus();
+    if (isAdminUser) {
+      box.replaceChildren(deptSel, deptCustom, adminChip, title, save, cancel);
+      deptSel.focus();
+    } else {
+      box.replaceChildren(deptSel, deptCustom, sel, title, save, cancel);
+      sel.focus();
+    }
   }
 
   /* Team panel. Columns: name, contact, stored-role badge, last sign-in (from
@@ -892,11 +1052,12 @@
     };
     set('miAvatar', (String(m.name || '?').trim().charAt(0) || '?').toUpperCase());
     set('miName', m.name || '—');
-    set('miSubtitle', powerLabel(pwr));
+    set('miSubtitle', m.department ? m.department + ' · ' + powerLabel(pwr) : powerLabel(pwr));
     /* Every member receives these fields — the eye opens the same card for
        everyone — so this is an honest reading of the row, never an unhide. */
     set('miEmail', m.email || 'Not shared');
     set('miPhone', m.phone || 'Not added yet');
+    set('miDepartment', m.department || '—');
     set('miTitle', m.roleCustom || '—');
     set('miRole', powerLabel(pwr));
     set('miFirst', m.createdAt ? fmtDate(m.createdAt) : '—');
@@ -985,19 +1146,17 @@
   }
 
   const TEAM_DEPARTMENTS = [
-    'Owner', 'Management', 'Sales', 'Estimation', 'Design', 'Procurement',
+    'Management', 'Sales', 'Estimation', 'Design', 'Procurement',
     'Production', 'Stores', 'Quality', 'Dispatch', 'Site', 'Accounts', 'HR & Admin',
     'Project Engineer', 'Site Engineer', 'Electrical Engineer', 'Civil Engineer',
-    'Engineer', 'Manager', 'Technical', 'HR'
+    'Technical'
   ];
 
   const TEAM_ROLES = [
-    { value: 'sales', label: 'sales' },
-    { value: 'owner', label: 'owner' },
-    { value: 'manager', label: 'manager' },
-    { value: 'production', label: 'production' },
-    { value: 'site_engineer', label: 'site engineer' },
-    { value: 'viewer', label: 'viewer' }
+    { value: 'owner', label: 'Owner' },
+    { value: 'manager', label: 'Manager' },
+    { value: 'sales', label: 'Editor' },
+    { value: 'viewer', label: 'Viewer' }
   ];
 
   function deptToneAndIcon(label) {
@@ -1084,7 +1243,10 @@
   }
 
   function roleOptionsHtml(role, roleCustom) {
-    const current = String(role || '').toLowerCase();
+    let current = String(role || '').toLowerCase();
+    if (current === 'production' || current === 'site_engineer' || current === 'editor') {
+      current = 'sales';
+    }
     const known = TEAM_ROLES.some((r) => r.value === current);
     let opts = '<option value=""' + (!current ? ' selected' : '') + '>— Select Role —</option>';
     opts += TEAM_ROLES.map((r) =>
@@ -1242,6 +1404,10 @@
           sel.disabled = true;
           try {
             const out = await api.setTeamDepartment(id, value);
+            if (id === user.id && out && out.member) {
+              user.department = out.member.department || '';
+              showApp();
+            }
             if (out && out.member && out.member.department && out.member.department !== value.trim().slice(0, 40)) {
               toast('Department saved as ' + out.member.department);
             } else {
@@ -1267,7 +1433,11 @@
           }
           input.disabled = true;
           try {
-            await api.setTeamDepartment(id, value);
+            const out = await api.setTeamDepartment(id, value);
+            if (id === user.id && out && out.member) {
+              user.department = out.member.department || '';
+              showApp();
+            }
             toast('Department updated');
             await refreshTeamPanel();
           } catch (err) {
@@ -2199,7 +2369,6 @@
       $('btnSaveProfile').addEventListener('click', async () => {
         const name = ($('profileName') && $('profileName').value || '').trim();
         const phone = ($('profilePhone') && $('profilePhone').value || '').trim();
-        const title = ($('profileTitle') && $('profileTitle').value || '').trim();
         const instagram = (($('profileInstagram') && $('profileInstagram').value) || '').trim();
         const linkedin = (($('profileLinkedin') && $('profileLinkedin').value) || '').trim();
         const custom = (($('profileCustom') && $('profileCustom').value) || '').trim();
@@ -2210,21 +2379,73 @@
           toast('Name cannot be empty');
           return;
         }
-        /* Read back in English before anything is written. This updates
-           display details only — the job title never decides access. */
+
+        const manage = canManage();
+        const isAdminUser = !!(user && user.isAdmin);
+        const payload = { name, phone, instagram, linkedin, custom };
+        let nextRole = null;
+        let nextTitle = '';
+        let roleChanged = false;
+
+        if (manage) {
+          const deptSel = $('profileDepartment');
+          const deptInp = $('profileDepartmentCustom');
+          if (deptSel) {
+            let deptVal = deptSel.value;
+            if (deptVal === '__custom__') {
+              deptVal = (deptInp && deptInp.value || '').trim();
+              if (!deptVal) {
+                toast('Please enter a department name');
+                if (deptInp) deptInp.focus();
+                return;
+              }
+            }
+            payload.department = deptVal;
+          }
+
+          if (isAdminUser) {
+            payload.title = ($('profileTitle') && $('profileTitle').value || '').trim();
+          } else if ($('profileRoleSelect')) {
+            nextRole = $('profileRoleSelect').value;
+            nextTitle = ($('profileTitle') && $('profileTitle').value || '').trim();
+            if (nextRole === 'custom' && !nextTitle) {
+              toast('Please enter a custom role title');
+              if ($('profileTitle')) $('profileTitle').focus();
+              return;
+            }
+            const curNorm = ['production', 'site_engineer', 'editor'].includes(String(user.role || '').toLowerCase())
+              ? 'sales'
+              : String(user.role || '').toLowerCase();
+            roleChanged = Boolean(nextRole && (nextRole !== curNorm || (nextRole === 'custom' && nextTitle !== String(user.roleCustom || ''))));
+          }
+        }
+
         $('btnSaveProfile').disabled = true;
         const ok = await confirmDialog({
           title: 'Save your profile?',
-          body: 'Your display name, contact number, job title and social links will be updated across the workspace. Your access does not change.',
+          body: roleChanged
+            ? 'Your profile details, department and role will be updated across the workspace.'
+            : 'Your profile details will be updated across the workspace.',
           confirm: 'Save changes'
         });
         if (!ok) { $('btnSaveProfile').disabled = false; return; }
         try {
-          const r = await api.updateProfile({ name, phone, title, instagram, linkedin, custom });
+          const r = await api.updateProfile(payload);
           user = r.user;
+          if (manage && !isAdminUser && roleChanged && nextRole) {
+            const rOut = await api.setTeamRole(user.id, nextRole, nextRole === 'custom' ? nextTitle : '');
+            if (rOut && rOut.member) {
+              user.role = rOut.member.role;
+              user.roleCustom = rOut.member.roleCustom || null;
+              user.roleLabel = rOut.member.roleLabel || roleLabel(rOut.member.role);
+              user.canWrite = rOut.member.canWrite;
+              user.canManageTeam = rOut.member.canManageTeam;
+            }
+          }
           showApp();
           await renderHome();
           refreshProfileNudge();
+          refreshTeamPanel();
           if (msg) msg.textContent = 'Profile saved.';
           toast('Profile saved');
         } catch (err) {
@@ -2579,6 +2800,38 @@
     }
   }
 
+  function pickBulkRole(count) {
+    const dlg = $('bulkRoleDialog');
+    if (!dlg) {
+      const r = prompt('Enter role for ' + count + ' members (owner/manager/editor/viewer):', 'editor');
+      return Promise.resolve(r ? r.trim().toLowerCase().replace(/\s+/g, '_') : null);
+    }
+    return new Promise((resolve) => {
+      if ($('brCount')) $('brCount').textContent = String(count);
+      if ($('bulkRoleSelect')) $('bulkRoleSelect').value = 'sales';
+      let done = false;
+      const finish = (val) => {
+        if (done) return;
+        done = true;
+        closeDialog('bulkRoleDialog');
+        dlg.removeEventListener('cancel', onCancel);
+        if ($('brCancel')) $('brCancel').removeEventListener('click', onCancel);
+        if ($('brApply')) $('brApply').removeEventListener('click', onApply);
+        resolve(val);
+      };
+      const onCancel = (e) => { if (e && e.preventDefault) e.preventDefault(); finish(null); };
+      const onApply = () => {
+        const val = ($('bulkRoleSelect') && $('bulkRoleSelect').value) || 'sales';
+        finish(val);
+      };
+      dlg.addEventListener('cancel', onCancel);
+      if ($('brCancel')) $('brCancel').addEventListener('click', onCancel);
+      if ($('brApply')) $('brApply').addEventListener('click', onApply);
+      if (typeof dlg.showModal === 'function') dlg.showModal();
+      else dlg.setAttribute('open', '');
+    });
+  }
+
   /* ---------- Bulk Actions in Team Panel ---------- */
   function wireBulkActions() {
     const bar = $('bulkActionBar');
@@ -2603,9 +2856,9 @@
         if (!ids.length) { toast('Select at least one member'); return; }
         let opts = {};
         if (action === 'role') {
-          const role = prompt('Enter role for ' + ids.length + ' members (owner/manager/sales/production/site_engineer/viewer):', 'sales');
+          const role = await pickBulkRole(ids.length);
           if (!role) return;
-          opts.role = role.trim().toLowerCase().replace(/\s+/g, '_');
+          opts.role = role;
         } else if (action === 'access') {
           opts.fullAccess = confirm('Grant Full Access to ' + ids.length + ' members?');
         } else if (action === 'delete') {

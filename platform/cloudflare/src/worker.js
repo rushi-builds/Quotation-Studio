@@ -379,9 +379,9 @@ function parseSignupRole(raw) {
   if (key === 'admin') return { error: 'Admin role is assigned by the system only.' };
   if (key === 'owner') return { role: 'owner', roleCustom: null, roleLabel: 'Owner' };
   if (key === 'manager') return { role: 'manager', roleCustom: null, roleLabel: 'Manager' };
-  if (key === 'sales') return { role: 'sales', roleCustom: null, roleLabel: 'Sales' };
-  if (key === 'production') return { role: 'production', roleCustom: null, roleLabel: 'Production' };
-  if (key === 'site_engineer' || key === 'site engineer') return { role: 'site_engineer', roleCustom: null, roleLabel: 'Site Engineer' };
+  if (key === 'editor' || key === 'sales') return { role: 'sales', roleCustom: null, roleLabel: 'Editor' };
+  if (key === 'production') return { role: 'production', roleCustom: null, roleLabel: 'Editor' };
+  if (key === 'site_engineer' || key === 'site engineer') return { role: 'site_engineer', roleCustom: null, roleLabel: 'Editor' };
   if (key === 'viewer') return { role: 'viewer', roleCustom: null, roleLabel: 'Viewer' };
   return { role: 'custom', roleCustom: typed, roleLabel: typed };
 }
@@ -409,9 +409,7 @@ function roleDisplay(u) {
   if (r === 'admin') return 'Admin';
   if (r === 'owner') return 'Owner';
   if (r === 'manager') return 'Manager';
-  if (r === 'sales') return 'Sales';
-  if (r === 'production') return 'Production';
-  if (r === 'site_engineer') return 'Site Engineer';
+  if (r === 'sales' || r === 'editor' || r === 'production' || r === 'site_engineer') return 'Editor';
   if (r === 'viewer') return 'Viewer';
   if (u.role_custom) return String(u.role_custom);
   return u.role || '';
@@ -1959,7 +1957,7 @@ async function handleApi(request, env, url, ctx) {
       let role = 'sales', roleCustom = null;
       if (roleKey === 'owner') role = 'owner';
       else if (roleKey === 'manager') role = 'manager';
-      else if (roleKey === 'sales') role = 'sales';
+      else if (roleKey === 'sales' || roleKey === 'editor') role = 'sales';
       else if (roleKey === 'production') role = 'production';
       else if (roleKey === 'site_engineer') role = 'site_engineer';
       else if (roleKey === 'viewer') role = 'viewer';
@@ -2258,10 +2256,17 @@ async function handleApi(request, env, url, ctx) {
         name: sessionUser.name,
         phone: sessionUser.phone || '',
         roleCustom: sessionUser.role_custom || null,
+        department: sessionUser.department || '',
         instagram: sessionUser.instagram_url || '',
         linkedin: sessionUser.linkedin_url || '',
         custom: sessionUser.custom_url || ''
       };
+      if (body.department != null) {
+        if (!canManageTeam(sessionUser, env)) {
+          return json({ error: 'Only admin or manager can change departments.' }, 403);
+        }
+        next.department = departmentValue(body.department);
+      }
       if (body.name != null) {
         const name = String(body.name || '').trim().replace(/\s+/g, ' ');
         if (!name) return json({ error: 'Name cannot be empty.' }, 400);
@@ -2337,12 +2342,13 @@ async function handleApi(request, env, url, ctx) {
          it appears in no gate and no query that decides permission. */
       await run(
         db,
-        `UPDATE users SET name = ?, phone = ?, role_custom = ?, instagram_url = ?, linkedin_url = ?, custom_url = ?, profile_done = 1, updated_at = ? WHERE id = ?`,
-        next.name, next.phone, next.roleCustom, next.instagram, next.linkedin, next.custom, nowISO(), sessionUser.id
+        `UPDATE users SET name = ?, phone = ?, role_custom = ?, department = ?, instagram_url = ?, linkedin_url = ?, custom_url = ?, profile_done = 1, updated_at = ? WHERE id = ?`,
+        next.name, next.phone, next.roleCustom, next.department, next.instagram, next.linkedin, next.custom, nowISO(), sessionUser.id
       );
       sessionUser.name = next.name;
       sessionUser.phone = next.phone;
       sessionUser.role_custom = next.roleCustom;
+      sessionUser.department = next.department;
       sessionUser.instagram_url = next.instagram;
       sessionUser.linkedin_url = next.linkedin;
       sessionUser.custom_url = next.custom;
@@ -3735,9 +3741,10 @@ async function handleApi(request, env, url, ctx) {
         departments: DEPARTMENTS,
         roles: [
           { id: 'owner', label: 'Owner', canWrite: true, canManageTeam: true },
-          { id: 'sales', label: 'Sales', canWrite: true, canManageTeam: false },
+          { id: 'manager', label: 'Manager', canWrite: true, canManageTeam: true },
+          { id: 'sales', label: 'Editor', canWrite: true, canManageTeam: false },
           { id: 'viewer', label: 'Viewer', canWrite: false, canManageTeam: false },
-          /* A custom entry is sales-level write access plus whatever title the
+          /* A custom entry is editor-level write access plus whatever title the
              member typed. Titles are unrestricted — the power badge above is
              the truth, so no blocklist is needed or wanted. */
           { id: 'custom', label: 'Custom title', canWrite: true, canManageTeam: false, acceptsTitle: true },
@@ -3760,9 +3767,23 @@ async function handleApi(request, env, url, ctx) {
       const target = await one(db, 'SELECT * FROM users WHERE id = ?', targetId);
       if (!target) return json({ error: 'User not found' }, 404);
 
-      /* Admin account (ADMIN_EMAIL) cannot be demoted. */
-      if (isAdminEmail(target, env) && wanted !== 'admin') {
-        return json({ error: 'Admin role is permanent and cannot be changed.' }, 403);
+      /* Admin account (ADMIN_EMAIL) cannot be demoted, but the Admin may
+         update or clear their own display title (`roleCustom`). */
+      if (isAdminEmail(target, env)) {
+        if (wanted !== 'admin' || target.id !== user.id) {
+          return json({ error: 'Admin role is permanent and cannot be changed.' }, 403);
+        }
+        const adminTitle = rawTitle ? rawTitle.trim().slice(0, 60) : null;
+        await run(
+          db,
+          'UPDATE users SET role = ?, role_custom = ?, updated_at = ? WHERE id = ?',
+          'admin', adminTitle, nowISO(), target.id
+        );
+        target.role = 'admin';
+        target.role_custom = adminTitle;
+        await logActivity(db, request, user, 'member.role_changed', 'user', target.id, target.name,
+          adminTitle ? 'Display title set to ' + adminTitle : 'Display title cleared');
+        return json({ member: selfMemberPayload(target, env) });
       }
 
       /* Cannot assign 'admin' role to anyone — it's system-assigned only. */
@@ -3775,7 +3796,7 @@ async function handleApi(request, env, url, ctx) {
       let newRole = 'sales', roleCustom = null;
       if (wKey === 'owner') newRole = 'owner';
       else if (wKey === 'manager') newRole = 'manager';
-      else if (wKey === 'sales') newRole = 'sales';
+      else if (wKey === 'sales' || wKey === 'editor') newRole = 'sales';
       else if (wKey === 'production') newRole = 'production';
       else if (wKey === 'site_engineer') newRole = 'site_engineer';
       else if (wKey === 'viewer') newRole = 'viewer';
@@ -3935,9 +3956,10 @@ async function handleApi(request, env, url, ctx) {
         if (!target) { results.push({ id: uid, error: 'Not found' }); continue; }
         if (isAdminEmail(target, env)) { results.push({ id: uid, error: 'Admin cannot be changed' }); continue; }
         if (action === 'role') {
-          const newRole = String(body.role || '').toLowerCase().replace(/\s+/g, '_');
+          let newRole = String(body.role || '').toLowerCase().replace(/\s+/g, '_');
+          if (newRole === 'editor') newRole = 'sales';
           if (['owner','manager','sales','production','site_engineer','viewer'].includes(newRole)) {
-            await run(db, 'UPDATE users SET role = ?, updated_at = ? WHERE id = ?', newRole, nowISO(), target.id);
+            await run(db, 'UPDATE users SET role = ?, role_custom = NULL, updated_at = ? WHERE id = ?', newRole, nowISO(), target.id);
             results.push({ id: uid, ok: true, role: newRole });
           } else {
             results.push({ id: uid, error: 'Invalid role' });

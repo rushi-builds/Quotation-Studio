@@ -16,7 +16,7 @@
         document.documentElement.dataset.theme = t === "dark" ? "dark" : "light";
       })();
     </script>
-      <link rel="stylesheet" href="assets/css/dashboard.css?v=team-ui1" />
+      <link rel="stylesheet" href="assets/css/dashboard.css?v=team-ui2" />
       <link rel="stylesheet" href="assets/css/dashboard-pearl.css?v=workspace7-ai4" />
       <link rel="stylesheet" href="assets/css/quotation-library.css?v=library1" />
         <link rel="stylesheet" href="assets/css/quote-summary.css" />
@@ -1024,8 +1024,11 @@
                       <p id="settingsEmail" class="muted">—</p>
                       <p id="settingsSince" class="micro muted"></p>
                     </div>
-                    <span id="settingsRole" class="count-pill">—</span>
-                    <button type="button" id="btnRoleEdit" class="role-pencil" aria-label="Edit role" title="Edit role"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"/></svg></button>
+                    <div class="settings-profile-badges">
+                      <span id="settingsDept" class="settings-dept-slot" hidden></span>
+                      <span id="settingsRole" class="count-pill">—</span>
+                      <button type="button" id="btnRoleEdit" class="role-pencil" aria-label="Edit role and department" title="Edit role and department"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"/></svg></button>
+                    </div>
                     <span id="roleEditor" hidden></span>
                   </div>
                   <div class="field">
@@ -1047,15 +1050,49 @@
                       maxlength="30"
                     />
                   </div>
-                  <div class="field">
-                    <label for="profileTitle">Role</label
-                    ><input
+                  <div class="field" id="profileDepartmentField">
+                    <label for="profileDepartment">Department</label>
+                    <input
+                      type="text"
+                      id="profileDepartmentLocked"
+                      placeholder="Set when the account was created"
+                      readonly
+                      title="Set when the account was created. Ask admin to change it."
+                      hidden
+                    />
+                    <select id="profileDepartment" aria-label="Your department"></select>
+                    <input
+                      type="text"
+                      id="profileDepartmentCustom"
+                      class="profile-subinput"
+                      placeholder="Type custom department"
+                      maxlength="40"
+                      hidden
+                    />
+                  </div>
+                  <div class="field" id="profileRoleField">
+                    <div class="profile-label-row">
+                      <label for="profileTitle">Role</label>
+                      <span id="profileAdminRoleRow" class="profile-admin-role" hidden>
+                        <span class="count-pill profile-admin-badge" title="System Admin permission is permanent">Admin</span>
+                        <span class="micro muted">Permanent</span>
+                      </span>
+                    </div>
+                    <input
+                      type="text"
+                      id="profileRoleLocked"
+                      placeholder="Set when the account was created"
+                      readonly
+                      title="Set when the account was created. Ask admin to change it."
+                      hidden
+                    />
+                    <select id="profileRoleSelect" aria-label="Your role" hidden></select>
+                    <input
                       type="text"
                       id="profileTitle"
-                      placeholder="Set when the account was created"
+                      class="profile-subinput"
+                      placeholder="Optional display title (e.g. Founder)"
                       maxlength="60"
-                      readonly
-                      title="Set when the account was created. An owner changes it from the team list, not here."
                     />
                   </div>
                   <div class="field">
@@ -1076,7 +1113,7 @@
                       maxlength="300"
                     />
                   </div>
-                  <div class="field">
+                  <div class="field profile-field-full">
                     <label for="profileCustom">Custom link</label
                     ><input
                       type="text"
@@ -1417,6 +1454,7 @@
       <dl class="mi-facts">
         <div><dt>Email</dt><dd id="miEmail">—</dd></div>
         <div><dt>Contact number</dt><dd id="miPhone">—</dd></div>
+        <div id="miDeptRow"><dt>Department</dt><dd id="miDepartment">—</dd></div>
         <div><dt>Job title</dt><dd id="miTitle">—</dd></div>
         <div><dt>Role</dt><dd id="miRole">—</dd></div>
         <div id="miFirstRow"><dt>First sign-in</dt><dd id="miFirst">—</dd></div>
@@ -1482,18 +1520,15 @@
         <label>Temporary password <input type="text" id="amPassword" class="input" required minlength="8"></label>
         <label>Role
           <select id="amRole" class="input">
-            <option value="sales">Sales</option>
-            <option value="owner">Owner</option>
+            <option value="sales" selected>Editor</option>
+            <option value="viewer">Viewer</option>
             <option value="manager">Manager</option>
-            <option value="production">Production</option>
-            <option value="site_engineer">Site Engineer</option>
-            <option value="viewer">Viewer (Engineer)</option>
+            <option value="owner">Owner</option>
           </select>
         </label>
         <label>Department
           <select id="amDepartment" class="input">
             <option value="">— No department —</option>
-            <option value="Super Admin">Super Admin</option>
             <option value="Management">Management</option>
             <option value="Sales">Sales</option>
             <option value="Estimation">Estimation</option>
@@ -1506,6 +1541,7 @@
             <option value="Site">Site</option>
             <option value="Accounts">Accounts</option>
             <option value="HR &amp; Admin">HR &amp; Admin</option>
+            <option value="Technical">Technical</option>
           </select>
         </label>
         <label style="display:flex;align-items:center;gap:8px;">
@@ -1534,10 +1570,30 @@
       <p id="rpNote" class="micro" role="status"></p>
     </dialog>
 
+    <!-- Bulk Role dialog -->
+    <dialog id="bulkRoleDialog" class="member-dialog" aria-label="Change role for selected members">
+      <h2>Change role</h2>
+      <p class="sub">Choose a permission role for <strong id="brCount">0</strong> selected member(s).</p>
+      <div style="display:flex;flex-direction:column;gap:10px;margin:12px 0;">
+        <label>Role
+          <select id="bulkRoleSelect" class="input">
+            <option value="sales">Editor</option>
+            <option value="viewer">Viewer</option>
+            <option value="manager">Manager</option>
+            <option value="owner">Owner</option>
+          </select>
+        </label>
+      </div>
+      <div class="dc-actions">
+        <button type="button" id="brCancel" class="btn btn-ghost">Cancel</button>
+        <button type="button" id="brApply" class="btn btn-primary">Apply role</button>
+      </div>
+    </dialog>
+
     <div id="toast" role="status"></div>
-      <script src="assets/js/platform-api.js?v=departments3"></script>
-      <script src="assets/js/dashboard.js?v=team-ui1"></script>
-      <script src="assets/js/dashboard-home.js?v=workspace7-ai5"></script>
+      <script src="assets/js/platform-api.js?v=team-ui2"></script>
+      <script src="assets/js/dashboard.js?v=team-ui2"></script>
+      <script src="assets/js/dashboard-home.js?v=team-ui2"></script>
     <script src="assets/js/finance.js?v=finance-fixes1"></script>
     <script src="assets/js/equipment.js?v=workspace7-ai4"></script>
     <script src="assets/js/assistant-actions.js?v=workspace7-ai4"></script>

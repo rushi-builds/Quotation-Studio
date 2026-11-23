@@ -73,7 +73,7 @@
    const source=sources.find(([key,value])=>!['propVersion','validityDays'].includes(key)&&(value.trim()===text||!authored&&text.includes(value.trim())));
    const numeric=/[0-9₹%]/.test(text)&&!strings.has(text)&&staticText.get(staticKey)!==text;
    const graphic=!!parent.closest('svg,canvas');
-   const live=chrome||!!source||numeric||!!parent.closest('[data-head-ref],[data-foot-company],.ht-v,.kpi-v,.sp-metric>strong,.sp-row>b,.sp-price,.metric-value,.inv-total-value,.ktm-cover__preparer');
+   const live=chrome||!!source||numeric||!!parent.closest('[data-head-ref],[data-foot-company],.ht-v,.kpi-v,.sp-metric>strong,.sp-row>b,.sp-price,.metric-value,.inv-total-value,.ktm-cover__preparer,.cover-system-type');
    const key=path(parent,page)+'::'+[...parent.childNodes].indexOf(node);
    texts.push({key,node,from:node.nodeValue,label:text,locked:live||graphic,reason:graphic?'Diagram / chart output':chrome?'Live page furniture':source?'Linked quotation input':numeric?'Live / derived value':'Calculated value',source:source?.[0]});
   }
@@ -222,25 +222,238 @@
   }
   name.title=value;
  }
- function applyDetailed(){
-  syncCoverPreparer();
-  layoutErrors.length=0;status='';
-  const originals=root.Render.PAGES.slice();
-  originals.forEach(p=>{
-   const page=$(p.id);if(!page)return;
-   apply(page,p.id,index=>{
-    const id=p.id+'-continuation-'+index,created=createPage(id,p.title+' · continued',p.id);
-    const previous=$(p.id+'-continuation-'+(index-1))?.closest('.page-wrap');if(previous)previous.after(created.closest('.page-wrap'));
-    const record={id,title:p.title+' · continued',nav:p.nav+' +'+index,render:()=>{},visible:s=>!config(p.id).excluded&&sourceEnabled(p.id,s)};
-    const at=root.Render.PAGES.indexOf(p)+index;root.Render.PAGES.splice(at,0,record);extensions.push(record);return created;
-   });
+ // Full-proposal synchronous system-type detector (<0.1ms): inspects roof,
+ // mounting structure, optimizer/microinverter mode, mixed inverter bank,
+ // supplemental EPC systems, battery storage and non-default engineering notes.
+ function detectCoverSystemType(state){
+  const s=state||{};
+  const addlOn=s.systemEnabled===true||s.systemEnabled==='true';
+  const bessOn=root.Bess&&typeof root.Bess.enabled==='function'
+   ?root.Bess.enabled(s)
+   :(s.bessEnabled===true||s.bessEnabled==='true');
+  const tpl=String(s.systemTemplate||'').trim().toLowerCase();
+  const roof=String(s.roofType||'').trim();
+  const mount=String(s.mountMake||'').trim();
+  const optMode=String(s.optimizerSystem||'none').trim().toLowerCase();
+  const optModel=String(s.optimizerModel||'').trim();
+  const invMake=String(s.inverterMake||'').trim();
+  const invModel=String(s.inverterModel||'').trim();
+  const invMixed=s.inverterMixed===true||s.inverterMixed==='true';
+  const invBankRaw=String(s.inverterBank||'');
+  const defaultEngNote='Proposal-stage design: Equipment and commercial details are presented in this quotation.';
+  const rawEngNote=String(s.engineeringDesignNote||'').trim();
+  const engNote=rawEngNote.startsWith(defaultEngNote)?'':rawEngNote;
+  const sysText=addlOn?[s.systemName,s.systemPurpose,s.systemEquipment,s.systemRoofing].filter(Boolean).join(' '):'';
+  const corpus=[roof,mount,sysText,engNote].filter(Boolean).join(' ');
+
+  let base='Rooftop Solar';
+  if(addlOn&&tpl==='carport') base='Solar Carport';
+  else if(addlOn&&tpl==='pergola') base='Solar Pergola';
+  else if(addlOn&&tpl==='canopy') base='Elevated Solar Canopy';
+  else if(addlOn&&tpl==='weatherproof') base='Leak-Proof Rooftop Solar';
+  else if(/\bagrivoltaic\b/i.test(corpus)) base='Agrivoltaic Solar';
+  else if(/\bground[\s-]*mount(?:ed)?\b|\bopen[\s-]*land\b|\bground\s+array\b/i.test(roof)||
+   (!/\brcc\b|\bterrace\b|\btin\b|\bsheet\b/i.test(roof)&&/\bground[\s-]*mount(?:ed)?\b|\bopen[\s-]*land\b/i.test(corpus))){
+   base=/\btrack(?:er|ing)\b/i.test(corpus)?'Ground-Mounted Solar Tracking':'Ground-Mounted Solar';
+  }else if(/\bfloating\b/i.test(corpus)&&!/\brcc\b|\bterrace\b|\btin\b|\bsheet\b/i.test(roof)){
+   base='Floating Solar';
+  }else if(/\bcarport\b/i.test(roof)&&!/\belevated\b/i.test(roof)){
+   base='Solar Carport';
+  }else if(/\bpergola\b/i.test(corpus)&&!/\brcc\b|\bterrace\b|\btin\b|\bsheet\b/i.test(roof)){
+   base='Solar Pergola';
+  }else if(/\belevated\b|\bhigh[\s-]*rise\b|\bsuper[\s-]*structure\b|\bwalkway\b/i.test(roof+' '+mount+' '+engNote+' '+sysText)){
+   base='Elevated Rooftop Solar';
+  }else if(/\btin\b|\bsheet\b|\bshed\b|\bpeb\b/i.test(roof)){
+   base=/\brcc\b|\bmixed\b/i.test(roof)?'Rooftop Solar (Sheet + RCC)':'Tin-Shed Rooftop Solar';
+  }else if(addlOn&&tpl==='custom'){
+   if(/\bground[\s-]*mount/i.test(sysText)) base='Ground-Mounted Solar';
+   else if(/\bcarport\b/i.test(sysText)) base='Solar Carport';
+   else if(/\bpergola\b/i.test(sysText)) base='Solar Pergola';
+   else if(/\belevated\b/i.test(sysText)) base='Elevated Rooftop Solar';
+   else if(/\bleak[\s-]*proof\b|\bwaterproof\b/i.test(sysText)) base='Leak-Proof Rooftop Solar';
+  }
+
+  let invBankRows=[];
+  if(invMixed&&invBankRaw){
+   try{const parsed=JSON.parse(invBankRaw);if(Array.isArray(parsed))invBankRows=parsed;}catch(_){}
+  }
+  const ds=root.EquipmentStore?.datasheetRow;
+  const invRow=typeof ds==='function'?ds('inverters',invMake,invModel,Number(s.inverterKw||s.capacity)||0):null;
+  const bankHybrid=invBankRows.some(u=>{
+   if(/\bhybrid\b/i.test(String(u?.model||'')))return true;
+   const r=typeof ds==='function'?ds('inverters',u?.make,u?.model,0):null;
+   return r?.hybrid==='Yes';
   });
+  const isHybridInv=(invRow?.hybrid==='Yes')||bankHybrid||/\bhybrid\b/i.test(invModel);
+  const invCorpus=[invMake,invModel,invBankRows.map(u=>[u?.make,u?.model].join(' ')).join(' ')].join(' ');
+  const hasOptimizer=(optMode==='auto'||optMode==='manual')||(optMode!=='none'&&/\boptimizer\b/i.test(optModel+' '+engNote));
+  const hasMicro=/\bmicro[\s-]*inverter\b|\benphase\b|\bhoymiles\b/i.test(invCorpus);
+
+  let label=base;
+  if(hasOptimizer){
+   label=base.replace(/^Elevated Rooftop Solar$/,'Elevated Solar')+' (Optimizer-Based)';
+  }else if(hasMicro){
+   label+=' (Microinverter)';
+  }
+
+  if(bessOn){
+   if(label==='Rooftop Solar'&&(isHybridInv||String(s.bessCoupling||'').toLowerCase()==='dc')) label='Hybrid Rooftop Solar + BESS';
+   else label+=' + BESS';
+  }else if(isHybridInv){
+   label+=' (Hybrid-Ready)';
+  }
+  return label;
+ }
+ function resolveCoverSystemType(state){
+  const raw=String((state||{}).coverSystemType??'auto').trim();
+  if(raw==='none')return '';
+  if(!raw||raw.toLowerCase()==='auto')return detectCoverSystemType(state);
+  return raw;
+ }
+ function readCoverSystemTypeValue(){
+  const sel=$('coverSystemType');
+  if(!sel)return undefined;
+  const opt=sel.selectedOptions?.[0]||sel.options?.[sel.selectedIndex];
+  if(opt&&opt.hasAttribute('data-custom')){
+   const typed=$('coverSystemTypeCustom')?.value;
+   return String(typed!==undefined&&typed!==''?typed:(opt.value||''));
+  }
+  return String(sel.value||'auto');
+ }
+ function syncCoverSystemType(stateArg){
+  const baseState=stateArg||root.Render?.lastState||root.Render?.readState?.()||{};
+  const domVal=!stateArg&&baseState.coverSystemType===undefined?readCoverSystemTypeValue():undefined;
+  const state=domVal!==undefined?Object.assign({},baseState,{coverSystemType:domVal}):baseState;
+  const detected=detectCoverSystemType(state);
+  const text=resolveCoverSystemType(state);
+  const mode=String(state.coverSystemType??'auto').trim();
+  const sel=$('coverSystemType');
+  const isCustomMode=Boolean(sel?.selectedOptions?.[0]?.hasAttribute('data-custom'));
+  const hint=$('coverSystemTypeHint');
+  if(hint){
+   if(mode==='none') hint.textContent='Hidden from Page 1 cover.';
+   else if(isCustomMode&&!mode) hint.textContent='Type a custom label above · Auto: '+detected;
+   else if(!mode||mode.toLowerCase()==='auto') hint.textContent='Auto: '+detected;
+   else hint.textContent='Cover override · Auto: '+detected;
+  }
+  if(sel) sel.dispatchEvent(new Event('qs:sync'));
+  const box=$('v_coverSystemType'),label=$('v_coverSystemTypeName'),coverImg=$('coverArtwork'),artwork=coverImg?.parentElement;
+  if(!box||!label||!artwork)return text;
+  const coverSrc=coverImg.getAttribute('src')||'';
+  artwork.classList.toggle('is-commercial-cover',coverSrc.includes('cover-commercial-background'));
+  artwork.classList.toggle('is-industrial-cover',coverSrc.includes('cover-industrial-background'));
+  artwork.classList.toggle('is-rwa-cover',coverSrc.includes('cover-rwa-background'));
+  artwork.classList.toggle('has-system-type',Boolean(text));
+  label.textContent=text;
+  box.hidden=!text;
+  const scopeBox=$('v_coverSystem');
+  const paired=Boolean(text&&scopeBox&&!scopeBox.hidden);
+  artwork.classList.toggle('has-system-pair',paired);
+  box.style.fontSize='';
+  label.style.fontSize='';
+  label.style.whiteSpace='';
+  label.style.lineHeight='';
+  if(scopeBox)scopeBox.style.fontSize='';
+  const artWidth=artwork.clientWidth,artHeight=artwork.clientHeight;
+  if(artWidth>0&&artHeight>0){
+   const baseFont=Math.max(8,16*artWidth/1060);
+   box.style.fontSize=baseFont+'px';
+   let vSize=baseFont;
+   while(vSize>7.5&&label.scrollWidth>label.clientWidth+1){
+    vSize=Math.max(7.5,vSize-0.25);
+    label.style.fontSize=vSize+'px';
+   }
+   if(label.scrollWidth>label.clientWidth+1){
+    label.style.whiteSpace='normal';
+    label.style.lineHeight='1.05';
+   }
+   if(paired&&scopeBox){
+    const artRect=artwork.getBoundingClientRect();
+    const bottomCap=artwork.classList.contains('is-commercial-cover')||artwork.classList.contains('is-rwa-cover')
+     ? 0.834
+     : (artwork.classList.contains('is-industrial-cover')?0.824:0.818);
+    const maxBottom=artRect.top+artRect.height*bottomCap;
+    const maxRight=artRect.left+artRect.width*0.435;
+    let size=8.75;
+    let rect=scopeBox.getBoundingClientRect();
+    while(size>6.5&&(rect.bottom>maxBottom||rect.right>maxRight)){
+     size=Math.max(6.5,size-0.25);
+     scopeBox.style.fontSize=size+'px';
+     rect=scopeBox.getBoundingClientRect();
+    }
+   }
+  }
+  return text;
+ }
+ function pageHasEdits(id){
+  const v=variant(id);
+  return !!(Object.keys(v.texts).length||v.hidden.length||v.blocks.some(b=>!b.removed));
+ }
+ function ensureSample(id){
+  if(!samples.has(id)){
+   const page=$(id);
+   if(page)samples.set(id,scan(page,id));
+  }
+  return samples.get(id);
+ }
+ function ensureAllSamples(){
+  pageList().forEach(p=>ensureSample(p.id));
+ }
+ function applyDetailed(){
+  samples.clear();
+  if(!renderingWithOverride&&root.Render?.lastState&&root.Render.lastState.coverSystemType===undefined){
+   const val=readCoverSystemTypeValue();
+   if(val!==undefined)root.Render.lastState.coverSystemType=val;
+  }
+  syncCoverPreparer();
+  syncCoverSystemType();
+  layoutErrors.length=0;status='';
+  if(hasEdits()){
+   const originals=root.Render.PAGES.slice();
+   originals.forEach(p=>{
+    if(!pageHasEdits(p.id))return;
+    const page=$(p.id);if(!page)return;
+    apply(page,p.id,index=>{
+     const id=p.id+'-continuation-'+index,created=createPage(id,p.title+' · continued',p.id);
+     const previous=$(p.id+'-continuation-'+(index-1))?.closest('.page-wrap');if(previous)previous.after(created.closest('.page-wrap'));
+     const record={id,title:p.title+' · continued',nav:p.nav+' +'+index,render:()=>{},visible:s=>!config(p.id).excluded&&sourceEnabled(p.id,s)};
+     const at=root.Render.PAGES.indexOf(p)+index;root.Render.PAGES.splice(at,0,record);extensions.push(record);return created;
+    });
+   });
+  }
   if(CONTENT[KEY]){reindex();const label=$('downloadLabel');if(label&&$('pdfFormat')?.value==='full')label.textContent='Generate & Download PDF ('+root.Render.lastVisible.length+' Pages)';}
   if(hasEdits())updateDocumentLabels();
   updateStatus();
-  if(!ownEdit&&$('documentStudio'))buildEditor();
+  if(!ownEdit&&$('documentStudio')&&$('advancedPanel')?.open)buildEditor();
  }
- root.Render.renderAll=function(...args){reset();installCustom();return originalRender.apply(root.Render,args);};
+ let renderingWithOverride=false;
+ const originalReadState=root.Render.readState;
+ if(typeof originalReadState==='function'){
+  root.Render.readState=function(...args){
+   const state=originalReadState.apply(root.Render,args)||{};
+   if(state.coverSystemType===undefined){
+    const val=readCoverSystemTypeValue();
+    if(val!==undefined)state.coverSystemType=val;
+   }
+   return state;
+  };
+ }
+ root.Render.renderAll=function(...args){
+  reset();
+  installCustom();
+  const prevOverride=renderingWithOverride;
+  renderingWithOverride=args.length>0&&args[0]!==undefined;
+  try{
+   const result=originalRender.apply(root.Render,args);
+   if(!renderingWithOverride&&root.Render?.lastState&&root.Render.lastState.coverSystemType===undefined){
+    const val=readCoverSystemTypeValue();
+    if(val!==undefined)root.Render.lastState.coverSystemType=val;
+   }
+   return result;
+  }finally{
+   renderingWithOverride=prevOverride;
+  }
+ };
  document.addEventListener('qs:rendered',applyDetailed);
  function ensurePower(){
   const host=canonicalPower(root.Render.lastState||root.Render.readState());host.dataset.docAdded='true';
@@ -310,7 +523,7 @@
   }
   const custom=customPages().find(p=>p.id===selected);
   if(custom)field(host,'New page title',custom.title,value=>{change(()=>{CONTENT[KEY].customPages.find(p=>p.id===selected).title=value.slice(0,300);});});
-  const sample=samples.get(selected);
+  const sample=ensureSample(selected);
   if(!sample){host.append(el('p','hint','Enable this optional system/report in its original controls to populate this page.'));return;}
   const sections=el('details','doc-editor-panel');sections.open=false;sections.append(el('summary','','Sections & cards'));
   const hidden=new Set(variant(selected).hidden||[]);
@@ -421,9 +634,13 @@
  const legacyExport=root.Exporter.exportPdf;
  root.Exporter.exportPdf=function(callback,options){return hasEdits()?exportDocument(options?.format||'full',callback):legacyExport.apply(this,arguments);};
  function boot(){
+  syncCoverPreparer();
+  syncCoverSystemType();
   const panel=$('advancedPanel');if(panel){
    const host=el('section','document-studio');host.id='documentStudio';
-   const legacy=el('details','doc-editor-panel');legacy.append(el('summary','','Template wording & project photographs'),$('advContainer'));panel.append(host,legacy);buildEditor();
+   const legacy=el('details','doc-editor-panel');legacy.append(el('summary','','Template wording & project photographs'),$('advContainer'));panel.append(host,legacy);
+   if(panel.open)buildEditor();
+   panel.addEventListener('toggle',()=>{if(panel.open&&!host.childElementCount)buildEditor();else if(panel.open)buildEditor();});
   }
   const preflight=root.__qsPreflight;if(preflight){for(const name of ['run','issues']){const original=preflight[name];preflight[name]=function(...args){const value=original.apply(preflight,args),errors=$('pdfFormat')?.value==='power'?powerErrors:layoutErrors;return {...value,blocking:[...(value.blocking||[]),...errors.map(e=>({id:'advancedPanel',message:e.message}))]};};}}
   let gatePending=false;
@@ -441,9 +658,9 @@
   },true);
  }
  document.addEventListener('DOMContentLoaded',boot);
- function setText(id,key,value){const item=samples.get(id)?.texts.find(t=>t.key===key);if(!item||item.locked)throw new Error('Live/calculated output is protected. Use the original quotation input.');if(typeof value!=='string'||value.length>20000)throw new Error('Use up to 20,000 characters per text entry.');edit(id,v=>{v.texts||={};v.texts[key]={from:item.from,value};});}
+ function setText(id,key,value){const item=ensureSample(id)?.texts.find(t=>t.key===key);if(!item||item.locked)throw new Error('Live/calculated output is protected. Use the original quotation input.');if(typeof value!=='string'||value.length>20000)throw new Error('Use up to 20,000 characters per text entry.');edit(id,v=>{v.texts||={};v.texts[key]={from:item.from,value};});}
  function addTextBlock(id,title,body,kind='text'){if(!['text','list'].includes(kind)||typeof body!=='string'||body.length>100000)throw new Error('Use text/list sections up to 100,000 characters.');const blockId=uid();edit(id,v=>{v.blocks||=[];v.blocks.push({id:blockId,title:String(title).slice(0,300),body,kind});});return blockId;}
- function searchEntries(){const result=[];for(const [pageId,sample] of samples){if(pageId.startsWith('power'))continue;const page=pageList().find(p=>p.id===pageId);if(!page)continue;for(const t of sample.texts){if(t.locked)continue;result.push({label:t.label,section:page.title+' › Page text',activate(){report='full';selected=pageId;$('advancedPanel').open=true;buildEditor();const row=[...$('documentStudio').querySelectorAll('[data-doc-text-key]')].find(e=>e.dataset.docTextKey===t.key);if(row){row.closest('details').open=true;row.scrollIntoView({block:'center'});row.querySelector('textarea').focus({preventScroll:true});}}});}}return result;}
+ function searchEntries(){ensureAllSamples();const result=[];for(const [pageId,sample] of samples){if(pageId.startsWith('power'))continue;const page=pageList().find(p=>p.id===pageId);if(!page)continue;for(const t of sample.texts){if(t.locked)continue;result.push({label:t.label,section:page.title+' › Page text',activate(){report='full';selected=pageId;$('advancedPanel').open=true;buildEditor();const row=[...$('documentStudio').querySelectorAll('[data-doc-text-key]')].find(e=>e.dataset.docTextKey===t.key);if(row){row.closest('details').open=true;row.scrollIntoView({block:'center'});row.querySelector('textarea').focus({preventScroll:true});}}});}}return result;}
  const loadedImages=new Set();let imageFrame=0;
  document.addEventListener('load',event=>{const image=event.target;if(!hasEdits()||!image.matches?.('.preview-panel img,#sharePages img')||!image.complete||!image.naturalWidth||loadedImages.has(image.currentSrc||image.src))return;loadedImages.add(image.currentSrc||image.src);cancelAnimationFrame(imageFrame);imageFrame=requestAnimationFrame(()=>root.Render.renderAll(root.QS_SHARE?root.Render.lastState:undefined));},true);
  // Read-only presentation metadata for the builder review centre. Counts use
@@ -478,5 +695,5 @@
   root.__qsPreflight?.reveal?.('advancedPanel');panel.open=true;buildEditor();
   const picker=$('documentStudio').querySelector('[aria-label="Page to edit"]');picker?.scrollIntoView({block:'center',behavior:'instant'});picker?.focus({preventScroll:true});return true;
  }
- root.DocumentStudio={overview,openEditor,searchEntries,inventory:id=>samples.get(id),setText,addTextBlock,hideBlock:(id,key)=>edit(id,v=>{v.hidden=[...new Set([...(v.hidden||[]),key])];}),excludePage:(id,excluded)=>edit(id,(v,c)=>{c.excluded=!!excluded;}),exportPdf:exportDocument,refresh:refreshEditor,hasEdits,scan,store,errors:format=>(format==='power'?powerErrors:layoutErrors).slice(),restorePage:id=>edit(id,(v,c)=>{c.excluded=false;c.variants={};})};
+ root.DocumentStudio={overview,openEditor,searchEntries,inventory:id=>ensureSample(id),setText,addTextBlock,hideBlock:(id,key)=>edit(id,v=>{v.hidden=[...new Set([...(v.hidden||[]),key])];}),excludePage:(id,excluded)=>edit(id,(v,c)=>{c.excluded=!!excluded;}),exportPdf:exportDocument,refresh:refreshEditor,hasEdits,scan,store,errors:format=>(format==='power'?powerErrors:layoutErrors).slice(),restorePage:id=>edit(id,(v,c)=>{c.excluded=false;c.variants={};}),detectSystemType:detectCoverSystemType,resolveSystemType:resolveCoverSystemType};
 })(window);

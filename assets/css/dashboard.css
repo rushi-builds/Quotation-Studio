@@ -2077,6 +2077,7 @@ dialog::backdrop {
 .settings-profile {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 15px;
   border-bottom: 1px solid var(--line);
   padding-bottom: 26px;
@@ -2100,8 +2101,51 @@ dialog::backdrop {
   background: #d9b67615;
   border-radius: 13px;
 }
-.settings-profile > .count-pill {
+.settings-profile-badges {
   margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.settings-profile-badges .badge.badge-dept::before {
+  display: none;
+  content: none;
+}
+.settings-dept-slot[hidden] { display: none; }
+.settings-section[data-settings-section="profile"] .profile-field-full {
+  grid-column: 1 / -1;
+}
+.profile-subinput {
+  margin-top: 8px;
+}
+#profileRoleSelect[hidden] ~ .profile-subinput {
+  margin-top: 0;
+}
+.profile-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.settings-section[data-settings-section="profile"] .profile-label-row label {
+  margin-bottom: 0;
+}
+.profile-admin-role {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  cursor: pointer;
+}
+.profile-admin-role[hidden] {
+  display: none;
+}
+.profile-admin-badge {
+  font-weight: 600;
+  padding: 2px 8px;
+  font-size: 11px;
 }
 .settings-actions {
   display: flex;
@@ -3265,31 +3309,59 @@ html[data-theme="dark"] .sidebar {
 
 /* ——— Profile card: member-since + role editor ——— */
 #settingsSince { margin: 2px 0 0; }
-.settings-profile > .role-pencil {
-  margin-left: -8px;
+.settings-profile-badges > .role-pencil {
   background: none;
   border: none;
-  padding: 4px;
+  padding: 6px;
   cursor: pointer;
   color: var(--muted);
   border-radius: 6px;
   line-height: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
-.settings-profile > .role-pencil:hover { color: var(--blue); background: color-mix(in srgb, var(--blue) 10%, transparent); }
-.settings-profile > .role-pencil:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
-#roleEditor { display: inline-flex; gap: 6px; align-items: center; margin-left: -8px; }
+.settings-profile-badges > .role-pencil:hover { color: var(--blue); background: color-mix(in srgb, var(--blue) 10%, transparent); }
+.settings-profile-badges > .role-pencil:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+#roleEditor {
+  flex: 1 1 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-top: 2px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--line);
+}
 #roleEditor[hidden] { display: none; }
 #roleEditor .role-select {
-  font-size: 13px; padding: 3px 6px; border-radius: 8px;
+  font-size: 13px; padding: 6px 10px; border-radius: 8px;
   border: 1px solid var(--line); background: var(--surface, #fff); color: inherit;
 }
 #roleEditor .role-save, #roleEditor .role-cancel {
-  font-size: 12px; padding: 4px 10px; border-radius: 8px; cursor: pointer;
+  font-size: 12px; font-weight: 600; padding: 6px 12px; border-radius: 8px; cursor: pointer;
   border: 1px solid var(--line);
 }
-#roleEditor .role-save { background: var(--blue); border-color: var(--blue); color: #fff; }
+#roleEditor .role-save { background: var(--primary); border-color: var(--primary); color: #fff; }
+html[data-theme="dark"] #roleEditor .role-save { color: #152133; }
 #roleEditor .role-save:disabled { opacity: .6; cursor: wait; }
 #roleEditor .role-cancel { background: none; color: inherit; }
+.role-perm-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  background: rgba(59, 130, 246, 0.12);
+  color: var(--blue, #1d4ed8);
+  border: 1px solid rgba(59, 130, 246, 0.25);
+}
+[data-theme="dark"] .role-perm-chip {
+  background: rgba(96, 165, 250, 0.18);
+  color: #bfdbfe;
+  border-color: rgba(147, 197, 253, 0.3);
+}
 /* Elevation editor hint. Shown only to the designated ADMIN_EMAIL login, next
    to the one dropdown in the product that renders the word "Admin". */
 #roleEditor .role-hint {
@@ -3300,17 +3372,24 @@ html[data-theme="dark"] .sidebar {
 #teamBody tr.team-readonly td { cursor: default; }
 /* Typed-title input inside the own-role editor. Shown only for "Custom title". */
 #roleEditor .role-title {
-  font-size: 13px; padding: 3px 6px; border-radius: 8px; width: 190px;
+  font-size: 13px; padding: 6px 10px; border-radius: 8px; width: 205px; max-width: 100%;
   border: 1px solid var(--line); background: var(--surface, #fff); color: inherit;
 }
 #roleEditor .role-title[hidden] { display: none; }
 #roleEditor .role-title:disabled { opacity: .55; cursor: not-allowed; }
 /* Own pencil stays visible for members but reads as "not yours to change".
    It is never hidden, so nobody has to guess why an owner can and they cannot. */
-.settings-profile > .role-pencil.is-locked { opacity: .45; cursor: help; }
-.settings-profile > .role-pencil.is-locked:hover {
+.settings-profile-badges > .role-pencil.is-locked { opacity: .45; cursor: help; }
+.settings-profile-badges > .role-pencil.is-locked:hover {
   color: var(--muted);
   background: none;
+}
+@media (pointer: coarse), (max-width: 760px) {
+  .settings-profile-badges > .role-pencil { min-width: 44px; min-height: 44px; }
+  #roleEditor .role-select,
+  #roleEditor .role-title,
+  #roleEditor .role-save,
+  #roleEditor .role-cancel { min-height: 44px; }
 }
 
 /* ---------- Team & Roles surface card (exact match to design spec) ---------- */

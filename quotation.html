@@ -16,12 +16,12 @@
 <meta name="twitter:description" content="Build a premium 15-page rooftop solar EPC proposal with live A4 preview, financial analytics and one-click PDF export.">
 <meta name="twitter:image" content="assets/images/page-cover-v2-portrait.jpg">
 <link rel="icon" href="assets/images/ktm-logo-light.png" type="image/png">
-<link rel="stylesheet" href="assets/css/app.css?v=sol24">
+<link rel="stylesheet" href="assets/css/app.css?v=cover-v82">
 <link rel="stylesheet" href="assets/css/bess.css">
 <link rel="stylesheet" href="assets/css/experience.css?v=power-scope-warranty3">
 <link rel="stylesheet" href="assets/css/control-panel.css?v=start-first-fold2">
 <link rel="stylesheet" href="assets/css/studio-assistant.css?v=knowledge3">
-<link rel="stylesheet" href="assets/css/document-studio.css?v=document-studio2">
+<link rel="stylesheet" href="assets/css/document-studio.css?v=document-studio8">
 <link rel="stylesheet" href="assets/css/proposal-review.css?v=review-live-items1">
 <link rel="stylesheet" href="assets/css/closing.css?v=closing-pdffix1">
 <link rel="stylesheet" href="assets/css/terms.css?v=terms-corner3">
@@ -92,6 +92,27 @@
         </details>
         <div class="field"><label>Customer name</label><input type="text" id="custName" value="" placeholder="Enter customer name"></div>
         <div class="field"><label for="custAddress">Customer address</label><input type="text" id="custAddress" value="" placeholder="Enter site address"></div>
+        <div class="field" id="coverSystemTypeField">
+          <label for="coverSystemType">System type (cover)</label>
+          <select id="coverSystemType" aria-controls="coverSystemTypeCustomWrap" aria-describedby="coverSystemTypeHint">
+            <option value="auto" selected>Auto — Detect from proposal</option>
+            <option value="Rooftop Solar">Rooftop Solar</option>
+            <option value="Rooftop Solar (Optimizer-Based)">Rooftop Solar (Optimizer-Based)</option>
+            <option value="Elevated Rooftop Solar">Elevated Rooftop Solar</option>
+            <option value="Elevated Solar (Optimizer-Based)">Elevated Solar (Optimizer-Based)</option>
+            <option value="Ground-Mounted Solar">Ground-Mounted Solar</option>
+            <option value="Tin-Shed Rooftop Solar">Tin-Shed Rooftop Solar</option>
+            <option value="Solar Carport">Solar Carport</option>
+            <option value="Rooftop Solar + BESS">Rooftop Solar + BESS</option>
+            <option value="none">Hide from cover</option>
+            <option value="" data-custom>Custom…</option>
+          </select>
+          <div id="coverSystemTypeCustomWrap" class="equipment-custom" data-equipment-custom hidden>
+            <label for="coverSystemTypeCustom">Custom system type</label>
+            <input type="text" id="coverSystemTypeCustom" data-equipment-custom placeholder="e.g. Rooftop Solar · Zero Export" autocomplete="off" spellcheck="false" maxlength="72" disabled>
+          </div>
+          <div class="hint" id="coverSystemTypeHint">Auto inspects roof, optimizer, structure &amp; storage.</div>
+        </div>
         <div class="field"><label>Site data</label>
           <button type="button" class="link-btn" id="siteFetchBtn">Fetch location</button>
           <div class="hint" id="siteFetchStatus">Review location suggestions before applying. Existing values are kept.</div></div>
@@ -374,21 +395,14 @@
           <div class="field"><label>Module length (mm)</label><input type="number" id="moduleLengthMm" value="2272" step="1" min="0"></div>
           <div class="field"><label>Module width (mm)</label><input type="number" id="moduleWidthMm" value="1133" step="1" min="0"></div>
         </div>
-        <div class="row2">
-          <div class="field"><label for="moduleTech">Module technology</label>
-            <select id="moduleTech" aria-describedby="equipmentEntryHint" aria-controls="moduleTechCustomWrap">
-              <option selected>Mono PERC</option>
-              <option value="" data-custom>Custom…</option>
-            </select>
-            <div id="moduleTechCustomWrap" class="equipment-custom" data-equipment-custom hidden>
-              <label for="moduleTechCustom">Custom module technology</label>
-              <input type="text" id="moduleTechCustom" data-equipment-custom placeholder="Enter your own module technology…" autocomplete="off" spellcheck="false" disabled>
-            </div>
-          </div>
-          <div class="field">
-            <label>Inverter rating (kW, blank = auto)</label>
-            <input type="number" id="inverterKw" placeholder="auto" step="0.5" min="0">
-            <div class="hint">Blank = system capacity. DC/AC ratio: Tech Spec.</div>
+        <div class="field"><label for="moduleTech">Module technology</label>
+          <select id="moduleTech" aria-describedby="equipmentEntryHint" aria-controls="moduleTechCustomWrap">
+            <option selected>Mono PERC</option>
+            <option value="" data-custom>Custom…</option>
+          </select>
+          <div id="moduleTechCustomWrap" class="equipment-custom" data-equipment-custom hidden>
+            <label for="moduleTechCustom">Custom module technology</label>
+            <input type="text" id="moduleTechCustom" data-equipment-custom placeholder="Enter your own module technology…" autocomplete="off" spellcheck="false" disabled>
           </div>
         </div>
         <div class="field"><label for="inverterMake">Inverter make</label>
@@ -438,41 +452,59 @@
             <input type="text" id="inverterModelCustom" data-equipment-custom placeholder="Pick a model, or type a kW rating such as 8 to load that product's own values" autocomplete="off" spellcheck="false" disabled>
           </div>
         </div>
-        <div class="row2">
+        <div class="row2 inverter-specs-row">
           <div class="field">
-            <label for="inverterCount">Number of inverters (blank = auto)</label>
+            <label for="inverterKw">Inverter rating (kW)</label>
+            <input type="number" id="inverterKw" placeholder="auto" step="0.5" min="0">
+          </div>
+          <div class="field">
+            <label for="inverterCount">Number of inverters</label>
             <input type="number" id="inverterCount" placeholder="auto" step="1" min="1">
-            <div class="hint" id="inverterCountNote">Blank = the smallest bank this inverter’s datasheet supports (DC power and MPPT inputs).</div>
-          </div>
-          <div class="field">
-            <label for="optimizerSystem">Optimizer system</label>
-            <select id="optimizerSystem">
-              <option value="none" selected>None</option>
-              <option value="auto">Auto — inverter’s paired optimizer</option>
-              <option value="manual">Manual — choose a model</option>
-            </select>
-            <div class="hint">Only where the roof needs module-level MPPT; the design then follows the optimizer’s published limits.</div>
           </div>
         </div>
-        <div class="field" id="inverterMixedField">
-          <label class="briefing-setting"><input type="checkbox" id="inverterMixed"> Mixed-rating inverter bank (units of different kW)</label>
-          <div class="hint" id="inverterMixedNote">Unticked: one inverter model sized from the fields above. Ticked: list each unit below and the design follows the strictest datasheet limit across the whole bank.</div>
-        </div>
-        <div class="field" id="inverterBankField" hidden>
-          <label>Bank units</label>
-          <div id="inverterBankEditor" class="inverter-bank-editor"></div>
-          <button type="button" class="link-btn" id="inverterBankAdd">Add another unit</button>
-          <div class="hint" id="inverterBankSummary"></div>
-          <div class="hint" id="inverterBankWarning" hidden></div>
-          <input type="hidden" id="inverterBank" value="">
+        <div class="field">
+          <label for="optimizerSystem">Optimizer system</label>
+          <select id="optimizerSystem">
+            <option value="none" selected>None</option>
+            <option value="auto">Auto - Inverter paired</option>
+            <option value="manual">Manual - Pick model</option>
+          </select>
         </div>
         <div class="field" id="optimizerModelField" hidden>
           <label for="optimizerModel">Optimizer model</label>
-          <select id="optimizerModel">
+          <select id="optimizerModel" aria-controls="optimizerModelCustomWrap">
             <option value="">Sync the catalogue to load optimizer models</option>
+            <option value="" data-custom>Custom…</option>
           </select>
-          <div class="hint" id="optimizerSystemHint" hidden>Auto: the optimizer this inverter’s datasheet pairs with.</div>
-          <div class="hint" id="optimizerNote">String limits come from the optimizer’s workbook row: optimizers per string and maximum kW per string.</div>
+          <div id="optimizerModelCustomWrap" class="equipment-custom" data-equipment-custom hidden>
+            <label for="optimizerModelCustom">Custom optimizer model</label>
+            <input type="text" id="optimizerModelCustom" data-equipment-custom placeholder="Enter optimizer model name (e.g. P505, TS4-A-O)…" autocomplete="off" spellcheck="false" disabled>
+          </div>
+          <div class="hint" id="optimizerSystemHint" hidden>Auto: inverter’s paired optimizer.</div>
+        </div>
+        <div class="field" id="inverterMixedField">
+          <label for="inverterMixedSelect">Multi inverters</label>
+          <select id="inverterMixedSelect" aria-describedby="equipmentEntryHint">
+            <option value="no">No</option>
+            <option value="yes">Yes</option>
+          </select>
+          <input type="checkbox" id="inverterMixed" class="qs-sr-toggle" tabindex="-1" aria-label="Multi inverters (bank mode)">
+        </div>
+        <div class="field" id="inverterBankField" hidden>
+          <div class="inverter-bank-head">
+            <span class="inverter-bank-title">Bank units</span>
+            <div class="bank-mode-switch" role="group" aria-label="Inverter bank sizing mode">
+              <button type="button" id="inverterBankModeAuto" class="bank-mode-btn is-active" aria-pressed="true" aria-label="Inverter bank sizing Auto">Auto</button>
+              <button type="button" id="inverterBankModeManual" class="bank-mode-btn" aria-pressed="false" aria-label="Inverter bank sizing Manual">Manual</button>
+            </div>
+          </div>
+          <p class="bank-target-line" id="inverterBankTarget"></p>
+          <div id="inverterBankEditor" class="inverter-bank-editor"></div>
+          <button type="button" class="link-btn" id="inverterBankAdd"><span class="bank-add-plus" aria-hidden="true">+</span><span>Add another unit</span></button>
+          <div class="hint" id="inverterBankSummary"></div>
+          <div class="bank-status-card" id="inverterBankWarning" role="status" hidden></div>
+          <input type="hidden" id="inverterBankMode" value="auto">
+          <input type="hidden" id="inverterBank" value="">
         </div>
         <div class="field"><label for="mountMake">Mounting structure</label>
           <select id="mountMake" aria-describedby="equipmentEntryHint" aria-controls="mountMakeCustomWrap">
@@ -504,6 +536,7 @@
               <option>Tin / Metal Sheet</option>
               <option>Elevated / Carport</option>
               <option>Sheet + RCC (mixed)</option>
+              <option>Ground-Mounted</option>
               <option value="" data-custom>Custom…</option>
             </select>
             <div id="roofTypeCustomWrap" class="equipment-custom" data-equipment-custom hidden>
@@ -875,6 +908,7 @@
         <div class="ktm-cover">
           <div class="ktm-cover__artwork">
             <img id="coverArtwork" src="assets/images/cover-editable-background.png" width="1588" height="2223" alt="KTM Energy Experts solar proposal cover artwork" />
+            <div class="cover-meta-rules" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
             <span class="ktm-cover__value ktm-cover__name" id="v_coverCustName" data-cover-font="31" aria-label="Customer name"></span>
             <span class="ktm-cover__value ktm-cover__address" id="v_coverCustAddress" data-cover-font="16" aria-label="Customer location"></span>
             <span class="ktm-cover__value ktm-cover__capacity" id="v_coverCapacity" data-cover-font="16" aria-label="System size"></span>
@@ -884,6 +918,7 @@
               <span id="v_coverPrepLabel" class="ktm-cover__preparer-label"></span>
               <span id="v_coverPrepBy" class="ktm-cover__preparer-name"></span>
             </div>
+            <div id="v_coverSystemType" class="cover-system-type" hidden><span class="cover-system-type__icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="21" height="21"><path fill="none" stroke="#ff9700" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="M2.2 11.2 12 3l9.8 8.2"/><path fill="none" stroke="#ff9700" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="M5 9.4V19.6a1.4 1.4 0 0 0 1.4 1.4h11.2a1.4 1.4 0 0 0 1.4-1.4V9.4"/><path fill="#ff9700" d="M12.9 9 8.8 14.8h3.1l-1 4.6 4.3-5.8h-3.1l.8-4.6Z"/></svg></span><span class="cover-system-type__label">System Type</span><span class="cover-system-type__colon" aria-hidden="true">:</span><span id="v_coverSystemTypeName" class="cover-system-type__value"></span></div>
             <div id="v_coverSystem" class="cover-system-label" hidden><small>ADDITIONAL SCOPE</small><span id="v_coverSystemName"></span></div>
             <span class="ktm-cover__value ktm-cover__capacity-kpi" id="v_coverBadgeKwp" data-cover-font="49" aria-label="Project capacity"></span>
             <span class="ktm-cover__cost-icon" aria-hidden="true">☀</span>
@@ -1614,9 +1649,9 @@ fill="#fff"/><path fill="#25d366" d="m79 434 25.7-93.9a181.1 181.2 0 1170.3 68.7
 <script src="assets/js/charts.js?v=chart-ticks1"></script>
 <script src="assets/js/model.js"></script>
 <script src="assets/js/rate-model.js?v=1"></script>
-<script src="assets/js/state.js?v=document-editor-state1"></script>
+<script src="assets/js/state.js?v=document-editor-state2"></script>
 <script src="assets/js/catalogue-data.js?v=excel-v37"></script>
-<script src="assets/js/equipment.js?v=excel-catalogue1"></script>
+<script src="assets/js/equipment.js?v=excel-catalogue2"></script>
 <script src="assets/js/proposal-marks.js?v=premium-marks1"></script>
 <script src="assets/js/render.js?v=sysdiagram1"></script>
 <script src="assets/js/editor.js?v=footer-values14"></script>
@@ -1630,12 +1665,12 @@ fill="#fff"/><path fill="#25d366" d="m79 434 25.7-93.9a181.1 181.2 0 1170.3 68.7
 <script src="assets/js/custom-art.js?v=custom-art1"></script>
 <script src="assets/js/app.js?v=feedback-preview2"></script>
 <script src="assets/js/pricing-auto.js?v=1"></script>
-<script src="assets/js/control-panel.js?v=review-notes1"></script>
+<script src="assets/js/control-panel.js?v=review-notes2"></script>
 <script src="assets/js/excel-catalogue.js?v=excel-lock-info1"></script>
 <script src="assets/js/assistant-actions.js?v=knowledge3"></script>
 <script src="assets/js/assistant-chat.js?v=knowledge3"></script>
 <script src="assets/js/studio-assistant.js?v=knowledge3"></script>
-<script src="assets/js/document-studio.js?v=vivid-doc2"></script>
+  <script src="assets/js/document-studio.js?v=vivid-doc9"></script>
 <script src="assets/js/proposal-values.js?v=sol16"></script>
 <script src="assets/js/proposal-v2.js?v=pv2-3"></script>
 <script src="assets/js/proposal-review.js?v=review-live-items1"></script>
