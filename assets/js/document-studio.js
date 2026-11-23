@@ -310,18 +310,32 @@
   if(!raw||raw.toLowerCase()==='auto')return detectCoverSystemType(state);
   return raw;
  }
+ function readCoverSystemTypeValue(){
+  const sel=$('coverSystemType');
+  if(!sel)return undefined;
+  const opt=sel.selectedOptions?.[0]||sel.options?.[sel.selectedIndex];
+  if(opt&&opt.hasAttribute('data-custom')){
+   const typed=$('coverSystemTypeCustom')?.value;
+   return String(typed!==undefined&&typed!==''?typed:(opt.value||''));
+  }
+  return String(sel.value||'auto');
+ }
  function syncCoverSystemType(stateArg){
-  const state=stateArg||root.Render?.lastState||root.Render?.readState?.()||{};
+  const baseState=stateArg||root.Render?.lastState||root.Render?.readState?.()||{};
+  const domVal=!stateArg&&baseState.coverSystemType===undefined?readCoverSystemTypeValue():undefined;
+  const state=domVal!==undefined?Object.assign({},baseState,{coverSystemType:domVal}):baseState;
   const detected=detectCoverSystemType(state);
   const text=resolveCoverSystemType(state);
   const mode=String(state.coverSystemType??'auto').trim();
+  const sel=$('coverSystemType');
+  const isCustomMode=Boolean(sel?.selectedOptions?.[0]?.hasAttribute('data-custom'));
   const hint=$('coverSystemTypeHint');
   if(hint){
    if(mode==='none') hint.textContent='Hidden from Page 1 cover.';
+   else if(isCustomMode&&!mode) hint.textContent='Type a custom label above · Auto: '+detected;
    else if(!mode||mode.toLowerCase()==='auto') hint.textContent='Auto: '+detected;
    else hint.textContent='Cover override · Auto: '+detected;
   }
-  const sel=$('coverSystemType');
   if(sel) sel.dispatchEvent(new Event('qs:sync'));
   const box=$('v_coverSystemType'),label=$('v_coverSystemTypeName'),coverImg=$('coverArtwork'),artwork=coverImg?.parentElement;
   if(!box||!label||!artwork)return text;
@@ -355,9 +369,12 @@
    }
    if(paired&&scopeBox){
     const artRect=artwork.getBoundingClientRect();
-    const maxBottom=artRect.top+artRect.height*(artwork.classList.contains('is-industrial-cover')?0.822:0.833);
-    const maxRight=artRect.left+artRect.width*0.434;
-    let size=9;
+    const bottomCap=artwork.classList.contains('is-commercial-cover')||artwork.classList.contains('is-rwa-cover')
+     ? 0.834
+     : (artwork.classList.contains('is-industrial-cover')?0.824:0.818);
+    const maxBottom=artRect.top+artRect.height*bottomCap;
+    const maxRight=artRect.left+artRect.width*0.435;
+    let size=8.75;
     let rect=scopeBox.getBoundingClientRect();
     while(size>6.5&&(rect.bottom>maxBottom||rect.right>maxRight)){
      size=Math.max(6.5,size-0.25);
@@ -405,7 +422,25 @@
   updateStatus();
   if(!ownEdit&&$('documentStudio')&&$('advancedPanel')?.open)buildEditor();
  }
- root.Render.renderAll=function(...args){reset();installCustom();return originalRender.apply(root.Render,args);};
+ const originalReadState=root.Render.readState;
+ if(typeof originalReadState==='function'){
+  root.Render.readState=function(...args){
+   const state=originalReadState.apply(root.Render,args)||{};
+   if(state.coverSystemType===undefined){
+    const val=readCoverSystemTypeValue();
+    if(val!==undefined)state.coverSystemType=val;
+   }
+   return state;
+  };
+ }
+ root.Render.renderAll=function(stateArg,...rest){
+  reset();
+  installCustom();
+  const effectiveState=stateArg!==undefined
+   ? stateArg
+   : (typeof root.Render.readState==='function'?root.Render.readState():undefined);
+  return originalRender.call(root.Render,effectiveState,...rest);
+ };
  document.addEventListener('qs:rendered',applyDetailed);
  function ensurePower(){
   const host=canonicalPower(root.Render.lastState||root.Render.readState());host.dataset.docAdded='true';

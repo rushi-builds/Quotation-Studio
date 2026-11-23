@@ -151,26 +151,63 @@ check('quotation.html, share.html, and power-preview.html load identical updated
   assert.match(html, /assets\/css\/app\.css\?v=cover-v82/);
   assert.match(shareHtml, /assets\/css\/app\.css\?v=cover-v82/);
   assert.match(powerHtml, /assets\/css\/app\.css\?v=cover-v82/);
-  assert.match(html, /assets\/css\/document-studio\.css\?v=document-studio7/);
-  assert.match(shareHtml, /assets\/css\/document-studio\.css\?v=document-studio7/);
-  assert.match(powerHtml, /assets\/css\/document-studio\.css\?v=document-studio7/);
-  assert.match(html, /assets\/js\/document-studio\.js\?v=vivid-doc7/);
-  assert.match(shareHtml, /assets\/js\/document-studio\.js\?v=vivid-doc7/);
+  assert.match(html, /assets\/css\/document-studio\.css\?v=document-studio8/);
+  assert.match(shareHtml, /assets\/css\/document-studio\.css\?v=document-studio8/);
+  assert.match(powerHtml, /assets\/css\/document-studio\.css\?v=document-studio8/);
+  assert.match(html, /assets\/js\/document-studio\.js\?v=vivid-doc8/);
+  assert.match(shareHtml, /assets\/js\/document-studio\.js\?v=vivid-doc8/);
   assert.match(html, /assets\/js\/state\.js\?v=document-editor-state2/);
   assert.match(shareHtml, /assets\/js\/state\.js\?v=document-editor-state2/);
   assert.match(html, /assets\/js\/equipment\.js\?v=excel-catalogue2/);
   assert.match(shareHtml, /assets\/js\/equipment\.js\?v=excel-catalogue2/);
 });
 
-check('document-studio.css & app.css align .cover-system-type as the 5th metadata row with hairline dividers across all 4 PR #82 covers', () => {
+check('document-studio.css & app.css give equal spacing across all 5 cover metadata rows on all 4 PR #82 covers', () => {
   const appCss = read('assets/css/app.css');
   assert.match(appCss, /\.ktm-cover__name\s*\{[^}]*top:\s*62\.6%/);
   assert.match(appCss, /\.ktm-cover__date\s*\{[^}]*top:\s*74\.4%/);
   assert.match(appCss, /\.ktm-cover__capacity-kpi\s*\{[^}]*top:\s*88\.5%/);
   assert.match(css, /\.cover-meta-rules>span\{[^}]*height:1px;/);
-  assert.match(css, /\.cover-system-type\{[^}]*top:77\.50%;left:7\.15%;width:35\.4%;height:1\.85%;[^}]*background:transparent;/);
-  assert.match(css, /\.ktm-cover__artwork\.is-commercial-cover \.ktm-cover__name\{top:65\.10%;\}/);
+  assert.match(css, /\.cover-system-type\{[^}]*top:77\.70%;left:7\.15%;width:36\.2%;height:1\.75%;[^}]*background:transparent;/);
+  assert.match(css, /\.ktm-cover__artwork\.is-commercial-cover \.ktm-cover__name\{top:64\.95%;\}/);
   assert.match(css, /\.ktm-cover__artwork\.is-industrial-cover \.ktm-cover__cost-label\{top:84\.95%;/);
+
+  // Verify equal pitch across rows 1-5 on Residential, Commercial, Industrial & RWA
+  const expectEqualPitch = (block, pitch) => {
+    const diffs = [];
+    for (let i = 1; i < block.length; i++) diffs.push(Number((block[i] - block[i - 1]).toFixed(3)));
+    for (const d of diffs) assert.equal(d, pitch, `Expected equal ${pitch}% pitch, got ${diffs.join(', ')}`);
+  };
+  const num = (re) => { const m = css.match(re); assert.ok(m, 'Missing CSS rule: ' + re); return parseFloat(m[1]); };
+  expectEqualPitch([
+    num(/\.ktm-cover__address\{top:([\d.]+)%/),
+    num(/\.ktm-cover__capacity\{top:([\d.]+)%/),
+    num(/\.ktm-cover__reference\{top:([\d.]+)%/),
+    num(/\.ktm-cover__date\{top:([\d.]+)%/),
+    num(/\.cover-system-type\{[^}]*top:([\d.]+)%/)
+  ], 3.0);
+  expectEqualPitch([
+    num(/\.is-commercial-cover \.ktm-cover__address\{top:([\d.]+)%/),
+    num(/\.is-commercial-cover \.ktm-cover__capacity\{top:([\d.]+)%/),
+    num(/\.is-commercial-cover \.ktm-cover__reference\{top:([\d.]+)%/),
+    num(/\.is-commercial-cover \.ktm-cover__date\{top:([\d.]+)%/),
+    num(/\.is-commercial-cover \.cover-system-type\{top:([\d.]+)%/)
+  ], 3.0);
+  expectEqualPitch([
+    num(/\.is-industrial-cover \.ktm-cover__address\{top:([\d.]+)%/),
+    num(/\.is-industrial-cover \.ktm-cover__capacity\{top:([\d.]+)%/),
+    num(/\.is-industrial-cover \.ktm-cover__reference\{top:([\d.]+)%/),
+    num(/\.is-industrial-cover \.ktm-cover__date\{top:([\d.]+)%/),
+    num(/\.is-industrial-cover \.cover-system-type\{top:([\d.]+)%/)
+  ], 2.9);
+  expectEqualPitch([
+    num(/\.is-rwa-cover \.ktm-cover__address\{top:([\d.]+)%/),
+    num(/\.is-rwa-cover \.ktm-cover__capacity\{top:([\d.]+)%/),
+    num(/\.is-rwa-cover \.ktm-cover__reference\{top:([\d.]+)%/),
+    num(/\.is-rwa-cover \.ktm-cover__date\{top:([\d.]+)%/),
+    num(/\.is-rwa-cover \.cover-system-type\{top:([\d.]+)%/)
+  ], 3.0);
+
   const pairScope = css.match(/\.ktm-cover__artwork\.has-system-pair\s+\.cover-system-label\{([^}]*)\}/);
   assert.ok(pairScope);
   const sLeft = parseFloat(pairScope[1].match(/left:([\d.]+)%/)[1]);
@@ -180,6 +217,68 @@ check('document-studio.css & app.css align .cover-system-type as the 5th metadat
   assert.equal(require('node:crypto').createHash('sha256').update(ktmOrig).digest('hex'),
     '0d8e226e919f215b2ecd4ac17c57278da6841922322455c0ccb49c11a7876961',
     'approved reference ktm-cover-page-1.png must remain unchanged for brand-engineering.test.js');
+});
+
+check('Render.readState & Render.renderAll forward live #coverSystemType (built-in, none, and Custom…) to cover sync', () => {
+  const customOpt = { value: '', hasAttribute: (a) => a === 'data-custom' };
+  const builtInOpt = { value: 'Ground-Mounted Solar', hasAttribute: () => false };
+  const fakeSel = { value: 'Ground-Mounted Solar', selectedIndex: 0, options: [builtInOpt], selectedOptions: [builtInOpt] };
+  const fakeCustomInput = { value: '' };
+  let renderedState = null;
+  const noop = () => {};
+  const fakeEl = () => ({
+    hidden: true, style: {}, classList: { toggle: noop, add: noop, remove: noop, contains: () => false },
+    dataset: {}, options: [], querySelector: () => null, querySelectorAll: () => [],
+    dispatchEvent: noop, setAttribute: noop, removeAttribute: noop, addEventListener: noop,
+    closest: () => null, append: noop, remove: noop, textContent: '',
+    getBoundingClientRect: () => ({ top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0 })
+  });
+  const doc = {
+    getElementById: (id) => (id === 'coverSystemType' ? fakeSel : (id === 'coverSystemTypeCustom' ? fakeCustomInput : null)),
+    querySelector: () => null, querySelectorAll: () => [], addEventListener: noop,
+    createElement: () => fakeEl(), createTreeWalker: () => ({ nextNode: () => null })
+  };
+  const c2 = {
+    window: null, self: null, document: doc, CONTENT: { cover: {} }, PROJECT_IMAGES: {},
+    NodeFilter: { SHOW_TEXT: 4 }, CSS: { escape: (s) => String(s) },
+    Event: function (t) { this.type = t; }, CustomEvent: function (t) { this.type = t; },
+    crypto: { randomUUID: () => '00000000-0000-0000-0000-000000000000' },
+    requestAnimationFrame: noop, cancelAnimationFrame: noop,
+    getComputedStyle: () => ({ display: 'block', getPropertyValue: () => '' }),
+    Render: {
+      PAGES: [], lastState: {}, lastVisible: [],
+      readState: () => ({ customerType: 'residential', roofType: 'RCC Flat Roof' }),
+      renderAll: (s) => { renderedState = s; },
+      safeHttpUrl: (u) => u
+    },
+    Experience: { buildPowerPages: () => fakeEl() },
+    Exporter: { exportPdf: noop, updateLabel: noop },
+    localStorage: { getItem: () => null, setItem: noop, removeItem: noop }
+  };
+  c2.window = c2; c2.self = c2;
+  vm.runInNewContext(read('assets/js/document-studio.js'), c2, { filename: 'assets/js/document-studio.js' });
+
+  // Built-in selection propagates through Render.readState() and Render.renderAll()
+  c2.Render.renderAll();
+  assert.equal(renderedState.coverSystemType, 'Ground-Mounted Solar');
+  assert.equal(c2.DocumentStudio.resolveSystemType(renderedState), 'Ground-Mounted Solar');
+
+  // Hide from cover ('none') propagates
+  builtInOpt.value = 'none';
+  fakeSel.value = 'none';
+  c2.Render.renderAll();
+  assert.equal(renderedState.coverSystemType, 'none');
+  assert.equal(c2.DocumentStudio.resolveSystemType(renderedState), '');
+
+  // Custom… typed value propagates
+  fakeSel.options = [customOpt];
+  fakeSel.selectedOptions = [customOpt];
+  fakeCustomInput.value = 'Zero Export Rooftop';
+  customOpt.value = 'Zero Export Rooftop';
+  fakeSel.value = 'Zero Export Rooftop';
+  c2.Render.renderAll();
+  assert.equal(renderedState.coverSystemType, 'Zero Export Rooftop');
+  assert.equal(c2.DocumentStudio.resolveSystemType(renderedState), 'Zero Export Rooftop');
 });
 
 check('Auto detects all proposal configurations instantaneously (< 2ms across 16 scenarios)', () => {
