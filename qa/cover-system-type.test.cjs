@@ -143,19 +143,28 @@ check('control-panel.js places coverSystemType inside Customer details cluster a
   assert.match(ctrl, /upgradeEquipmentSelects[\s\S]*'coverSystemType'/);
 });
 
-check('quotation.html and share.html load identical updated cache-busted runtime scripts & CSS', () => {
-  assert.match(html, /assets\/css\/document-studio\.css\?v=document-studio3/);
-  assert.match(shareHtml, /assets\/css\/document-studio\.css\?v=document-studio3/);
-  assert.match(html, /assets\/js\/document-studio\.js\?v=vivid-doc3/);
-  assert.match(shareHtml, /assets\/js\/document-studio\.js\?v=vivid-doc3/);
+check('quotation.html, share.html, and power-preview.html load identical updated cache-busted runtime scripts & CSS', () => {
+  const powerHtml = read('power-preview.html');
+  assert.match(html, /assets\/css\/app\.css\?v=cover-v82/);
+  assert.match(shareHtml, /assets\/css\/app\.css\?v=cover-v82/);
+  assert.match(powerHtml, /assets\/css\/app\.css\?v=cover-v82/);
+  assert.match(html, /assets\/css\/document-studio\.css\?v=document-studio4/);
+  assert.match(shareHtml, /assets\/css\/document-studio\.css\?v=document-studio4/);
+  assert.match(powerHtml, /assets\/css\/document-studio\.css\?v=document-studio4/);
+  assert.match(html, /assets\/js\/document-studio\.js\?v=vivid-doc4/);
+  assert.match(shareHtml, /assets\/js\/document-studio\.js\?v=vivid-doc4/);
   assert.match(html, /assets\/js\/state\.js\?v=document-editor-state2/);
   assert.match(shareHtml, /assets\/js\/state\.js\?v=document-editor-state2/);
   assert.match(html, /assets\/js\/equipment\.js\?v=excel-catalogue2/);
   assert.match(shareHtml, /assets\/js\/equipment\.js\?v=excel-catalogue2/);
 });
 
-check('document-studio.css positions .cover-system-type below Date : (79.05%), transparent, and within <48% width when paired', () => {
-  assert.match(css, /\.cover-system-type\{[^}]*top:79\.05%;left:6\.604%;[^}]*background:transparent;/);
+check('document-studio.css & app.css place .cover-system-type cleanly below PR #82 Date (74.4%) and clear of all 4 cover diagonals', () => {
+  const appCss = read('assets/css/app.css');
+  assert.match(appCss, /\.ktm-cover__name\s*\{[^}]*top:\s*62\.6%/);
+  assert.match(appCss, /\.ktm-cover__date\s*\{[^}]*top:\s*74\.4%/);
+  assert.match(appCss, /\.ktm-cover__capacity-kpi\s*\{[^}]*top:\s*88\.5%/);
+  assert.match(css, /\.cover-system-type\{[^}]*top:77\.9%;left:6\.604%;width:35\.8%;[^}]*background:transparent;/);
   const pairType = css.match(/\.ktm-cover__artwork\.has-system-pair\s+\.cover-system-type\{([^}]*)\}/);
   const pairScope = css.match(/\.ktm-cover__artwork\.has-system-pair\s+\.cover-system-label\{([^}]*)\}/);
   assert.ok(pairType && pairScope);
@@ -164,7 +173,11 @@ check('document-studio.css positions .cover-system-type below Date : (79.05%), t
   const sLeft = parseFloat(pairScope[1].match(/left:([\d.]+)%/)[1]);
   const sWidth = parseFloat(pairScope[1].match(/width:([\d.]+)%/)[1]);
   assert.ok(tLeft + tWidth < sLeft, 'system type stays cleanly left of additional scope');
-  assert.ok(sLeft + sWidth < 48.0, 'additional scope right edge stays <48% inside left column');
+  assert.ok(sLeft + sWidth < 43.5, 'paired right edge stays strictly inside dark navy across all 4 PR #82 covers');
+  const ktmOrig = fs.readFileSync(path.join(ROOT, 'assets/ktm-cover-page-1.png'));
+  assert.equal(require('node:crypto').createHash('sha256').update(ktmOrig).digest('hex'),
+    '0d8e226e919f215b2ecd4ac17c57278da6841922322455c0ccb49c11a7876961',
+    'approved reference ktm-cover-page-1.png must remain unchanged for brand-engineering.test.js');
 });
 
 check('Auto detects all proposal configurations instantaneously (< 2ms across 16 scenarios)', () => {
@@ -206,7 +219,12 @@ check('Auto detects all proposal configurations instantaneously (< 2ms across 16
 check('PR scope guard reports zero out-of-scope, frozen, or deploy violations', () => {
   const guard = require('./pr-scope-guard.cjs');
   const touched = [
+    'assets/css/app.css',
     'assets/css/document-studio.css',
+    'assets/images/cover-commercial-background.webp',
+    'assets/images/cover-editable-background.png',
+    'assets/images/cover-industrial-background.webp',
+    'assets/images/cover-rwa-background.webp',
     'assets/js/control-panel.js',
     'assets/js/document-studio.js',
     'assets/js/equipment.js',
@@ -215,7 +233,8 @@ check('PR scope guard reports zero out-of-scope, frozen, or deploy violations', 
     'power-preview.html',
     'quotation.html',
     'share.html',
-    'qa/cover-system-type.test.cjs'
+    'qa/cover-system-type.test.cjs',
+    'qa/pr-scope-guard.cjs'
   ];
   assert.deepEqual(guard.scopeOffenders(touched), []);
   assert.deepEqual(guard.frozenTouches(touched), []);

@@ -323,8 +323,12 @@
   }
   const sel=$('coverSystemType');
   if(sel) sel.dispatchEvent(new Event('qs:sync'));
-  const box=$('v_coverSystemType'),label=$('v_coverSystemTypeName'),artwork=$('coverArtwork')?.parentElement;
+  const box=$('v_coverSystemType'),label=$('v_coverSystemTypeName'),coverImg=$('coverArtwork'),artwork=coverImg?.parentElement;
   if(!box||!label||!artwork)return text;
+  const coverSrc=coverImg.getAttribute('src')||'';
+  artwork.classList.toggle('is-commercial-cover',coverSrc.includes('cover-commercial-background'));
+  artwork.classList.toggle('is-industrial-cover',coverSrc.includes('cover-industrial-background'));
+  artwork.classList.toggle('is-rwa-cover',coverSrc.includes('cover-rwa-background'));
   label.textContent=text;
   box.hidden=!text;
   const scopeBox=$('v_coverSystem');
@@ -336,7 +340,7 @@
   if(artHeight>0){
    const artRect=artwork.getBoundingClientRect();
    const maxBottom=artRect.top+artRect.height*0.818;
-   const maxRight=artRect.left+artRect.width*0.478;
+   const maxRight=artRect.left+artRect.width*0.434;
    const fitBox=(node,startSize)=>{
     if(!node||node.hidden)return;
     let size=startSize;
@@ -347,8 +351,8 @@
      rect=node.getBoundingClientRect();
     }
    };
-   fitBox(box,paired?8.5:9.5);
-   if(paired)fitBox(scopeBox,8.5);
+   fitBox(box,paired?9:10.5);
+   if(paired)fitBox(scopeBox,9);
   }
   return text;
  }

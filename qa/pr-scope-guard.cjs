@@ -286,6 +286,7 @@ const REENCODED_IMAGE_PATHS=new Set([
   'assets/images/closing-solar-cinematic-4k.jpg',
   'assets/images/closing-solar-cinematic-source.png',
   'assets/images/cover-commercial-background.webp',
+  'assets/images/cover-editable-background.png',
   'assets/images/cover-industrial-background.webp',
   'assets/images/cover-rwa-background.webp',
   'assets/images/dash-hero-bg.jpg',

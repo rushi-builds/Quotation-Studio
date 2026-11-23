@@ -53,10 +53,32 @@
 .ktm-cover__preparer[hidden]{display:none!important;}
 .ktm-cover__preparer-label{flex:none;font-size:8px;font-weight:500;letter-spacing:.035em;opacity:.8;}
 .ktm-cover__preparer-name{flex:1;min-width:0;max-height:100%;line-height:1.15;font-weight:600;overflow-wrap:anywhere;overflow:hidden;white-space:normal;}
-/* System Type label below Date : (clear of the 82% footer edge and diagonal right boundary). */
-.cover-system-type{position:absolute;z-index:2;top:79.05%;left:6.604%;width:40.5%;color:#f9fafb;font:600 9.5px/1.15 'Inter',Arial,sans-serif;overflow-wrap:anywhere;background:transparent;}
+/* System Type label below Date : (centered inside PR #82's 76.1%–83% dark-navy band, clear of all 4 cover diagonals). */
+.cover-system-type{position:absolute;z-index:2;top:77.9%;left:6.604%;width:35.8%;color:#f9fafb;font:600 10.5px/1.2 'Inter',Arial,sans-serif;overflow-wrap:anywhere;background:transparent;}
 .cover-system-type[hidden]{display:none!important;}
-.cover-system-type small{display:block;margin-bottom:1px;color:#f3bd78;font:600 6px/1.15 'Inter',Arial,sans-serif;letter-spacing:.1em;text-transform:uppercase;}
-.ktm-cover__artwork.has-system-pair .cover-system-type{top:79.05%;left:6.604%;width:18.2%;font-size:8.5px;}
-.ktm-cover__artwork.has-system-pair .cover-system-label{top:79.05%;left:25.6%;width:21.6%;font-size:8.5px;}
+.cover-system-type small{display:block;margin-bottom:2px;color:#f3bd78;font:600 6.8px/1.15 'Inter',Arial,sans-serif;letter-spacing:.12em;text-transform:uppercase;}
+.ktm-cover__artwork.has-system-pair .cover-system-type{top:77.9%;left:6.604%;width:17.2%;font-size:9px;}
+.ktm-cover__artwork.has-system-pair .cover-system-label{top:77.9%;left:24.6%;width:18.0%;font-size:9px;}
+.ktm-cover__artwork.has-system-pair .cover-system-label small{margin-bottom:2px;font-size:6.8px;letter-spacing:.12em;}
+/* Per-artwork alignment corrections for Commercial and Industrial PR #82 covers. */
+.ktm-cover__artwork.is-commercial-cover .ktm-cover__name{top:65.1%;}
+.ktm-cover__artwork.is-commercial-cover .ktm-cover__address{top:68.35%;}
+.ktm-cover__artwork.is-commercial-cover .ktm-cover__capacity{top:70.75%;}
+.ktm-cover__artwork.is-commercial-cover .ktm-cover__reference{top:73.3%;}
+.ktm-cover__artwork.is-commercial-cover .ktm-cover__date{top:75.85%;}
+.ktm-cover__artwork.is-commercial-cover .cover-system-type,
+.ktm-cover__artwork.is-commercial-cover.has-system-pair .cover-system-label{top:78.6%;}
+.ktm-cover__artwork.is-industrial-cover .ktm-cover__name{top:63.3%;}
+.ktm-cover__artwork.is-industrial-cover .ktm-cover__address{top:66.85%;}
+.ktm-cover__artwork.is-industrial-cover .ktm-cover__capacity{top:69.4%;}
+.ktm-cover__artwork.is-industrial-cover .ktm-cover__reference{top:72.0%;}
+.ktm-cover__artwork.is-industrial-cover .ktm-cover__date{top:74.55%;}
+.ktm-cover__artwork.is-industrial-cover .ktm-cover__capacity-kpi,
+.ktm-cover__artwork.is-industrial-cover .ktm-cover__savings-kpi{top:87.5%;}
+.ktm-cover__artwork.is-industrial-cover .ktm-cover__cost-icon{top:84.38%;}
+.ktm-cover__artwork.is-industrial-cover .ktm-cover__cost-label{top:85.15%;}
+.ktm-cover__artwork.is-rwa-cover .ktm-cover__address{top:66.2%;}
+.ktm-cover__artwork.is-rwa-cover .ktm-cover__capacity{top:68.65%;}
+.ktm-cover__artwork.is-rwa-cover .ktm-cover__reference{top:71.15%;}
+.ktm-cover__artwork.is-rwa-cover .ktm-cover__date{top:73.7%;}
 
