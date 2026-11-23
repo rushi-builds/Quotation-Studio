@@ -154,8 +154,8 @@ check('quotation.html, share.html, and power-preview.html load identical updated
   assert.match(html, /assets\/css\/document-studio\.css\?v=document-studio8/);
   assert.match(shareHtml, /assets\/css\/document-studio\.css\?v=document-studio8/);
   assert.match(powerHtml, /assets\/css\/document-studio\.css\?v=document-studio8/);
-  assert.match(html, /assets\/js\/document-studio\.js\?v=vivid-doc8/);
-  assert.match(shareHtml, /assets\/js\/document-studio\.js\?v=vivid-doc8/);
+  assert.match(html, /assets\/js\/document-studio\.js\?v=vivid-doc9/);
+  assert.match(shareHtml, /assets\/js\/document-studio\.js\?v=vivid-doc9/);
   assert.match(html, /assets\/js\/state\.js\?v=document-editor-state2/);
   assert.match(shareHtml, /assets\/js\/state\.js\?v=document-editor-state2/);
   assert.match(html, /assets\/js\/equipment\.js\?v=excel-catalogue2/);
@@ -219,25 +219,40 @@ check('document-studio.css & app.css give equal spacing across all 5 cover metad
     'approved reference ktm-cover-page-1.png must remain unchanged for brand-engineering.test.js');
 });
 
-check('Render.readState & Render.renderAll forward live #coverSystemType (built-in, none, and Custom…) to cover sync', () => {
+check('Render.readState & Render.renderAll forward live #coverSystemType without forcing stateOverride (preserving Bess.applyDerived)', () => {
   const customOpt = { value: '', hasAttribute: (a) => a === 'data-custom' };
   const builtInOpt = { value: 'Ground-Mounted Solar', hasAttribute: () => false };
-  const fakeSel = { value: 'Ground-Mounted Solar', selectedIndex: 0, options: [builtInOpt], selectedOptions: [builtInOpt] };
+  const fakeSel = { value: 'Ground-Mounted Solar', selectedIndex: 0, options: [builtInOpt], selectedOptions: [builtInOpt], dispatchEvent: () => {} };
   const fakeCustomInput = { value: '' };
-  let renderedState = null;
+  const docListeners = new Map();
+  let originalCallArgsLen = -1;
   const noop = () => {};
   const fakeEl = () => ({
     hidden: true, style: {}, classList: { toggle: noop, add: noop, remove: noop, contains: () => false },
     dataset: {}, options: [], querySelector: () => null, querySelectorAll: () => [],
-    dispatchEvent: noop, setAttribute: noop, removeAttribute: noop, addEventListener: noop,
+    dispatchEvent: noop, setAttribute: noop, removeAttribute: noop, getAttribute: () => '', addEventListener: noop,
     closest: () => null, append: noop, remove: noop, textContent: '',
+    clientWidth: 0, clientHeight: 0,
     getBoundingClientRect: () => ({ top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0 })
   });
+  const coverBox = fakeEl();
+  const coverVal = fakeEl();
+  const coverArt = fakeEl();
+  coverArt.parentElement = fakeEl();
   const doc = {
-    getElementById: (id) => (id === 'coverSystemType' ? fakeSel : (id === 'coverSystemTypeCustom' ? fakeCustomInput : null)),
-    querySelector: () => null, querySelectorAll: () => [], addEventListener: noop,
+    getElementById: (id) => ({
+      coverSystemType: fakeSel,
+      coverSystemTypeCustom: fakeCustomInput,
+      v_coverSystemType: coverBox,
+      v_coverSystemTypeName: coverVal,
+      coverArtwork: coverArt
+    }[id] || null),
+    querySelector: () => null, querySelectorAll: () => [],
+    addEventListener: (t, fn) => { if (!docListeners.has(t)) docListeners.set(t, []); docListeners.get(t).push(fn); },
+    dispatchEvent: (ev) => { (docListeners.get(ev.type) || []).forEach((fn) => fn(ev)); return true; },
     createElement: () => fakeEl(), createTreeWalker: () => ({ nextNode: () => null })
   };
+  const internalReadState = () => ({ customerType: 'residential', roofType: 'RCC Flat Roof' });
   const c2 = {
     window: null, self: null, document: doc, CONTENT: { cover: {} }, PROJECT_IMAGES: {},
     NodeFilter: { SHOW_TEXT: 4 }, CSS: { escape: (s) => String(s) },
@@ -247,8 +262,12 @@ check('Render.readState & Render.renderAll forward live #coverSystemType (built-
     getComputedStyle: () => ({ display: 'block', getPropertyValue: () => '' }),
     Render: {
       PAGES: [], lastState: {}, lastVisible: [],
-      readState: () => ({ customerType: 'residential', roofType: 'RCC Flat Roof' }),
-      renderAll: (s) => { renderedState = s; },
+      readState: internalReadState,
+      renderAll: function (s) {
+        originalCallArgsLen = arguments.length;
+        this.lastState = s || internalReadState();
+        doc.dispatchEvent({ type: 'qs:rendered' });
+      },
       safeHttpUrl: (u) => u
     },
     Experience: { buildPowerPages: () => fakeEl() },
@@ -258,17 +277,19 @@ check('Render.readState & Render.renderAll forward live #coverSystemType (built-
   c2.window = c2; c2.self = c2;
   vm.runInNewContext(read('assets/js/document-studio.js'), c2, { filename: 'assets/js/document-studio.js' });
 
-  // Built-in selection propagates through Render.readState() and Render.renderAll()
+  // Built-in selection propagates with 0 arguments passed to original renderAll
   c2.Render.renderAll();
-  assert.equal(renderedState.coverSystemType, 'Ground-Mounted Solar');
-  assert.equal(c2.DocumentStudio.resolveSystemType(renderedState), 'Ground-Mounted Solar');
+  assert.equal(originalCallArgsLen, 0, 'Render.renderAll() must preserve arguments.length===0 so Bess.applyDerived still runs');
+  assert.equal(c2.Render.lastState.coverSystemType, 'Ground-Mounted Solar');
+  assert.equal(coverVal.textContent, 'Ground-Mounted Solar');
+  assert.equal(coverBox.hidden, false);
 
   // Hide from cover ('none') propagates
   builtInOpt.value = 'none';
   fakeSel.value = 'none';
   c2.Render.renderAll();
-  assert.equal(renderedState.coverSystemType, 'none');
-  assert.equal(c2.DocumentStudio.resolveSystemType(renderedState), '');
+  assert.equal(c2.Render.lastState.coverSystemType, 'none');
+  assert.equal(coverBox.hidden, true);
 
   // Custom… typed value propagates
   fakeSel.options = [customOpt];
@@ -277,8 +298,12 @@ check('Render.readState & Render.renderAll forward live #coverSystemType (built-
   customOpt.value = 'Zero Export Rooftop';
   fakeSel.value = 'Zero Export Rooftop';
   c2.Render.renderAll();
-  assert.equal(renderedState.coverSystemType, 'Zero Export Rooftop');
-  assert.equal(c2.DocumentStudio.resolveSystemType(renderedState), 'Zero Export Rooftop');
+  assert.equal(c2.Render.lastState.coverSystemType, 'Zero Export Rooftop');
+  assert.equal(coverVal.textContent, 'Zero Export Rooftop');
+  assert.equal(coverBox.hidden, false);
+
+  // ReadState directly reads coverSystemType too
+  assert.equal(c2.Render.readState().coverSystemType, 'Zero Export Rooftop');
 });
 
 check('Auto detects all proposal configurations instantaneously (< 2ms across 16 scenarios)', () => {

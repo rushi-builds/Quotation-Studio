@@ -401,6 +401,10 @@
  }
  function applyDetailed(){
   samples.clear();
+  if(!renderingWithOverride&&root.Render?.lastState&&root.Render.lastState.coverSystemType===undefined){
+   const val=readCoverSystemTypeValue();
+   if(val!==undefined)root.Render.lastState.coverSystemType=val;
+  }
   syncCoverPreparer();
   syncCoverSystemType();
   layoutErrors.length=0;status='';
@@ -422,6 +426,7 @@
   updateStatus();
   if(!ownEdit&&$('documentStudio')&&$('advancedPanel')?.open)buildEditor();
  }
+ let renderingWithOverride=false;
  const originalReadState=root.Render.readState;
  if(typeof originalReadState==='function'){
   root.Render.readState=function(...args){
@@ -433,13 +438,21 @@
    return state;
   };
  }
- root.Render.renderAll=function(stateArg,...rest){
+ root.Render.renderAll=function(...args){
   reset();
   installCustom();
-  const effectiveState=stateArg!==undefined
-   ? stateArg
-   : (typeof root.Render.readState==='function'?root.Render.readState():undefined);
-  return originalRender.call(root.Render,effectiveState,...rest);
+  const prevOverride=renderingWithOverride;
+  renderingWithOverride=args.length>0&&args[0]!==undefined;
+  try{
+   const result=originalRender.apply(root.Render,args);
+   if(!renderingWithOverride&&root.Render?.lastState&&root.Render.lastState.coverSystemType===undefined){
+    const val=readCoverSystemTypeValue();
+    if(val!==undefined)root.Render.lastState.coverSystemType=val;
+   }
+   return result;
+  }finally{
+   renderingWithOverride=prevOverride;
+  }
  };
  document.addEventListener('qs:rendered',applyDetailed);
  function ensurePower(){
