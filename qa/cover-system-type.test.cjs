@@ -132,7 +132,9 @@ check('Page 1 Cover includes #v_coverSystemType below Date : without adding extr
   const cover = html.match(/<div class="ktm-cover__artwork">[\s\S]*?<\/div>\s*<\/div>/);
   assert.ok(cover);
   assert.ok(cover[0].includes('id="v_coverSystemType"'));
-  assert.ok(cover[0].includes('<small>SYSTEM TYPE</small><span id="v_coverSystemTypeName"></span>'));
+  assert.ok(cover[0].includes('cover-system-type__icon'));
+  assert.ok(cover[0].includes('<span class="cover-system-type__label">System Type</span>'));
+  assert.ok(cover[0].includes('<span id="v_coverSystemTypeName" class="cover-system-type__value"></span>'));
   assert.ok(cover[0].indexOf('id="v_coverDate"') < cover[0].indexOf('id="v_coverSystemType"'));
   const coverFontCount = [...html.matchAll(/data-cover-font="/g)].length;
   assert.equal(coverFontCount, 7, 'sync.test.js requires exactly 7 [data-cover-font] fields');
@@ -148,32 +150,28 @@ check('quotation.html, share.html, and power-preview.html load identical updated
   assert.match(html, /assets\/css\/app\.css\?v=cover-v82/);
   assert.match(shareHtml, /assets\/css\/app\.css\?v=cover-v82/);
   assert.match(powerHtml, /assets\/css\/app\.css\?v=cover-v82/);
-  assert.match(html, /assets\/css\/document-studio\.css\?v=document-studio4/);
-  assert.match(shareHtml, /assets\/css\/document-studio\.css\?v=document-studio4/);
-  assert.match(powerHtml, /assets\/css\/document-studio\.css\?v=document-studio4/);
-  assert.match(html, /assets\/js\/document-studio\.js\?v=vivid-doc4/);
-  assert.match(shareHtml, /assets\/js\/document-studio\.js\?v=vivid-doc4/);
+  assert.match(html, /assets\/css\/document-studio\.css\?v=document-studio5/);
+  assert.match(shareHtml, /assets\/css\/document-studio\.css\?v=document-studio5/);
+  assert.match(powerHtml, /assets\/css\/document-studio\.css\?v=document-studio5/);
+  assert.match(html, /assets\/js\/document-studio\.js\?v=vivid-doc5/);
+  assert.match(shareHtml, /assets\/js\/document-studio\.js\?v=vivid-doc5/);
   assert.match(html, /assets\/js\/state\.js\?v=document-editor-state2/);
   assert.match(shareHtml, /assets\/js\/state\.js\?v=document-editor-state2/);
   assert.match(html, /assets\/js\/equipment\.js\?v=excel-catalogue2/);
   assert.match(shareHtml, /assets\/js\/equipment\.js\?v=excel-catalogue2/);
 });
 
-check('document-studio.css & app.css place .cover-system-type cleanly below PR #82 Date (74.4%) and clear of all 4 cover diagonals', () => {
+check('document-studio.css & app.css align .cover-system-type as the 5th metadata row across all 4 PR #82 covers', () => {
   const appCss = read('assets/css/app.css');
   assert.match(appCss, /\.ktm-cover__name\s*\{[^}]*top:\s*62\.6%/);
   assert.match(appCss, /\.ktm-cover__date\s*\{[^}]*top:\s*74\.4%/);
   assert.match(appCss, /\.ktm-cover__capacity-kpi\s*\{[^}]*top:\s*88\.5%/);
-  assert.match(css, /\.cover-system-type\{[^}]*top:77\.9%;left:6\.604%;width:35\.8%;[^}]*background:transparent;/);
-  const pairType = css.match(/\.ktm-cover__artwork\.has-system-pair\s+\.cover-system-type\{([^}]*)\}/);
+  assert.match(css, /\.cover-system-type\{[^}]*top:77\.05%;left:7\.15%;width:36\.2%;height:1\.85%;[^}]*background:transparent;/);
   const pairScope = css.match(/\.ktm-cover__artwork\.has-system-pair\s+\.cover-system-label\{([^}]*)\}/);
-  assert.ok(pairType && pairScope);
-  const tLeft = parseFloat(pairType[1].match(/left:([\d.]+)%/)[1]);
-  const tWidth = parseFloat(pairType[1].match(/width:([\d.]+)%/)[1]);
+  assert.ok(pairScope);
   const sLeft = parseFloat(pairScope[1].match(/left:([\d.]+)%/)[1]);
   const sWidth = parseFloat(pairScope[1].match(/width:([\d.]+)%/)[1]);
-  assert.ok(tLeft + tWidth < sLeft, 'system type stays cleanly left of additional scope');
-  assert.ok(sLeft + sWidth < 43.5, 'paired right edge stays strictly inside dark navy across all 4 PR #82 covers');
+  assert.ok(sLeft + sWidth < 43.5, 'paired additional scope stays strictly inside dark navy across all 4 PR #82 covers');
   const ktmOrig = fs.readFileSync(path.join(ROOT, 'assets/ktm-cover-page-1.png'));
   assert.equal(require('node:crypto').createHash('sha256').update(ktmOrig).digest('hex'),
     '0d8e226e919f215b2ecd4ac17c57278da6841922322455c0ccb49c11a7876961',

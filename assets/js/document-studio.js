@@ -335,24 +335,35 @@
   const paired=Boolean(text&&scopeBox&&!scopeBox.hidden);
   artwork.classList.toggle('has-system-pair',paired);
   box.style.fontSize='';
+  label.style.fontSize='';
+  label.style.whiteSpace='';
+  label.style.lineHeight='';
   if(scopeBox)scopeBox.style.fontSize='';
-  const artHeight=artwork.clientHeight;
-  if(artHeight>0){
-   const artRect=artwork.getBoundingClientRect();
-   const maxBottom=artRect.top+artRect.height*0.818;
-   const maxRight=artRect.left+artRect.width*0.434;
-   const fitBox=(node,startSize)=>{
-    if(!node||node.hidden)return;
-    let size=startSize;
-    let rect=node.getBoundingClientRect();
+  const artWidth=artwork.clientWidth,artHeight=artwork.clientHeight;
+  if(artWidth>0&&artHeight>0){
+   const baseFont=Math.max(8,16*artWidth/1060);
+   box.style.fontSize=baseFont+'px';
+   let vSize=baseFont;
+   while(vSize>7.5&&label.scrollWidth>label.clientWidth+1){
+    vSize=Math.max(7.5,vSize-0.25);
+    label.style.fontSize=vSize+'px';
+   }
+   if(label.scrollWidth>label.clientWidth+1){
+    label.style.whiteSpace='normal';
+    label.style.lineHeight='1.05';
+   }
+   if(paired&&scopeBox){
+    const artRect=artwork.getBoundingClientRect();
+    const maxBottom=artRect.top+artRect.height*0.818;
+    const maxRight=artRect.left+artRect.width*0.434;
+    let size=9;
+    let rect=scopeBox.getBoundingClientRect();
     while(size>6.5&&(rect.bottom>maxBottom||rect.right>maxRight)){
      size=Math.max(6.5,size-0.25);
-     node.style.fontSize=size+'px';
-     rect=node.getBoundingClientRect();
+     scopeBox.style.fontSize=size+'px';
+     rect=scopeBox.getBoundingClientRect();
     }
-   };
-   fitBox(box,paired?9:10.5);
-   if(paired)fitBox(scopeBox,9);
+   }
   }
   return text;
  }
