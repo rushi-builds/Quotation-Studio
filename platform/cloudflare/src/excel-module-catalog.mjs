@@ -1,3 +1,4 @@
+function abortAfter(ms) { const c = new AbortController(); setTimeout(() => c.abort(), ms); return c.signal; }
 /* Read-only importer for the whitelisted quotation-facing product sheets in a
    private Excel workbook. The workbook is never returned to clients; VBA is
    not loaded or executed, and operational/cost/customer sheets are not parsed. */
@@ -469,7 +470,7 @@ async function serviceAccountToken(serviceAccount, fetchImpl) {
       body: new URLSearchParams({
         grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion
       }),
-      signal: AbortSignal.timeout(10000),
+      signal: abortAfter(10000),
       redirect: 'manual'
     });
   } catch (_) { throw catalogError('EXCEL_DRIVE_UNAVAILABLE'); }
@@ -508,7 +509,7 @@ export async function syncModuleCatalogFromDrive(env, options = {}) {
   let metaResponse;
   try {
     metaResponse = await fetchImpl(metaUrl.toString(), {
-      headers, signal: AbortSignal.timeout(10000), redirect: 'manual'
+      headers, signal: abortAfter(10000), redirect: 'manual'
     });
   } catch (_) { throw catalogError('EXCEL_DRIVE_UNAVAILABLE'); }
   if (metaResponse.status === 404 || metaResponse.status === 403) throw catalogError('EXCEL_DRIVE_FILE_UNAVAILABLE');
@@ -531,7 +532,7 @@ export async function syncModuleCatalogFromDrive(env, options = {}) {
   let fileResponse;
   try {
     fileResponse = await fetchImpl(fileUrl.toString(), {
-      headers, signal: AbortSignal.timeout(20000), redirect: 'manual'
+      headers, signal: abortAfter(20000), redirect: 'manual'
     });
   } catch (_) { throw catalogError('EXCEL_DRIVE_UNAVAILABLE'); }
   if (fileResponse.status === 404 || fileResponse.status === 403) throw catalogError('EXCEL_DRIVE_FILE_UNAVAILABLE');

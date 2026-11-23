@@ -1,3 +1,4 @@
+function abortAfter(ms) { const c = new AbortController(); setTimeout(() => c.abort(), ms); return c.signal; }
 /* ============================================================================
    Quotation Studio — equipment catalogue sync (Google Drive .xlsm -> D1)
    ----------------------------------------------------------------------------
@@ -362,7 +363,7 @@ async function serviceAccountToken(email, pem) {
   const signature = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', key, new TextEncoder().encode(unsigned));
   const assertion = unsigned + '.' + Buffer.from(new Uint8Array(signature)).toString('base64url');
   const res = await fetch('https://oauth2.googleapis.com/token', {
-    method: 'POST', signal: AbortSignal.timeout(10000),
+    method: 'POST', signal: abortAfter(10000),
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion })
   });
@@ -379,7 +380,7 @@ async function findInFolder(folderId, token) {
   const q = "name contains 'Solar_EPC' and '" + folderId + "' in parents and mimeType != 'application/vnd.google-apps.folder'";
   const url = 'https://www.googleapis.com/drive/v3/files?q=' + encodeURIComponent(q) +
     '&fields=files(id,name,modifiedTime,size)&orderBy=modifiedTime%20desc&pageSize=10';
-  const res = await fetch(url, { headers: { Authorization: 'Bearer ' + token }, signal: AbortSignal.timeout(10000) });
+  const res = await fetch(url, { headers: { Authorization: 'Bearer ' + token }, signal: abortAfter(10000) });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error('Google Drive search failed (' + res.status + '): ' + (data.error && data.error.message || 'unknown'));
   const hit = (data.files || []).find((f) => /\.xlsm$/i.test(f.name));
@@ -417,7 +418,7 @@ async function sourceMetadata(source) {
   if (mode === 'public') return { ...base, reason: 'Public-link mode cannot verify workbook changes. Sync manually.' };
   const url = 'https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(id) +
     '?supportsAllDrives=true&fields=id,name,mimeType,modifiedTime,md5Checksum,version,size,trashed';
-  const response = await fetch(url, { headers, redirect: 'manual', signal: AbortSignal.timeout(10000) });
+  const response = await fetch(url, { headers, redirect: 'manual', signal: abortAfter(10000) });
   if (!response.ok) throw new Error('The connected workbook is unavailable. Check its file-scoped Viewer access.');
   const meta = await response.json();
   if (meta.id !== id || meta.trashed || !/\.xls[mx]$/i.test(meta.name || '') || Number(meta.size) > MAX_WORKBOOK_BYTES) {
@@ -468,7 +469,7 @@ export async function fetchCatalogueWorkbook(env) {
   const url = source.mode === 'public'
     ? 'https://drive.google.com/uc?export=download&id=' + encodeURIComponent(source.id)
     : 'https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(source.id) + '?alt=media&supportsAllDrives=true';
-  const response = await fetch(url, { headers: source.headers, signal: AbortSignal.timeout(20000) });
+  const response = await fetch(url, { headers: source.headers, signal: abortAfter(20000) });
   if (!response.ok) throw new Error('The connected Excel workbook could not be downloaded.');
   const bytes = await boundedBytes(response);
   /* The md5 of the downloaded bytes proves which revision was extracted, so a

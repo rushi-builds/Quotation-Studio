@@ -1,3 +1,4 @@
+function abortAfter(ms) { const c = new AbortController(); setTimeout(() => c.abort(), ms); return c.signal; }
 /* OIDC authorization-code sign-in. Provider tokens never reach browser storage.
    Configured providers only; no email-based account merging or role promotion. */
 import { createRemoteJWKSet, jwtVerify, decodeJwt } from '../../vendor/jose.mjs';
@@ -130,7 +131,7 @@ export async function handleOAuth(request,env,store,auth,dependencies={}) {
   // same security intent: a redirect is never followed, and a 3xx would surface
   // as !ok below and map to SIGNIN_FAILED. Google's token endpoint replies 200 or
   // 4xx only, so the normal path is unchanged.
-  const tokenResponse=await (dependencies.fetch||fetch)(c.token,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:form,redirect:'manual',signal:AbortSignal.timeout(10000)});
+  const tokenResponse=await (dependencies.fetch||fetch)(c.token,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:form,redirect:'manual',signal:abortAfter(10000)});
   // DIAGNOSTIC ONLY — HTTP status only; never log the request body (it carries
   // the client secret) or the response body (it carries tokens).
   console.error('[oauth] token_exchange status='+tokenResponse.status);

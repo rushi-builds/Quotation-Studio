@@ -1,3 +1,4 @@
+function abortAfter(ms) { const c = new AbortController(); setTimeout(() => c.abort(), ms); return c.signal; }
 /* Phone OTP sign-in via Firebase Authentication.
    The browser proves the phone number to Google (SMS code + reCAPTCHA); this
    handler only accepts Firebase ID tokens it cryptographically verifies
@@ -49,7 +50,7 @@ async function getCerts(fetcher, force) {
   if (hit && !force && now - hit.at < 6 * 3600 * 1000) return hit.certs;
   // 'manual' (not 'error'): the Workers fetch rejects 'error' with a TypeError
   // before sending. A redirect is still never followed — it surfaces as !res.ok.
-  const res = await fetcher(CERTS_URL, { redirect: 'manual', signal: AbortSignal.timeout(10000) });
+  const res = await fetcher(CERTS_URL, { redirect: 'manual', signal: abortAfter(10000) });
   if (!res.ok) throw new Error('CERTS_FETCH_FAILED');
   const text = await res.text();
   if (text.length > 100000) throw new Error('CERTS_TOO_LARGE');
