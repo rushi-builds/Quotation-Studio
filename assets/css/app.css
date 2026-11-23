@@ -1887,6 +1887,16 @@ form.qs-mode-essentials [data-adv]{display:none !important;}
 #pageInvestment.has-bom .inv-card{padding-top:8px;padding-bottom:8px;}
 #pageInvestment .spacer{flex:0 0 8px;min-height:8px;max-height:8px;}
 #pageInvestment.has-tax .spacer,#pageInvestment.has-bom .spacer{flex-basis:4px;min-height:4px;max-height:4px;}
+#pageInvestment.has-tax.has-bom .inv-total,#pageInvestment.has-upgrades.has-bom .inv-total{padding-top:9px;padding-bottom:9px;margin-bottom:8px;}
+#pageInvestment.has-tax.has-bom #v_inDesc,#pageInvestment.has-upgrades.has-bom #v_inDesc{margin-bottom:7px;}
+#pageInvestment.has-tax.has-bom .inv-cards,#pageInvestment.has-upgrades.has-bom .inv-cards{margin-bottom:6px;gap:8px;}
+#pageInvestment.has-tax.has-bom .inv-card,#pageInvestment.has-upgrades.has-bom .inv-card{padding-top:7px;padding-bottom:7px;}
+#pageInvestment.has-tax.has-bom .inv-charts,#pageInvestment.has-upgrades.has-bom .inv-charts{margin-bottom:3px;}
+#pageInvestment.has-tax.has-bom .pay-chip,#pageInvestment.has-upgrades.has-bom .pay-chip{padding-top:7px;padding-bottom:7px;}
+#pageInvestment.has-tax.has-bom .includes-grid,#pageInvestment.has-upgrades.has-bom .includes-grid{gap:4px 14px;}
+#pageInvestment.has-tax.has-bom .tax-shield-banner{margin:2px 0;}
+#pageInvestment.has-tax.has-bom .warn-chip,#pageInvestment.has-upgrades.has-bom .warn-chip{padding:4px 8px;margin-top:4px;font-size:9.5px;line-height:1.3;}
+#pageInvestment.has-tax.has-bom #v_inPayNote,#pageInvestment.has-upgrades.has-bom #v_inPayNote{margin:4px 0 0;line-height:1.35;}
 
 /* =========================================================
    PAGE 6 — TECHNICAL SPECIFICATION (clean spec-sheet pass)

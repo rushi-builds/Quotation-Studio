@@ -138,7 +138,7 @@ const base = process.env.QA_BASE || 'http://127.0.0.1:8080';
     // Existing output selector is the source; no second form value/select created.
     await p.selectOption('#pdfFormat', 'power');
     const beforePower = await capture(); await open(); await p.click('#qrw-pages-tab');
-    check('Power overview is a separate seven-page output', await p.locator('.qrw-sheet-total strong').textContent() === '7' && await p.locator('.qrw-page-list>.qrw-page').count() === 7 && await p.locator('.qrw-page-actions').getByRole('button', { name: 'View ↗' }).count() === 0);
+    check('Power overview is a separate nine-page output', await p.locator('.qrw-sheet-total strong').textContent() === '9' && await p.locator('.qrw-page-list>.qrw-page').count() === 9 && await p.locator('.qrw-page-actions').getByRole('button', { name: 'View ↗' }).count() === 0);
     await p.locator('[data-review-page="power3"]').getByRole('button', { name: 'Edit page', exact: true }).click();
     check('Power edit opens the existing Power editor without enabling another report', await p.locator('[aria-label="Document format to edit"]').inputValue() === 'power' && await p.locator('[aria-label="Page to edit"]').inputValue() === 'power3' && await p.locator('#pdfFormat').inputValue() === 'power');
     assert.deepEqual(await capture(), beforePower); check('Power overview/editor navigation leaves quote and A4 HTML unchanged', true);
@@ -148,7 +148,7 @@ const base = process.env.QA_BASE || 'http://127.0.0.1:8080';
     check('restoring legacy saved editor keys cannot overwrite UI search', await p.locator('#docTextSearch').inputValue() === 'solar');
     await p.evaluate(() => DocumentStudio.excludePage('power2', true));
     await open(); await p.click('#qrw-pages-tab');
-    check('Power removals use actual report pagination', await p.locator('.qrw-sheet-total strong').textContent() === '6' && (await p.locator('[data-review-page=power2]').textContent()).includes('Removed'));
+    check('Power removals use actual report pagination', await p.locator('.qrw-sheet-total strong').textContent() === '8' && (await p.locator('[data-review-page=power2]').textContent()).includes('Removed'));
     await close(); await p.evaluate(() => DocumentStudio.restorePage('power2'));
     await p.evaluate(() => { window.__pdfParent = pdfFormat.parentNode; window.__pdfNext = pdfFormat.nextSibling; });
     await open(); check('review has a distinct Excel snapshot action and leaves the sole PDF selector in its original footer', await p.locator('#qrwExportSpreadsheet').count() === 1 && await p.locator('#pdfFormat').count() === 1 && await p.locator('#pdfFormat').evaluate(n => n.closest('.form-actions') !== null) && await p.locator('#qrwChangeFormat').count() === 0);

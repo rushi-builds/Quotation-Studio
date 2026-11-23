@@ -148,14 +148,14 @@ check('control-panel.js places coverSystemType inside Customer details cluster a
 
 check('quotation.html, share.html, and power-preview.html load identical updated cache-busted runtime scripts & CSS', () => {
   const powerHtml = read('power-preview.html');
-  assert.match(html, /assets\/css\/app\.css\?v=cover-v82/);
-  assert.match(shareHtml, /assets\/css\/app\.css\?v=cover-v82/);
-  assert.match(powerHtml, /assets\/css\/app\.css\?v=cover-v82/);
+  assert.match(html, /assets\/css\/app\.css\?v=cover-v83/);
+  assert.match(shareHtml, /assets\/css\/app\.css\?v=cover-v83/);
+  assert.match(powerHtml, /assets\/css\/app\.css\?v=cover-v83/);
   assert.match(html, /assets\/css\/document-studio\.css\?v=document-studio8/);
   assert.match(shareHtml, /assets\/css\/document-studio\.css\?v=document-studio8/);
   assert.match(powerHtml, /assets\/css\/document-studio\.css\?v=document-studio8/);
-  assert.match(html, /assets\/js\/document-studio\.js\?v=vivid-doc9/);
-  assert.match(shareHtml, /assets\/js\/document-studio\.js\?v=vivid-doc9/);
+  assert.match(html, /assets\/js\/document-studio\.js\?v=vivid-doc10/);
+  assert.match(shareHtml, /assets\/js\/document-studio\.js\?v=vivid-doc10/);
   assert.match(html, /assets\/js\/state\.js\?v=document-editor-state2/);
   assert.match(shareHtml, /assets\/js\/state\.js\?v=document-editor-state2/);
   assert.match(html, /assets\/js\/equipment\.js\?v=excel-catalogue2/);

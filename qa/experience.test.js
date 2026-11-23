@@ -25,12 +25,16 @@ let passed=0;const check=(name,ok)=>{assert(ok,name);passed++;console.log('  ✓
  check('QR redraw replaces old destination',await readQR(page,'#closingGallery canvas')==='https://example.com/updated-gallery');
  const expected=await page.evaluate(()=>{const f=Finance.compute(Render.lastState);return {net:Finance.fmtINR(f.netInvestment),annual:Finance.fmtNum(f.annualGen),lifetime:Finance.fmtINRshort(f.lifetimeSaving),module:f.moduleCount,capacity:Render.lastState.capacity};});
  await page.evaluate(()=>window.__power=Experience.buildPowerPages(Render.lastState));
- check('Power Proposal stays seven sheets, with the agreed combined page 4',await page.$$eval('.pdf-snapshot .power-page',els=>els.length===7));
- const sourceOrder=['pageCover','pageSolution','pageTechSpec','pageScope','pageSavings','pageInvestment','pageClosing'];
- check('compact PDF uses the approved Detailed Proposal page order',await page.$$eval('.pdf-snapshot .power-page',els=>JSON.stringify(els.map(e=>e.dataset.sourcePage))===JSON.stringify(['pageCover','pageSolution','pageTechSpec','pageScope','pageSavings','pageInvestment','pageClosing'])));
- check('seven source sheets retain native artwork/chrome and shared pages are renumbered',await page.$$eval('.pdf-snapshot .power-page',els=>els.length===7&&els.every((p,i)=>i===0?!p.querySelector('.pg-head')&&!p.querySelector('.pg-foot'):i===6?!p.querySelector('.pg-head')&&p.querySelector('.pg-foot .pf-right')?.textContent.trim()==='Page 7 of 7':p.querySelector('.pg-head .pg-logo img')&&p.querySelector('.pg-head .pg-head-meta')&&p.querySelector('.pg-foot .pf-left')&&p.querySelector('.pg-foot .pf-mid')&&p.querySelector('.pg-foot .pf-right')?.textContent.trim()==='Page '+(i+1)+' of 7')));
+ check('Power Proposal has nine sheets, with combined scope/warranty, Why Choose KTM and Projects Portfolio',await page.$$eval('.pdf-snapshot .power-page',els=>els.length===9));
+ const sourceOrder=['pageCover','pageSolution','pageTechSpec','pageScope','pageSavings','pageInvestment','pageWhyKtm','pageProjects','pageClosing'];
+ check('compact PDF uses the approved Detailed Proposal page order',await page.$$eval('.pdf-snapshot .power-page',els=>JSON.stringify(els.map(e=>e.dataset.sourcePage))===JSON.stringify(['pageCover','pageSolution','pageTechSpec','pageScope','pageSavings','pageInvestment','pageWhyKtm','pageProjects','pageClosing'])));
+ check('nine source sheets retain native artwork/chrome and shared pages are renumbered',await page.$$eval('.pdf-snapshot .power-page',els=>els.length===9&&els.every((p,i)=>i===0?!p.querySelector('.pg-head')&&!p.querySelector('.pg-foot'):i===8?!p.querySelector('.pg-head')&&p.querySelector('.pg-foot .pf-right')?.textContent.trim()==='Page 9 of 9':p.querySelector('.pg-head .pg-logo img')&&p.querySelector('.pg-head .pg-head-meta')&&p.querySelector('.pg-foot .pf-left')&&p.querySelector('.pg-foot .pf-mid')&&p.querySelector('.pg-foot .pf-right')?.textContent.trim()==='Page '+(i+1)+' of 9')));
  check('page 3 keeps the Technical Specification body markup exactly',await page.evaluate(()=>document.querySelector('#pageTechSpec .pg-body').innerHTML===document.querySelector('#powerPage3 .pg-body').innerHTML));
- check('compact opening and savings/investment pages reflect the saved quotation',await page.evaluate(x=>powerPage1.textContent.includes(x.annual)&&powerPage1.textContent.includes(x.capacity)&&powerPage5.textContent.includes('₹')&&powerPage6.textContent.includes(x.net),expected));
+ check('compact opening, savings, investment, Why KTM, Projects and Closing pages stay faithful',await page.evaluate(x=>{
+  const c=powerPage8.querySelector('#projectsPortfolio canvas'),ink=c&&c.getContext('2d').getImageData(0,0,c.width,c.height).data.some(v=>v!==0);
+  const footStyle=getComputedStyle(powerPage9.querySelector('.pg-foot')),coverStyle=getComputedStyle(powerPage1),closingStyle=getComputedStyle(powerPage9);
+  return powerPage1.textContent.includes(x.annual)&&powerPage1.textContent.includes(x.capacity)&&powerPage5.textContent.includes('₹')&&powerPage6.textContent.includes(x.net)&&powerPage7.dataset.sourcePage==='pageWhyKtm'&&powerPage7.textContent.includes('Why Choose KTM')&&powerPage8.dataset.sourcePage==='pageProjects'&&ink&&coverStyle.backgroundImage==='none'&&closingStyle.backgroundImage==='none'&&footStyle.height==='34px'&&footStyle.borderBottomWidth==='0px';
+ },expected));
  check('page 4 keeps EPC scope, warranty, milestones, a four-point handover checklist and one non-card customer-input note',await page.$eval('#powerPage4',e=>e.classList.contains('power-scope-warranty')&&e.dataset.sourcePage==='pageScope'&&['TURNKEY EPC SCOPE','WARRANTY COVERAGE','FROM ORDER TO HANDOVER','BEFORE WE HAND OVER','structurally adequate roof','internet/service access may be needed'].every(t=>e.textContent.includes(t))&&e.querySelector('.pg-head')&&e.querySelector('.pg-foot')&&!e.querySelector('.proposal-value-footer')&&!e.querySelector('.sw-inputs-section')&&e.querySelectorAll('.sw-quality-card').length===4&&e.querySelectorAll('.sw-value-item').length===4&&!document.querySelector('#pageScope .sw-scope-grid')));
  async function powerLayout(){
   return page.$$eval('.power-page',els=>els.map(e=>{
@@ -46,11 +50,11 @@ let passed=0;const check=(name,ok)=>{assert(ok,name);passed++;console.log('  ✓
  }
  let layout=await powerLayout();console.log('Compact proposal layout',layout);
  const badPage=layout.filter(x=>x.deep>x.sheet||x.gap!==null&&x.gap<3||!x.fit);
- check('all seven Detailed Proposal sheets fit A4 with footer clearance'+(badPage.length?' ['+badPage.map(x=>x.id+': '+x.deepest+'@'+x.deep+'/'+x.sheet+' gap='+Math.round(x.gap)).join(' | ')+']':''),badPage.length===0);
+ check('all nine Detailed Proposal sheets fit A4 with footer clearance'+(badPage.length?' ['+badPage.map(x=>x.id+': '+x.deepest+'@'+x.deep+'/'+x.sheet+' gap='+Math.round(x.gap)).join(' | ')+']':''),badPage.length===0);
  const specParity=await page.evaluate(()=>{const a=document.querySelector('#pageTechSpec'),b=document.querySelector('#powerPage3');return {body:a.querySelector('.pg-body').innerHTML===b.querySelector('.pg-body').innerHTML,source:b.dataset.sourcePage,foot:b.querySelector('.pf-right')?.textContent.trim(),hasHeader:!!b.querySelector('.pg-head'),hasFooter:!!b.querySelector('.pg-foot'),sameCards:a.querySelectorAll('.pv2-card').length===b.querySelectorAll('.pv2-card').length};});
- check('page 3 is the original technical sheet body, with only its compact page number changed',specParity.body&&specParity.source==='pageTechSpec'&&specParity.foot==='Page 3 of 7'&&specParity.hasHeader&&specParity.hasFooter&&specParity.sameCards);
+ check('page 3 is the original technical sheet body, with only its compact page number changed',specParity.body&&specParity.source==='pageTechSpec'&&specParity.foot==='Page 3 of 9'&&specParity.hasHeader&&specParity.hasFooter&&specParity.sameCards);
  const proof=await browser.newPage();await proof.setViewport({width:794,height:1124});
- for(const id of ['powerPage1','powerPage2','powerPage3','powerPage4','powerPage5','powerPage6','powerPage7','pageClosing']){
+ for(const id of ['powerPage1','powerPage2','powerPage3','powerPage4','powerPage5','powerPage6','powerPage7','powerPage8','powerPage9','pageClosing']){
   // Screenshots of canvas-bearing pages are captured directly to retain QR pixels.
   const data=await page.$eval('#'+id,async e=>{const c=await html2canvas(e,{scale:1,logging:false,useCORS:true,backgroundColor:'#ffffff',onclone:doc=>doc.body.classList.add('qs-pdf-capture')});return c.toDataURL();});fs.writeFileSync(path.join(shots,'experience-'+id+'.png'),Buffer.from(data.split(',')[1],'base64'));
  }
@@ -94,15 +98,15 @@ let passed=0;const check=(name,ok)=>{assert(ok,name);passed++;console.log('  ✓
  await page.$eval('#img_solution',async(e,src)=>{e.src=src;await e.decode();},originalPhoto);
  // Real jsPDF/html2canvas export, with a copy retained for page-count/link checks.
  await page.evaluate(()=>{const Original=jspdf.jsPDF;jspdf.jsPDF=function(...args){const pdf=new Original(...args),save=pdf.save.bind(pdf);pdf.save=name=>{window.__pdf={name,data:pdf.output('datauristring').split(',')[1]};return save(name);};return pdf;};});
- await page.select('#pdfFormat','power');check('download label follows selected format',await page.$eval('#downloadLabel',e=>e.textContent==='Download Power Proposal (7 Pages)'));
+ await page.select('#pdfFormat','power');check('download label follows selected format',await page.$eval('#downloadLabel',e=>e.textContent==='Download Power Proposal (9 Pages)'));
  await page.$eval('#custName',e=>{e.value='QA Customer';e.dispatchEvent(new Event('input',{bubbles:true}));});
  await page.click('#downloadBtn');await page.evaluate(()=>{const dialog=document.getElementById('exportCheckDialog');if(dialog?.open){const proceed=[...dialog.querySelectorAll('button')].find(b=>b.textContent==='Download anyway');if(!proceed)throw new Error(dialog.textContent);proceed.click();}});
  /* If the exporter refuses, it says why in the status line; report that
     instead of waiting 90s for a PDF that will never arrive. */
  await page.waitForFunction(()=>window.__pdf&&document.getElementById('statusMsg').textContent.includes('Downloaded'),{timeout:90000}).catch(async e=>{const why=await page.evaluate(()=>document.getElementById('statusMsg').textContent.trim());throw new Error('Power Proposal export produced no PDF: '+why+' ('+e.message+')');});
  const exported=await page.evaluate(()=>window.__pdf),bytes=Buffer.from(exported.data,'base64'),pdf=bytes.toString('latin1');fs.writeFileSync(path.join(shots,'experience','Power_Proposal_test.pdf'),bytes);
- check('actual Power Proposal PDF has seven pages and correct filename',(pdf.match(/\/Type \/Page\b/g)||[]).length===7&&exported.name.startsWith('Power_Proposal_')&&exported.name.includes('12.5kWp'));
- check('actual PDF captures the seven renumbered Detailed Proposal sheets',await page.evaluate(()=>Exporter.stats?.pages===7&&Exporter.stats.perPage.map(p=>p.id).join(',')==='powerPage1,powerPage2,powerPage3,powerPage4,powerPage5,powerPage6,powerPage7'));
+ check('actual Power Proposal PDF has nine pages and correct filename',(pdf.match(/\/Type \/Page\b/g)||[]).length===9&&exported.name.startsWith('Power_Proposal_')&&exported.name.includes('12.5kWp'));
+ check('actual PDF captures the nine renumbered Detailed Proposal sheets',await page.evaluate(()=>Exporter.stats?.pages===9&&Exporter.stats.perPage.map(p=>p.id).join(',')==='powerPage1,powerPage2,powerPage3,powerPage4,powerPage5,powerPage6,powerPage7,powerPage8,powerPage9'));
  check('export removes temporary pages and leaves original cover intact',await page.evaluate(()=>!document.querySelector('.pdf-snapshot')&&document.getElementById('v_coverCapacity').textContent==='12.5 kWp'));
  // Hold the first full-document capture, then edit the live proposal. The
  // snapshot and PDF metadata must remain at the values present when clicked.
@@ -126,8 +130,23 @@ let passed=0;const check=(name,ok)=>{assert(ok,name);passed++;console.log('  ✓
  await edit({propRef:original.ref,companyName:original.company,durationText:original.duration,customerType:'commercial',tariff:'22',payCompletion:'5',loanAmt:'300000',loanRate:'9',loanYears:'5'});
  await page.evaluate(()=>window.__power=Experience.buildPowerPages(Render.lastState));
  check('commercial short proposal uses zero automatic subsidy and flags payment mismatch',await page.$eval('#powerPage6',e=>e.textContent.includes('− ₹0')&&e.textContent.includes('Payment schedule totals 95%')));
- check('seven-page proposal fits including entered financing',(await powerLayout()).every(x=>x.deep<=x.sheet&&(x.gap===null||x.gap>=3)&&x.fit));
- await page.evaluate(()=>window.__power.remove());await page.select('#pdfFormat','full');
+ check('nine-page proposal fits including entered financing',(await powerLayout()).every(x=>x.deep<=x.sheet&&(x.gap===null||x.gap>=3)&&x.fit));
+ // Regression: exporting Detailed first and Power second must retain [data-power-source-aliases] in nativeCapture CSS cache.
+ await page.evaluate(()=>window.__power.remove());
+ const crossFormatAliasOk=await page.evaluate(async()=>{
+  const Native=jspdf.jsPDF;
+  jspdf.jsPDF=function(...args){const p=new Native(...args);p.save=()=>{};return p;};
+  try{
+   await Exporter.exportPdf(()=>{},{format:'full',scale:1});
+   const origImage=window.Image;
+   let sawPowerAliases=false;
+   window.Image=class extends origImage{set src(v){if(typeof v==='string'&&v.startsWith('data:image/svg+xml;base64,')){const txt=atob(v.split(',')[1]||'');if(txt.includes('data-source-page="pageClosing"')||txt.includes('data-source-page=\\"pageClosing\\"'))sawPowerAliases=true;}super.src=v;}};
+   try{await Exporter.exportPdf(()=>{},{format:'power',scale:1});}finally{window.Image=origImage;}
+   return sawPowerAliases&&Exporter.stats?.pages===9;
+  }finally{jspdf.jsPDF=Native;}
+ });
+ check('exporting Detailed before Power keeps source-page aliases in native PDF capture',crossFormatAliasOk);
+ await page.select('#pdfFormat','full');
  check('full-format label follows optional financing page count',await page.$eval('#downloadLabel',e=>e.textContent.includes('16 Pages')));
  await edit({customerType:'residential',tariff:'8.75',payCompletion:'10',loanAmt:'',loanRate:'',loanYears:''});
  // No shared local storage is needed to browse the published gallery.

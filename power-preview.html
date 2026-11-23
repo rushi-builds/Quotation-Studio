@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Power Proposal — 7-page design preview</title>
+<title>Power Proposal — 9-page design preview</title>
 <!--
   A viewing harness, not part of the app. It loads the real quotation.html in a
   hidden frame so the real scripts run, calls the real Experience.buildPowerPages(),
@@ -17,18 +17,18 @@
 <!-- Mirror quotation.html's full stylesheet stack; this outer document displays
      the Power Proposal pages, so omitting the proposal-specific sheets makes the
      preview disagree with the Detailed Proposal reference and the PDF export. -->
-<link rel="stylesheet" href="assets/css/app.css?v=cover-v82">
+<link rel="stylesheet" href="assets/css/app.css?v=cover-v83">
 <link rel="stylesheet" href="assets/css/bess.css">
-<link rel="stylesheet" href="assets/css/experience.css?v=power-scope-warranty2">
+<link rel="stylesheet" href="assets/css/experience.css?v=power-scope-warranty3">
 <link rel="stylesheet" href="assets/css/control-panel.css?v=start-first-fold2">
 <link rel="stylesheet" href="assets/css/studio-assistant.css?v=knowledge3">
   <link rel="stylesheet" href="assets/css/document-studio.css?v=document-studio8">
 <link rel="stylesheet" href="assets/css/proposal-review.css?v=review-live-items1">
 <link rel="stylesheet" href="assets/css/closing.css?v=closing-pdffix1">
 <link rel="stylesheet" href="assets/css/terms.css?v=terms-corner3">
-<link rel="stylesheet" href="assets/css/proposal-values.css?v=four-icons-corner10">
+<link rel="stylesheet" href="assets/css/proposal-values.css?v=four-icons-corner11">
 <link rel="stylesheet" href="assets/css/proposal-polish.css?v=solution-footer2">
-<link rel="stylesheet" href="assets/css/proposal-v2.css?v=pv2-2">
+<link rel="stylesheet" href="assets/css/proposal-v2.css?v=pv2-3">
 <link rel="stylesheet" href="assets/css/workspace-start.css?v=workspace-firstfold3">
 <style>
   :root{ --bg:#0f1b26; --ink:#e8eef4; --dim:#9db0c0; --line:#26394a; --ok:#38b87c; }
@@ -66,21 +66,23 @@
 <body>
 
 <header class="top">
-  <h1>Power Proposal — all 7 pages</h1>
+  <h1>Power Proposal — all 9 pages</h1>
   <p class="sub">
     Ye asli report hai: <code>Experience.buildPowerPages()</code> chalta hai, koi dummy markup nahi.
-    Yeh 15-page Detailed Proposal ke asli A4 sheets se bana compact 7-page PDF preview hai. Saare pages vertical scroll mein, page 3 ka Technical Specification body unchanged.
+    Yeh 15-page Detailed Proposal ke asli A4 sheets se bana compact 9-page PDF preview hai. Saare pages vertical scroll mein, page 3 ka Technical Specification body unchanged.
   </p>
   <div class="actions">
     <button class="primary" id="reload">Report banao</button>
     <span class="field">Page <select id="which" style="background:#182a38;color:#e8eef4;border:0;font:inherit">
-      <option value="1">1 — Executive summary</option>
-      <option value="2">2 — System solution</option>
+      <option value="1">1 — Cover</option>
+      <option value="2">2 — Proposed solution</option>
       <option value="3">3 — Technical specification</option>
-      <option value="4">4 — Energy savings</option>
-      <option value="5">5 — Investment</option>
-      <option value="6">6 — Warranty &amp; support</option>
-      <option value="7">7 — Terms</option>
+      <option value="4">4 — Scope, warranty &amp; handover</option>
+      <option value="5">5 — Generation &amp; savings</option>
+      <option value="6">6 — Investment &amp; breakdown</option>
+      <option value="7">7 — Why choose KTM</option>
+      <option value="8">8 — Projects portfolio</option>
+      <option value="9">9 — Thank you &amp; contact</option>
       <option value="all" selected>Sab pages</option>
     </select></span>
   </div>

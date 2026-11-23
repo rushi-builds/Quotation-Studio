@@ -22,7 +22,7 @@ const pkg=require('@sparticuz/chromium'),bundle=pkg.default||pkg;
    techSource.classList.remove('is-lead-trim');
    await Promise.all([...host.querySelectorAll('img')].map(img=>img.decode().catch(()=>{})));
    const pages=[...host.querySelectorAll(':scope > .power-page')];
-   const sourceOrder=['pageCover','pageSolution','pageTechSpec','pageScope','pageSavings','pageInvestment','pageClosing'];
+   const sourceOrder=['pageCover','pageSolution','pageTechSpec','pageScope','pageSavings','pageInvestment','pageWhyKtm','pageProjects','pageClosing'];
    const parity=pages.map((copy,i)=>{
     const source=document.getElementById(sourceOrder[i]);
     const body=source.querySelector('.pg-body'),copyBody=copy.querySelector('.pg-body');
@@ -31,7 +31,7 @@ const pkg=require('@sparticuz/chromium'),bundle=pkg.default||pkg;
       ? source.querySelector('.ktm-cover').innerHTML===copy.querySelector('.ktm-cover').innerHTML
       : i===3
         ? copy.classList.contains('power-scope-warranty')&&['TURNKEY EPC SCOPE','WARRANTY COVERAGE','FROM ORDER TO HANDOVER','BEFORE WE HAND OVER','structurally adequate roof','internet/service access may be needed'].every(t=>copy.textContent.includes(t))
-        : i===6
+        : i===8
           ? ['.closing-hero','.closing-card','.closing-invitation','.closing-wave'].every(sel=>source.querySelector(sel)?.outerHTML===copy.querySelector(sel)?.outerHTML)
           : body?.innerHTML===copyBody?.innerHTML;
     return {source:copy.dataset.sourcePage,index:copy.dataset.powerIndex,originalStructure,
@@ -55,19 +55,19 @@ const pkg=require('@sparticuz/chromium'),bundle=pkg.default||pkg;
     unchanged:state===JSON.stringify(Render.lastState)&&finance===JSON.stringify(Finance.compute(Render.lastState))&&pagesBefore===JSON.stringify([...document.querySelectorAll('.preview-panel .page')].map(digest))};
    host.remove();return output;
   });
-  assert.equal(result.count,7);
+  assert.equal(result.count,9);
   assert.deepEqual(result.parity.map(p=>p.source),result.sourceOrder);
-  assert.deepEqual(result.parity.map(p=>p.index),['1','2','3','4','5','6','7']);
-  assert(result.parity.every((p,i)=>p.originalStructure&&p.index===String(i+1)&&(i===0?!p.header&&!p.footerOK&&p.number===null:i===6?!p.header&&p.footerOK&&p.number==='Page 7 of 7':p.header&&p.footerOK&&p.number===`Page ${i+1} of 7`)),'selected sheets preserve their native page artwork/chrome and only running pages are renumbered: '+JSON.stringify(result.parity));
+  assert.deepEqual(result.parity.map(p=>p.index),['1','2','3','4','5','6','7','8','9']);
+  assert(result.parity.every((p,i)=>p.originalStructure&&p.index===String(i+1)&&(i===0?!p.header&&!p.footerOK&&p.number===null:i===8?!p.header&&p.footerOK&&p.number==='Page 9 of 9':p.header&&p.footerOK&&p.number===`Page ${i+1} of 9`)),'selected sheets preserve their native page artwork/chrome and only running pages are renumbered: '+JSON.stringify(result.parity));
   assert(result.parity.every(p=>p.sourceWidth===p.copyWidth&&p.sourceHead===p.copyHead),'A4 sheet and chrome geometry stays identical');
   assert(result.footGaps[0]===null&&result.footGaps.slice(1).every(g=>g>=3),'all selected Detailed Proposal sheets clear their footer: '+JSON.stringify(result.footGaps));
   assert(result.exactSpec&&result.specCards>=1&&result.specIntroSurvivesTightFit&&result.specIntroRestored,'page 3 keeps its original technical sheet and restores the full heading intro even if legacy fit hid it');
   assert(result.scopeLayout.sections===4&&result.scopeLayout.ordered&&result.scopeLayout.footerGap>=8&&result.scopeLayout.noRepeatedBand&&result.scopeLayout.qualityChecks===4&&result.scopeLayout.valueIcons===4&&result.scopeLayout.overflow,'page 4 uses one clear pre-handover section with four checks, four unique footer icons, balanced spacing and footer clearance: '+JSON.stringify(result.scopeLayout));
   assert(result.investment&&result.savings,'saved quote values stay in the compact report');
-  assert(result.numbers[0]===null&&result.numbers.slice(1).every((n,i)=>n===`Page ${i+2} of 7`));
+  assert(result.numbers[0]===null&&result.numbers.slice(1).every((n,i)=>n===`Page ${i+2} of 9`));
   assert(result.aliases,'source-ID design rules are carried into the snapshot');
   assert(result.unchanged,'building the compact extract does not mutate the saved proposal');
   assert.deepEqual(errors,[]);
-  console.log('PASS: seven-page source order, combined scope/warranty sheet, vertical preview/export, exact page-3 body, shared numbered chrome, saved figures, no mutation.');
+  console.log('PASS: nine-page source order, combined scope/warranty sheet, vertical preview/export, exact page-3 body, shared numbered chrome, saved figures, no mutation.');
  }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exit(1);});
