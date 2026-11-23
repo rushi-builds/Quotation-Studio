@@ -1423,10 +1423,21 @@ async function smtpSend(env, toAddress, subject, htmlBody, origin) {
         // server into a hung request rather than an error.
         const read = reader.read();
         read.catch(() => {}); // also handled on this path, so a timeout cannot strand it
-        const chunk = await Promise.race([
-          read,
-          new Promise((_, rej) => setTimeout(() => rej(new Error('SMTP read timed out')), left))
-        ]);
+        let timer = null;
+        const timeoutPromise = new Promise((_, rej) => {
+          timer = setTimeout(() => rej(new Error('SMTP read timed out')), left);
+        });
+        let chunk;
+        try {
+          chunk = await Promise.race([read, timeoutPromise]);
+        } catch (e) {
+          if (timer) clearTimeout(timer);
+          // Stop the still-pending read so it cannot resolve after this
+          // request's execution context has ended (cross-request promise).
+          try { await reader.cancel(); } catch (_) {}
+          throw e;
+        }
+        if (timer) clearTimeout(timer);
         if (chunk.done) throw new Error('SMTP connection closed by peer');
         buffer += decoder.decode(chunk.value, { stream: true });
       }
