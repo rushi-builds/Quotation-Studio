@@ -863,6 +863,76 @@ const check = (name, ok) => { assert(ok, name); passed++; console.log('  ✓ ' +
       }));
     }
 
+    // Manual 25 kW (10 + 10 + 5 kW): Fix this preserves exact unit wattages (10 + 10 + 5), unit count (3),
+    // and Manual mode when repairing wrong/incompatible model choices
+    for (const scenario of [
+      {
+        label: 'wrong 1-phase 5 kW model (SG5.0RS -> SG5.0RT)',
+        rows: [
+          { make: 'Sungrow', model: 'SG10RT', qty: 1 },
+          { make: 'Sungrow', model: 'SG10RT', qty: 1 },
+          { make: 'Sungrow', model: 'SG5.0RS', qty: 1 },
+        ],
+      },
+      {
+        label: 'wrong 3-phase 10 kW model failing MPPT floor (SE10K -> SG10RT)',
+        rows: [
+          { make: 'Sungrow', model: 'SG10RT', qty: 1 },
+          { make: 'SolarEdge', model: 'SE10K', qty: 1 },
+          { make: 'Sungrow', model: 'SG5.0RT', qty: 1 },
+        ],
+      },
+      {
+        label: 'two wrong models across 10 + 10 + 5 kW (SE10K + Primo 5.0-1)',
+        rows: [
+          { make: 'Sungrow', model: 'SG10RT', qty: 1 },
+          { make: 'SolarEdge', model: 'SE10K', qty: 1 },
+          { make: 'Fronius', model: 'Primo 5.0-1', qty: 1 },
+        ],
+      },
+    ]) {
+      await page.evaluate((rws) => {
+        StateStore.applyForm(StateStore.DEFAULTS);
+        StateStore.applyForm({
+          capacity: '25',
+          inverterMixed: true,
+          inverterBankMode: 'manual',
+          inverterBank: JSON.stringify(rws),
+        });
+        Render.renderAll();
+      }, scenario.rows);
+      const before = await page.evaluate(() => ({
+        status: document.getElementById('inverterBankWarning').dataset.status,
+        hint: document.getElementById('inverterBankWarning').querySelector('.bank-status-fix')?.textContent || '',
+        hasBtn: !!document.getElementById('inverterBankFix'),
+      }));
+      await page.click('#inverterBankFix');
+      await page.waitForFunction(() => document.getElementById('inverterBankWarning').dataset.status === 'ok');
+      const after = await page.evaluate(() => {
+        const rows = JSON.parse(document.getElementById('inverterBank').value || '[]');
+        const kws = rows.map((r) => EquipmentStore.resolveBankUnit(r).row?.kw || 0);
+        const plan = Engineering.inverterBankPlan(Render.readState());
+        return {
+          mode: document.getElementById('inverterBankMode').value,
+          count: rows.length,
+          kws,
+          models: rows.map((r) => r.model),
+          totalKw: plan.totalKw,
+          status: document.getElementById('inverterBankWarning').dataset.status,
+        };
+      });
+      check(`Manual 10+10+5 Fix this keeps [10,10,5] kW & Manual mode for ${scenario.label}`,
+        (before.status === 'error' || before.status === 'warn') &&
+        before.hasBtn &&
+        before.hint.includes('keeps your unit wattages') &&
+        after.mode === 'manual' &&
+        after.count === 3 &&
+        after.kws[0] === 10 && after.kws[1] === 10 && after.kws[2] === 5 &&
+        after.totalKw === 25 &&
+        after.status === 'ok'
+      );
+    }
+
     check('no runtime page errors during dropdown and bank suite', errors.length === 0);
     console.log(`\n${passed} passed, 0 failed`);
   } finally {

@@ -1327,6 +1327,122 @@
     const primaryMake = makes.includes(curRows[0] && curRows[0].make) ? curRows[0].make : bankBaseMake();
     const targetPhase = preferredBankPhase(curRows, -1);
 
+    /* 0. Same-wattage model repair: when the user's chosen unit wattages & quantities
+       already fit the system target (e.g. 10 + 10 + 5 kW for 25 kW), replace ONLY the
+       broken/incompatible model choices while preserving every slot's kW, qty, and
+       Manual mode. */
+    const rowKws = curRows.map((r) => {
+      const res = resolveBankUnit(r, { phase: 0 });
+      if (res.ok && res.row && numOf(res.row.kw) > 0) return numOf(res.row.kw);
+      if (r.kw > 0) return numOf(r.kw);
+      const parsed = parseRatingInput('inverters', r.model);
+      return parsed > 0 ? parsed : 0;
+    });
+    const sameKwSum = rowKws.reduce((s, kw, idx) => s + kw * Math.max(1, curRows[idx].qty || 1), 0);
+    const sameKwRatio = (ctx.installedKwp > 0 && sameKwSum > 0) ? (ctx.installedKwp / sameKwSum) : 1;
+    const sameKwFitsTarget = rowKws.every((kw) => kw > 0) && sameKwSum > 0 && (
+      !(ctx.targetKw > 0) || (
+        sameKwRatio <= 1.35 && sameKwRatio >= 0.75 &&
+        !(Math.abs(sameKwSum - ctx.targetKw) > Math.max(1, ctx.targetKw * 0.12) && (sameKwRatio > 1.25 || sameKwRatio < 0.85))
+      )
+    );
+    const slotPools = sameKwFitsTarget ? curRows.map((r, idx) => {
+      const wantKw = rowKws[idx];
+      const origMake = makes.includes(r.make) ? r.make : primaryMake;
+      const seen = new Set();
+      const optsForSlot = [];
+      const addOpt = (mk, candRow, changedRow, changedMake) => {
+        if (!candRow || !candRow.model) return;
+        const key = mk + '|' + candRow.model;
+        if (seen.has(key)) return;
+        seen.add(key);
+        optsForSlot.push({
+          make: mk,
+          model: String(candRow.model),
+          qty: Math.max(1, r.qty || 1),
+          cost: changedRow * 100 + changedMake * 10
+        });
+      };
+      const curRes = !r.custom && !r.customMake ? resolveBankUnit(r, { phase: targetPhase }) : null;
+      if (curRes && curRes.ok && curRes.row && (!targetPhase || numOf(curRes.row.phase) === targetPhase)) {
+        addOpt(r.make, curRes.row, 0, 0);
+      }
+      const pickAtKw = (mk, changedMake) => {
+        const cands = bankModelRows(mk).filter((c) =>
+          Math.abs((numOf(c.kw) || 0) - wantKw) <= 0.05 && (!targetPhase || numOf(c.phase) === targetPhase)
+        );
+        const rank = (c) => (c.invType === 'String' ? 2 : 0) + (c.hybrid === 'No' ? 2 : 0) +
+          (!/\bMV\b/i.test(String(c.model)) ? 1 : 0) + (numOf(c.mppt) || 0) * 0.01;
+        cands.sort((a, b) => rank(b) - rank(a));
+        cands.slice(0, 3).forEach((c) => addOpt(mk, c, 1, changedMake));
+      };
+      if (origMake) pickAtKw(origMake, 0);
+      if (primaryMake && primaryMake !== origMake) pickAtKw(primaryMake, 1);
+      makes.filter((m) => m !== origMake && m !== primaryMake).forEach((m) => pickAtKw(m, 2));
+      optsForSlot.sort((a, b) => a.cost - b.cost);
+      return optsForSlot.slice(0, 6);
+    }) : null;
+
+    const trySameWattageRepair = (evalOpts) => {
+      if (!slotPools || slotPools.some((p) => !p.length)) return null;
+      const combos = [];
+      if (slotPools.length <= 3) {
+        const collect = (depth, acc, cost) => {
+          if (depth === slotPools.length) {
+            if (cost > 0) combos.push({ rows: acc.slice(), cost });
+            return;
+          }
+          const pool = slotPools[depth];
+          for (let j = 0; j < pool.length; j += 1) {
+            acc.push({ make: pool[j].make, model: pool[j].model, qty: pool[j].qty });
+            collect(depth + 1, acc, cost + pool[j].cost);
+            acc.pop();
+          }
+        };
+        collect(0, [], 0);
+      } else {
+        let beam = [{ rows: [], cost: 0 }];
+        for (let d = 0; d < slotPools.length; d += 1) {
+          const next = [];
+          const pool = slotPools[d];
+          for (let b = 0; b < beam.length; b += 1) {
+            for (let j = 0; j < pool.length; j += 1) {
+              next.push({
+                rows: beam[b].rows.concat([{ make: pool[j].make, model: pool[j].model, qty: pool[j].qty }]),
+                cost: beam[b].cost + pool[j].cost
+              });
+            }
+          }
+          next.sort((a, b) => a.cost - b.cost);
+          beam = next.slice(0, 80);
+        }
+        beam.filter((c) => c.cost > 0).forEach((c) => combos.push(c));
+      }
+      combos.sort((a, b) => a.cost - b.cost);
+      const limit = Math.min(combos.length, 60);
+      for (let i = 0; i < limit; i += 1) {
+        const candRows = combos[i].rows;
+        const check = evalBankConfig(candRows, ctx, evalOpts);
+        if (check.ok) {
+          const label = candRows.map((r) => (r.qty > 1 ? r.qty + '× ' : '') + r.model).join(' + ');
+          const extraNote = fixNoteFromState(check.st, ctx);
+          const keepMsg = 'keeps your unit wattages';
+          return {
+            kind: 'bank',
+            rows: candRows,
+            preserveMode: bankMode() === 'manual',
+            sameWattage: true,
+            totalKw: check.plan.totalKw,
+            ratio: check.ratio,
+            phase: check.plan.phase,
+            summary: label + ' (' + check.plan.totalKw + ' kW · DC/AC ' + check.ratio.toFixed(2) + ')',
+            note: extraNote ? (keepMsg + ' · ' + extraNote) : keepMsg
+          };
+        }
+      }
+      return null;
+    };
+
     /* 1. Try keeping healthy same-phase rows and fixing only broken/mismatched ones. */
     const cleanRows = curRows.map((r) => {
       const mk = makes.includes(r.make) ? r.make : primaryMake;
@@ -1398,6 +1514,8 @@
     });
 
     const tryFix = (evalOpts) => {
+      const sameKwFix = trySameWattageRepair(evalOpts);
+      if (sameKwFix) return sameKwFix;
       for (let i = 0; i < attemptSpecs.length; i += 1) {
         const solved = bankAutoSolve(
           attemptSpecs[i].rows,
@@ -1472,7 +1590,7 @@
     if (!fix) return;
     runBatched(() => {
       const modeEl = $('inverterBankMode');
-      if (modeEl) { modeEl.value = 'auto'; fire(modeEl); }
+      if (modeEl && !fix.preserveMode) { modeEl.value = 'auto'; fire(modeEl); }
       if (fix.kind === 'bank') {
         const el = $('inverterBank');
         if (el) el.value = JSON.stringify(fix.rows);
