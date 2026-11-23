@@ -17,9 +17,20 @@ function rm(p) {
 function mkdir(p) {
   fs.mkdirSync(p, { recursive: true });
 }
+const TEXT_EXT = /\.(html?|css|m?js|cjs|json|txt|svg|xml|map|csv|webmanifest)$/i;
 function copyFile(src, dest) {
   mkdir(path.dirname(dest));
-  fs.copyFileSync(src, dest);
+  /* A Windows checkout (core.autocrlf=true) hands us CRLF files, while every
+     committed blob is LF and Workers Builds (Linux) ships LF. Normalise text
+     assets to LF on copy so a local `wrangler deploy` is byte-identical to CI
+     instead of shipping platform-specific line endings. Binary files
+     (images, fonts, wasm) are copied untouched. */
+  if (TEXT_EXT.test(src)) {
+    const text = fs.readFileSync(src, 'utf8').replace(/\r\n/g, '\n');
+    fs.writeFileSync(dest, text, 'utf8');
+  } else {
+    fs.copyFileSync(src, dest);
+  }
 }
 function copyDir(src, dest) {
   if (!fs.existsSync(src)) return;
