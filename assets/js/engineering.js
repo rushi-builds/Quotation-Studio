@@ -781,10 +781,11 @@
      4. CABLE - IS 732 limits, with the tighter DC target of IEC 62548
      =====================================================================
      ΔU = 2·ρ·L·I/A on a two-wire circuit, √3·ρ·L·I/A on three-phase.
-     ρ is copper at 70 °C (0.0202 Ω·mm²/m), the operating temperature IS 732
+     ρ is copper at 70 °C (0.0206 Ω·mm²/m, ΔT = 70 − 20 = 50 °C from the
+     20 °C reference 0.0172 Ω·mm²/m), the operating temperature IS 732
      works at, not the 20 °C figure on a datasheet.
   */
-  const RHO_CU_70 = 0.0172 * (1 + 0.00393 * 45);
+  const RHO_CU_70 = 0.0172 * (1 + 0.00393 * 50);
 
   function voltageDrop(currentA, lengthM, sizeMm2, voltageV, phases) {
     const R = (RHO_CU_70 * lengthM) / sizeMm2;

@@ -211,12 +211,25 @@ function extractTable(rowsByRow, kind, bounds) {
     } else {
       const make = txtOf(cell(1));
       if (!make) continue;
-      out.push({
-        make, category: txtOf(cell(2)), size: numOf(cell(3)), material: txtOf(cell(4)),
-        ampacity: numOf(cell(5)), resistance: numOf(cell(6)), voltage: txtOf(cell(7)),
-        core: txtOf(cell(8)), insulation: txtOf(cell(9)), armoured: txtOf(cell(10)),
-        standard: txtOf(cell(11))
-      });
+      const category = txtOf(cell(2));
+      const col3 = cell(3);
+      if (category === 'Control' && typeof col3 === 'string' && /^\d+\s*C$/i.test(col3.trim()) && numOf(cell(4)) > 0) {
+        /* Control rows in the Excel workbook omit ampacity/resistance and place
+           core count in col 3 and mm² size in col 4. Map them cleanly. */
+        out.push({
+          make, category, size: numOf(cell(4)), material: txtOf(cell(5)),
+          ampacity: null, resistance: null, voltage: txtOf(cell(6)),
+          core: txtOf(col3), insulation: txtOf(cell(7)), armoured: txtOf(cell(8)),
+          standard: txtOf(cell(9))
+        });
+      } else {
+        out.push({
+          make, category, size: numOf(col3), material: txtOf(cell(4)),
+          ampacity: numOf(cell(5)), resistance: numOf(cell(6)), voltage: txtOf(cell(7)),
+          core: txtOf(cell(8)), insulation: txtOf(cell(9)), armoured: txtOf(cell(10)),
+          standard: txtOf(cell(11))
+        });
+      }
     }
   }
   return out;

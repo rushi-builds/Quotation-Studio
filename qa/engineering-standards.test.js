@@ -262,15 +262,15 @@ check('no soil test means DATA REQUIRED - the app will not guess a number of pit
 console.log('- IS 732 / IEC 62548 - cable and string -');
 
 check('copper at 70 °C is the resistivity used, not the 20 °C datasheet figure', () => {
-  near(E.RHO_CU_70, 0.0172 * (1 + 0.00393 * 45), 1e-12);
-  near(E.RHO_CU_70, 0.0202, 0.0001);
+  near(E.RHO_CU_70, 0.0172 * (1 + 0.00393 * 50), 1e-12);
+  near(E.RHO_CU_70, 0.0206, 0.0001);
 });
 
 check('a two-wire DC run drops 2·ρ·L·I/A', () => {
   const d = E.voltageDrop(10, 30, 4, 600, 2);
   near(d.dropV, (2 * E.RHO_CU_70 * 30 * 10) / 4, 1e-12);
-  near(d.dropV, 3.04, 0.01);
-  near(d.percent, 0.506, 0.002);
+  near(d.dropV, 3.09, 0.01);
+  near(d.percent, 0.514, 0.002);
 });
 
 check('a three-phase AC run drops √3·ρ·L·I/A, which is less than the same two-wire load', () => {

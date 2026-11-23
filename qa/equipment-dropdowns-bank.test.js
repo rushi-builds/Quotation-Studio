@@ -933,6 +933,106 @@ const check = (name, ok) => { assert(ok, name); passed++; console.log('  ✓ ' +
       );
     }
 
+    // Catalogue integrity, strictMinNum maxIscA, duplicate-model rating-bin disambiguation,
+    // mixed-bank inverterCount normalization, and mixed-bank Saved Options parity
+    const auditChecks = await page.evaluate(() => {
+      const cat = window.CATALOGUE_DATA;
+      const modKeys = new Set(cat.modules.map((m) => m.make + '|' + m.model));
+      const renew = cat.modules.filter((m) => m.make === 'RenewSys');
+      const avaada = cat.modules.filter((m) => m.make === 'Avaada Electro');
+      const ctrl = cat.cables.find((c) => c.category === 'Control');
+      const catOk = cat.modules.length === 248 &&
+        modKeys.size === 248 &&
+        renew.length === 34 &&
+        renew.some((m) => m.model === 'DESERV Extreme 144X 565') &&
+        avaada.length === 42 &&
+        avaada.some((m) => m.model === 'AVN72M10G 585') &&
+        ctrl && ctrl.size === 2.5 && ctrl.core === '2C' && ctrl.material === 'Cu' && ctrl.ampacity === null;
+
+      // strictMinNum on split MPPT Isc ("41.25 / 22" -> "22")
+      StateStore.applyForm(StateStore.DEFAULTS);
+      StateStore.applyForm({ inverterMake: 'Fronius', inverterModel: 'Primo GEN24 3.0' });
+      const invSel = document.getElementById('inverterModel');
+      invSel.dispatchEvent(new Event('change', { bubbles: true }));
+      const strictIscOk = document.getElementById('inverterMaxCurrentA').value === '22';
+
+      // Mixed-bank inverterCount='1' in readState even when engString.ok is false
+      StateStore.applyForm({
+        capacity: '25',
+        inverterCount: '2',
+        inverterMixed: true,
+        inverterBankMode: 'manual',
+        inverterBank: JSON.stringify([
+          { make: 'Sungrow', model: 'SG10RT', qty: 2 },
+          { make: 'Sungrow', model: 'SG5.0RT', qty: 1 },
+        ]),
+        moduleVoc: '',
+      });
+      const rs = Render.readState();
+      const fin = Finance.compute(rs);
+      const bankCountOk = rs.inverterKw === '25' && rs.inverterCount === '1' && fin.inverterKw === 25;
+
+      // Saved Options preserve inverterMixed / inverterBank independently
+      StateStore.applyForm(StateStore.DEFAULTS);
+      window.__qsOptions = [];
+      document.getElementById('optName').value = 'Single 10';
+      StateStore.applyForm({ capacity: '10', inverterMake: 'Sungrow', inverterModel: 'SG10RT', inverterKw: '10', inverterMixed: false });
+      document.getElementById('optSave').click();
+      document.getElementById('optName').value = 'Bank 25';
+      StateStore.applyForm({
+        capacity: '25',
+        inverterMixed: true,
+        inverterBankMode: 'manual',
+        inverterBank: JSON.stringify([
+          { make: 'Sungrow', model: 'SG10RT', qty: 2 },
+          { make: 'Sungrow', model: 'SG5.0RT', qty: 1 },
+        ]),
+      });
+      document.getElementById('optSave').click();
+      Render.renderAll();
+      const applyBtns = [...document.querySelectorAll('#optList button[data-act="apply"]')];
+      applyBtns[0].click();
+      const opt0Fin = Finance.compute(Render.readState());
+      const opt0Mixed = document.getElementById('inverterMixed').checked;
+      applyBtns[1].click();
+      const opt1Fin = Finance.compute(Render.readState());
+      const opt1Mixed = document.getElementById('inverterMixed').checked;
+      const optOk = window.__qsOptions.length === 2 &&
+        window.__qsOptions[0].fields.inverterMixed === false &&
+        window.__qsOptions[1].fields.inverterMixed === true &&
+        !opt0Mixed && opt0Fin.inverterKw === 10 &&
+        opt1Mixed && opt1Fin.inverterKw === 25 &&
+        document.querySelectorAll('#v_opTable tbody tr').length === 10;
+
+      // Duplicate model names in an imported cloud catalogue disambiguate by rating
+      EquipmentStore.importCloud({
+        modules: cat.modules.concat([
+          { make: 'DupMake', series: 'X', model: 'DUP-MOD', wp: 565, voc: 50.1, vmp: 42.1, isc: 14.1, imp: 13.42, lengthMm: 2278, widthMm: 1134, tempCoefVoc: -0.25 },
+          { make: 'DupMake', series: 'X', model: 'DUP-MOD', wp: 600, voc: 52.8, vmp: 44.6, isc: 14.4, imp: 13.45, lengthMm: 2278, widthMm: 1134, tempCoefVoc: -0.25 }
+        ]),
+        inverters: cat.inverters,
+        cables: cat.cables,
+        optimizers: cat.optimizers,
+      });
+      StateStore.applyForm({ moduleMake: 'DupMake', moduleModel: 'DUP-MOD', moduleWattage: '600' });
+      const modSel = document.getElementById('moduleModel');
+      const dupInitOk = modSel.selectedIndex >= 0 &&
+        modSel.options[modSel.selectedIndex].textContent.includes('600 Wp') &&
+        EquipmentStore.datasheetRow('modules', 'DupMake', 'DUP-MOD', 600)?.wp === 600;
+      const opt565 = [...modSel.options].find((o) => o.textContent.includes('565 Wp'));
+      if (opt565) { opt565.selected = true; modSel.dispatchEvent(new Event('change', { bubbles: true })); }
+      const dupPickOk = document.getElementById('moduleWattage').value === '565' && document.getElementById('moduleVoc').value === '50.1';
+      EquipmentStore.importCloud({ modules: cat.modules, inverters: cat.inverters, cables: cat.cables, optimizers: cat.optimizers });
+      localStorage.removeItem(EquipmentStore.CLOUD_KEY);
+
+      return { catOk, strictIscOk, bankCountOk, optOk, dupInitOk, dupPickOk };
+    });
+    check('built-in catalogue clean (248 modules, 0 collisions, unshifted Control cables)', auditChecks.catOk);
+    check('Fronius split maxIscA uses strictMinNum (22 A, not 41.25 A)', auditChecks.strictIscOk);
+    check('mixed-bank readState resets inverterCount=1 even when engString.ok is false', auditChecks.bankCountOk);
+    check('saved options preserve single vs mixed-bank inverter ratings independently', auditChecks.optOk);
+    check('duplicate model names across rating bins resolve exact option row by wattage', auditChecks.dupInitOk && auditChecks.dupPickOk);
+
     check('no runtime page errors during dropdown and bank suite', errors.length === 0);
     console.log(`\n${passed} passed, 0 failed`);
   } finally {

@@ -346,20 +346,40 @@
       }
       input.value = draft; manual.value = draft; manual.selected = true;
     } else {
-      const options = rows.slice()
-        .sort((a, b) => (numOf(a[cfg.valueKey]) || 0) - (numOf(b[cfg.valueKey]) || 0))
-        .map((r) => new Option(r.model + ' (' + r[cfg.valueKey] + ' ' + cfg.unit + ')', r.model));
+      const sortedRows = rows.slice()
+        .sort((a, b) => (numOf(a[cfg.valueKey]) || 0) - (numOf(b[cfg.valueKey]) || 0));
+      const options = sortedRows.map((r) => {
+        const o = new Option(r.model + ' (' + r[cfg.valueKey] + ' ' + cfg.unit + ')', r.model);
+        o._eqRow = r;
+        return o;
+      });
       sel.replaceChildren(...options, manual);
-      const byName = rows.find((r) => String(r.model) === wanted);
-      if (byName) { sel.value = wanted; input.value = ''; }
-      else if (wanted !== '') {
+      const selectRow = (r) => {
+        const opt = r && options.find((o) => o._eqRow === r);
+        if (opt) opt.selected = true;
+        else if (r) sel.value = r.model;
+        else manual.selected = true;
+      };
+      const nameMatches = wanted !== '' ? sortedRows.filter((r) => String(r.model) === wanted) : [];
+      if (opts.row && sortedRows.includes(opts.row)) {
+        selectRow(opts.row); input.value = '';
+      } else if (nameMatches.length === 1) {
+        selectRow(nameMatches[0]); input.value = '';
+      } else if (nameMatches.length > 1) {
+        const ratingHint = numOf(opts.rating) ??
+          numOf($(cfg.kind === 'modules' ? 'moduleWattage' : 'inverterKw')?.value) ??
+          currentTarget(cfg);
+        const byName = (ratingHint !== null ? closestRow(nameMatches, ratingHint, cfg.valueKey) : null) || nameMatches[0];
+        selectRow(byName); input.value = '';
+      } else if (wanted !== '') {
         const n = numOf(wanted);
-        const byValue = n !== null ? closestRow(rows, n, cfg.valueKey) : null;
-        if (byValue && Math.abs(numOf(byValue[cfg.valueKey]) - n) <= (cfg.kind === 'modules' ? 10 : 1)) { sel.value = byValue.model; input.value = ''; }
-        else { input.value = wanted; manual.value = wanted; manual.selected = true; }
+        const byValue = n !== null ? closestRow(sortedRows, n, cfg.valueKey) : null;
+        if (byValue && Math.abs(numOf(byValue[cfg.valueKey]) - n) <= (cfg.kind === 'modules' ? 10 : 1)) {
+          selectRow(byValue); input.value = '';
+        } else { input.value = wanted; manual.value = wanted; manual.selected = true; }
       } else if (opts.auto !== false) {
-        const pick = closestRow(rows, currentTarget(cfg), cfg.valueKey);
-        if (pick) { sel.value = pick.model; input.value = ''; }
+        const pick = closestRow(sortedRows, currentTarget(cfg), cfg.valueKey);
+        if (pick) { selectRow(pick); input.value = ''; }
         else manual.selected = true;
       } else manual.selected = true;
     }
@@ -400,16 +420,19 @@
       set('inverterVmaxDc', row.vmaxDc);
       set('mpptMinV', row.mpptMin);
       set('mpptMaxV', row.mpptMax);
-      const isc = firstNum(row.maxIscA);
+      const isc = strictMinNum(row.maxIscA);
       if (isc !== null) set('inverterMaxCurrentA', isc);
     }
     fire($(kind === 'modules' ? 'moduleModel' : 'inverterModel'));
   }
 
-  function findModelRow(modelId, value) {
+  function findModelRow(modelId, value, targetRating) {
     const cfg = MODEL_OF[modelId];
     const info = basisInfo(modelId);
-    return cat()[cfg.kind].find((r) => r && r.model === value && (!info.basis || String(r.make || r.label || '') === info.basis));
+    const matches = cat()[cfg.kind].filter((r) => r && r.model === value && (!info.basis || String(r.make || r.label || '') === info.basis));
+    if (matches.length <= 1) return matches[0];
+    const target = numOf(targetRating) ?? currentTarget(cfg);
+    return (target !== null ? closestRow(matches, target, cfg.valueKey) : null) || matches[0];
   }
 
   function applyMake(kind, makeSel) {
@@ -425,7 +448,7 @@
       const pick = closestRow(withModel, currentTarget(cfg), cfg.valueKey);
       if (pick) {
         applyModel(kind, pick);
-        syncModelSelect(modelId, { value: pick.model, auto: false });
+        syncModelSelect(modelId, { value: pick.model, row: pick, auto: false });
       } else syncModelSelect(modelId, { value: '', auto: false });
     } else if (rows.length) {
       applyModel(kind, rows[0]);
@@ -476,7 +499,13 @@
     const key = kind === 'modules' ? 'wp' : 'kw';
     const tol = opts && Number.isFinite(opts.tol) ? opts.tol : (kind === 'modules' ? 10 : 1);
     let pick = null;
-    if (t) pick = pool.find((r) => String(r.model).toLowerCase() === t.toLowerCase()) || null;
+    if (t) {
+      const matches = pool.filter((r) => String(r.model).toLowerCase() === t.toLowerCase());
+      if (matches.length === 1) pick = matches[0];
+      else if (matches.length > 1) {
+        pick = (Number.isFinite(target) && target > 0) ? closestRow(matches, target, key, opts) : matches[0];
+      }
+    }
     if (!pick) {
       const n = parseRatingInput(kind, t);
       if (n !== null) {
@@ -538,7 +567,8 @@
       const cfg = MODEL_OF[modelId];
       if (vals[cfg.makeId] === undefined) return;
       if (vals[modelId] !== undefined && vals[modelId] !== null && vals[modelId] !== '') {
-        syncModelSelect(modelId, { value: String(vals[modelId]), auto: false });
+        const rating = modelId === 'moduleModel' ? vals.moduleWattage : vals.inverterKw;
+        syncModelSelect(modelId, { value: String(vals[modelId]), rating, auto: false });
         return;
       }
       const info = basisInfo(modelId);
@@ -547,7 +577,7 @@
         const pick = closestRow(rows, currentTarget(cfg), cfg.valueKey);
         if (pick) {
           applyModel(cfg.kind, pick);
-          syncModelSelect(modelId, { value: pick.model, auto: false });
+          syncModelSelect(modelId, { value: pick.model, row: pick, auto: false });
           return;
         }
       }
@@ -559,7 +589,12 @@
     FIELDS.forEach((id) => {
       const sel = $(id);
       if (!sel) return;
-      if (MODEL_OF[id]) { syncModelSelect(id, { value: sel.value, auto: false }); return; }
+      if (MODEL_OF[id]) {
+        const curRow = sel.selectedIndex >= 0 ? sel.options[sel.selectedIndex]._eqRow : null;
+        const rating = id === 'moduleModel' ? numOf($('moduleWattage')?.value) : numOf($('inverterKw')?.value);
+        syncModelSelect(id, { value: sel.value, row: curRow, rating, auto: false });
+        return;
+      }
       const input = $(id + 'Custom');
       const custom = isCustom(sel);
       /* In custom mode the TYPED TEXT is the source of truth, not the select.
@@ -625,7 +660,8 @@
       sel.addEventListener('change', (event) => {
         syncCustom(sel);
         if (MODEL_OF[id]) {
-          const row = findModelRow(id, sel.value);
+          const opt = sel.selectedIndex >= 0 ? sel.options[sel.selectedIndex] : null;
+          const row = (opt && opt._eqRow) || findModelRow(id, sel.value);
           if (!isCustom(sel) && row) applyModel(MODEL_OF[id].kind, row);
           return;
         }

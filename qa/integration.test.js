@@ -139,7 +139,7 @@ t('blob contains live form', w.Proposals.active().form.capacity === '7');
 
 /* ---------- Phase 1: equipment catalog ---------- */
 console.log('- equipment catalog (Phase 1) -');
-t('Excel catalogue modules in catalog', w.EquipmentStore.cat().modules.length >= 290,
+t('Excel catalogue modules in catalog', w.EquipmentStore.cat().modules.length === 248,
   w.EquipmentStore.cat().modules.length);
 t('module dropdown lists makes, equivalents and Custom', d.getElementById('moduleMake').options.length === 14,
   d.getElementById('moduleMake').options.length);

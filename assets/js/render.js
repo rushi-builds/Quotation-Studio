@@ -223,8 +223,9 @@
   /* ================================================================== */
   /* PAGE - SYSTEM OPTIONS COMPARISON (visible when 2+ options saved)    */
   /* ================================================================== */
-  const OPTION_FIELDS = ['capacity', 'genFactor', 'moduleMake', 'moduleWattage', 'moduleTech',
-    'inverterMake', 'inverterKw', 'costPerWp', 'gstPercent', 'tariff', 'escalation',
+  const OPTION_FIELDS = ['capacity', 'genFactor', 'moduleMake', 'moduleModel', 'moduleWattage', 'moduleTech',
+    'inverterMake', 'inverterModel', 'inverterKw', 'inverterCount', 'inverterMixed', 'inverterBankMode', 'inverterBank',
+    'costPerWp', 'gstPercent', 'tariff', 'escalation',
     'degradation', 'subsidyOverride', 'rwaEligibleKwp'];
 
   function optionFinance(opt, s) {
@@ -237,6 +238,14 @@
     }
     const merged = Object.assign({}, s, fields);
     merged.options = []; /* no recursion inside option computations */
+    if (merged.inverterMixed) {
+      const bp = (root.Engineering && typeof root.Engineering.inverterBankPlan === 'function')
+        ? root.Engineering.inverterBankPlan(merged) : null;
+      if (bp && bp.ok) {
+        merged.inverterKw = String(bp.totalKw);
+        merged.inverterCount = '1';
+      } else merged.inverterMixed = false;
+    }
     return F.compute(merged);
   }
 
@@ -1588,8 +1597,10 @@
     if (state.inverterMixed) {
       const bp = (root.Engineering && typeof root.Engineering.inverterBankPlan === 'function')
         ? root.Engineering.inverterBankPlan(state) : null;
-      if (bp && bp.ok) state.inverterKw = String(bp.totalKw);
-      else state.inverterMixed = false;
+      if (bp && bp.ok) {
+        state.inverterKw = String(bp.totalKw);
+        state.inverterCount = '1';
+      } else state.inverterMixed = false;
     }
     return state;
   }
