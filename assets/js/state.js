@@ -75,9 +75,8 @@
     /* ---- Financial assumptions ----
        Defaults are deliberately conservative and defensible in front of a
        customer; every one of them is editable per proposal.
-         tariff ₹10/unit  - blended MSEDCL LT-1 residential rate (~₹10.3/unit
-                            for a ~400-unit consumer incl. duty and fixed
-                            charges). ₹15 sat above even the top slab.
+         tariff ₹9.5/unit - default residential tariff (₹10/unit commercial &
+                            industrial, ₹15/unit housing society when auto).
          escalation 4%/yr - long-run Indian tariff CAGR; 6% compounded to
                             ₹64/unit over 25 years, which invites challenge.
          co2Factor 0.71   - CEA CO2 Baseline Database v21.0, FY2024-25.
@@ -95,7 +94,10 @@
     corpTaxRate: '25',
     depreciationRate: '40',
     gstPercent: '8.9',
-    tariff: '10',
+    tariff: '9.5',
+    /* auto = tariff follows customerType (assets/js/rate-model.js);
+       manual = the dealer typed a custom tariff or opened an older quote. */
+    tariffMode: 'auto',
     escalation: '4',
     degradation: '0.5',
     engineeringDesignNote: 'Proposal-stage design: Equipment and commercial details are presented in this quotation. Detailed engineering will be completed after site verification and before installation.',
@@ -220,6 +222,12 @@
        silently re-price it. */
     if (vals && vals.rateMode === undefined && 'costPerWp' in vals) {
       vals = Object.assign({}, vals, { rateMode: 'manual' });
+    }
+    /* Same rule for the tariff field: a proposal saved before customer-type
+       auto tariffs existed already holds an agreed tariff, so it opens as
+       MANUAL rather than overwriting that tariff on a customer-type edit. */
+    if (vals && vals.tariffMode === undefined && 'tariff' in vals) {
+      vals = Object.assign({}, vals, { tariffMode: 'manual' });
     }
     /* Proposals saved with an explicit mixed-bank unit list before Auto/Manual
        existed stay manual on reload so their quoted inverter list is preserved. */

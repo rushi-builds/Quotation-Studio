@@ -31,12 +31,21 @@
 
      `areaPerKwp` is the only assumption this card owns: it is a roof-practical
      allowance (modules + walkways + inter-row shadow), not a price.          */
+  var MODEL = root.RateModel;
+  if (!MODEL) {
+    /* Loud, not silent: without the model this page would price at nothing. */
+    if (root.console && root.console.error) {
+      root.console.error('estimate-calculator.js needs assets/js/rate-model.js loaded first.');
+    }
+    return;
+  }
+
   var SHARED = {
-    costPerWp: 63.6,        /* ₹/Wp ex-GST - also the top of the rate band */
-    gstPercent: 8.9,        /* finance.js applies it to the ex-GST cost */
-    moduleWattage: 545,     /* Wp per module */
-    genFactor: 1460,        /* kWh per kWp per year */
-    tariff: 10              /* ₹ per unit */
+    costPerWp: MODEL.anchor,                   /* ₹/Wp ex-GST - also the top of the rate band */
+    gstPercent: 8.9,                           /* finance.js applies it to the ex-GST cost */
+    moduleWattage: 545,                        /* Wp per module */
+    genFactor: 1460,                           /* kWh per kWp per year */
+    tariff: MODEL.tariffFor('residential')     /* ₹ per unit, residential default */
   };
 
   var DEFAULTS = {
@@ -55,18 +64,11 @@
        - hard band ₹45-63.6/Wp, floors exact at 100 kW and beyond
        - subsidy and non-subsidy on their own curves
      */
-  var MODEL = root.RateModel;
-  if (!MODEL) {
-    /* Loud, not silent: without the model this page would price at nothing. */
-    if (root.console && root.console.error) {
-      root.console.error('estimate-calculator.js needs assets/js/rate-model.js loaded first.');
-    }
-    return;
-  }
   var RATE_ANCHOR = MODEL.anchor;
   var RATE_BANDS = MODEL.bands;
 
   function ratePerWp(type, kwp) { return MODEL.ratePerWp(type, kwp); }
+  function tariffFor(type) { return MODEL.tariffFor(type); }
 
   /* The panel used for the module count. Inline figures for the roof note:
      ~2272 mm × 1133 mm ≈ 27.7 sq ft per 545 Wp module. Real roofs need
@@ -213,8 +215,9 @@
     var city = inputs.city ? inputs.city.value : 'Pune';
     if (!bill || !type || !city) return null;
 
-    /* Units the bill buys in a month, at the quoted tariff, then the year. */
-    var monthlyUnits = bill / SHARED.tariff;
+    /* Units the bill buys in a month, at the customer category's default tariff, then the year. */
+    var tariffRate = tariffFor(type);
+    var monthlyUnits = bill / tariffRate;
     var annualUnits = monthlyUnits * 12;
 
     /* Size the array at the quotation's own specific yield (genFactor), so a
@@ -239,7 +242,7 @@
        finance.js does not need the cap because a quotation starts from a
        capacity the dealer chose; here the size comes from the bill. */
     var offsetUnits = Math.min(priced.annualGen, annualUnits);
-    var annualSavings = offsetUnits * SHARED.tariff;
+    var annualSavings = offsetUnits * tariffRate;
 
     /* Payback on the money the customer actually puts in, after subsidy -
        which is how finance.js defines it (netInvestment / year-1 saving). */
@@ -556,6 +559,7 @@
     focusables: focusables,
     quote: quote,
     ratePerWp: ratePerWp,
+    tariffFor: tariffFor,
     rateAnchor: RATE_ANCHOR,
     rateBands: RATE_BANDS,
     rateModel: MODEL,

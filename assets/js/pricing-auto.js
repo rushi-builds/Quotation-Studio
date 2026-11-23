@@ -38,8 +38,15 @@
     commercial: 'commercial (no subsidy)',
     industrial: 'industrial (no subsidy)'
   };
+  var TARIFF_TYPE_LABEL = {
+    residential: 'residential',
+    rwa: 'housing society',
+    commercial: 'commercial',
+    industrial: 'industrial'
+  };
 
-  var writing = false;         /* true while WE write the field, so we don't call it manual */
+  var writing = false;         /* true while WE write costPerWp, so we don't call it manual */
+  var writingTariff = false;   /* true while WE write tariff, so we don't call it manual */
 
   function modeOf() {
     var el = $('rateMode');
@@ -47,6 +54,15 @@
   }
   function setMode(mode) {
     var el = $('rateMode');
+    if (el) el.value = mode;
+  }
+
+  function tariffModeOf() {
+    var el = $('tariffMode');
+    return el && el.value === 'manual' ? 'manual' : 'auto';
+  }
+  function setTariffMode(mode) {
+    var el = $('tariffMode');
     if (el) el.value = mode;
   }
 
@@ -65,6 +81,16 @@
     if (cap === null) return root.RateModel.anchor;
     return root.RateModel.ratePerWp(customerType(), cap);
   }
+  function autoTariff() {
+    if (!root.RateModel || typeof root.RateModel.tariffFor !== 'function') return null;
+    return root.RateModel.tariffFor(customerType());
+  }
+  function formatTariff(n) {
+    return String(Math.round(n * 100) / 100);
+  }
+  function tariffMoney(n) {
+    return '₹' + formatTariff(n) + '/unit';
+  }
 
   function writeRate(value) {
     var field = $('costPerWp');
@@ -74,6 +100,16 @@
     /* The normal bubbling form event renders and autosaves the new price. */
     field.dispatchEvent(new root.Event('input', { bubbles: true }));
     writing = false;
+  }
+  function writeTariff(value) {
+    var field = $('tariff');
+    if (!field) return;
+    var next = formatTariff(value);
+    if (field.value === next) return;
+    writingTariff = true;
+    field.value = next;
+    field.dispatchEvent(new root.Event('input', { bubbles: true }));
+    writingTariff = false;
   }
 
   function render() {
@@ -124,6 +160,38 @@
     }
   }
 
+  function renderTariff() {
+    var tariff = autoTariff();
+    var mode = tariffModeOf();
+    var type = customerType();
+
+    var price = $('tariffAutoPrice');
+    if (price) {
+      price.textContent = tariff === null ? 'Tariff schedule unavailable'
+        : 'Auto ' + tariffMoney(tariff) + ' · ' + (TARIFF_TYPE_LABEL[type] || type);
+    }
+
+    var box = $('tariffAutoBox');
+    if (box) box.dataset.mode = mode;
+
+    var field = $('tariff');
+    var onDefault = tariff !== null && field && Math.abs(parseFloat(field.value) - tariff) < 0.005;
+    var button = $('tariffAutoReset');
+    if (button) {
+      button.hidden = onDefault;
+      button.disabled = tariff === null;
+      button.textContent = mode === 'manual' ? 'Reset to auto' : 'Use auto';
+    }
+
+    var hint = $('tariffAutoHint');
+    if (hint) {
+      if (tariff === null) hint.textContent = 'The category tariff schedule could not be loaded.';
+      else if (mode === 'manual') hint.textContent = 'Your tariff. "Reset to auto" returns to ' + tariffMoney(tariff) + '.';
+      else if (onDefault) hint.textContent = 'Following the customer type. Type your own tariff here to take over.';
+      else hint.textContent = 'The category tariff applies as soon as you pick a customer type.';
+    }
+  }
+
   /** Follow the band (only when the field is on auto), then repaint. */
   function sync() {
     var rate = autoRate();
@@ -131,41 +199,69 @@
     render();
   }
 
+  function syncTariff() {
+    var tariff = autoTariff();
+    if (tariffModeOf() === 'auto' && tariff !== null && $('tariff')) writeTariff(tariff);
+    renderTariff();
+  }
+
   /** Called by StateStore.applyForm after a proposal loads or the form resets.
       Repaints only: loading or resetting a proposal must never rewrite its
       price. The band writes to the field on an explicit capacity/type edit or
       when the dealer clicks the button - nothing else. */
-  function refresh() { render(); }
+  function refresh() { render(); renderTariff(); }
 
   function mount() {
     var field = $('costPerWp');
-    if (!field) return;
+    var tariffField = $('tariff');
+    if (!field && !tariffField) return;
 
-    ['capacity', 'customerType'].forEach(function (id) {
-      var el = $(id);
-      if (!el) return;
-      el.addEventListener('input', sync);
-      el.addEventListener('change', sync);
-    });
+    if (field) {
+      ['capacity', 'customerType'].forEach(function (id) {
+        var el = $(id);
+        if (!el) return;
+        el.addEventListener('input', sync);
+        el.addEventListener('change', sync);
+      });
 
-    /* Typing a rate takes the field out of auto for this proposal. */
-    field.addEventListener('input', function () {
-      if (writing) return;
-      setMode('manual');
-      render();
-    });
+      /* Typing a rate takes the field out of auto for this proposal. */
+      field.addEventListener('input', function () {
+        if (writing) return;
+        setMode('manual');
+        render();
+      });
 
-    var button = $('rateAutoReset');
-    if (button) button.addEventListener('click', function () { setMode('auto'); sync(); });
+      var button = $('rateAutoReset');
+      if (button) button.addEventListener('click', function () { setMode('auto'); sync(); });
+    }
+
+    if (tariffField) {
+      var typeEl = $('customerType');
+      if (typeEl) {
+        typeEl.addEventListener('input', syncTariff);
+        typeEl.addEventListener('change', syncTariff);
+      }
+
+      /* Typing a tariff takes the field out of auto for this proposal. */
+      tariffField.addEventListener('input', function () {
+        if (writingTariff) return;
+        setTariffMode('manual');
+        renderTariff();
+      });
+
+      var tariffBtn = $('tariffAutoReset');
+      if (tariffBtn) tariffBtn.addEventListener('click', function () { setTariffMode('auto'); syncTariff(); });
+    }
 
     /* Render only. A brand-new proposal keeps the declared template rate until
        the capacity or customer type is actually chosen - opening the page must
        not reprice a number the dealer has not touched yet - and a reopened
        proposal arrives as manual (see StateStore.applyForm). */
     render();
+    renderTariff();
   }
 
-  root.PricingAuto = { mount: mount, refresh: refresh, autoRate: autoRate, mode: modeOf };
+  root.PricingAuto = { mount: mount, refresh: refresh, autoRate: autoRate, mode: modeOf, autoTariff: autoTariff, tariffMode: tariffModeOf };
 
   if (doc.readyState === 'loading') doc.addEventListener('DOMContentLoaded', mount);
   else mount();

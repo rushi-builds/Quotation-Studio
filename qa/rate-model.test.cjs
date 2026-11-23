@@ -180,4 +180,15 @@ t('the preset handler clamps to the model floor at apply time', () => {
   assert.match(app, /RateModel\.absoluteFloor/, 'the preset handler must take the floor from the model, not from a literal');
 });
 
+t('category tariffs are declared once on the model and read by both surfaces', () => {
+  assert.equal(Model.tariffFor('residential'), 9.5);
+  assert.equal(Model.tariffFor('commercial'), 10);
+  assert.equal(Model.tariffFor('industrial'), 10);
+  assert.equal(Model.tariffFor('rwa'), 15);
+  assert.equal(Model.tariffFor('society'), 15);
+  assert.equal(Model.tariffFor('unknown'), 9.5);
+  const auto = fs.readFileSync(path.join(ROOT, 'assets/js/pricing-auto.js'), 'utf8');
+  assert.doesNotMatch(auto, /9\.5|15/, 'pricing-auto must read category tariffs from RateModel, not duplicate them');
+});
+
 console.log(`\n${pass} rate model checks passed.`);

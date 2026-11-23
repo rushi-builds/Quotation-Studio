@@ -149,7 +149,7 @@ console.log('- Reconcile (rendered): the shipped defaults are pinned -');
    whatever the default became), so BOTH sources are pinned explicitly. */
 const REVIEWED = {
   capacity: '7', genFactor: '1460', costPerWp: '63.6', gstPercent: '8.9',
-  tariff: '10', escalation: '4', degradation: '0.5',
+  tariff: '9.5', escalation: '4', degradation: '0.5',
   co2Factor: '0.71', treeFactor: '22', moduleWattage: '545',
   moduleLengthMm: '2272', moduleWidthMm: '1133',
   /* Waaree Bi-55-545 datasheet figures - the shipped template module */

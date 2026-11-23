@@ -512,5 +512,15 @@ t('the backdrop closes the dialog too', () => {
   assert.equal(modalEl.hidden, true);
 });
 
+t('category tariffs drive bill sizing and savings across all four customer types', () => {
+  for (const [type, tariff] of [['residential', 9.5], ['commercial', 10], ['industrial', 10], ['society', 15]]) {
+    assert.equal(curve.tariffFor(type), tariff, 'tariffFor(' + type + ')');
+    const res = run(15000, type);
+    const expectedKwp = Math.max(((15000 / tariff) * 12) / A.genFactor, 1);
+    assert.ok(Math.abs(res.kwp - Number(expectedKwp.toFixed(1))) < 0.06,
+      type + ' size ' + res.kwp + ' vs ' + expectedKwp.toFixed(2));
+  }
+});
+
 console.log(`\n${pass} calculator checks passed.`);
 

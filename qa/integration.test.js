@@ -90,7 +90,7 @@ t('cover badge is estimated generation incl. GST', (() => {
 t('summary highlights remote monitoring', d.getElementById('v_exHeroLifetime').textContent === '24/7');
 t('investment net = ₹4,06,823', d.getElementById('v_inCostNet').textContent === '₹4,06,823',
   d.getElementById('v_inCostNet').textContent);
-t('exec payback ≈ 3.7 yrs', /^3\.7/.test(String(w.Finance.compute(w.Render.lastState).payback.toFixed(1))),
+t('exec payback ≈ 3.9 yrs', /^3\.9/.test(String(w.Finance.compute(w.Render.lastState).payback.toFixed(1))),
   String(w.Finance.compute(w.Render.lastState).payback.toFixed(1)));
 t('exec 8 KPI tiles', d.querySelectorAll('#v_exKpis .kpi-tile').length === 8);
 t('summary does not repeat its financial tiles in a journey strip', !d.getElementById('v_exJourney'));
@@ -392,8 +392,8 @@ setTimeout(() => {
     d.getElementById('v_finHighlight').style.display !== 'none' &&
     d.getElementById('v_finHighlight').textContent.includes('cash-flow positive'),
     d.getElementById('v_finHighlight').textContent);
-  t('net outgo card shows saving − EMI (₹2,286 / mo)',
-    d.getElementById('v_finCards').textContent.includes('₹2,286'),
+  t('net outgo card shows saving − EMI (₹1,855 / mo)',
+    d.getElementById('v_finCards').textContent.includes('₹1,855'),
     d.getElementById('v_finCards').textContent);
   d.getElementById('loanAmt').value = ''; fire(w, d.getElementById('loanAmt'), 'input');
   d.getElementById('loanRate').value = ''; fire(w, d.getElementById('loanRate'), 'input');
