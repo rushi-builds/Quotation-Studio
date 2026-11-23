@@ -151,11 +151,11 @@ check('quotation.html, share.html, and power-preview.html load identical updated
   assert.match(html, /assets\/css\/app\.css\?v=cover-v82/);
   assert.match(shareHtml, /assets\/css\/app\.css\?v=cover-v82/);
   assert.match(powerHtml, /assets\/css\/app\.css\?v=cover-v82/);
-  assert.match(html, /assets\/css\/document-studio\.css\?v=document-studio6/);
-  assert.match(shareHtml, /assets\/css\/document-studio\.css\?v=document-studio6/);
-  assert.match(powerHtml, /assets\/css\/document-studio\.css\?v=document-studio6/);
-  assert.match(html, /assets\/js\/document-studio\.js\?v=vivid-doc6/);
-  assert.match(shareHtml, /assets\/js\/document-studio\.js\?v=vivid-doc6/);
+  assert.match(html, /assets\/css\/document-studio\.css\?v=document-studio7/);
+  assert.match(shareHtml, /assets\/css\/document-studio\.css\?v=document-studio7/);
+  assert.match(powerHtml, /assets\/css\/document-studio\.css\?v=document-studio7/);
+  assert.match(html, /assets\/js\/document-studio\.js\?v=vivid-doc7/);
+  assert.match(shareHtml, /assets\/js\/document-studio\.js\?v=vivid-doc7/);
   assert.match(html, /assets\/js\/state\.js\?v=document-editor-state2/);
   assert.match(shareHtml, /assets\/js\/state\.js\?v=document-editor-state2/);
   assert.match(html, /assets\/js\/equipment\.js\?v=excel-catalogue2/);
@@ -168,7 +168,7 @@ check('document-studio.css & app.css align .cover-system-type as the 5th metadat
   assert.match(appCss, /\.ktm-cover__date\s*\{[^}]*top:\s*74\.4%/);
   assert.match(appCss, /\.ktm-cover__capacity-kpi\s*\{[^}]*top:\s*88\.5%/);
   assert.match(css, /\.cover-meta-rules>span\{[^}]*height:1px;/);
-  assert.match(css, /\.cover-system-type\{[^}]*top:76\.62%;left:7\.15%;width:35\.8%;height:1\.85%;[^}]*background:transparent;/);
+  assert.match(css, /\.cover-system-type\{[^}]*top:77\.50%;left:7\.15%;width:35\.4%;height:1\.85%;[^}]*background:transparent;/);
   assert.match(css, /\.ktm-cover__artwork\.is-commercial-cover \.ktm-cover__name\{top:65\.10%;\}/);
   assert.match(css, /\.ktm-cover__artwork\.is-industrial-cover \.ktm-cover__cost-label\{top:84\.95%;/);
   const pairScope = css.match(/\.ktm-cover__artwork\.has-system-pair\s+\.cover-system-label\{([^}]*)\}/);

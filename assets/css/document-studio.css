@@ -65,17 +65,17 @@
 .cover-meta-rules>span:nth-child(1){top:68.32%;}
 .cover-meta-rules>span:nth-child(2){top:70.92%;}
 .cover-meta-rules>span:nth-child(3){top:73.57%;}
-.cover-meta-rules>span:nth-child(4){top:76.21%;}
-.cover-meta-rules>span:nth-child(5){top:78.82%;}
+.cover-meta-rules>span:nth-child(4){top:76.18%;}
+.cover-meta-rules>span:nth-child(5){top:79.65%;}
 .ktm-cover__artwork:not(.has-system-type) .cover-meta-rules>span:nth-child(5){display:none;}
-.cover-system-type{position:absolute;z-index:2;top:76.62%;left:7.15%;width:35.8%;height:1.85%;color:#f9fafb;font:400 12px/1.15 'Inter',Arial,sans-serif;background:transparent;}
+.cover-system-type{position:absolute;z-index:2;top:77.50%;left:7.15%;width:35.4%;height:1.85%;color:#f9fafb;font:400 12px/1.15 'Inter',Arial,sans-serif;background:transparent;}
 .cover-system-type[hidden]{display:none!important;}
-.cover-system-type__icon{position:absolute;left:0;top:50%;transform:translateY(-50%);width:6.1%;aspect-ratio:1;display:flex;align-items:center;justify-content:center;pointer-events:none;}
+.cover-system-type__icon{position:absolute;left:-0.65%;top:50%;transform:translateY(-50%);width:7.45%;aspect-ratio:1;display:flex;align-items:center;justify-content:center;pointer-events:none;}
 .cover-system-type__icon svg{width:100%;height:100%;display:block;}
-.cover-system-type__label{position:absolute;left:12.95%;top:0;bottom:0;display:flex;align-items:center;color:#dde4eb;font-weight:400;white-space:nowrap;}
-.cover-system-type__colon{position:absolute;left:41.35%;top:0;bottom:0;display:flex;align-items:center;color:#dde4eb;font-weight:400;}
-.cover-system-type__value{position:absolute;left:43.58%;right:0;top:0;bottom:0;display:flex;align-items:center;color:#f9fafb;font-weight:500;line-height:1.15;white-space:nowrap;overflow:hidden;}
-.ktm-cover__artwork.has-system-pair .cover-system-label{top:79.60%;left:7.15%;width:35.8%;font-size:9px;}
+.cover-system-type__label{position:absolute;left:13.10%;top:0;bottom:0;display:flex;align-items:center;color:#dde4eb;font-weight:400;white-space:nowrap;}
+.cover-system-type__colon{position:absolute;left:41.82%;top:0;bottom:0;display:flex;align-items:center;color:#dde4eb;font-weight:400;}
+.cover-system-type__value{position:absolute;left:44.08%;right:0;top:0;bottom:0;display:flex;align-items:center;color:#f9fafb;font-weight:500;line-height:1.15;white-space:nowrap;overflow:hidden;}
+.ktm-cover__artwork.has-system-pair .cover-system-label{top:79.95%;left:7.15%;width:35.4%;font-size:9px;}
 .ktm-cover__artwork.has-system-pair .cover-system-label small{margin-bottom:1.5px;font-size:6.5px;letter-spacing:.11em;}
 /* Per-artwork alignment corrections for Commercial, Industrial, and RWA PR #82 covers. */
 .ktm-cover__artwork.is-commercial-cover .ktm-cover__name{top:65.10%;}
@@ -83,25 +83,25 @@
 .ktm-cover__artwork.is-commercial-cover .ktm-cover__capacity{top:70.50%;}
 .ktm-cover__artwork.is-commercial-cover .ktm-cover__reference{top:73.00%;}
 .ktm-cover__artwork.is-commercial-cover .ktm-cover__date{top:75.58%;}
-.ktm-cover__artwork.is-commercial-cover .cover-system-type{top:78.12%;}
+.ktm-cover__artwork.is-commercial-cover .cover-system-type{top:79.05%;}
 .ktm-cover__artwork.is-commercial-cover .cover-meta-rules>span:nth-child(1){top:70.10%;}
 .ktm-cover__artwork.is-commercial-cover .cover-meta-rules>span:nth-child(2){top:72.60%;}
 .ktm-cover__artwork.is-commercial-cover .cover-meta-rules>span:nth-child(3){top:75.15%;}
 .ktm-cover__artwork.is-commercial-cover .cover-meta-rules>span:nth-child(4){top:77.74%;}
-.ktm-cover__artwork.is-commercial-cover .cover-meta-rules>span:nth-child(5){top:80.26%;}
-.ktm-cover__artwork.is-commercial-cover.has-system-pair .cover-system-label{top:80.80%;}
+.ktm-cover__artwork.is-commercial-cover .cover-meta-rules>span:nth-child(5){top:81.15%;}
+.ktm-cover__artwork.is-commercial-cover.has-system-pair .cover-system-label{top:81.55%;}
 .ktm-cover__artwork.is-industrial-cover .ktm-cover__name{top:63.55%;}
 .ktm-cover__artwork.is-industrial-cover .ktm-cover__address{top:66.65%;}
 .ktm-cover__artwork.is-industrial-cover .ktm-cover__capacity{top:69.16%;}
 .ktm-cover__artwork.is-industrial-cover .ktm-cover__reference{top:71.70%;}
 .ktm-cover__artwork.is-industrial-cover .ktm-cover__date{top:74.38%;}
-.ktm-cover__artwork.is-industrial-cover .cover-system-type{top:76.95%;}
+.ktm-cover__artwork.is-industrial-cover .cover-system-type{top:77.75%;}
 .ktm-cover__artwork.is-industrial-cover .cover-meta-rules>span:nth-child(1){top:68.75%;}
 .ktm-cover__artwork.is-industrial-cover .cover-meta-rules>span:nth-child(2){top:71.28%;}
 .ktm-cover__artwork.is-industrial-cover .cover-meta-rules>span:nth-child(3){top:73.90%;}
 .ktm-cover__artwork.is-industrial-cover .cover-meta-rules>span:nth-child(4){top:76.55%;}
-.ktm-cover__artwork.is-industrial-cover .cover-meta-rules>span:nth-child(5){top:79.10%;}
-.ktm-cover__artwork.is-industrial-cover.has-system-pair .cover-system-label{top:79.65%;}
+.ktm-cover__artwork.is-industrial-cover .cover-meta-rules>span:nth-child(5){top:79.82%;}
+.ktm-cover__artwork.is-industrial-cover.has-system-pair .cover-system-label{top:80.25%;}
 .ktm-cover__artwork.is-industrial-cover .ktm-cover__capacity-kpi,
 .ktm-cover__artwork.is-industrial-cover .ktm-cover__savings-kpi{top:87.55%;}
 .ktm-cover__artwork.is-industrial-cover .ktm-cover__cost-icon{top:84.38%;left:53.72%;width:9.35%;height:6.50%;}
@@ -110,11 +110,11 @@
 .ktm-cover__artwork.is-rwa-cover .ktm-cover__capacity{top:68.36%;}
 .ktm-cover__artwork.is-rwa-cover .ktm-cover__reference{top:70.90%;}
 .ktm-cover__artwork.is-rwa-cover .ktm-cover__date{top:73.38%;}
-.ktm-cover__artwork.is-rwa-cover .cover-system-type{top:75.92%;}
+.ktm-cover__artwork.is-rwa-cover .cover-system-type{top:76.90%;}
 .ktm-cover__artwork.is-rwa-cover .cover-meta-rules>span:nth-child(1){top:68.00%;}
 .ktm-cover__artwork.is-rwa-cover .cover-meta-rules>span:nth-child(2){top:70.48%;}
 .ktm-cover__artwork.is-rwa-cover .cover-meta-rules>span:nth-child(3){top:73.02%;}
 .ktm-cover__artwork.is-rwa-cover .cover-meta-rules>span:nth-child(4){top:75.55%;}
-.ktm-cover__artwork.is-rwa-cover .cover-meta-rules>span:nth-child(5){top:78.10%;}
-.ktm-cover__artwork.is-rwa-cover.has-system-pair .cover-system-label{top:78.85%;}
+.ktm-cover__artwork.is-rwa-cover .cover-meta-rules>span:nth-child(5){top:79.05%;}
+.ktm-cover__artwork.is-rwa-cover.has-system-pair .cover-system-label{top:79.55%;}
 

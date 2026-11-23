@@ -355,7 +355,7 @@
    }
    if(paired&&scopeBox){
     const artRect=artwork.getBoundingClientRect();
-    const maxBottom=artRect.top+artRect.height*0.818;
+    const maxBottom=artRect.top+artRect.height*(artwork.classList.contains('is-industrial-cover')?0.822:0.833);
     const maxRight=artRect.left+artRect.width*0.434;
     let size=9;
     let rect=scopeBox.getBoundingClientRect();
