@@ -131,6 +131,7 @@ check('quotation.html adds Ground-Mounted option inside #roofType before Customâ
 check('Page 1 Cover includes #v_coverSystemType below Date : without adding extra [data-cover-font] nodes', () => {
   const cover = html.match(/<div class="ktm-cover__artwork">[\s\S]*?<\/div>\s*<\/div>/);
   assert.ok(cover);
+  assert.ok(cover[0].includes('cover-meta-rules'));
   assert.ok(cover[0].includes('id="v_coverSystemType"'));
   assert.ok(cover[0].includes('cover-system-type__icon'));
   assert.ok(cover[0].includes('<span class="cover-system-type__label">System Type</span>'));
@@ -150,23 +151,26 @@ check('quotation.html, share.html, and power-preview.html load identical updated
   assert.match(html, /assets\/css\/app\.css\?v=cover-v82/);
   assert.match(shareHtml, /assets\/css\/app\.css\?v=cover-v82/);
   assert.match(powerHtml, /assets\/css\/app\.css\?v=cover-v82/);
-  assert.match(html, /assets\/css\/document-studio\.css\?v=document-studio5/);
-  assert.match(shareHtml, /assets\/css\/document-studio\.css\?v=document-studio5/);
-  assert.match(powerHtml, /assets\/css\/document-studio\.css\?v=document-studio5/);
-  assert.match(html, /assets\/js\/document-studio\.js\?v=vivid-doc5/);
-  assert.match(shareHtml, /assets\/js\/document-studio\.js\?v=vivid-doc5/);
+  assert.match(html, /assets\/css\/document-studio\.css\?v=document-studio6/);
+  assert.match(shareHtml, /assets\/css\/document-studio\.css\?v=document-studio6/);
+  assert.match(powerHtml, /assets\/css\/document-studio\.css\?v=document-studio6/);
+  assert.match(html, /assets\/js\/document-studio\.js\?v=vivid-doc6/);
+  assert.match(shareHtml, /assets\/js\/document-studio\.js\?v=vivid-doc6/);
   assert.match(html, /assets\/js\/state\.js\?v=document-editor-state2/);
   assert.match(shareHtml, /assets\/js\/state\.js\?v=document-editor-state2/);
   assert.match(html, /assets\/js\/equipment\.js\?v=excel-catalogue2/);
   assert.match(shareHtml, /assets\/js\/equipment\.js\?v=excel-catalogue2/);
 });
 
-check('document-studio.css & app.css align .cover-system-type as the 5th metadata row across all 4 PR #82 covers', () => {
+check('document-studio.css & app.css align .cover-system-type as the 5th metadata row with hairline dividers across all 4 PR #82 covers', () => {
   const appCss = read('assets/css/app.css');
   assert.match(appCss, /\.ktm-cover__name\s*\{[^}]*top:\s*62\.6%/);
   assert.match(appCss, /\.ktm-cover__date\s*\{[^}]*top:\s*74\.4%/);
   assert.match(appCss, /\.ktm-cover__capacity-kpi\s*\{[^}]*top:\s*88\.5%/);
-  assert.match(css, /\.cover-system-type\{[^}]*top:77\.05%;left:7\.15%;width:36\.2%;height:1\.85%;[^}]*background:transparent;/);
+  assert.match(css, /\.cover-meta-rules>span\{[^}]*height:1px;/);
+  assert.match(css, /\.cover-system-type\{[^}]*top:76\.62%;left:7\.15%;width:35\.8%;height:1\.85%;[^}]*background:transparent;/);
+  assert.match(css, /\.ktm-cover__artwork\.is-commercial-cover \.ktm-cover__name\{top:65\.10%;\}/);
+  assert.match(css, /\.ktm-cover__artwork\.is-industrial-cover \.ktm-cover__cost-label\{top:84\.95%;/);
   const pairScope = css.match(/\.ktm-cover__artwork\.has-system-pair\s+\.cover-system-label\{([^}]*)\}/);
   assert.ok(pairScope);
   const sLeft = parseFloat(pairScope[1].match(/left:([\d.]+)%/)[1]);

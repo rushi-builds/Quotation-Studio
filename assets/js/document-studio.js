@@ -329,6 +329,7 @@
   artwork.classList.toggle('is-commercial-cover',coverSrc.includes('cover-commercial-background'));
   artwork.classList.toggle('is-industrial-cover',coverSrc.includes('cover-industrial-background'));
   artwork.classList.toggle('is-rwa-cover',coverSrc.includes('cover-rwa-background'));
+  artwork.classList.toggle('has-system-type',Boolean(text));
   label.textContent=text;
   box.hidden=!text;
   const scopeBox=$('v_coverSystem');
