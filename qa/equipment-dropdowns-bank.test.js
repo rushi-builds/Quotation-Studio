@@ -630,6 +630,61 @@ const check = (name, ok) => { assert(ok, name); passed++; console.log('  ✓ ' +
         rows[0].model === 'SG10RT' && rows[1].model === 'SG15RT';
     }));
 
+    // Fix this still appears on oversized 35 kW / 25 kW bank even when Manual optimizer (S440 / P850) mismatches
+    for (const optModel of ['S440', 'P850']) {
+      await page.evaluate((m) => {
+        StateStore.applyForm(StateStore.DEFAULTS);
+        document.querySelector('[data-section="moduleMake"]').open = true;
+        StateStore.applyForm({
+          capacity: '25',
+          optimizerSystem: 'manual',
+          optimizerModel: m,
+          inverterMixed: true,
+          inverterBankMode: 'manual',
+          inverterBank: JSON.stringify([
+            { make: 'Sungrow', model: 'SG20RT', qty: 1 },
+            { make: 'Sungrow', model: 'SG15RT', qty: 1 },
+          ]),
+        });
+        Render.renderAll();
+      }, optModel);
+      const fixDiag = await page.evaluate(() => {
+        const warn = document.getElementById('inverterBankWarning');
+        const btn = document.getElementById('inverterBankFix');
+        const fixHint = warn.querySelector('.bank-status-fix')?.textContent || '';
+        const t0 = performance.now();
+        const f = EquipmentStore.bankSmartFix();
+        const ms = performance.now() - t0;
+        return {
+          status: warn.dataset.status,
+          msg: warn.querySelector('.bank-status-msg')?.textContent || '',
+          hasBtn: !!btn,
+          fixHint,
+          summary: f?.summary || '',
+          ms,
+        };
+      });
+      check(`25 kW oversized 35 kW bank shows Verified fix + Fix this under manual ${optModel} optimizer`,
+        fixDiag.status === 'warn' &&
+        fixDiag.msg.includes('Oversized bank: 35 kW inverter for 25 kW system') &&
+        fixDiag.hasBtn &&
+        fixDiag.fixHint.includes('Verified fix: SG15RT + SG10RT (25 kW') &&
+        fixDiag.fixHint.includes('also update optimizer ' + optModel)
+      );
+      if (optModel === 'S440') {
+        check('Manual S440 fast-path keeps bankSmartFix responsive (< 50 ms)', fixDiag.ms < 50);
+      }
+      await page.click('#inverterBankFix');
+      await page.waitForFunction(() => document.getElementById('inverterBankWarning').dataset.status === 'ok');
+      check(`Clicking Fix this resolves 35 kW bank to 25 kW (SG15RT + SG10RT) under manual ${optModel}`, await page.evaluate(() => {
+        const plan = Engineering.inverterBankPlan(Render.readState());
+        return document.getElementById('inverterBankMode').value === 'auto' &&
+          plan.ok && plan.totalKw === 25 &&
+          document.getElementById('inverterBankWarning').dataset.status === 'ok' &&
+          !document.getElementById('inverterBankFix');
+      }));
+    }
+
     check('no runtime page errors during dropdown and bank suite', errors.length === 0);
     console.log(`\n${passed} passed, 0 failed`);
   } finally {

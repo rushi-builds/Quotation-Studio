@@ -999,10 +999,11 @@
     return { base, targetKw: cap || 0, watt: watt || 0, moduleCount, installedKwp };
   }
 
-  function evalBankConfig(rows, ctx) {
+  function evalBankConfig(rows, ctx, evalOpts) {
     if (!rows || !rows.length || !root.Engineering || typeof root.Engineering.inverterBankPlan !== 'function') {
       return { ok: false };
     }
+    const eo = evalOpts || {};
     const bankVal = JSON.stringify(rows);
     const plan = root.Engineering.inverterBankPlan({ inverterMixed: true, inverterBank: bankVal, capacity: String(ctx.targetKw || '') });
     if (!plan || !plan.ok || plan.phases.length > 1 || (plan.limitGaps && plan.limitGaps.length)) {
@@ -1015,11 +1016,15 @@
         st = root.Engineering.string(sObj, { moduleCount: ctx.moduleCount });
       }
     } catch (e) { st = null; }
-    if (st && st.ok && (
-      st.impossible || st.overVoltage || st.belowMppt || st.perUnitOverloaded || st.iscOverload || st.mpptShort ||
-      st.optimizerTooLong || st.optimizerTooShort || st.optimizerOverPower || st.optimizerUnderRated
-    )) {
-      return { ok: false, plan, st };
+    if (st && st.ok) {
+      const optFail = st.optimizerTooLong || st.optimizerTooShort || st.optimizerOverPower || st.optimizerUnderRated;
+      if (
+        st.impossible || st.overVoltage || st.belowMppt || st.perUnitOverloaded || st.iscOverload ||
+        (!eo.allowMpptShort && st.mpptShort) ||
+        (!eo.allowOptimizerMismatch && optFail)
+      ) {
+        return { ok: false, plan, st };
+      }
     }
     const ratio = (ctx.installedKwp > 0 && plan.totalKw > 0) ? (ctx.installedKwp / plan.totalKw) : 1;
     if (ctx.targetKw > 0) {
@@ -1031,10 +1036,11 @@
     return { ok: true, plan, st, ratio };
   }
 
-  function evalSingleInverter(make, row, ctx) {
+  function evalSingleInverter(make, row, ctx, evalOpts) {
     if (!row || !(numOf(row.kw) > 0) || !root.Engineering || typeof root.Engineering.string !== 'function') {
       return { ok: false };
     }
+    const eo = evalOpts || {};
     const kw = numOf(row.kw);
     const isc = strictMinNum(row.maxIscA);
     const sObj = Object.assign({}, ctx.base, {
@@ -1054,11 +1060,15 @@
     try {
       if (ctx.moduleCount > 0) st = root.Engineering.string(sObj, { moduleCount: ctx.moduleCount, count: 1 });
     } catch (e) { st = null; }
-    if (st && st.ok && (
-      st.impossible || st.overVoltage || st.belowMppt || st.perUnitOverloaded || st.iscOverload || st.mpptShort ||
-      st.optimizerTooLong || st.optimizerTooShort || st.optimizerOverPower || st.optimizerUnderRated
-    )) {
-      return { ok: false, st };
+    if (st && st.ok) {
+      const optFail = st.optimizerTooLong || st.optimizerTooShort || st.optimizerOverPower || st.optimizerUnderRated;
+      if (
+        st.impossible || st.overVoltage || st.belowMppt || st.perUnitOverloaded || st.iscOverload ||
+        (!eo.allowMpptShort && st.mpptShort) ||
+        (!eo.allowOptimizerMismatch && optFail)
+      ) {
+        return { ok: false, st };
+      }
     }
     const ratio = (ctx.installedKwp > 0 && kw > 0) ? (ctx.installedKwp / kw) : 1;
     if (ctx.targetKw > 0 && (ratio > 1.35 || ratio < 0.75)) return { ok: false, st, ratio };
@@ -1268,21 +1278,41 @@
         return out;
       };
       const probeLimit = Math.min(ranked.length, 60);
-      for (let i = 0; i < probeLimit; i += 1) {
-        const candRows = applyPicked(ranked[i].picked);
-        if (evalBankConfig(candRows, ctx).ok) return { ok: true, rows: candRows };
-      }
-      return { ok: false, rows: ranked.length ? applyPicked(ranked[0].picked) : list };
+      const tryTier = (eo) => {
+        for (let i = 0; i < probeLimit; i += 1) {
+          const candRows = applyPicked(ranked[i].picked);
+          if (evalBankConfig(candRows, ctx, eo).ok) return { ok: true, rows: candRows };
+        }
+        return null;
+      };
+      return { ranked, applyPicked, tryTier };
     };
 
-    const first = solveWithPools(primaryPools);
-    if (first.ok) return first.rows;
+    const primarySolved = solveWithPools(primaryPools);
     const hasExtra = fullPools.some((p, idx) => p.length > primaryPools[idx].length);
-    if (hasExtra) {
-      const second = solveWithPools(fullPools);
-      if (second.ok) return second.rows;
+    const extraSolved = hasExtra ? solveWithPools(fullPools) : null;
+    const tiers = opts.evalOpts
+      ? [opts.evalOpts]
+      : [{}, { allowOptimizerMismatch: true }, { allowOptimizerMismatch: true, allowMpptShort: true }];
+    for (let t = 0; t < tiers.length; t += 1) {
+      const hit1 = primarySolved.tryTier(tiers[t]);
+      if (hit1 && hit1.ok) return hit1.rows;
+      if (extraSolved) {
+        const hit2 = extraSolved.tryTier(tiers[t]);
+        if (hit2 && hit2.ok) return hit2.rows;
+      }
     }
-    return first.rows;
+    return primarySolved.ranked.length ? primarySolved.applyPicked(primarySolved.ranked[0].picked) : list;
+  }
+
+  function fixNoteFromState(st, ctx) {
+    if (!st || !st.ok) return '';
+    if (st.optimizerTooLong || st.optimizerTooShort || st.optimizerOverPower || st.optimizerUnderRated) {
+      const optName = (st.optimizer && st.optimizer.model) || (ctx && ctx.base && ctx.base.optimizerModel) || '';
+      return optName ? ('also update optimizer ' + optName) : 'also review optimizer pairing';
+    }
+    if (st.mpptShort) return 'parallel strings share MPPTs, Isc passes';
+    return '';
   }
 
   function bankSmartFix() {
@@ -1299,7 +1329,7 @@
       const mk = makes.includes(r.make) ? r.make : primaryMake;
       return { make: mk, model: r.model, qty: Math.max(1, r.qty || 1) };
     });
-    const attempts = [];
+    const attemptSpecs = [];
     if (curRows.length >= 2) {
       let healthySum = 0;
       const repaired = curRows.map((r) => {
@@ -1311,45 +1341,50 @@
         return { make: makes.includes(r.make) ? r.make : primaryMake, model: '', qty: Math.max(1, r.qty || 1) };
       });
       if (repaired.some((r) => r.pinned) && repaired.some((r) => !r.pinned) && healthySum <= (ctx.targetKw || 0) * 1.2) {
-        attempts.push(bankAutoSolve(repaired, ctx.targetKw, { preservePinned: true }));
+        attemptSpecs.push({ rows: repaired, autoOpts: { preservePinned: true } });
       }
     }
-    /* 2. Full re-solve preserving row count (2+ rows), then 2-unit & 3-unit in primaryMake. */
-    if (cleanRows.length >= 2) attempts.push(bankAutoSolve(cleanRows, ctx.targetKw, -1));
+    /* 2. Full re-solve preserving row count (2+ rows), then 2/3/4-unit in primaryMake. */
+    if (cleanRows.length >= 2) attemptSpecs.push({ rows: cleanRows, autoOpts: { resetPins: true } });
     if (primaryMake) {
-      attempts.push(bankAutoSolve([{ make: primaryMake, model: '', qty: 1 }, { make: primaryMake, model: '', qty: 1 }], ctx.targetKw, -1));
+      attemptSpecs.push({ rows: [{ make: primaryMake, model: '', qty: 1 }, { make: primaryMake, model: '', qty: 1 }], autoOpts: { resetPins: true } });
       if (ctx.targetKw >= 15) {
-        attempts.push(bankAutoSolve([
-          { make: primaryMake, model: '', qty: 1 },
-          { make: primaryMake, model: '', qty: 1 },
-          { make: primaryMake, model: '', qty: 1 }
-        ], ctx.targetKw, -1));
+        attemptSpecs.push({
+          rows: [
+            { make: primaryMake, model: '', qty: 1 },
+            { make: primaryMake, model: '', qty: 1 },
+            { make: primaryMake, model: '', qty: 1 }
+          ],
+          autoOpts: { resetPins: true }
+        });
+      }
+      if (ctx.targetKw >= 180) {
+        attemptSpecs.push({
+          rows: [
+            { make: primaryMake, model: '', qty: 1 },
+            { make: primaryMake, model: '', qty: 1 },
+            { make: primaryMake, model: '', qty: 1 },
+            { make: primaryMake, model: '', qty: 1 }
+          ],
+          autoOpts: { resetPins: true }
+        });
       }
     }
     /* 3. Other catalogue makes if primaryMake lacked a valid bank configuration. */
     makes.filter((m) => m !== primaryMake).forEach((m) => {
-      attempts.push(bankAutoSolve([{ make: m, model: '', qty: 1 }, { make: m, model: '', qty: 1 }], ctx.targetKw, -1));
+      attemptSpecs.push({ rows: [{ make: m, model: '', qty: 1 }, { make: m, model: '', qty: 1 }], autoOpts: { resetPins: true } });
+      if (ctx.targetKw >= 40) {
+        attemptSpecs.push({
+          rows: [
+            { make: m, model: '', qty: 1 },
+            { make: m, model: '', qty: 1 },
+            { make: m, model: '', qty: 1 }
+          ],
+          autoOpts: { resetPins: true }
+        });
+      }
     });
 
-    for (let i = 0; i < attempts.length; i += 1) {
-      const rows = attempts[i].map((r) => {
-        const c = sanitizeBankRow(r);
-        if (c) delete c.pinned;
-        return c;
-      }).filter(Boolean);
-      const check = evalBankConfig(rows, ctx);
-      if (check.ok) {
-        const label = rows.map((r) => (r.qty > 1 ? r.qty + '× ' : '') + r.model).join(' + ');
-        return {
-          kind: 'bank',
-          rows,
-          totalKw: check.plan.totalKw,
-          ratio: check.ratio,
-          phase: check.plan.phase,
-          summary: label + ' (' + check.plan.totalKw + ' kW · DC/AC ' + check.ratio.toFixed(2) + ')'
-        };
-      }
-    }
     const singlePool = [];
     [primaryMake].concat(makes.filter((m) => m !== primaryMake)).filter(Boolean).forEach((m) => {
       bankCandidates(m, targetPhase).concat(bankCandidates(m, 0)).forEach((r) => {
@@ -1358,28 +1393,71 @@
         }
       });
     });
-    let bestSingle = null, bestSingleScore = Infinity;
-    singlePool.forEach((cand) => {
-      const check = evalSingleInverter(cand.make, cand.row, ctx);
-      if (!check.ok) return;
-      const phaseBad = targetPhase && numOf(cand.row.phase) !== targetPhase ? 1 : 0;
-      const makeBad = cand.make !== primaryMake ? 1 : 0;
-      const sc = makeBad * 1000 + phaseBad * 100 + Math.abs(check.kw - ctx.targetKw) * 10 + Math.abs(check.ratio - 1);
-      if (sc < bestSingleScore) {
-        bestSingleScore = sc;
-        bestSingle = {
-          kind: 'single',
-          make: cand.make,
-          model: String(cand.row.model),
-          row: cand.row,
-          kw: check.kw,
-          ratio: check.ratio,
-          phase: check.phase,
-          summary: 'Single ' + cand.make + ' ' + cand.row.model + ' (' + check.kw + ' kW · DC/AC ' + check.ratio.toFixed(2) + ')'
-        };
+
+    const tryFix = (evalOpts) => {
+      for (let i = 0; i < attemptSpecs.length; i += 1) {
+        const solved = bankAutoSolve(
+          attemptSpecs[i].rows,
+          ctx.targetKw,
+          Object.assign({}, attemptSpecs[i].autoOpts, { evalOpts })
+        );
+        const rows = solved.map((r) => {
+          const c = sanitizeBankRow(r);
+          if (c) delete c.pinned;
+          return c;
+        }).filter(Boolean);
+        const check = evalBankConfig(rows, ctx, evalOpts);
+        if (check.ok) {
+          const label = rows.map((r) => (r.qty > 1 ? r.qty + '× ' : '') + r.model).join(' + ');
+          return {
+            kind: 'bank',
+            rows,
+            totalKw: check.plan.totalKw,
+            ratio: check.ratio,
+            phase: check.plan.phase,
+            summary: label + ' (' + check.plan.totalKw + ' kW · DC/AC ' + check.ratio.toFixed(2) + ')',
+            note: fixNoteFromState(check.st, ctx)
+          };
+        }
       }
-    });
-    return bestSingle;
+      let bestSingle = null, bestSingleScore = Infinity;
+      singlePool.forEach((cand) => {
+        const check = evalSingleInverter(cand.make, cand.row, ctx, evalOpts);
+        if (!check.ok) return;
+        const phaseBad = targetPhase && numOf(cand.row.phase) !== targetPhase ? 1 : 0;
+        const makeBad = cand.make !== primaryMake ? 1 : 0;
+        const sc = makeBad * 1000 + phaseBad * 100 + Math.abs(check.kw - ctx.targetKw) * 10 + Math.abs(check.ratio - 1);
+        if (sc < bestSingleScore) {
+          bestSingleScore = sc;
+          bestSingle = {
+            kind: 'single',
+            make: cand.make,
+            model: String(cand.row.model),
+            row: cand.row,
+            kw: check.kw,
+            ratio: check.ratio,
+            phase: check.phase,
+            summary: 'Single ' + cand.make + ' ' + cand.row.model + ' (' + check.kw + ' kW · DC/AC ' + check.ratio.toFixed(2) + ')',
+            note: fixNoteFromState(check.st, ctx)
+          };
+        }
+      });
+      return bestSingle;
+    };
+
+    const optMode = String((ctx.base && ctx.base.optimizerSystem) || 'none').toLowerCase();
+    const optName = String((ctx.base && ctx.base.optimizerModel) || '');
+    const optRow = (optMode === 'manual' && optName)
+      ? (optimizerRows().find((r) => String(r.model) === optName) || null) : null;
+    const manualUnderRated = !!(optRow && numOf(optRow.ratedW) > 0 && ctx.watt > numOf(optRow.ratedW));
+
+    const strict = manualUnderRated ? null : tryFix({});
+    if (strict) return strict;
+    if (optMode === 'auto' || optMode === 'manual') {
+      const withOptBypass = tryFix({ allowOptimizerMismatch: true });
+      if (withOptBypass) return withOptBypass;
+    }
+    return tryFix({ allowOptimizerMismatch: true, allowMpptShort: true });
   }
 
   function runBatched(fn) {
@@ -2120,7 +2198,7 @@
     if (fix) {
       const hint = document.createElement('p');
       hint.className = 'bank-status-fix';
-      hint.textContent = 'Verified fix: ' + fix.summary;
+      hint.textContent = 'Verified fix: ' + fix.summary + (fix.note ? ' (' + fix.note + ')' : '');
       body.append(hint);
       const btn = document.createElement('button');
       btn.type = 'button';
