@@ -544,20 +544,198 @@ const check = (name, ok) => { assert(ok, name); passed++; console.log('  ✓ ' +
         chip,
         kwVal,
         trigText,
+        applyLabel: row0.querySelector('.bank-row-apply')?.textContent || '',
+        applyHidden: row0.querySelector('.bank-row-apply')?.hidden,
         totalKw: plan.totalKw,
         companionModel: rows[1] && rows[1].model,
         status: document.getElementById('inverterBankWarning').dataset.status,
       };
     });
-    check('Custom... in bank model keeps focus while typing 10kw, matches Excel SG10RT, and auto-balances companion to 15 kW',
+    check('Custom... in bank model keeps focus while typing 10kw, surfaces SG10RT · 10 kW in top dropdown, and auto-balances companion to 15 kW',
       focusAfterCustomPick &&
       afterTypingCustomKw.stillFocused &&
       afterTypingCustomKw.chip.includes('SG10RT') &&
       afterTypingCustomKw.kwVal === '10' &&
-      afterTypingCustomKw.trigText.includes('Custom: 10kw') &&
+      afterTypingCustomKw.trigText === 'SG10RT · 10 kW' &&
+      afterTypingCustomKw.applyHidden === false &&
+      afterTypingCustomKw.applyLabel === 'Use SG10RT' &&
       afterTypingCustomKw.totalKw === 25 &&
       afterTypingCustomKw.companionModel === 'SG15RT' &&
       afterTypingCustomKw.status === 'ok'
+    );
+
+    // Pressing Enter promotes the matched Excel model and closes the custom panel
+    await page.keyboard.press('Enter');
+    const afterPromoteEnter = await page.evaluate(() => {
+      const row0 = document.querySelectorAll('#inverterBankEditor .inverter-bank-row')[0];
+      const rows = JSON.parse(document.getElementById('inverterBank').value || '[]');
+      return {
+        customPanelCount: row0.querySelectorAll('.bank-custom-panel').length,
+        hasCustomClass: row0.classList.contains('has-custom'),
+        trigText: row0.querySelector('.inverter-bank-model')?._qsTrigger?.querySelector('.qs-dd-label')?.textContent || '',
+        model: rows[0] && rows[0].model,
+        customFlag: !!(rows[0] && rows[0].custom),
+      };
+    });
+    check('Enter on Excel-matched custom kW promotes straight to SG10RT and closes custom panel',
+      afterPromoteEnter.customPanelCount === 0 &&
+      !afterPromoteEnter.hasCustomClass &&
+      afterPromoteEnter.trigText === 'SG10RT · 10 kW' &&
+      afterPromoteEnter.model === 'SG10RT' &&
+      afterPromoteEnter.customFlag === false
+    );
+
+    // Manual mode: (a) typing 5kw + selecting another catalogue model closes custom panel cleanly;
+    // (b) typing 10 in the right kW box matches SG10RT directly; (c) 11kw stays Custom: 11kw
+    await page.evaluate(() => {
+      StateStore.applyForm({
+        capacity: '115',
+        inverterMixed: true,
+        inverterBankMode: 'manual',
+        inverterBank: JSON.stringify([
+          { make: 'Sungrow', model: 'SG5.0RT', qty: 1 },
+        ]),
+      });
+      Render.renderAll();
+    });
+    await page.evaluate(() => {
+      const model0 = document.querySelector('#inverterBankEditor .inverter-bank-model');
+      model0._qsTrigger.click();
+      model0.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+    });
+    await page.waitForSelector('.qs-dd-menu .qs-dd-item.is-custom-opt');
+    await page.click('.qs-dd-menu .qs-dd-item.is-custom-opt');
+    await page.waitForSelector('.inverter-bank-row .inverter-bank-model-custom');
+    await page.keyboard.type('5kw');
+    const manual5kwMatch = await page.evaluate(() => {
+      const row0 = document.querySelectorAll('#inverterBankEditor .inverter-bank-row')[0];
+      return {
+        trigText: row0.querySelector('.inverter-bank-model')?._qsTrigger?.querySelector('.qs-dd-label')?.textContent || '',
+        kwPlaceholder: row0.querySelector('.inverter-bank-kw')?.placeholder || '',
+      };
+    });
+    await page.evaluate(() => {
+      const model0 = document.querySelector('#inverterBankEditor .inverter-bank-model');
+      model0._qsTrigger.click();
+      model0.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+    });
+    await page.waitForSelector('.qs-dd-menu .qs-dd-item');
+    await page.evaluate(() => {
+      const item = [...document.querySelectorAll('.qs-dd-menu .qs-dd-item')].find((b) => (b.textContent || '').includes('SG110CX'));
+      if (item) item.click();
+    });
+    const afterSelectOtherInManual = await page.evaluate(() => {
+      const row0 = document.querySelectorAll('#inverterBankEditor .inverter-bank-row')[0];
+      const rows = JSON.parse(document.getElementById('inverterBank').value || '[]');
+      return {
+        customPanels: document.querySelectorAll('#inverterBankEditor .bank-custom-panel').length,
+        hasCustomClass: row0.classList.contains('has-custom'),
+        trigText: row0.querySelector('.inverter-bank-model')?._qsTrigger?.querySelector('.qs-dd-label')?.textContent || '',
+        model: rows[0] && rows[0].model,
+        customFlag: !!(rows[0] && rows[0].custom),
+        kwField: rows[0] && rows[0].kw,
+      };
+    });
+    // Also test typing into kW input directly + non-catalogue 11kw staying Custom: 11kw
+    await page.evaluate(() => {
+      const model0 = document.querySelector('#inverterBankEditor .inverter-bank-model');
+      model0._qsTrigger.click();
+      model0.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+    });
+    await page.waitForSelector('.qs-dd-menu .qs-dd-item.is-custom-opt');
+    await page.click('.qs-dd-menu .qs-dd-item.is-custom-opt');
+    await page.waitForSelector('.inverter-bank-row .inverter-bank-kw');
+    await page.focus('.inverter-bank-row .inverter-bank-kw');
+    await page.keyboard.type('10');
+    const afterKwBoxOnly = await page.evaluate(() => {
+      const row0 = document.querySelectorAll('#inverterBankEditor .inverter-bank-row')[0];
+      return {
+        trigText: row0.querySelector('.inverter-bank-model')?._qsTrigger?.querySelector('.qs-dd-label')?.textContent || '',
+        chip: row0.querySelector('.bank-custom-chip')?.textContent || '',
+        applyLabel: row0.querySelector('.bank-row-apply')?.textContent || '',
+      };
+    });
+    await page.evaluate(() => {
+      const inp = document.querySelector('.inverter-bank-row .inverter-bank-model-custom');
+      const kwInp = document.querySelector('.inverter-bank-row .inverter-bank-kw');
+      if (kwInp) kwInp.value = '';
+      if (inp) {
+        inp.focus();
+        inp.value = '11kw';
+        inp.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+    });
+    const afterCustom11kw = await page.evaluate(() => {
+      const row0 = document.querySelectorAll('#inverterBankEditor .inverter-bank-row')[0];
+      return {
+        trigText: row0.querySelector('.inverter-bank-model')?._qsTrigger?.querySelector('.qs-dd-label')?.textContent || '',
+        applyHidden: row0.querySelector('.bank-row-apply')?.hidden,
+        panelOpen: row0.querySelectorAll('.bank-custom-panel').length === 1,
+      };
+    });
+    check('Manual Custom... fixes: 5kw matches SG5.0RT, re-selecting catalogue SG110CX cancels/closes panel, kW-only 10 matches SG10RT, 11kw stays Custom: 11kw',
+      manual5kwMatch.trigText === 'SG5.0RT · 5 kW' &&
+      manual5kwMatch.kwPlaceholder === '0' &&
+      afterSelectOtherInManual.customPanels === 0 &&
+      !afterSelectOtherInManual.hasCustomClass &&
+      afterSelectOtherInManual.trigText === 'SG110CX · 110 kW' &&
+      afterSelectOtherInManual.model === 'SG110CX' &&
+      !afterSelectOtherInManual.customFlag &&
+      afterSelectOtherInManual.kwField == null &&
+      afterKwBoxOnly.trigText === 'SG10RT · 10 kW' &&
+      afterKwBoxOnly.chip.includes('SG10RT') &&
+      afterKwBoxOnly.applyLabel === 'Use SG10RT' &&
+      afterCustom11kw.trigText === 'Custom: 11kw' &&
+      afterCustom11kw.applyHidden === true &&
+      afterCustom11kw.panelOpen
+    );
+
+    // Switching Make back from Custom... to a catalogue make in Manual mode also cancels/closes custom panel,
+    // and leaving focus after typing 10kw promotes to SG10RT cleanly
+    await page.evaluate(() => {
+      const make0 = document.querySelector('#inverterBankEditor .inverter-bank-make');
+      make0._qsTrigger.click();
+      make0.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+    });
+    await page.waitForSelector('.qs-dd-menu .qs-dd-item.is-custom-opt');
+    await page.click('.qs-dd-menu .qs-dd-item.is-custom-opt');
+    await page.waitForSelector('.inverter-bank-row .inverter-bank-make-custom');
+    await page.evaluate(() => {
+      const make0 = document.querySelector('#inverterBankEditor .inverter-bank-make');
+      make0._qsTrigger.click();
+      make0.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+    });
+    await page.waitForSelector('.qs-dd-menu .qs-dd-item');
+    await page.evaluate(() => {
+      const item = [...document.querySelectorAll('.qs-dd-menu .qs-dd-item')].find((b) => (b.textContent || '').includes('Sungrow'));
+      if (item) item.click();
+    });
+    const afterMakeSwitch = await page.evaluate(() => ({
+      customPanels: document.querySelectorAll('#inverterBankEditor .bank-custom-panel').length,
+      make: JSON.parse(document.getElementById('inverterBank').value || '[]')[0]?.make || '',
+    }));
+    await page.evaluate(() => {
+      const model0 = document.querySelector('#inverterBankEditor .inverter-bank-model');
+      model0._qsTrigger.click();
+      model0.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+    });
+    await page.waitForSelector('.qs-dd-menu .qs-dd-item.is-custom-opt');
+    await page.click('.qs-dd-menu .qs-dd-item.is-custom-opt');
+    await page.waitForSelector('.inverter-bank-row .inverter-bank-model-custom');
+    await page.keyboard.type('10kw');
+    await page.click('#inverterBankModeManual');
+    await new Promise((r) => setTimeout(r, 80));
+    const afterBlurPromote = await page.evaluate(() => ({
+      customPanels: document.querySelectorAll('#inverterBankEditor .bank-custom-panel').length,
+      row0: JSON.parse(document.getElementById('inverterBank').value || '[]')[0] || null,
+    }));
+    check('Switching Make closes custom panel in Manual mode & blurring 10kw promotes to SG10RT',
+      afterMakeSwitch.customPanels === 0 &&
+      afterMakeSwitch.make === 'Sungrow' &&
+      afterBlurPromote.customPanels === 0 &&
+      afterBlurPromote.row0 &&
+      afterBlurPromote.row0.model === 'SG10RT' &&
+      !afterBlurPromote.row0.custom
     );
 
     // Custom make + explicit custom kW + optional Specs rendering on Tech Spec & 360px mobile safety

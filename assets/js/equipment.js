@@ -879,12 +879,15 @@
       return { ok: true, isCustom: true, matchedExcel: true, row: merged };
     };
 
-    if (isKnownMake && modelRaw) {
+    if (isKnownMake && (modelRaw || (typedKw !== null && typedKw > 0))) {
       const dsOpts = effectivePhase > 0 ? { phase: effectivePhase } : undefined;
       const catRows = bankModelRows(eq ? eq.basis : aliasMake);
-      const exactModel = catRows.find((c) => String(c.model).toLowerCase() === modelRaw.toLowerCase()) || null;
+      const exactModel = modelRaw
+        ? (catRows.find((c) => String(c.model).toLowerCase() === modelRaw.toLowerCase()) || null)
+        : null;
       if (exactModel) return mergeCustomOverrides(exactModel);
-      if (typedKw !== null && typedKw > 0) {
+      const pureRatingOrBlank = !modelRaw || parseRatingInput('inverters', modelRaw) !== null;
+      if (pureRatingOrBlank && typedKw !== null && typedKw > 0) {
         const byKw = datasheetRow('inverters', aliasMake, String(typedKw), Object.assign({ tol: 0.05 }, dsOpts || {}));
         if (byKw && Math.abs((numOf(byKw.kw) || 0) - typedKw) <= 0.05) {
           return mergeCustomOverrides(byKw);
@@ -1629,7 +1632,11 @@
 
   function bankSyncChip(line, row) {
     const chip = line && line.querySelector('.bank-custom-chip');
-    if (!chip) return;
+    const modelSel = line && line.querySelector('.inverter-bank-model');
+    const manualOpt = modelSel && modelSel.querySelector('option[data-custom]');
+    const applyBtn = line && line.querySelector('.bank-row-apply');
+    const isCustomMake = !!(row && row.customMake);
+    if (!chip) return null;
     const res = resolveBankUnit(row, { phase: targetBankKw() > 10 ? 3 : 0 });
     if (res.ok && res.row) {
       const d = res.row;
@@ -1643,10 +1650,31 @@
         chip.textContent = 'Custom unit · ' + d.kw + ' kW · ' + d.phase + '-ph' +
           (d.mppt ? ' · ' + d.mppt + ' MPPT' : '') + (row.pinned && bankMode() === 'auto' ? ' · Pinned' : '');
       }
-    } else {
-      chip.dataset.kind = 'empty';
-      chip.textContent = 'Type kW (e.g. 10kw) or custom model + kW';
+      const canPromote = !isCustomMake && !!res.matchedExcel && !res.isCustom && !!d.model;
+      if (manualOpt) {
+        manualOpt.dataset.matchedModel = canPromote
+          ? (String(d.model) + (d.kw != null && d.kw !== '' ? ' · ' + d.kw + ' kW' : '')) : '';
+        manualOpt.dataset.matchedRawModel = canPromote ? String(d.model) : '';
+      }
+      if (applyBtn) {
+        applyBtn.hidden = !canPromote;
+        applyBtn.textContent = canPromote ? ('Use ' + d.model) : '';
+        applyBtn.dataset.model = canPromote ? String(d.model) : '';
+      }
+      return canPromote ? String(d.model) : null;
     }
+    chip.dataset.kind = 'empty';
+    chip.textContent = 'Type kW (e.g. 10kw) or custom model + kW';
+    if (manualOpt) {
+      manualOpt.dataset.matchedModel = '';
+      manualOpt.dataset.matchedRawModel = '';
+    }
+    if (applyBtn) {
+      applyBtn.hidden = true;
+      applyBtn.textContent = '';
+      applyBtn.dataset.model = '';
+    }
+    return null;
   }
 
   function bankSyncCompanionDom(solved, skipIdx) {
@@ -1778,7 +1806,7 @@
         const modelInput = document.createElement('input');
         modelInput.type = 'text';
         modelInput.className = 'inverter-bank-model-custom';
-        modelInput.placeholder = 'Type kW (e.g. 10kw) or model';
+        modelInput.placeholder = 'e.g. 10kw or model';
         modelInput.setAttribute('aria-label', 'Unit ' + (i + 1) + ' custom model or kW');
         modelInput.autocomplete = 'off';
         modelInput.spellcheck = false;
@@ -1792,7 +1820,7 @@
         kwInput.min = '0.1';
         kwInput.step = '0.1';
         kwInput.className = 'inverter-bank-kw';
-        kwInput.placeholder = 'kW';
+        kwInput.placeholder = '0';
         kwInput.setAttribute('aria-label', 'Unit ' + (i + 1) + ' kW rating');
         const resolvedInit = resolveBankUnit(row, { phase: targetBankKw() > 10 ? 3 : 0 });
         const initKw = row.kw > 0 ? row.kw : (resolvedInit.ok && resolvedInit.row ? resolvedInit.row.kw : '');
@@ -1856,7 +1884,11 @@
         foot.className = 'bank-custom-foot';
         const chip = document.createElement('span');
         chip.className = 'bank-custom-chip';
-        foot.append(chip);
+        const applyBtn = document.createElement('button');
+        applyBtn.type = 'button';
+        applyBtn.className = 'bank-row-apply';
+        applyBtn.hidden = true;
+        foot.append(chip, applyBtn);
         if (isPinned) {
           const unpin = document.createElement('button');
           unpin.type = 'button';
@@ -1878,13 +1910,50 @@
         line.append(panel);
         bankSyncChip(line, row);
 
+        const promoteMatchedModel = (rawModel) => runBatched(() => {
+          if (!rawModel || bankRendering || !line.isConnected) return;
+          const cur = bankReadDom({ includeDraft: true });
+          const prev = cur[i] || { make: makeSel.value, qty: 1 };
+          const nextRow = {
+            make: prev.make || makeSel.value,
+            model: String(rawModel),
+            qty: Math.max(1, prev.qty || 1)
+          };
+          cur[i] = nextRow;
+          delete line.dataset.phaseSet;
+          const el = $('inverterBank');
+          if (bankMode() === 'auto') {
+            nextRow.pinned = true;
+            const solved = cur.length > 1
+              ? bankAutoSolve(cur, targetBankKw(), { preservePinned: true, editIdx: i, pinEdit: true })
+              : cur;
+            if (el) el.value = JSON.stringify(solved);
+          } else if (el) {
+            el.value = cur.length ? JSON.stringify(cur) : '';
+          }
+          bankRender();
+          fire(el);
+        });
+
+        applyBtn.addEventListener('click', () => {
+          const m = applyBtn.dataset.model;
+          if (m) promoteMatchedModel(m);
+        });
+
         const applyCustomLive = (fromKwInput) => {
           if (bankRendering || !line.isConnected) return;
           if (!fromKwInput && modelInput) {
             const parsed = parseRatingInput('inverters', modelInput.value);
             if (parsed !== null) {
-              kwInput.value = String(cleanKw(parsed));
+              const cleanVal = String(cleanKw(parsed));
+              kwInput.value = cleanVal;
+              kwInput.dataset.autoFromModel = cleanVal;
+            } else if (modelInput.value.trim() === '' && kwInput.dataset.autoFromModel && kwInput.value === kwInput.dataset.autoFromModel) {
+              kwInput.value = '';
+              delete kwInput.dataset.autoFromModel;
             }
+          } else if (fromKwInput) {
+            delete kwInput.dataset.autoFromModel;
           }
           const manualOpt = modelSel.querySelector('option[data-custom]');
           if (manualOpt) {
@@ -1934,10 +2003,33 @@
           mkInput.addEventListener('input', () => applyCustomLive(false));
           mkInput.addEventListener('change', () => applyCustomLive(false));
         }
+        const handleCustomEnter = (e) => {
+          if (e.key !== 'Enter') return;
+          const m = applyBtn.dataset.model;
+          if (!m) return;
+          e.preventDefault();
+          promoteMatchedModel(m);
+        };
         modelInput.addEventListener('input', () => applyCustomLive(false));
         modelInput.addEventListener('change', () => applyCustomLive(false));
+        modelInput.addEventListener('keydown', handleCustomEnter);
         kwInput.addEventListener('input', () => applyCustomLive(true));
         kwInput.addEventListener('change', () => applyCustomLive(true));
+        kwInput.addEventListener('keydown', handleCustomEnter);
+        panel.addEventListener('focusout', (e) => {
+          const next = e.relatedTarget;
+          if (next && (line.contains(next) || (next.closest && next.closest('.qs-dd-menu')))) return;
+          const m = applyBtn.dataset.model;
+          if (!m) return;
+          setTimeout(() => {
+            if (bankRendering || !line.isConnected) return;
+            const ae = document.activeElement;
+            if (ae && (line.contains(ae) || (ae.closest && ae.closest('.qs-dd-menu')))) return;
+            if (document.querySelector('.qs-dd-menu')) return;
+            const latestModel = applyBtn.dataset.model;
+            if (latestModel) promoteMatchedModel(latestModel);
+          }, 0);
+        });
         specsBox.querySelectorAll('input').forEach((inp) => {
           inp.addEventListener('input', () => applyCustomLive(true));
           inp.addEventListener('change', () => applyCustomLive(true));
@@ -1980,6 +2072,21 @@
         line.append(pinBar);
       }
 
+      const stripRowCustom = (r) => {
+        if (!r) return;
+        delete r.custom;
+        delete r.customMake;
+        delete r.kw;
+        delete r.phase;
+        delete r.mppt;
+        delete r.maxDcKw;
+        delete r.vmaxDc;
+        delete r.mpptMin;
+        delete r.mpptMax;
+        delete r.maxIscA;
+        delete r.efficiency;
+      };
+
       makeSel.addEventListener('change', (ev) => runBatched(() => {
         if (makeSel.selectedOptions[0] && makeSel.selectedOptions[0].hasAttribute('data-custom')) {
           const cur = bankReadDom({ includeDraft: true });
@@ -1992,23 +2099,22 @@
           return;
         }
         line.dataset.pinned = '0';
+        delete line.dataset.phaseSet;
         bankFillModels(modelSel, makeSel.value, '', { custom: false, customMake: false });
-        if (bankMode() === 'auto') {
-          const current = bankReadDom({ includeDraft: true });
-          if (current[i]) {
-            delete current[i].custom;
-            delete current[i].customMake;
-            delete current[i].pinned;
-            delete current[i].kw;
-          }
-          const solved = bankAutoSolve(current, targetBankKw(), { preservePinned: true, editIdx: i, pinEdit: false });
-          const el = $('inverterBank');
-          if (el) el.value = JSON.stringify(solved);
-          bankRender();
-          fire(el);
-          return;
+        const current = bankReadDom({ includeDraft: true });
+        if (current[i]) {
+          stripRowCustom(current[i]);
+          delete current[i].pinned;
         }
-        bankCommit();
+        const el = $('inverterBank');
+        if (bankMode() === 'auto') {
+          const solved = bankAutoSolve(current, targetBankKw(), { preservePinned: true, editIdx: i, pinEdit: false });
+          if (el) el.value = JSON.stringify(solved);
+        } else if (el) {
+          el.value = current.length ? JSON.stringify(current) : '';
+        }
+        bankRender();
+        fire(el);
       }));
 
       modelSel.addEventListener('change', (ev) => runBatched(() => {
@@ -2029,37 +2135,28 @@
           return;
         }
         line.dataset.pinned = bankMode() === 'auto' ? '1' : '0';
+        delete line.dataset.phaseSet;
+        const current = bankReadDom({ includeDraft: true });
+        if (current[i]) stripRowCustom(current[i]);
+        const el = $('inverterBank');
         if (bankMode() === 'auto') {
-          const current = bankReadDom({ includeDraft: true });
-          if (current[i]) {
-            delete current[i].custom;
-            delete current[i].customMake;
-            delete current[i].kw;
-            delete current[i].phase;
-            delete current[i].mppt;
-            delete current[i].maxDcKw;
-            delete current[i].vmaxDc;
-            delete current[i].mpptMin;
-            delete current[i].mpptMax;
-            delete current[i].maxIscA;
-            delete current[i].efficiency;
-            current[i].pinned = true;
-          }
+          if (current[i]) current[i].pinned = true;
           if (current.length > 1) {
             const solved = bankAutoSolve(current, targetBankKw(), { preservePinned: true, editIdx: i, pinEdit: true });
-            const el = $('inverterBank');
             if (el) el.value = JSON.stringify(solved);
             bankRender();
             fire(el);
             return;
           }
-          const el = $('inverterBank');
           if (el) el.value = JSON.stringify(current);
           bankRender();
           fire(el);
           return;
         }
-        bankCommit();
+        if (current[i]) delete current[i].pinned;
+        if (el) el.value = current.length ? JSON.stringify(current) : '';
+        bankRender();
+        fire(el);
       }));
 
       dec.addEventListener('click', () => runBatched(() => {
@@ -2335,6 +2432,39 @@
     else bankSummary();
   }
 
+  function bankPromoteUnfocusedCustomRows() {
+    const host = $('inverterBankEditor');
+    const ae = document.activeElement;
+    if (!host || document.querySelector('.qs-dd-menu')) return false;
+    const allLines = [...host.querySelectorAll('.inverter-bank-row')];
+    const rows = bankReadDom({ includeDraft: true });
+    let changed = false;
+    allLines.forEach((line, idx) => {
+      if (!line.classList.contains('has-custom')) return;
+      if (ae && line.contains(ae)) return;
+      const applyBtn = line.querySelector('.bank-row-apply');
+      const matched = applyBtn && !applyBtn.hidden && applyBtn.dataset.model;
+      if (rows[idx] && matched) {
+        const modelSel = line.querySelector('.inverter-bank-model');
+        if (modelSel && [...modelSel.options].some((o) => !o.hasAttribute('data-custom') && o.value === String(matched))) {
+          modelSel.value = String(matched);
+        }
+        line.classList.remove('has-custom');
+        delete line.dataset.phaseSet;
+        rows[idx] = {
+          make: rows[idx].make,
+          model: String(matched),
+          qty: Math.max(1, rows[idx].qty || 1)
+        };
+        if (bankMode() === 'auto') rows[idx].pinned = true;
+        changed = true;
+      }
+    });
+    const el = $('inverterBank');
+    if (changed && el) el.value = rows.length ? JSON.stringify(rows) : '';
+    return changed;
+  }
+
   function wireBank() {
     const toggle = $('inverterMixed'), mixedSel = $('inverterMixedSelect'), add = $('inverterBankAdd');
     const autoBtn = $('inverterBankModeAuto'), manBtn = $('inverterBankModeManual');
@@ -2363,6 +2493,7 @@
     if (autoBtn && modeInput && !autoBtn.dataset.wired) {
       autoBtn.dataset.wired = '1';
       autoBtn.addEventListener('click', () => runBatched(() => {
+        bankPromoteUnfocusedCustomRows();
         modeInput.value = 'auto';
         fire(modeInput);
         if (!$('inverterMixed') || !$('inverterMixed').checked) { syncBankModeUI(); return; }
@@ -2378,9 +2509,11 @@
     if (manBtn && modeInput && !manBtn.dataset.wired) {
       manBtn.dataset.wired = '1';
       manBtn.addEventListener('click', () => runBatched(() => {
+        const changed = bankPromoteUnfocusedCustomRows();
         modeInput.value = 'manual';
         fire(modeInput);
         bankRender();
+        if (changed) fire($('inverterBank'));
       }));
     }
     if (capEl && !capEl.dataset.bankWired) {
@@ -2405,22 +2538,23 @@
       add.addEventListener('click', () => runBatched(() => {
         const host = $('inverterBankEditor');
         if (!host) return;
+        const promoted = bankPromoteUnfocusedCustomRows();
         const keep = bankReadDom({ includeDraft: true });
+        const el = $('inverterBank');
         if (bankMode() === 'auto') {
           const fallbackMake = bankBaseMake();
           const lastMake = keep.length && bankMakeList().includes(keep[keep.length - 1].make)
             ? keep[keep.length - 1].make : fallbackMake;
           keep.push({ make: lastMake, model: '', qty: 1 });
           const solved = bankAutoSolve(keep, targetBankKw(), { preservePinned: true });
-          const el = $('inverterBank');
           if (el) el.value = JSON.stringify(solved);
           bankRender();
           fire(el);
         } else {
           keep.push(bankSeedRow());
-          const el = $('inverterBank');
           if (el) el.value = JSON.stringify(keep);
           bankRender();
+          if (promoted) fire(el);
         }
       }));
     }

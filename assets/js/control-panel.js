@@ -810,6 +810,7 @@
         return 'Select…';
       }
       if (opt.hasAttribute('data-custom')) {
+        if (opt.dataset.matchedModel) return opt.dataset.matchedModel;
         const typed = (customInputForSelect(sel) || {}).value || opt.value || '';
         return typed ? 'Custom: ' + typed : (opt.textContent || 'Custom…');
       }
@@ -922,7 +923,12 @@
             }
             if (customInput && !customInput.disabled) customInput.focus();
           } else {
-            sel.focus({ preventScroll: true });
+            let targetSel = sel;
+            if (!targetSel.isConnected && bankIdxBefore >= 0 && bankHost && bankHost.isConnected) {
+              const rowNow = bankHost.querySelectorAll('.inverter-bank-row')[bankIdxBefore];
+              targetSel = (rowNow && rowNow.querySelector(isBankMake ? '.inverter-bank-make' : '.inverter-bank-model')) || targetSel;
+            }
+            if (targetSel && targetSel.isConnected) targetSel.focus({ preventScroll: true });
           }
         });
         frag.append(btn);
