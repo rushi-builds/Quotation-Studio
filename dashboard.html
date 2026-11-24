@@ -16,7 +16,7 @@
         document.documentElement.dataset.theme = t === "dark" ? "dark" : "light";
       })();
     </script>
-      <link rel="stylesheet" href="assets/css/dashboard.css?v=team-ui4" />
+      <link rel="stylesheet" href="assets/css/dashboard.css?v=team-ui5" />
       <link rel="stylesheet" href="assets/css/dashboard-pearl.css?v=workspace7-ai4" />
       <link rel="stylesheet" href="assets/css/quotation-library.css?v=library1" />
         <link rel="stylesheet" href="assets/css/quote-summary.css" />
@@ -1615,14 +1615,14 @@
     <!-- Role Elevation Password Verification dialog (3-attempt limit -> lock) -->
     <dialog id="roleAuthDialog" class="member-dialog" aria-labelledby="raTitle" aria-describedby="raSub">
       <button type="button" class="dlg-close" id="raClose" aria-label="Close password verification">&times;</button>
-      <h2 id="raTitle">Confirm password to assign Owner / Admin</h2>
-      <p class="sub" id="raSub">Setting an Owner or Admin role requires confirming your account password.</p>
+      <h2 id="raTitle">Enter password to assign Owner / Admin</h2>
+      <p class="sub" id="raSub">Enter the role authorization password to assign Owner or Admin.</p>
       <div class="ra-attempts-row">
         <span id="raAttemptsBadge" class="ra-attempts-badge" aria-live="polite">3 attempts left</span>
       </div>
       <div id="raInputRow" class="ra-field">
-        <label for="raPassword">Your account password</label>
-        <input type="password" id="raPassword" class="input" autocomplete="current-password" placeholder="Enter your password">
+        <label for="raPassword">Role authorization password</label>
+        <input type="password" id="raPassword" class="input" autocomplete="off" placeholder="Enter role password">
       </div>
       <p id="raNote" class="micro ra-note" role="status" aria-live="polite"></p>
       <div class="dc-actions">
@@ -1632,9 +1632,9 @@
     </dialog>
 
     <div id="toast" role="status"></div>
-      <script src="assets/js/platform-api.js?v=team-ui4"></script>
-      <script src="assets/js/dashboard.js?v=team-ui4"></script>
-      <script src="assets/js/dashboard-home.js?v=team-ui4"></script>
+      <script src="assets/js/platform-api.js?v=team-ui5"></script>
+      <script src="assets/js/dashboard.js?v=team-ui5"></script>
+      <script src="assets/js/dashboard-home.js?v=team-ui5"></script>
     <script src="assets/js/finance.js?v=finance-fixes1"></script>
     <script src="assets/js/equipment.js?v=workspace7-ai4"></script>
     <script src="assets/js/assistant-actions.js?v=workspace7-ai4"></script>

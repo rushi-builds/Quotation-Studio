@@ -80,7 +80,7 @@ const RECOVERY_429 = 'Too many requests. Please try again in a few minutes.';
    so /api/health reports the same version whichever backend serves it.
    Both backends carry the customer-feedback route, so both report the same
    marker; qa/roles-parity.test.js fails the build if they ever diverge. */
-const CODE_VERSION = 'roles-owner-only-r2';
+const CODE_VERSION = 'roles-owner-only-r3';
 
 /* ---------- tiny helpers ---------- */
 function nowISO() { return new Date().toISOString(); }
@@ -208,9 +208,24 @@ function sendAuthLimited(res, retryAfterSec) {
 }
 
 /* 3-attempt password gate before assigning Owner/Admin role, persisted in
-   db.role_auth_throttles so restarting or refreshing preserves the lock. */
+   db.role_auth_throttles so restarting or refreshing preserves the lock.
+   Verifies against a dedicated role authorization password hash (db.role_elevate_pw_hash
+   -> env override -> initial salted scrypt hash), changeable via
+   `POST /api/team/role-auth-password` (e.g. from DevTools Console). */
 const ROLE_AUTH_MAX_ATTEMPTS = 3;
 const ROLE_AUTH_LOCK_MS = 15 * 60 * 1000;
+const DEFAULT_ROLE_AUTH_HASH = 'scrypt$01cb7f9fe5c91b01ad2d9c09c2ca8cd5$87dfaf992eca99c922cc6fcc89d73a76690d79252bb08b86b1d0b4c77233c19c';
+function getRoleAuthExpected(db) {
+  if (db && db.role_elevate_pw_hash) return { kind: 'hash', value: String(db.role_elevate_pw_hash) };
+  if (process.env.ROLE_ELEVATE_PASSWORD_HASH) return { kind: 'hash', value: String(process.env.ROLE_ELEVATE_PASSWORD_HASH) };
+  if (process.env.ROLE_ELEVATE_PASSWORD) return { kind: 'plain', value: String(process.env.ROLE_ELEVATE_PASSWORD) };
+  return { kind: 'hash', value: DEFAULT_ROLE_AUTH_HASH };
+}
+function matchPlainTimingSafe(a, b) {
+  const ha = crypto.createHash('sha256').update(String(a || '')).digest();
+  const hb = crypto.createHash('sha256').update(String(b || '')).digest();
+  return crypto.timingSafeEqual(ha, hb);
+}
 function getRoleAuthStatus(db, actor) {
   const map = (db && db.role_auth_throttles) || {};
   const id = String((actor && actor.id) || 'anon');
@@ -250,25 +265,13 @@ function verifyRoleElevatePassword(db, req, actor, confirmPassword) {
       }
     };
   }
-  if (!actor || !actor.password_hash || String(actor.password_hash).startsWith('oauth-only$')) {
-    return {
-      ok: false,
-      status: 403,
-      body: {
-        error: 'Set an account password in Security settings before assigning Owner or Admin roles.',
-        code: 'ROLE_AUTH_NO_PASSWORD',
-        locked: false,
-        attemptsRemaining: status.attemptsRemaining
-      }
-    };
-  }
   const pw = typeof confirmPassword === 'string' ? confirmPassword : '';
   if (!pw) {
     return {
       ok: false,
       status: 403,
       body: {
-        error: 'Account password is required to assign Owner or Admin role.',
+        error: 'Role authorization password is required to assign Owner or Admin role.',
         code: 'ROLE_AUTH_REQUIRED',
         requiresPassword: true,
         locked: false,
@@ -276,8 +279,12 @@ function verifyRoleElevatePassword(db, req, actor, confirmPassword) {
       }
     };
   }
-  const id = String(actor.id || 'anon');
-  if (verifyPassword(pw, actor.password_hash)) {
+  const id = String((actor && actor.id) || 'anon');
+  const expected = getRoleAuthExpected(db);
+  const matched = expected.kind === 'plain'
+    ? matchPlainTimingSafe(pw, expected.value)
+    : verifyPassword(pw, expected.value);
+  if (matched) {
     delete db.role_auth_throttles[id];
     saveDb(db);
     return { ok: true };
@@ -3567,6 +3574,22 @@ async function handleApi(req, res, url) {
     if (parts[0] === 'team' && parts[1] === 'role-auth-status' && method === 'GET') {
       if (!canManageTeam(user)) return sendJson(res, 403, { error: 'Only admin or owner can view role lock status.' });
       return sendJson(res, 200, getRoleAuthStatus(db, user));
+    }
+
+    if (parts[0] === 'team' && parts[1] === 'role-auth-password' && method === 'POST') {
+      if (!canManageTeam(user)) return sendJson(res, 403, { error: 'Only admin or owner can change the role authorization password.' });
+      const body = await readBody(req);
+      const auth = verifyRoleElevatePassword(db, req, user, body.currentPassword);
+      if (!auth.ok) return sendJson(res, auth.status, auth.body);
+      const nextPw = typeof body.newPassword === 'string' ? body.newPassword : '';
+      if (nextPw.trim().length < 6 || nextPw.length > 128) {
+        return sendJson(res, 400, { error: 'New role password must be 6–128 characters.' });
+      }
+      db.role_elevate_pw_hash = hashPassword(nextPw);
+      logActivity(db, req, user, 'role.auth_password_changed', 'user', user.id, user.name,
+        'Role authorization password changed');
+      saveDb(db);
+      return sendJson(res, 200, { ok: true, message: 'Role authorization password updated.' });
     }
 
     if (parts[0] === 'team' && parts[1] === 'role' && method === 'POST') {

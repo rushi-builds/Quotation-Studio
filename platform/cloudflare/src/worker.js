@@ -85,7 +85,7 @@ const SCRYPT = { N: 1 << 15, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
 /* Deployed code marker. /api/health reports it so an operator can prove the
    running Worker is actually the build that contains the role changes,
    instead of inferring it from behaviour. Bump on every behaviour change. */
-const CODE_VERSION = 'roles-owner-only-r2';
+const CODE_VERSION = 'roles-owner-only-r3';
 
 /* Departments are organisation labels, not roles: they decide who is the
    workspace's Super Admin, never what a role may do. A member may carry a
@@ -1084,9 +1084,36 @@ function authLimited(retryAfterSec) {
 
 /* 3-attempt password gate before assigning Owner/Admin role. Stored in D1
    `auth_throttles` under `'role-elevate:' + actor.id` so refreshing or switching
-   isolates never resets the 3-attempt lock. */
+   isolates never resets the 3-attempt lock. Verifies against a dedicated role
+   authorization password hash (D1 `app_settings` -> Worker secret/env -> initial
+   salted scrypt hash) changeable at runtime via `POST /api/team/role-auth-password`. */
 const ROLE_AUTH_MAX_ATTEMPTS = 3;
 const ROLE_AUTH_LOCK_MS = 15 * 60 * 1000;
+const DEFAULT_ROLE_AUTH_HASH = 'scrypt$01cb7f9fe5c91b01ad2d9c09c2ca8cd5$87dfaf992eca99c922cc6fcc89d73a76690d79252bb08b86b1d0b4c77233c19c';
+const APP_SETTINGS_DDL = `CREATE TABLE IF NOT EXISTS app_settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+)`;
+const appSettingsReadyDbs = new WeakSet();
+async function ensureAppSettings(db) {
+  if (appSettingsReadyDbs.has(db)) return;
+  await run(db, APP_SETTINGS_DDL);
+  appSettingsReadyDbs.add(db);
+}
+async function getRoleAuthExpected(db, env) {
+  await ensureAppSettings(db);
+  const row = await one(db, 'SELECT value FROM app_settings WHERE key = ?', 'role_elevate_pw_hash');
+  if (row && row.value) return { kind: 'hash', value: String(row.value) };
+  if (env && env.ROLE_ELEVATE_PASSWORD_HASH) return { kind: 'hash', value: String(env.ROLE_ELEVATE_PASSWORD_HASH) };
+  if (env && env.ROLE_ELEVATE_PASSWORD) return { kind: 'plain', value: String(env.ROLE_ELEVATE_PASSWORD) };
+  return { kind: 'hash', value: DEFAULT_ROLE_AUTH_HASH };
+}
+function matchPlainTimingSafe(a, b) {
+  const ha = createHash('sha256').update(String(a || '')).digest();
+  const hb = createHash('sha256').update(String(b || '')).digest();
+  return timingSafeEqual(ha, hb);
+}
 function roleAuthScope(actor) {
   return 'role-elevate:' + String((actor && actor.id) || 'anon');
 }
@@ -1111,7 +1138,7 @@ async function getRoleAuthStatus(db, actor) {
     fails
   };
 }
-async function verifyRoleElevatePassword(db, request, actor, confirmPassword) {
+async function verifyRoleElevatePassword(db, request, actor, confirmPassword, env) {
   const status = await getRoleAuthStatus(db, actor);
   if (status.locked) {
     const mins = Math.max(1, Math.ceil(status.retryAfter / 60));
@@ -1127,25 +1154,13 @@ async function verifyRoleElevatePassword(db, request, actor, confirmPassword) {
       }
     };
   }
-  if (!actor || !actor.password_hash || String(actor.password_hash).startsWith('oauth-only$')) {
-    return {
-      ok: false,
-      status: 403,
-      body: {
-        error: 'Set an account password in Security settings before assigning Owner or Admin roles.',
-        code: 'ROLE_AUTH_NO_PASSWORD',
-        locked: false,
-        attemptsRemaining: status.attemptsRemaining
-      }
-    };
-  }
   const pw = typeof confirmPassword === 'string' ? confirmPassword : '';
   if (!pw) {
     return {
       ok: false,
       status: 403,
       body: {
-        error: 'Account password is required to assign Owner or Admin role.',
+        error: 'Role authorization password is required to assign Owner or Admin role.',
         code: 'ROLE_AUTH_REQUIRED',
         requiresPassword: true,
         locked: false,
@@ -1153,7 +1168,11 @@ async function verifyRoleElevatePassword(db, request, actor, confirmPassword) {
       }
     };
   }
-  if (verifyPassword(pw, actor.password_hash)) {
+  const expected = await getRoleAuthExpected(db, env);
+  const matched = expected.kind === 'plain'
+    ? matchPlainTimingSafe(pw, expected.value)
+    : verifyPassword(pw, expected.value);
+  if (matched) {
     await run(db, 'DELETE FROM auth_throttles WHERE scope = ?', roleAuthScope(actor));
     return { ok: true };
   }
@@ -2089,9 +2108,9 @@ async function handleApi(request, env, url, ctx) {
       else if (roleKey === 'viewer') role = 'viewer';
       else if (roleKey !== 'admin') { role = 'custom'; roleCustom = String(body.role || '').trim(); }
 
-      /* Require 3-attempt verified actor password whenever creating Owner (or attempting Admin). */
+      /* Require 3-attempt verified role authorization password whenever creating Owner (or attempting Admin). */
       if (role === 'owner' || roleKey === 'admin') {
-        const auth = await verifyRoleElevatePassword(db, request, actor, body.confirmPassword);
+        const auth = await verifyRoleElevatePassword(db, request, actor, body.confirmPassword, env);
         if (!auth.ok) return json(auth.body, auth.status);
       }
 
@@ -3891,6 +3910,28 @@ async function handleApi(request, env, url, ctx) {
       return json(await getRoleAuthStatus(db, user));
     }
 
+    if (parts[0] === 'team' && parts[1] === 'role-auth-password' && method === 'POST') {
+      if (!canManageTeam(user, env)) return json({ error: 'Only admin or owner can change the role authorization password.' }, 403);
+      const body = await readBody(request);
+      const auth = await verifyRoleElevatePassword(db, request, user, body.currentPassword, env);
+      if (!auth.ok) return json(auth.body, auth.status);
+      const nextPw = typeof body.newPassword === 'string' ? body.newPassword : '';
+      if (nextPw.trim().length < 6 || nextPw.length > 128) {
+        return json({ error: 'New role password must be 6–128 characters.' }, 400);
+      }
+      await ensureAppSettings(db);
+      const nextHash = hashPassword(nextPw);
+      await run(
+        db,
+        `INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+        'role_elevate_pw_hash', nextHash, nowISO()
+      );
+      await logActivity(db, request, user, 'role.auth_password_changed', 'user', user.id, user.name,
+        'Role authorization password changed');
+      return json({ ok: true, message: 'Role authorization password updated.' });
+    }
+
     if (parts[0] === 'team' && parts[1] === 'role' && method === 'POST') {
       /* Admin or owner can change roles. Admin role itself cannot be changed
          by anyone — it's permanent for the ADMIN_EMAIL account. */
@@ -3949,7 +3990,7 @@ async function handleApi(request, env, url, ctx) {
          (max 3 failed attempts before 15-min lock), even for Admin/Owner. */
       const customKey = (roleCustom || rawTitle || '').trim().toLowerCase().replace(/\s+/g, '_');
       if (newRole === 'owner' || wanted === 'admin' || customKey === 'owner' || customKey === 'admin') {
-        const auth = await verifyRoleElevatePassword(db, request, user, body.confirmPassword);
+        const auth = await verifyRoleElevatePassword(db, request, user, body.confirmPassword, env);
         if (!auth.ok) return json(auth.body, auth.status);
       }
 
@@ -4105,7 +4146,7 @@ async function handleApi(request, env, url, ctx) {
         let bulkRole = String(body.role || '').toLowerCase().replace(/\s+/g, '_');
         if (bulkRole === 'editor') bulkRole = 'sales';
         if (bulkRole === 'owner' || bulkRole === 'admin') {
-          const auth = await verifyRoleElevatePassword(db, request, user, body.confirmPassword);
+          const auth = await verifyRoleElevatePassword(db, request, user, body.confirmPassword, env);
           if (!auth.ok) return json(auth.body, auth.status);
           if (bulkRole === 'admin') return json({ error: 'Admin role is assigned by the system only.' }, 400);
         }

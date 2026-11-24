@@ -393,6 +393,10 @@
     roleAuthStatus() {
       return request('GET', '/api/team/role-auth-status');
     },
+    /** Change the dedicated role authorization password (Admin/Owner only; checks current password with 3-attempt lock). */
+    setRoleAuthPassword(currentPassword, newPassword) {
+      return request('POST', '/api/team/role-auth-password', { currentPassword, newPassword });
+    },
     /** Remove a member and everything they own. Owner/admin only; the server
      *  refuses your own row, the OWNER_EMAIL row and an elevated row, and
      *  answers with the counts of what it removed. */

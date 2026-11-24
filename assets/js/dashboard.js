@@ -176,7 +176,7 @@
     };
 
     if (subEl) {
-      subEl.textContent = contextSub || 'Setting an Owner or Admin role requires confirming your account password.';
+      subEl.textContent = contextSub || 'Enter the role authorization password to assign Owner or Admin.';
     }
     if (pwEl) pwEl.value = '';
     if (noteEl) noteEl.textContent = '';
@@ -224,7 +224,7 @@
         if (busy || isLocked) return;
         const pw = pwEl ? pwEl.value : '';
         if (!pw) {
-          if (noteEl) noteEl.textContent = 'Enter your account password.';
+          if (noteEl) noteEl.textContent = 'Enter the role authorization password.';
           if (pwEl) pwEl.focus();
           return;
         }
@@ -1025,7 +1025,7 @@
             const authRes = await runWithRolePassword(
               v,
               (pw) => api.setTeamRole(user.id, v, v === 'custom' ? t : '', pw),
-              'Changing your role to Owner requires confirming your account password.',
+              'Changing your role to Owner requires the role authorization password.',
               v === 'custom' ? t : ''
             );
             if (!authRes.ok) {
@@ -1673,7 +1673,7 @@
             const authRes = await runWithRolePassword(
               value,
               (pw) => applyRole(id, value, '', pw),
-              'Assigning Owner role to ' + memberName + ' requires confirming your password.'
+              'Assigning Owner role to ' + memberName + ' requires the role authorization password.'
             );
             if (!authRes.ok) {
               sel.value = prevRole;
@@ -1708,7 +1708,7 @@
             const authRes = await runWithRolePassword(
               'custom',
               (pw) => applyRole(id, 'custom', value, pw),
-              'Assigning an Owner or Admin title requires confirming your password.',
+              'Assigning an Owner or Admin title requires the role authorization password.',
               value
             );
             if (!authRes.ok) {
@@ -2549,6 +2549,24 @@
     showTasks(filter, id) { focusedTaskId = id || null; if ($('taskFilter')) $('taskFilter').value = filter || 'all'; showPanel('tasks'); },
     filterStatus(status) { if ($('filterStatus')) $('filterStatus').value = status || ''; if ($('filterQ')) $('filterQ').value = ''; showPanel('proposals'); }
   };
+
+  /* DevTools F12 Console helper to view lock status or rotate the role authorization password. */
+  window.QSRoleAuth = {
+    status: () => api.roleAuthStatus(),
+    async setPassword(currentPassword, newPassword) {
+      if (typeof newPassword !== 'string' || !newPassword) {
+        const msg = 'Usage: await QSRoleAuth.setPassword("CURRENT_PASSWORD", "NEW_PASSWORD")';
+        console.warn('[QSRoleAuth]', msg);
+        throw new Error(msg);
+      }
+      const out = await api.setRoleAuthPassword(String(currentPassword || ''), newPassword);
+      toast('Role authorization password updated');
+      return out;
+    },
+    changePassword(currentPassword, newPassword) {
+      return this.setPassword(currentPassword, newPassword);
+    }
+  };
   /* ---------- boot ---------- */
   async function boot() {
     /* Sign-in lives on index.html now — this page only gates on a live session. */
@@ -2660,7 +2678,7 @@
             const roleAuth = await runWithRolePassword(
               nextRole,
               (pw) => api.setTeamRole(user.id, nextRole, nextRole === 'custom' ? nextTitle : '', pw),
-              'Changing your role to Owner requires confirming your account password.',
+              'Changing your role to Owner requires the role authorization password.',
               nextRole === 'custom' ? nextTitle : ''
             );
             if (!roleAuth.ok) {
@@ -2893,7 +2911,7 @@
         const authRes = await runWithRolePassword(
           role,
           (pw) => api.register(name.trim(), email.trim().toLowerCase(), password, role, department, pw),
-          'Assigning Owner role to new member "' + name.trim() + '" requires confirming your password.'
+          'Assigning Owner role to new member "' + name.trim() + '" requires the role authorization password.'
         );
         if (!authRes.ok) {
           if ($('amNote')) {
@@ -3166,7 +3184,7 @@
             const authRes = await runWithRolePassword(
               opts.role,
               (pw) => api.bulkTeamAction(ids, action, pw ? { ...opts, confirmPassword: pw } : opts),
-              'Assigning Owner role to ' + ids.length + ' member(s) requires confirming your password.'
+              'Assigning Owner role to ' + ids.length + ' member(s) requires the role authorization password.'
             );
             if (!authRes.ok) {
               btn.disabled = false;
