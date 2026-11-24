@@ -106,7 +106,10 @@
   }
   function canManage() {
     if (!user) return false;
-    return user.canManageTeam != null ? !!user.canManageTeam : (user.role === 'admin' || user.role === 'manager');
+    const r = String(user.role || '').toLowerCase();
+    const isAdminOrOwner = !!(user.isAdmin || r === 'admin' || r === 'owner');
+    if (!isAdminOrOwner) return false;
+    return user.canManageTeam != null ? !!user.canManageTeam : true;
   }
   const POWER_LABEL = { admin: 'Admin', owner: 'Owner', manager: 'Manager', editor: 'Editor', sales: 'Editor', production: 'Editor', site_engineer: 'Editor', viewer: 'Viewer' };
   function storedPowerWord(m) {
@@ -166,6 +169,16 @@
     document.dispatchEvent(new CustomEvent('qs:session'));
     $('userName').textContent = user.name || 'User';
     $('userEmail').textContent = user.email || '';
+    if ($('chipName')) {
+      const chipFallback = { Editor: 'Sales', Sales: 'Sales', Production: 'Production', 'Site Engineer': 'Site Engineer', Viewer: 'Engineer' };
+      const dept = String(user.department || '').trim();
+      const custom = String(user.roleCustom || '').trim();
+      $('chipName').textContent = user.name || 'User';
+      if ($('chipRole')) {
+        $('chipRole').textContent = dept || custom || chipFallback[user.roleLabel] || user.roleLabel || user.role || '';
+      }
+      if ($('userAv')) $('userAv').textContent = (user.name || 'U').trim().charAt(0).toUpperCase();
+    }
     $('settingsName').textContent = user.name || '—';
     $('settingsEmail').textContent = user.email || '—';
     if ($('settingsDept')) {
@@ -297,14 +310,14 @@
     if (name === 'reports') refreshReportsPanel();
     if (name === 'settings') {
       refreshHealth();
-      refreshTeamPanel();
+      if (canManage()) refreshTeamPanel();
     }
   }
 
   // One Settings router, shared by the sidebar, direct links and Pulse shortcuts.
   function showSettings(section = 'profile', focus = false) {
     const buttons = [...document.querySelectorAll('[data-settings]')];
-    if (!buttons.some(b => b.dataset.settings === section)) section = 'profile';
+    if (!buttons.some(b => b.dataset.settings === section && !b.hidden)) section = 'profile';
     showPanel('settings');
     buttons.forEach(b => {
       const selected = b.dataset.settings === section;
@@ -313,6 +326,8 @@
       else b.removeAttribute('aria-current');
     });
     document.querySelectorAll('[data-settings-section]').forEach(n => { n.hidden = n.dataset.settingsSection !== section; });
+    if (section === 'activity' && canManage()) loadActivityLog();
+    if (section === 'sessions' && canManage()) loadSessions();
     if (focus) document.querySelector('[data-settings-section="' + section + '"] h2')?.focus();
     document.dispatchEvent(new CustomEvent('qs:settings',{detail:section}));
   }
@@ -1277,7 +1292,7 @@
       const members = (r && r.members) || [];
       const serverDepts = (r && r.departments) || [];
       teamMembers = members;
-      const manage = r && r.canManageTeam != null ? !!r.canManageTeam : canManage();
+      const manage = canManage() && (r && r.canManageTeam != null ? !!r.canManageTeam : true);
       teamCanManage = manage;
       if ($('teamAccessPill')) $('teamAccessPill').textContent = manage ? 'Admin access' : 'Read-only';
 
@@ -1323,7 +1338,9 @@
           : '';
         const nameCell = '<td class="team-name-cell"><span class="team-member-name">' + escapeHtml(m.name) + '</span></td>';
         const contactCell = '<td class="team-contact-cell">' + contact + '</td>';
-        const roleCell = '<td class="team-role-cell">' + deptBadgeHtml(m.department, roleLabel(m)) + '</td>';
+        const showFullViewBadge = manage && !isLockedAdmin && String(m.role || '').toLowerCase() !== 'owner' && !!m.fullAccess;
+        const roleCell = '<td class="team-role-cell">' + deptBadgeHtml(m.department, roleLabel(m)) +
+          (showFullViewBadge ? ' <span class="badge-full-view" title="Can view all team proposals">All proposals</span>' : '') + '</td>';
         const signInCell = showSignIn ? '<td class="team-signin-cell">' + fmtTeamDate(m.lastLogin) + '</td>' : '';
         const eyeCell = '<td class="team-info-cell"><button type="button" class="team-info-btn" data-info="' + escapeHtml(m.id) +
           '" aria-label="View profile for ' + escapeHtml(m.name) + '" title="View profile">' + eyeIcon + '</button></td>';
@@ -1363,7 +1380,7 @@
       }).join('') || '<tr><td colspan="' + COLS + '" class="empty">No members.</td></tr>';
       if (!manage && members.length) {
         body.insertAdjacentHTML('beforeend',
-          '<tr><td colspan="' + COLS + '" class="empty micro">Read-only — Only admin or manager can change roles. Your role: ' +
+          '<tr><td colspan="' + COLS + '" class="empty micro">Read-only — Only admin or owner can change roles. Your role: ' +
           escapeHtml(roleLabel(user)) + '.</td></tr>');
       }
       updateBulkBar();
@@ -1379,6 +1396,9 @@
           user.canManageTeam = out.member.canManageTeam;
           if (out.member.isAdmin != null) user.isAdmin = !!out.member.isAdmin;
           showApp();
+          if (!canManage() && document.querySelector('[data-settings="team"].selected')) {
+            showSettings('profile');
+          }
         }
         return out;
       };
@@ -2445,7 +2465,7 @@
           showApp();
           await renderHome();
           refreshProfileNudge();
-          refreshTeamPanel();
+          if (canManage()) refreshTeamPanel();
           if (msg) msg.textContent = 'Profile saved.';
           toast('Profile saved');
         } catch (err) {
@@ -2498,10 +2518,14 @@
     document.querySelectorAll('.nav-item[data-panel]').forEach((n) => {
       n.addEventListener('click', () => {
         const panel = n.getAttribute('data-panel');
-        /* Activity and Sessions route to Settings sub-sections. */
-        if (panel === 'activity') { showPanel('settings'); showSettings('activity'); loadActivityLog(); }
-        else if (panel === 'sessions') { showPanel('settings'); showSettings('sessions'); loadSessions(); }
-        else showPanel(panel);
+        /* Activity and Sessions route to Settings sub-sections (admin/owner only). */
+        if (panel === 'activity') {
+          if (!canManage()) return;
+          showPanel('settings'); showSettings('activity'); loadActivityLog();
+        } else if (panel === 'sessions') {
+          if (!canManage()) return;
+          showPanel('settings'); showSettings('sessions'); loadSessions();
+        } else showPanel(panel);
       });
     });
 
@@ -2625,6 +2649,7 @@
       if ($('amPassword')) $('amPassword').value = '';
       if ($('amRole')) $('amRole').value = 'sales';
       if ($('amDepartment')) $('amDepartment').value = '';
+      if ($('amFullAccess')) $('amFullAccess').checked = false;
       if ($('amNote')) $('amNote').textContent = '';
       if (typeof dlg.showModal === 'function') dlg.showModal();
       else dlg.setAttribute('open', '');
@@ -2703,7 +2728,10 @@
   /* ---------- Admin Stats Widget ---------- */
   async function loadAdminStats() {
     const widget = $('adminStatsWidget');
-    if (!widget || !user || !user.canManageTeam) return;
+    if (!widget || !canManage()) {
+      if (widget) widget.hidden = true;
+      return;
+    }
     widget.hidden = false;
     try {
       const stats = await api.getAdminStats();
@@ -2717,7 +2745,7 @@
   /* ---------- Activity Log ---------- */
   async function loadActivityLog() {
     const body = $('activityBody');
-    if (!body) return;
+    if (!body || !canManage()) return;
     try {
       const r = await api.getActivity(100);
       const entries = (r && r.entries) || [];
@@ -2759,7 +2787,7 @@
   /* ---------- Session Management ---------- */
   async function loadSessions() {
     const body = $('sessionsBody');
-    if (!body) return;
+    if (!body || !canManage()) return;
     try {
       const r = await api.listSessions();
       const sessions = (r && r.sessions) || [];
@@ -2832,6 +2860,38 @@
     });
   }
 
+  function pickBulkAccess(count) {
+    const dlg = $('bulkAccessDialog');
+    if (!dlg) {
+      const ok = confirm('Grant Full Proposal View to ' + count + ' member(s)?');
+      return Promise.resolve(ok);
+    }
+    return new Promise((resolve) => {
+      if ($('baCount')) $('baCount').textContent = String(count);
+      if ($('bulkAccessSelect')) $('bulkAccessSelect').value = 'grant';
+      let done = false;
+      const finish = (val) => {
+        if (done) return;
+        done = true;
+        closeDialog('bulkAccessDialog');
+        dlg.removeEventListener('cancel', onCancel);
+        if ($('baCancel')) $('baCancel').removeEventListener('click', onCancel);
+        if ($('baApply')) $('baApply').removeEventListener('click', onApply);
+        resolve(val);
+      };
+      const onCancel = (e) => { if (e && e.preventDefault) e.preventDefault(); finish(null); };
+      const onApply = () => {
+        const val = ($('bulkAccessSelect') && $('bulkAccessSelect').value) || 'grant';
+        finish(val === 'grant');
+      };
+      dlg.addEventListener('cancel', onCancel);
+      if ($('baCancel')) $('baCancel').addEventListener('click', onCancel);
+      if ($('baApply')) $('baApply').addEventListener('click', onApply);
+      if (typeof dlg.showModal === 'function') dlg.showModal();
+      else dlg.setAttribute('open', '');
+    });
+  }
+
   /* ---------- Bulk Actions in Team Panel ---------- */
   function wireBulkActions() {
     const bar = $('bulkActionBar');
@@ -2860,7 +2920,9 @@
           if (!role) return;
           opts.role = role;
         } else if (action === 'access') {
-          opts.fullAccess = confirm('Grant Full Access to ' + ids.length + ' members?');
+          const fullAccess = await pickBulkAccess(ids.length);
+          if (fullAccess === null) return;
+          opts.fullAccess = fullAccess;
         } else if (action === 'delete') {
           if (!confirm('DELETE ' + ids.length + ' members? This is irreversible.')) return;
         }
@@ -2900,24 +2962,23 @@
     bar.querySelectorAll('[data-bulk-action]').forEach((btn) => { btn.disabled = !ids.length; });
   }
 
-  /* ---------- Panel navigation for Activity & Sessions ---------- */
+  /* ---------- Panel navigation for Team, Activity & Sessions (Admin/Owner only) ---------- */
   function wireAdminPanels() {
-    if (!user || !user.canManageTeam) return;
-    /* Show sidebar nav items. */
-    if ($('navActivity')) $('navActivity').hidden = false;
-    if ($('navSessions')) $('navSessions').hidden = false;
-    /* Show settings sub-section buttons. */
-    if ($('settingsBtnActivity')) $('settingsBtnActivity').hidden = false;
-    if ($('settingsBtnSessions')) $('settingsBtnSessions').hidden = false;
-    /* Show the activity/sessions cards (they're hidden by default). */
-    if ($('activityCard')) $('activityCard').hidden = false;
-    if ($('sessionsCard')) $('sessionsCard').hidden = false;
-    /* Load stats on home panel. */
+    const manage = canManage();
+    if ($('navActivity')) $('navActivity').hidden = !manage;
+    if ($('navSessions')) $('navSessions').hidden = !manage;
+    if ($('settingsBtnTeam')) $('settingsBtnTeam').hidden = !manage;
+    if ($('settingsBtnActivity')) $('settingsBtnActivity').hidden = !manage;
+    if ($('settingsBtnSessions')) $('settingsBtnSessions').hidden = !manage;
+    if (!manage) {
+      if ($('teamCard')) $('teamCard').hidden = true;
+      if ($('activityCard')) $('activityCard').hidden = true;
+      if ($('sessionsCard')) $('sessionsCard').hidden = true;
+      if ($('adminStatsWidget')) $('adminStatsWidget').hidden = true;
+      return;
+    }
     loadAdminStats();
   }
-
-  /* Refresh functions for panel navigation. */
-  function refreshActivityPanel() { loadActivityLog(); }
 
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', boot);

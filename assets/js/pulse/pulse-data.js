@@ -123,8 +123,9 @@
     const user = payload && payload.user ? payload.user : payload;
     if (!user || !user.id) return null;
     let role = 'Viewer';
-    if (user.role === 'owner') role = 'Owner';
-    else if (user.isAdmin || user.canManageTeam) role = 'Admin';
+    const rawRole = String(user.role || '').toLowerCase();
+    if (rawRole === 'owner') role = 'Owner';
+    else if (user.isAdmin || rawRole === 'admin' || (user.canManageTeam && !['sales','editor','production','site_engineer','manager','viewer'].includes(rawRole))) role = 'Admin';
     else if (user.effectiveCanWrite || user.canWrite) role = 'Member';
     return {
       id: user.id,

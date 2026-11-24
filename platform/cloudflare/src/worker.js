@@ -85,7 +85,7 @@ const SCRYPT = { N: 1 << 15, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
 /* Deployed code marker. /api/health reports it so an operator can prove the
    running Worker is actually the build that contains the role changes,
    instead of inferring it from behaviour. Bump on every behaviour change. */
-const CODE_VERSION = 'departments-r2';
+const CODE_VERSION = 'roles-owner-only-r1';
 
 /* Departments are organisation labels, not roles: they decide who is the
    workspace's Super Admin, never what a role may do. A member may carry a
@@ -426,8 +426,9 @@ function publicUser(u, env) {
     department: u.department || '',
     /* Capability flags — straightforward, nothing hidden. */
     isAdmin: role === 'admin',
+    fullAccess: hasFullAccess(u),
     canWrite: roleRank(role) >= roleRank('sales'),
-    canManageTeam: roleRank(role) >= roleRank('manager'),
+    canManageTeam: roleRank(role) >= roleRank('owner'),
     seesAll: seesAll(u, env),
     /* Contact number and the profile-nudge flag. */
     phone: u.phone || '',
@@ -458,7 +459,7 @@ function memberPayload(u, env, lastLogin, opts) {
   return {
     id: u.id,
     name: u.name,
-    /* Contact detail for admin/manager only. */
+    /* Contact detail for admin/owner only. */
     ...(o.contact ? { email: u.email } : {}),
     ...(o.contact ? { phone: u.phone || '' } : {}),
     /* Profile links and kudos are TEAM-visible by design. */
@@ -475,8 +476,8 @@ function memberPayload(u, env, lastLogin, opts) {
     isAdmin: stored === 'admin',
     fullAccess: Number((u && u.full_access) || 0) === 1,
     canWrite: roleRank(stored) >= roleRank('sales'),
-    canManageTeam: roleRank(stored) >= roleRank('manager'),
-    /* Sign-in times for admin/manager. */
+    canManageTeam: roleRank(stored) >= roleRank('owner'),
+    /* Sign-in times for admin/owner. */
     ...(o.signin ? { lastLogin: login } : {}),
     ...(o.signin ? { lastLoginLabel: login ? new Date(login).toISOString() : null } : {}),
     ...(o.signin ? { createdAt: u.created_at } : {})
@@ -518,8 +519,9 @@ function isAdminRow(user) {
     || String((user && user.role) || '').toLowerCase() === 'owner';
 }
 /* Single source of truth for permission.
-   ADMIN_EMAIL → admin (rank 5). 'owner' role → rank 4. full_access=1 → owner rank.
-   Production, site_engineer, sales → rank 2 (write). Viewer → rank 1. */
+   ADMIN_EMAIL → admin (rank 5). 'owner' role → rank 4. 'manager' → rank 3.
+   Production, site_engineer, sales → rank 2 (write). Viewer → rank 1.
+   full_access=1 grants proposal visibility (seesAll) only, never team/role admin. */
 function hasFullAccess(user) {
   return Number((user && user.full_access) || 0) === 1;
 }
@@ -527,8 +529,6 @@ function permissionRole(user, env) {
   if (isAdminEmail(user, env)) return 'admin';
   const r = String((user && user.role) || '').toLowerCase();
   if (r === 'admin') return 'admin';
-  /* full_access bumps the effective rank to owner — can manage team, see all. */
-  if (hasFullAccess(user) && roleRank(r) < roleRank('owner')) return 'owner';
   if (r === 'owner') return 'owner';
   if (r === 'manager') return 'manager';
   if (r === 'production') return 'production';
@@ -547,16 +547,16 @@ function roleRank(role) {
 function requireRole(user, minRole, env) {
   return roleRank(permissionRole(user, env)) >= roleRank(minRole);
 }
-/* Admin + owner + manager can manage team. */
+/* Only admin + owner can manage team, roles, activity log, sessions. */
 function canManageTeam(user, env) {
-  return requireRole(user, 'manager', env);
+  return requireRole(user, 'owner', env);
 }
 function canElevate(user, env) {
   return permissionRole(user, env) === 'admin';
 }
-/* Admin + owner + manager see all proposals; others scoped to own. */
+/* Admin + owner + manager + full_access see all proposals; others scoped to own. */
 function seesAll(user, env) {
-  return requireRole(user, 'manager', env);
+  return requireRole(user, 'manager', env) || hasFullAccess(user);
 }
 /* Auto-promote ADMIN_EMAIL to 'admin' role on sign-in (one-way, permanent). */
 async function ensureAdminRole(db, env, user) {
@@ -1940,11 +1940,11 @@ async function handleApi(request, env, url, ctx) {
     }
     /* AUTH */
     if (parts[0] === 'auth' && parts[1] === 'register' && method === 'POST') {
-      /* Admin-only: only admin/manager can create new team members.
+      /* Admin-only: only admin/owner can create new team members.
          Public self-registration is disabled for security. */
       const actor = await requireUser(request, db, env);
       if (!actor) return json({ error: 'Not signed in' }, 401);
-      if (!canManageTeam(actor, env)) return json({ error: 'Only admin or manager can create accounts.' }, 403);
+      if (!canManageTeam(actor, env)) return json({ error: 'Only admin or owner can create accounts.' }, 403);
 
       const body = await readBody(request);
       const email = String(body.email || '').trim().toLowerCase();
@@ -2240,9 +2240,11 @@ async function handleApi(request, env, url, ctx) {
       });
     }
 
-    /* Admin password reset: admin can reset any team member's password. */
+    /* Admin password reset: admin/owner can reset any team member's password. */
     if (parts[0] === 'team' && parts[1] === 'reset-password' && method === 'POST') {
-      if (!canManageTeam(user, env)) return json({ error: 'Only admin or manager can reset passwords.' }, 403);
+      const actor = await requireUser(request, db, env);
+      if (!actor) return json({ error: 'Sign in required' }, 401);
+      if (!canManageTeam(actor, env)) return json({ error: 'Only admin or owner can reset passwords.' }, 403);
       const body = await readBody(request);
       const targetId = String(body.userId || '');
       const newPassword = String(body.newPassword || '');
@@ -2254,7 +2256,7 @@ async function handleApi(request, env, url, ctx) {
         hashPassword(newPassword), nowISO(), target.id);
       /* Revoke all sessions for the target user — they must sign in again. */
       await revokeUserSessions(db, target.id);
-      await logActivity(db, request, user, 'member.password_reset', 'user', target.id, target.name, 'Password reset by admin');
+      await logActivity(db, request, actor, 'member.password_reset', 'user', target.id, target.name, 'Password reset by admin');
       return json({ ok: true, message: 'Password reset. The member must sign in again.' });
     }
 
@@ -2274,7 +2276,7 @@ async function handleApi(request, env, url, ctx) {
       };
       if (body.department != null) {
         if (!canManageTeam(sessionUser, env)) {
-          return json({ error: 'Only admin or manager can change departments.' }, 403);
+          return json({ error: 'Only admin or owner can change departments.' }, 403);
         }
         next.department = departmentValue(body.department);
       }
@@ -3506,7 +3508,7 @@ async function handleApi(request, env, url, ctx) {
       return json({ ok: true });
     }
 
-    if (parts[0] === 'activity' && method === 'GET') {
+    if (parts[0] === 'activity' && method === 'GET' && !(new URL(request.url).searchParams.has('limit') || new URL(request.url).searchParams.has('before'))) {
       const list = await all(
         db,
         'SELECT * FROM portal_events WHERE ' + OWN_SCOPE + ' ORDER BY created_at DESC LIMIT 100',
@@ -3752,7 +3754,7 @@ async function handleApi(request, env, url, ctx) {
         departments: DEPARTMENTS,
         roles: [
           { id: 'owner', label: 'Owner', canWrite: true, canManageTeam: true },
-          { id: 'manager', label: 'Manager', canWrite: true, canManageTeam: true },
+          { id: 'manager', label: 'Manager', canWrite: true, canManageTeam: false },
           { id: 'sales', label: 'Editor', canWrite: true, canManageTeam: false },
           { id: 'viewer', label: 'Viewer', canWrite: false, canManageTeam: false },
           /* A custom entry is editor-level write access plus whatever title the
@@ -3764,9 +3766,9 @@ async function handleApi(request, env, url, ctx) {
     }
 
     if (parts[0] === 'team' && parts[1] === 'role' && method === 'POST') {
-      /* Admin or manager can change roles. Admin role itself cannot be changed
+      /* Admin or owner can change roles. Admin role itself cannot be changed
          by anyone — it's permanent for the ADMIN_EMAIL account. */
-      if (!canManageTeam(user, env)) return json({ error: 'Only admin or manager can change roles.' }, 403);
+      if (!canManageTeam(user, env)) return json({ error: 'Only admin or owner can change roles.' }, 403);
 
       const body = await readBody(request);
       const targetId = String(body.userId || '');
@@ -3822,13 +3824,17 @@ async function handleApi(request, env, url, ctx) {
         roleCustom = rawTitle.trim().slice(0, 60);
       }
 
+      /* Clear full_access when assigning any non-owner role so a demoted
+         member never retains leftover workspace-wide visibility silently. */
+      const nextFullAccess = newRole === 'owner' ? Number(target.full_access || 0) : 0;
       await run(
         db,
-        'UPDATE users SET role = ?, role_custom = ?, updated_at = ? WHERE id = ?',
-        newRole, roleCustom, nowISO(), target.id
+        'UPDATE users SET role = ?, role_custom = ?, full_access = ?, updated_at = ? WHERE id = ?',
+        newRole, roleCustom, nextFullAccess, nowISO(), target.id
       );
       target.role = newRole;
       target.role_custom = roleCustom;
+      target.full_access = nextFullAccess;
       await logActivity(db, request, user, 'member.role_changed', 'user', target.id, target.name,
         'Role changed to ' + roleDisplay(target));
 
@@ -3836,12 +3842,12 @@ async function handleApi(request, env, url, ctx) {
       return json({ member: outMember });
     }
 
-    /* Department assignment. Team managers can set it; the value is an
+    /* Department assignment. Team admins/owners can set it; the value is an
        organisation label and never changes a role or permission. Empty clears
        it. The typed name is accepted, so a workspace is not limited to the
        seeded list. */
     if (parts[0] === 'team' && parts[1] === 'department' && method === 'POST') {
-      if (!canManageTeam(user, env)) return json({ error: 'Only admin or manager can change departments.' }, 403);
+      if (!canManageTeam(user, env)) return json({ error: 'Only admin or owner can change departments.' }, 403);
       const body = await readBody(request);
       const targetId = String(body.userId || '');
       const target = await one(db, 'SELECT * FROM users WHERE id = ?', targetId);
@@ -3858,12 +3864,12 @@ async function handleApi(request, env, url, ctx) {
       return json({ member: outMember });
     }
 
-    /* Toggle full_access for a team member — admin only.
-       full_access=1 bumps the effective rank to owner (can manage team, see all).
-       Admin account itself always has full access and cannot be toggled off. */
+    /* Toggle full_access for a team member — admin/owner only.
+       full_access=1 grants proposal visibility (seesAll) only; team & role
+       management stays admin/owner only. */
     if (parts[0] === 'team' && parts[1] === 'access' && method === 'POST') {
-      if (permissionRole(user, env) !== 'admin') {
-        return json({ error: 'Only admin can change access levels.' }, 403);
+      if (!canManageTeam(user, env)) {
+        return json({ error: 'Only admin or owner can change access levels.' }, 403);
       }
       const body = await readBody(request);
       const targetId = String(body.userId || '');
@@ -3882,9 +3888,9 @@ async function handleApi(request, env, url, ctx) {
       return json({ member: outMember, fullAccess: newVal === 1 });
     }
 
-    /* ---- Activity Log (GET /api/activity) ----
-       Admin/owner/manager can read the activity trail. Paginated, newest first. */
-    if (parts[0] === 'activity' && method === 'GET') {
+    /* ---- Activity Log (GET /api/activity?limit=... or /api/admin/activity) ----
+       Admin/owner only can read the admin audit trail. Paginated, newest first. */
+    if (((parts[0] === 'activity' && parts.length === 1) || (parts[0] === 'admin' && parts[1] === 'activity')) && method === 'GET') {
       if (!canManageTeam(user, env)) return json({ error: 'Insufficient access' }, 403);
       const url = new URL(request.url);
       const limit = Math.min(Number(url.searchParams.get('limit') || 50), 200);
@@ -3956,7 +3962,7 @@ async function handleApi(request, env, url, ctx) {
 
     /* ---- Bulk Team Actions (POST /api/team/bulk) ---- */
     if (parts[0] === 'team' && parts[1] === 'bulk' && method === 'POST') {
-      if (!canManageTeam(user, env)) return json({ error: 'Only admin or manager can perform bulk actions.' }, 403);
+      if (!canManageTeam(user, env)) return json({ error: 'Only admin or owner can perform bulk actions.' }, 403);
       const body = await readBody(request);
       const userIds = Array.isArray(body.userIds) ? body.userIds : [];
       const action = String(body.action || '');
@@ -3970,7 +3976,8 @@ async function handleApi(request, env, url, ctx) {
           let newRole = String(body.role || '').toLowerCase().replace(/\s+/g, '_');
           if (newRole === 'editor') newRole = 'sales';
           if (['owner','manager','sales','production','site_engineer','viewer'].includes(newRole)) {
-            await run(db, 'UPDATE users SET role = ?, role_custom = NULL, updated_at = ? WHERE id = ?', newRole, nowISO(), target.id);
+            const nextFullAccess = newRole === 'owner' ? Number(target.full_access || 0) : 0;
+            await run(db, 'UPDATE users SET role = ?, role_custom = NULL, full_access = ?, updated_at = ? WHERE id = ?', newRole, nextFullAccess, nowISO(), target.id);
             results.push({ id: uid, ok: true, role: newRole });
           } else {
             results.push({ id: uid, error: 'Invalid role' });
@@ -4044,7 +4051,7 @@ async function handleApi(request, env, url, ctx) {
     }
 
     if (parts[0] === 'team' && parts[1] === 'members' && parts[2] && parts.length === 3 && method === 'DELETE') {
-      if (!canAdmin) return json({ error: 'Only admin or manager can remove members.' }, 403);
+      if (!canAdmin) return json({ error: 'Only admin or owner can remove members.' }, 403);
       const target = await one(db, 'SELECT * FROM users WHERE id = ?', String(parts[2]));
       if (!target) return json({ error: 'User not found' }, 404);
       if (target.id === user.id) {

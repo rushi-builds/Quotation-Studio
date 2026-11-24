@@ -16,7 +16,7 @@
         document.documentElement.dataset.theme = t === "dark" ? "dark" : "light";
       })();
     </script>
-      <link rel="stylesheet" href="assets/css/dashboard.css?v=team-ui2" />
+      <link rel="stylesheet" href="assets/css/dashboard.css?v=team-ui3" />
       <link rel="stylesheet" href="assets/css/dashboard-pearl.css?v=workspace7-ai4" />
       <link rel="stylesheet" href="assets/css/quotation-library.css?v=library1" />
         <link rel="stylesheet" href="assets/css/quote-summary.css" />
@@ -999,7 +999,7 @@
                   Profile <span>→</span></button
                 ><button type="button" data-settings="security">
                   Security <span>→</span></button
-                ><button type="button" data-settings="team">
+                ><button type="button" data-settings="team" id="settingsBtnTeam" hidden>
                   Team & roles <span>→</span>
                 </button>
                 <button type="button" data-settings="activity" id="settingsBtnActivity" hidden>
@@ -1541,12 +1541,16 @@
             <option value="Site">Site</option>
             <option value="Accounts">Accounts</option>
             <option value="HR &amp; Admin">HR &amp; Admin</option>
+            <option value="Project Engineer">Project Engineer</option>
+            <option value="Site Engineer">Site Engineer</option>
+            <option value="Electrical Engineer">Electrical Engineer</option>
+            <option value="Civil Engineer">Civil Engineer</option>
             <option value="Technical">Technical</option>
           </select>
         </label>
         <label style="display:flex;align-items:center;gap:8px;">
           <input type="checkbox" id="amFullAccess">
-          <span>Full Access <small class="muted">(can manage team & see all proposals)</small></span>
+          <span>Full Proposal Access <small class="muted">(can view all team proposals; team &amp; role management stays Admin/Owner only)</small></span>
         </label>
       </div>
       <div class="dc-actions">
@@ -1590,10 +1594,28 @@
       </div>
     </dialog>
 
+    <!-- Bulk Access dialog -->
+    <dialog id="bulkAccessDialog" class="member-dialog" aria-label="Update proposal visibility for selected members">
+      <h2>Proposal visibility</h2>
+      <p class="sub">Choose proposal access for <strong id="baCount">0</strong> selected member(s). Team &amp; role management stays Admin/Owner only.</p>
+      <div style="display:flex;flex-direction:column;gap:10px;margin:12px 0;">
+        <label>Access scope
+          <select id="bulkAccessSelect" class="input">
+            <option value="grant">Full proposal view (all team proposals)</option>
+            <option value="revoke">Own proposals only (default)</option>
+          </select>
+        </label>
+      </div>
+      <div class="dc-actions">
+        <button type="button" id="baCancel" class="btn btn-ghost">Cancel</button>
+        <button type="button" id="baApply" class="btn btn-primary">Apply access</button>
+      </div>
+    </dialog>
+
     <div id="toast" role="status"></div>
-      <script src="assets/js/platform-api.js?v=team-ui2"></script>
-      <script src="assets/js/dashboard.js?v=team-ui2"></script>
-      <script src="assets/js/dashboard-home.js?v=team-ui2"></script>
+      <script src="assets/js/platform-api.js?v=team-ui3"></script>
+      <script src="assets/js/dashboard.js?v=team-ui3"></script>
+      <script src="assets/js/dashboard-home.js?v=team-ui3"></script>
     <script src="assets/js/finance.js?v=finance-fixes1"></script>
     <script src="assets/js/equipment.js?v=workspace7-ai4"></script>
     <script src="assets/js/assistant-actions.js?v=workspace7-ai4"></script>

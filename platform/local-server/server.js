@@ -80,7 +80,7 @@ const RECOVERY_429 = 'Too many requests. Please try again in a few minutes.';
    so /api/health reports the same version whichever backend serves it.
    Both backends carry the customer-feedback route, so both report the same
    marker; qa/roles-parity.test.js fails the build if they ever diverge. */
-const CODE_VERSION = 'feedback-inbox-r1';
+const CODE_VERSION = 'roles-owner-only-r1';
 
 /* ---------- tiny helpers ---------- */
 function nowISO() { return new Date().toISOString(); }
@@ -1292,8 +1292,9 @@ function publicUser(u) {
     roleCustom: u.role_custom || null, roleLabel: roleDisplay(u),
     department: u.department || '',
     isAdmin: role === 'admin',
+    fullAccess: hasFullAccess(u),
     canWrite: roleRank(role) >= roleRank('sales'),
-    canManageTeam: roleRank(role) >= roleRank('manager'),
+    canManageTeam: roleRank(role) >= roleRank('owner'),
     seesAll: seesAll(u),
     phone: u.phone || '', instagram: u.instagram_url || '',
     linkedin: u.linkedin_url || '', custom: u.custom_url || '',
@@ -1328,7 +1329,7 @@ function memberPayload(u, lastLogin, opts) {
     power: stored, isAdmin: stored === 'admin',
     fullAccess: Number((u && u.full_access) || 0) === 1,
     canWrite: roleRank(stored) >= roleRank('sales'),
-    canManageTeam: roleRank(stored) >= roleRank('manager'),
+    canManageTeam: roleRank(stored) >= roleRank('owner'),
     ...(o.signin ? { lastLogin: login } : {}),
     ...(o.signin ? { lastLoginLabel: login ? new Date(login).toISOString() : null } : {}),
     ...(o.signin ? { createdAt: u.created_at } : {})
@@ -1358,7 +1359,6 @@ function permissionRole(user) {
   if (isAdminEmail(user)) return 'admin';
   const r = String((user && user.role) || '').toLowerCase();
   if (r === 'admin') return 'admin';
-  if (hasFullAccess(user) && roleRank(r) < roleRank('owner')) return 'owner';
   if (r === 'owner') return 'owner';
   if (r === 'manager') return 'manager';
   if (r === 'production') return 'production';
@@ -1366,9 +1366,9 @@ function permissionRole(user) {
   if (r === 'viewer') return 'viewer';
   return 'sales';
 }
-function canManageTeam(user) { return requireRole(user, 'manager'); }
+function canManageTeam(user) { return requireRole(user, 'owner'); }
 function canElevate(user) { return permissionRole(user) === 'admin'; }
-function seesAll(user) { return requireRole(user, 'manager'); }
+function seesAll(user) { return requireRole(user, 'manager') || hasFullAccess(user); }
 /* In-memory parity with the worker's OWN_SCOPE SQL guard: true when the row is
    visible to this caller. `scope === null` lifts the owner_id filter. */
 function scopeOf(user) {
@@ -1677,10 +1677,10 @@ async function handleApi(req, res, url) {
     }
     /* AUTH */
     if (parts[0] === 'auth' && parts[1] === 'register' && method === 'POST') {
-      /* Admin-only: only admin/manager can create new team members. */
+      /* Admin-only: only admin/owner can create new team members. */
       const actor = requireUser(req, db);
       if (!actor) return sendJson(res, 401, { error: 'Not signed in' });
-      if (!canManageTeam(actor)) return sendJson(res, 403, { error: 'Only admin or manager can create accounts.' });
+      if (!canManageTeam(actor)) return sendJson(res, 403, { error: 'Only admin or owner can create accounts.' });
 
       const body = await readBody(req);
       const email = String(body.email || '').trim().toLowerCase();
@@ -1954,9 +1954,11 @@ async function handleApi(req, res, url) {
       });
     }
 
-    /* Admin password reset: admin/manager can reset any member's password. */
+    /* Admin password reset: admin/owner can reset any member's password. */
     if (parts[0] === 'team' && parts[1] === 'reset-password' && method === 'POST') {
-      if (!canManageTeam(user)) return sendJson(res, 403, { error: 'Only admin or manager can reset passwords.' });
+      const actor = requireUser(req, db);
+      if (!actor) return sendJson(res, 401, { error: 'Sign in required' });
+      if (!canManageTeam(actor)) return sendJson(res, 403, { error: 'Only admin or owner can reset passwords.' });
       const body = await readBody(req);
       const targetId = String(body.userId || '');
       const newPassword = String(body.newPassword || '');
@@ -1967,7 +1969,7 @@ async function handleApi(req, res, url) {
       target.password_hash = hashPassword(newPassword);
       target.updated_at = nowISO();
       revokeUserSessions(db, target.id);
-      logActivity(db, req, user, 'member.password_reset', 'user', target.id, target.name, 'Password reset by admin');
+      logActivity(db, req, actor, 'member.password_reset', 'user', target.id, target.name, 'Password reset by admin');
       saveDb(db);
       return sendJson(res, 200, { ok: true, message: 'Password reset. The member must sign in again.' });
     }
@@ -1995,7 +1997,7 @@ async function handleApi(req, res, url) {
       };
       if (body.department != null) {
         if (!canManageTeam(user)) {
-          return sendJson(res, 403, { error: 'Only admin or manager can change departments.' });
+          return sendJson(res, 403, { error: 'Only admin or owner can change departments.' });
         }
         next.department = departmentValue(body.department);
       }
@@ -3204,7 +3206,7 @@ async function handleApi(req, res, url) {
       return sendJson(res, 200, { notification: publicNotification(n) });
     }
 
-    if (parts[0] === 'activity' && parts.length === 1 && method === 'GET') {
+    if (parts[0] === 'activity' && parts.length === 1 && method === 'GET' && !(url.searchParams.has('limit') || url.searchParams.has('before'))) {
       const list = (db.events || [])
         .filter((e) => inScope(scope, e))
         .slice()
@@ -3436,7 +3438,7 @@ async function handleApi(req, res, url) {
         departments: DEPARTMENTS,
         roles: [
           { id: 'owner', label: 'Owner', canWrite: true, canManageTeam: true },
-          { id: 'manager', label: 'Manager', canWrite: true, canManageTeam: true },
+          { id: 'manager', label: 'Manager', canWrite: true, canManageTeam: false },
           { id: 'sales', label: 'Editor', canWrite: true, canManageTeam: false },
           { id: 'viewer', label: 'Viewer', canWrite: false, canManageTeam: false },
           { id: 'custom', label: 'Custom title', canWrite: true, canManageTeam: false, acceptsTitle: true }
@@ -3445,8 +3447,8 @@ async function handleApi(req, res, url) {
     }
 
     if (parts[0] === 'team' && parts[1] === 'role' && method === 'POST') {
-      /* Admin or manager can change roles. */
-      if (!canManageTeam(user)) return sendJson(res, 403, { error: 'Only admin or manager can change roles.' });
+      /* Admin or owner can change roles. */
+      if (!canManageTeam(user)) return sendJson(res, 403, { error: 'Only admin or owner can change roles.' });
 
       const body = await readBody(req);
       const targetId = String(body.userId || '');
@@ -3496,6 +3498,7 @@ async function handleApi(req, res, url) {
 
       target.role = newRole;
       target.role_custom = roleCustom;
+      target.full_access = newRole === 'owner' ? Number(target.full_access || 0) : 0;
       target.updated_at = nowISO();
       logActivity(db, req, user, 'member.role_changed', 'user', target.id, target.name, 'Role changed to ' + roleDisplay(target));
       saveDb(db);
@@ -3505,9 +3508,9 @@ async function handleApi(req, res, url) {
     }
 
     /* Department assignment — parity with the Worker. An organisation label,
-       never a permission; only team managers may change it. */
+       never a permission; only admin or owner may change it. */
     if (parts[0] === 'team' && parts[1] === 'department' && method === 'POST') {
-      if (!canManageTeam(user)) return sendJson(res, 403, { error: 'Only admin or manager can change departments.' });
+      if (!canManageTeam(user)) return sendJson(res, 403, { error: 'Only admin or owner can change departments.' });
       const body = await readBody(req);
       const target = (db.users || []).find((u) => u.id === String(body.userId || ''));
       if (!target) return sendJson(res, 404, { error: 'User not found' });
@@ -3520,10 +3523,10 @@ async function handleApi(req, res, url) {
       return sendJson(res, 200, { member: outMember });
     }
 
-    /* Toggle full_access for a team member — admin only. */
+    /* Toggle full_access for a team member — admin/owner only. */
     if (parts[0] === 'team' && parts[1] === 'access' && method === 'POST') {
-      if (permissionRole(user) !== 'admin') {
-        return sendJson(res, 403, { error: 'Only admin can change access levels.' });
+      if (!canManageTeam(user)) {
+        return sendJson(res, 403, { error: 'Only admin or owner can change access levels.' });
       }
       const body = await readBody(req);
       const targetId = String(body.userId || '');
@@ -3543,8 +3546,8 @@ async function handleApi(req, res, url) {
       return sendJson(res, 200, { member: outMember, fullAccess: newVal === 1 });
     }
 
-    /* ---- Activity Log (GET /api/activity) ---- */
-    if (parts[0] === 'activity' && method === 'GET') {
+    /* ---- Activity Log (GET /api/activity?limit=... or /api/admin/activity) ---- */
+    if (((parts[0] === 'activity' && parts.length === 1) || (parts[0] === 'admin' && parts[1] === 'activity')) && method === 'GET') {
       if (!canManageTeam(user)) return sendJson(res, 403, { error: 'Insufficient access' });
       const entries = (db.activity_logs || []).slice(0, 200).map((r) => ({
         id: r.id, actorName: r.actor_name, actorEmail: r.actor_email,
@@ -3599,7 +3602,7 @@ async function handleApi(req, res, url) {
 
     /* ---- Bulk Team Actions (POST /api/team/bulk) ---- */
     if (parts[0] === 'team' && parts[1] === 'bulk' && method === 'POST') {
-      if (!canManageTeam(user)) return sendJson(res, 403, { error: 'Only admin or manager can perform bulk actions.' });
+      if (!canManageTeam(user)) return sendJson(res, 403, { error: 'Only admin or owner can perform bulk actions.' });
       const body = await readBody(req);
       const userIds = Array.isArray(body.userIds) ? body.userIds : [];
       const action = String(body.action || '');
@@ -3613,7 +3616,9 @@ async function handleApi(req, res, url) {
           let newRole = String(body.role || '').toLowerCase().replace(/\s+/g, '_');
           if (newRole === 'editor') newRole = 'sales';
           if (['owner','manager','sales','production','site_engineer','viewer'].includes(newRole)) {
-            target.role = newRole; target.role_custom = null; target.updated_at = nowISO();
+            target.role = newRole; target.role_custom = null;
+            target.full_access = newRole === 'owner' ? Number(target.full_access || 0) : 0;
+            target.updated_at = nowISO();
             results.push({ id: uid, ok: true, role: newRole });
           } else { results.push({ id: uid, error: 'Invalid role' }); }
         } else if (action === 'access') {
@@ -3665,7 +3670,7 @@ async function handleApi(req, res, url) {
     }
 
     if (parts[0] === 'team' && parts[1] === 'members' && parts[2] && parts.length === 3 && method === 'DELETE') {
-      if (!canAdmin) return sendJson(res, 403, { error: 'Only admin or manager can remove members.' });
+      if (!canAdmin) return sendJson(res, 403, { error: 'Only admin or owner can remove members.' });
       const target = (db.users || []).find((u) => u.id === String(parts[2]));
       if (!target) return sendJson(res, 404, { error: 'User not found' });
       if (target.id === user.id) {
