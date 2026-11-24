@@ -112,10 +112,22 @@
     return user.canManageTeam != null ? !!user.canManageTeam : true;
   }
 
+  function isSystemAdminUser(u) {
+    if (!u) return false;
+    if (u.isSystemAdmin != null) return !!u.isSystemAdmin;
+    return !!u.isAdmin;
+  }
+
   function isPrivilegedRoleTarget(role, customTitle) {
     const r = String(role || '').trim().toLowerCase().replace(/\s+/g, '_');
     const c = String(customTitle || '').trim().toLowerCase().replace(/\s+/g, '_');
     return r === 'owner' || r === 'admin' || c === 'owner' || c === 'admin';
+  }
+
+  function privilegedRoleLabel(role, customTitle) {
+    const r = String(role || '').trim().toLowerCase().replace(/\s+/g, '_');
+    const c = String(customTitle || '').trim().toLowerCase().replace(/\s+/g, '_');
+    return (r === 'admin' || c === 'admin') ? 'Admin' : 'Owner';
   }
 
   /* Prompts for the actor's account password in #roleAuthDialog (3 attempts max
@@ -338,9 +350,12 @@
       const chipFallback = { Editor: 'Sales', Sales: 'Sales', Production: 'Production', 'Site Engineer': 'Site Engineer', Viewer: 'Engineer' };
       const dept = String(user.department || '').trim();
       const custom = String(user.roleCustom || '').trim();
+      const isAdmin = !!(user.isAdmin || String(user.role || '').toLowerCase() === 'admin');
       $('chipName').textContent = user.name || 'User';
       if ($('chipRole')) {
-        $('chipRole').textContent = dept || custom || chipFallback[user.roleLabel] || user.roleLabel || user.role || '';
+        $('chipRole').textContent = isAdmin
+          ? (dept ? (/^(super\s*admin|admin)$/i.test(dept) ? dept : 'Admin · ' + dept) : (custom || 'Admin'))
+          : (dept || custom || chipFallback[user.roleLabel] || user.roleLabel || user.role || '');
       }
       if ($('userAv')) $('userAv').textContent = (user.name || 'U').trim().charAt(0).toUpperCase();
     }
@@ -809,6 +824,7 @@
     if (!user) return;
     const manage = canManage();
     const isAdminUser = !!user.isAdmin;
+    const isSysAdmin = isSystemAdminUser(user);
     const deptLocked = $('profileDepartmentLocked');
     const deptSel = $('profileDepartment');
     const deptCustom = $('profileDepartmentCustom');
@@ -840,17 +856,17 @@
       roleLocked.hidden = manage;
       roleLocked.value = roleLabel(user);
     }
-    if (adminRow) adminRow.hidden = !(manage && isAdminUser);
+    if (adminRow) adminRow.hidden = !(manage && isSysAdmin);
     if (roleSel) {
-      roleSel.hidden = !(manage && !isAdminUser);
-      if (manage && !isAdminUser) {
+      roleSel.hidden = !(manage && !isSysAdmin);
+      if (manage && !isSysAdmin) {
         roleSel.innerHTML = roleOptionsHtml(user.role, user.roleCustom);
       }
     }
     if (titleInp) {
       if (!manage) {
         titleInp.hidden = true;
-      } else if (isAdminUser) {
+      } else if (isSysAdmin) {
         titleInp.hidden = false;
         titleInp.readOnly = false;
         titleInp.value = user.roleCustom || '';
@@ -865,7 +881,7 @@
     }
     const roleLabelEl = document.querySelector('#profileRoleField label');
     if (roleLabelEl) {
-      roleLabelEl.setAttribute('for', !manage ? 'profileRoleLocked' : (isAdminUser ? 'profileTitle' : 'profileRoleSelect'));
+      roleLabelEl.setAttribute('for', !manage ? 'profileRoleLocked' : (isSysAdmin ? 'profileTitle' : 'profileRoleSelect'));
     }
   }
 
@@ -944,6 +960,7 @@
     }
 
     const isAdminUser = !!(user && user.isAdmin);
+    const isSysAdmin = isSystemAdminUser(user);
     const deptSel = document.createElement('select');
     deptSel.className = 'role-select';
     deptSel.setAttribute('aria-label', 'Your department');
@@ -976,7 +993,7 @@
     adminChip.textContent = 'Admin (permanent)';
     adminChip.title = 'System Admin permission is permanent';
 
-    if (!isAdminUser) {
+    if (!isSysAdmin) {
       sel.innerHTML = roleOptionsHtml(user.role, user.roleCustom).replace('<option value="">— Select Role —</option>', '');
       title.value = user.roleCustom || '';
       const syncTitle = () => {
@@ -1007,7 +1024,7 @@
       }
       const prevDept = String((user && user.department) || '');
       const t = title.value.trim();
-      if (!isAdminUser && sel.value === 'custom' && !t) {
+      if (!isSysAdmin && sel.value === 'custom' && !t) {
         toast('Enter a custom role title, or pick a permission level');
         title.focus();
         return;
@@ -1015,17 +1032,18 @@
 
       save.disabled = true;
       try {
-        if (!isAdminUser) {
+        if (!isSysAdmin) {
           const v = sel.value;
           const curNorm = ['production', 'site_engineer', 'editor'].includes(String(user.role || '').toLowerCase())
             ? 'sales'
             : String(user.role || '').toLowerCase();
           const roleChanged = Boolean(v && (v !== curNorm || (v === 'custom' && t !== String(user.roleCustom || ''))));
           if (roleChanged) {
+            const targetRoleName = privilegedRoleLabel(v, v === 'custom' ? t : '');
             const authRes = await runWithRolePassword(
               v,
               (pw) => api.setTeamRole(user.id, v, v === 'custom' ? t : '', pw),
-              'Changing your role to Owner requires the role authorization password.',
+              'Changing your role to ' + targetRoleName + ' requires the role authorization password.',
               v === 'custom' ? t : ''
             );
             if (!authRes.ok) {
@@ -1039,6 +1057,9 @@
               user.roleCustom = m.roleCustom || null;
               user.roleLabel = m.roleLabel || roleLabel(m.role);
               if (m.isAdmin != null) user.isAdmin = !!m.isAdmin;
+              if (m.isSystemAdmin != null) user.isSystemAdmin = !!m.isSystemAdmin;
+              if (m.fullAccess != null) user.fullAccess = !!m.fullAccess;
+              user.seesAll = !!(user.fullAccess || user.isAdmin || ['owner', 'manager'].includes(String(user.role || '').toLowerCase()));
               user.canWrite = m.canWrite != null ? !!m.canWrite : user.canWrite;
               user.canManageTeam = m.canManageTeam != null ? !!m.canManageTeam : user.canManageTeam;
             } else {
@@ -1072,7 +1093,7 @@
       }
     });
 
-    if (isAdminUser) {
+    if (isSysAdmin) {
       box.replaceChildren(deptSel, deptCustom, adminChip, title, save, cancel);
       deptSel.focus();
     } else {
@@ -1278,7 +1299,12 @@
     setLink('miContact', m.email ? 'mailto:' + m.email : '');
     paintLike(m);
     const manage = $('miManage');
-    if (manage) manage.hidden = !teamCanManage;
+    if (manage) {
+      const targetSysAdmin = m.isSystemAdmin != null ? !!m.isSystemAdmin : !!(m.isAdmin || String(m.role || '').toLowerCase() === 'admin');
+      const targetRowAdmin = !!(m.isAdmin || String(m.role || '').toLowerCase() === 'admin');
+      const blockedTarget = (targetSysAdmin && (!user || m.id !== user.id)) || (targetRowAdmin && !(user && user.isAdmin));
+      manage.hidden = !teamCanManage || blockedTarget;
+    }
     /* Sign-in times answer "when was this person last active". An owner/admin
        may read everyone's; every other account reads its OWN row and nothing
        else — so whoever signed in can still see when they signed in. For
@@ -1349,6 +1375,7 @@
   ];
 
   const TEAM_ROLES = [
+    { value: 'admin', label: 'Admin' },
     { value: 'owner', label: 'Owner' },
     { value: 'manager', label: 'Manager' },
     { value: 'sales', label: 'Editor' },
@@ -1357,7 +1384,7 @@
 
   function deptToneAndIcon(label) {
     const k = String(label || '').trim().toLowerCase();
-    if (k === 'super admin') {
+    if (k === 'super admin' || k === 'admin') {
       return {
         tone: 'super',
         icon: '<svg class="role-pill-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9.5 11.2 2.5 2.5 2.5-2.5"/></svg>'
@@ -1375,7 +1402,7 @@
         icon: '<svg class="role-pill-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="7" width="18" height="13" rx="2.5"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M3 13h18"/><path d="M12 12v2"/></svg>'
       };
     }
-    if (k === 'sales') {
+    if (k === 'sales' || k === 'editor') {
       return {
         tone: 'sales',
         icon: '<svg class="role-pill-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 17l6-6 4 4 8-8"/><path d="M17 7h4v4"/></svg>'
@@ -1506,7 +1533,9 @@
 
       body.innerHTML = members.map((m) => {
         const titleId = 'teamTitle_' + m.id;
-        const isLockedAdmin = !!(m.isAdmin || m.role === 'admin');
+        const isSystemAdmin = m.isSystemAdmin != null ? !!m.isSystemAdmin : !!(m.isAdmin || String(m.role || '').toLowerCase() === 'admin');
+        const isRowAdmin = !!(m.isAdmin || String(m.role || '').toLowerCase() === 'admin');
+        const isLockedAdmin = isSystemAdmin || (isRowAdmin && !(user && user.isAdmin));
         const contact = '<div class="contact-stack">' +
           (m.email ? '<div class="contact-row">' + emailIcon + '<span class="contact-text">' + escapeHtml(m.email) + '</span></div>' : '') +
           (m.phone ? '<div class="contact-row">' + phoneIcon + '<span class="contact-text">' + escapeHtml(m.phone) + '</span></div>' : '') +
@@ -1519,9 +1548,16 @@
           : '';
         const nameCell = '<td class="team-name-cell"><span class="team-member-name">' + escapeHtml(m.name) + '</span></td>';
         const contactCell = '<td class="team-contact-cell">' + contact + '</td>';
-        const showFullViewBadge = manage && !isLockedAdmin && String(m.role || '').toLowerCase() !== 'owner' && !!m.fullAccess;
-        const roleCell = '<td class="team-role-cell">' + deptBadgeHtml(m.department, roleLabel(m)) +
-          (showFullViewBadge ? ' <span class="badge-full-view" title="Can view all team proposals">All proposals</span>' : '') + '</td>';
+        const roleText = roleLabel(m);
+        const deptText = String(m.department || '').trim();
+        const showDeptSub = Boolean(deptText && deptText.toLowerCase() !== String(roleText || '').toLowerCase());
+        const showFullViewBadge = manage && !isRowAdmin && String(m.role || '').toLowerCase() !== 'owner' && !!m.fullAccess;
+        const roleCell = '<td class="team-role-cell"><div class="team-role-stack">' +
+          '<div class="team-role-badges">' + deptBadgeHtml(roleText) +
+          (showFullViewBadge ? ' <span class="badge-full-view" title="Can view all team proposals">All proposals</span>' : '') +
+          '</div>' +
+          (showDeptSub ? '<span class="team-dept-sub">' + escapeHtml(deptText) + '</span>' : '') +
+          '</div></td>';
         const signInCell = showSignIn ? '<td class="team-signin-cell">' + fmtTeamDate(m.lastLogin) + '</td>' : '';
         const eyeCell = '<td class="team-info-cell"><button type="button" class="team-info-btn" data-info="' + escapeHtml(m.id) +
           '" aria-label="View profile for ' + escapeHtml(m.name) + '" title="View profile">' + eyeIcon + '</button></td>';
@@ -1534,7 +1570,7 @@
         if (isLockedAdmin) {
           return '<tr data-member="' + escapeHtml(m.id) + '">' +
             checkboxCell + nameCell + contactCell + roleCell + signInCell +
-            '<td class="team-edit-cell"><span class="team-perm-label">Admin (permanent)</span></td>' +
+            '<td class="team-edit-cell"><span class="team-perm-label">' + (isSystemAdmin ? 'Admin (permanent)' : 'Admin (Admin only)') + '</span></td>' +
             eyeCell +
           '</tr>';
         }
@@ -1576,6 +1612,9 @@
           user.canWrite = out.member.canWrite;
           user.canManageTeam = out.member.canManageTeam;
           if (out.member.isAdmin != null) user.isAdmin = !!out.member.isAdmin;
+          if (out.member.isSystemAdmin != null) user.isSystemAdmin = !!out.member.isSystemAdmin;
+          if (out.member.fullAccess != null) user.fullAccess = !!out.member.fullAccess;
+          user.seesAll = !!(user.fullAccess || user.isAdmin || ['owner', 'manager'].includes(String(user.role || '').toLowerCase()));
           showApp();
           if (!canManage() && document.querySelector('[data-settings="team"].selected')) {
             showSettings('profile');
@@ -1630,6 +1669,7 @@
           const value = input.value.trim();
           if (!value) {
             toast('Please enter a department name');
+            await refreshTeamPanel();
             return;
           }
           input.disabled = true;
@@ -1644,6 +1684,7 @@
           } catch (err) {
             toast(err.message || 'Could not save department');
             input.disabled = false;
+            await refreshTeamPanel();
           }
         });
       });
@@ -1670,10 +1711,11 @@
 
           sel.disabled = true;
           try {
+            const targetRoleName = privilegedRoleLabel(value);
             const authRes = await runWithRolePassword(
               value,
               (pw) => applyRole(id, value, '', pw),
-              'Assigning Owner role to ' + memberName + ' requires the role authorization password.'
+              'Assigning ' + targetRoleName + ' role to ' + memberName + ' requires the role authorization password.'
             );
             if (!authRes.ok) {
               sel.value = prevRole;
@@ -1701,6 +1743,7 @@
           const value = input.value.trim();
           if (!value) {
             toast('Please enter a role name');
+            await refreshTeamPanel();
             return;
           }
           input.disabled = true;
@@ -1721,6 +1764,7 @@
           } catch (err) {
             toast(err.message || 'Could not save role');
             input.disabled = false;
+            await refreshTeamPanel();
           }
         });
       });
@@ -2652,6 +2696,7 @@
 
         const manage = canManage();
         const isAdminUser = !!(user && user.isAdmin);
+        const isSysAdmin = isSystemAdminUser(user);
         const payload = { name, phone, instagram, linkedin, custom };
         let nextRole = null;
         let nextTitle = '';
@@ -2673,7 +2718,7 @@
             payload.department = deptVal;
           }
 
-          if (isAdminUser) {
+          if (isSysAdmin) {
             payload.title = ($('profileTitle') && $('profileTitle').value || '').trim();
           } else if ($('profileRoleSelect')) {
             nextRole = $('profileRoleSelect').value;
@@ -2700,11 +2745,12 @@
         });
         if (!ok) { $('btnSaveProfile').disabled = false; return; }
         try {
-          if (manage && !isAdminUser && roleChanged && nextRole) {
+          if (manage && !isSysAdmin && roleChanged && nextRole) {
+            const targetRoleName = privilegedRoleLabel(nextRole, nextRole === 'custom' ? nextTitle : '');
             const roleAuth = await runWithRolePassword(
               nextRole,
               (pw) => api.setTeamRole(user.id, nextRole, nextRole === 'custom' ? nextTitle : '', pw),
-              'Changing your role to Owner requires the role authorization password.',
+              'Changing your role to ' + targetRoleName + ' requires the role authorization password.',
               nextRole === 'custom' ? nextTitle : ''
             );
             if (!roleAuth.ok) {
@@ -2718,6 +2764,10 @@
               user.role = rOut.member.role;
               user.roleCustom = rOut.member.roleCustom || null;
               user.roleLabel = rOut.member.roleLabel || roleLabel(rOut.member.role);
+              if (rOut.member.isAdmin != null) user.isAdmin = !!rOut.member.isAdmin;
+              if (rOut.member.isSystemAdmin != null) user.isSystemAdmin = !!rOut.member.isSystemAdmin;
+              if (rOut.member.fullAccess != null) user.fullAccess = !!rOut.member.fullAccess;
+              user.seesAll = !!(user.fullAccess || user.isAdmin || ['owner', 'manager'].includes(String(user.role || '').toLowerCase()));
               user.canWrite = rOut.member.canWrite;
               user.canManageTeam = rOut.member.canManageTeam;
             }
@@ -2906,13 +2956,27 @@
     const dlg = $('addMemberDialog');
     if (!btn || !dlg || btn.dataset.wired) return;
     btn.dataset.wired = '1';
+    const syncFullAccessForRole = () => {
+      const roleVal = String(($('amRole') || {}).value || '').toLowerCase();
+      const cb = $('amFullAccess');
+      if (!cb) return;
+      const isPriv = roleVal === 'admin' || roleVal === 'owner';
+      cb.disabled = isPriv;
+      if (isPriv) cb.checked = true;
+    };
+    if ($('amRole')) {
+      $('amRole').addEventListener('change', syncFullAccessForRole);
+    }
     btn.addEventListener('click', () => {
       if ($('amName')) $('amName').value = '';
       if ($('amEmail')) $('amEmail').value = '';
       if ($('amPassword')) $('amPassword').value = '';
       if ($('amRole')) $('amRole').value = 'sales';
       if ($('amDepartment')) $('amDepartment').value = '';
-      if ($('amFullAccess')) $('amFullAccess').checked = false;
+      if ($('amFullAccess')) {
+        $('amFullAccess').disabled = false;
+        $('amFullAccess').checked = false;
+      }
       if ($('amNote')) $('amNote').textContent = '';
       if (typeof dlg.showModal === 'function') dlg.showModal();
       else dlg.setAttribute('open', '');
@@ -2934,26 +2998,28 @@
       save.disabled = true;
       if ($('amNote')) $('amNote').textContent = '';
       try {
+        const targetRoleName = privilegedRoleLabel(role);
         const authRes = await runWithRolePassword(
           role,
           (pw) => api.register(name.trim(), email.trim().toLowerCase(), password, role, department, pw),
-          'Assigning Owner role to new member "' + name.trim() + '" requires the role authorization password.'
+          'Assigning ' + targetRoleName + ' role to new member "' + name.trim() + '" requires the role authorization password.'
         );
         if (!authRes.ok) {
           if ($('amNote')) {
             $('amNote').textContent = authRes.locked
-              ? 'Locked after 3 failed password attempts. Try again later or pick a non-Owner role.'
-              : 'Password confirmation is required to assign the Owner role.';
+              ? 'Locked after 3 failed password attempts. Try again later or pick a non-privileged role.'
+              : 'Password confirmation is required to assign the ' + targetRoleName + ' role.';
           }
           return;
         }
         const result = authRes.result;
-        /* If full access was checked, toggle it after account creation. */
-        if (fullAccess && result && result.member) {
+        /* Admin/Owner already get fullAccess on creation; only call setTeamAccess for other roles when checked. */
+        if (fullAccess && result && result.member && !result.member.fullAccess) {
           await api.setTeamAccess(result.member.id, true);
         }
+        const hasFa = fullAccess || !!(result && result.member && result.member.fullAccess);
         closeDialog('addMemberDialog');
-        toast('Account created for ' + name.trim() + (fullAccess ? ' (full access)' : ''));
+        toast('Account created for ' + name.trim() + (hasFa ? ' (full access)' : ''));
         await refreshTeamPanel();
       } catch (err) {
         if ($('amNote')) $('amNote').textContent = err.message || 'Could not create account';
@@ -3207,10 +3273,11 @@
         try {
           let out;
           if (action === 'role') {
+            const targetRoleName = privilegedRoleLabel(opts.role);
             const authRes = await runWithRolePassword(
               opts.role,
               (pw) => api.bulkTeamAction(ids, action, pw ? { ...opts, confirmPassword: pw } : opts),
-              'Assigning Owner role to ' + ids.length + ' member(s) requires the role authorization password.'
+              'Assigning ' + targetRoleName + ' role to ' + ids.length + ' member(s) requires the role authorization password.'
             );
             if (!authRes.ok) {
               btn.disabled = false;

@@ -70,8 +70,11 @@
     if ($('chipName')) {
       const dept = String(u.department || '').trim();
       const custom = String(u.roleCustom || '').trim();
+      const isAdmin = !!(u.isAdmin || String(u.role || '').toLowerCase() === 'admin');
       $('chipName').textContent = u.name || 'User';
-      $('chipRole').textContent = dept || custom || CHIP_ROLE[u.roleLabel] || u.roleLabel || u.role || '';
+      $('chipRole').textContent = isAdmin
+        ? (dept ? (/^(super\s*admin|admin)$/i.test(dept) ? dept : 'Admin · ' + dept) : (custom || 'Admin'))
+        : (dept || custom || CHIP_ROLE[u.roleLabel] || u.roleLabel || u.role || '');
       if (u.elevated) { const d = document.createElement('span'); d.className = 'admin-dot'; d.title = 'Admin mode'; d.setAttribute('aria-label', 'Admin mode'); $('chipRole').appendChild(d); }
       $('userAv').textContent = (u.name || 'U').trim().charAt(0).toUpperCase();
     }

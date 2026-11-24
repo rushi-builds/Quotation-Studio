@@ -80,7 +80,7 @@ const RECOVERY_429 = 'Too many requests. Please try again in a few minutes.';
    so /api/health reports the same version whichever backend serves it.
    Both backends carry the customer-feedback route, so both report the same
    marker; qa/roles-parity.test.js fails the build if they ever diverge. */
-const CODE_VERSION = 'roles-owner-only-r3';
+const CODE_VERSION = 'roles-admin-assign-r4';
 
 /* ---------- tiny helpers ---------- */
 function nowISO() { return new Date().toISOString(); }
@@ -1361,7 +1361,7 @@ function parseSignupRole(raw) {
   if (!typed) return { error: 'Select a role.' };
   if (typed.length > 60) return { error: 'Role must be at most 60 characters.' };
   const key = typed.toLowerCase().replace(/\s+/g, '_');
-  if (key === 'admin') return { error: 'Admin role is assigned by the system only.' };
+  if (key === 'admin') return { role: 'admin', roleCustom: null, roleLabel: 'Admin' };
   if (key === 'owner') return { role: 'owner', roleCustom: null, roleLabel: 'Owner' };
   if (key === 'manager') return { role: 'manager', roleCustom: null, roleLabel: 'Manager' };
   if (key === 'editor' || key === 'sales') return { role: 'sales', roleCustom: null, roleLabel: 'Editor' };
@@ -1406,16 +1406,18 @@ function roleDisplay(u) {
 }
 function publicUser(u) {
   const role = permissionRole(u);
+  const full = roleRank(role) >= roleRank('owner') || hasFullAccess(u);
   return {
     id: u.id, email: u.email, name: u.name,
     role: u.role,
     roleCustom: u.role_custom || null, roleLabel: roleDisplay(u),
     department: u.department || '',
     isAdmin: role === 'admin',
-    fullAccess: hasFullAccess(u),
+    isSystemAdmin: isAdminEmail(u),
+    fullAccess: full,
     canWrite: roleRank(role) >= roleRank('sales'),
     canManageTeam: roleRank(role) >= roleRank('owner'),
-    seesAll: seesAll(u),
+    seesAll: seesAll(u) || full,
     phone: u.phone || '', instagram: u.instagram_url || '',
     linkedin: u.linkedin_url || '', custom: u.custom_url || '',
     profileDone: Number(u.profile_done || 0) === 1,
@@ -1446,10 +1448,11 @@ function memberPayload(u, lastLogin, opts) {
     role: u.role,
     roleCustom: u.role_custom || null, roleLabel: roleDisplay(u),
     department: u.department || '',
-    power: stored, isAdmin: stored === 'admin',
-    fullAccess: Number((u && u.full_access) || 0) === 1,
-    canWrite: roleRank(stored) >= roleRank('sales'),
-    canManageTeam: roleRank(stored) >= roleRank('owner'),
+    power: stored, isAdmin: stored === 'admin' || isAdminEmail(u),
+    isSystemAdmin: isAdminEmail(u),
+    fullAccess: roleRank(stored) >= roleRank('owner') || isAdminEmail(u) || Number((u && u.full_access) || 0) === 1,
+    canWrite: roleRank(stored) >= roleRank('sales') || isAdminEmail(u),
+    canManageTeam: roleRank(stored) >= roleRank('owner') || isAdminEmail(u),
     ...(o.signin ? { lastLogin: login } : {}),
     ...(o.signin ? { lastLoginLabel: login ? new Date(login).toISOString() : null } : {}),
     ...(o.signin ? { createdAt: u.created_at } : {})
@@ -1819,25 +1822,32 @@ async function handleApi(req, res, url) {
       const department = departmentValue(body.department);
       const roleKey = String(body.role || 'sales').trim().toLowerCase().replace(/\s+/g, '_');
       let role = 'sales', roleCustom = null;
-      if (roleKey === 'owner') role = 'owner';
+      if (roleKey === 'admin') role = 'admin';
+      else if (roleKey === 'owner') role = 'owner';
       else if (roleKey === 'manager') role = 'manager';
       else if (roleKey === 'sales' || roleKey === 'editor') role = 'sales';
       else if (roleKey === 'production') role = 'production';
       else if (roleKey === 'site_engineer') role = 'site_engineer';
       else if (roleKey === 'viewer') role = 'viewer';
-      else if (roleKey !== 'admin') { role = 'custom'; roleCustom = String(body.role || '').trim(); }
+      else { role = 'custom'; roleCustom = String(body.role || '').trim(); }
 
-      if (role === 'owner' || roleKey === 'admin') {
+      const customKey = (roleCustom || '').trim().toLowerCase().replace(/\s+/g, '_');
+      if (role === 'custom' && (customKey === 'admin' || customKey === 'owner')) {
+        role = customKey;
+        roleCustom = null;
+      }
+
+      if (role === 'owner' || role === 'admin') {
         const auth = verifyRoleElevatePassword(db, req, actor, body.confirmPassword);
         if (!auth.ok) return sendJson(res, auth.status, auth.body);
       }
-      if (roleKey === 'admin') return sendJson(res, 400, { error: 'Admin role is assigned by the system only.' });
 
+      const fullAccess = (role === 'admin' || role === 'owner' || body.fullAccess) ? 1 : 0;
       const user = {
         id: uid('usr'), email, name: name.slice(0, 120),
         password_hash: hashPassword(password),
         role, role_custom: roleCustom, department,
-        is_admin: 0, phone: '', profile_done: 0,
+        is_admin: 0, full_access: fullAccess, phone: '', profile_done: 0,
         created_at: nowISO(), updated_at: nowISO()
       };
       db.users.push(user);
@@ -2089,6 +2099,12 @@ async function handleApi(req, res, url) {
       const newPassword = String(body.newPassword || '');
       const target = (db.users || []).find((u) => u.id === targetId);
       if (!target) return sendJson(res, 404, { error: 'User not found' });
+      if (isAdminEmail(target) && target.id !== actor.id) {
+        return sendJson(res, 403, { error: 'Only the system Admin can reset the system Admin password.' });
+      }
+      if (String(target.role || '').toLowerCase() === 'admin' && permissionRole(actor) !== 'admin') {
+        return sendJson(res, 403, { error: 'Only an Admin can reset another Admin password.' });
+      }
       const policy = passwordPolicyError(newPassword);
       if (policy) return sendJson(res, 400, { error: policy });
       target.password_hash = hashPassword(newPassword);
@@ -2242,9 +2258,7 @@ async function handleApi(req, res, url) {
           notifications: true,
           tasks: true,
           reports: true,
-          /* 'admin' is deliberately absent: elevation is a stored flag, not a
-             role value, and no row ever carries role = 'admin'. */
-          roles: ['owner', 'sales', 'viewer', 'custom'],
+          roles: ['admin', 'owner', 'manager', 'sales', 'viewer', 'custom'],
           roleCustomTitles: true,
           ownerSeesAll: true,
           /* Parity with the worker's features.elevation. The worker has to
@@ -3562,6 +3576,7 @@ async function handleApi(req, res, url) {
         canManageTeam: canAdmin,
         departments: DEPARTMENTS,
         roles: [
+          { id: 'admin', label: 'Admin', canWrite: true, canManageTeam: true },
           { id: 'owner', label: 'Owner', canWrite: true, canManageTeam: true },
           { id: 'manager', label: 'Manager', canWrite: true, canManageTeam: false },
           { id: 'sales', label: 'Editor', canWrite: true, canManageTeam: false },
@@ -3638,7 +3653,7 @@ async function handleApi(req, res, url) {
       const target = (db.users || []).find((u) => u.id === targetId);
       if (!target) return sendJson(res, 404, { error: 'User not found' });
 
-      /* Admin account cannot be demoted, but Admin may update or clear their
+      /* System Admin account cannot be demoted, but Admin may update or clear their
          own display title (`roleCustom`). */
       if (isAdminEmail(target)) {
         if (wanted !== 'admin' || target.id !== user.id) {
@@ -3647,6 +3662,7 @@ async function handleApi(req, res, url) {
         const adminTitle = rawTitle ? rawTitle.trim().slice(0, 60) : null;
         target.role = 'admin';
         target.role_custom = adminTitle;
+        target.full_access = 1;
         target.updated_at = nowISO();
         logActivity(db, req, user, 'member.role_changed', 'user', target.id, target.name,
           adminTitle ? 'Display title set to ' + adminTitle : 'Display title cleared');
@@ -3654,35 +3670,43 @@ async function handleApi(req, res, url) {
         return sendJson(res, 200, { member: selfMemberPayload(target) });
       }
 
+      if (String(target.role || '').toLowerCase() === 'admin' && permissionRole(user) !== 'admin') {
+        return sendJson(res, 403, { error: 'Only an Admin can change another Admin account.' });
+      }
+
       const wKey = wanted.replace(/\s+/g, '_');
       let newRole = 'sales', roleCustom = null;
-      if (wKey === 'owner') newRole = 'owner';
+      if (wKey === 'admin') newRole = 'admin';
+      else if (wKey === 'owner') newRole = 'owner';
       else if (wKey === 'manager') newRole = 'manager';
       else if (wKey === 'sales' || wKey === 'editor') newRole = 'sales';
       else if (wKey === 'production') newRole = 'production';
       else if (wKey === 'site_engineer') newRole = 'site_engineer';
       else if (wKey === 'viewer') newRole = 'viewer';
       else if (wKey === 'custom' && rawTitle) {
-        const t = parseRoleTitle(rawTitle);
-        if (t.error) return sendJson(res, 400, { error: t.error });
-        newRole = 'custom'; roleCustom = t.roleCustom;
+        const customNorm = rawTitle.trim().toLowerCase().replace(/\s+/g, '_');
+        if (customNorm === 'admin' || customNorm === 'owner') {
+          newRole = customNorm;
+          roleCustom = null;
+        } else {
+          const t = parseRoleTitle(rawTitle);
+          if (t.error) return sendJson(res, 400, { error: t.error });
+          newRole = 'custom'; roleCustom = t.roleCustom;
+        }
       } else if (rawTitle) {
-        newRole = ['owner','manager','sales','production','site_engineer','viewer'].includes(wKey) ? wKey : 'sales';
+        newRole = ['admin','owner','manager','sales','production','site_engineer','viewer'].includes(wKey) ? wKey : 'sales';
         roleCustom = rawTitle.trim().slice(0, 60);
       }
 
       const customKey = (roleCustom || rawTitle || '').trim().toLowerCase().replace(/\s+/g, '_');
-      if (newRole === 'owner' || wanted === 'admin' || customKey === 'owner' || customKey === 'admin') {
+      if (newRole === 'owner' || newRole === 'admin' || customKey === 'owner' || customKey === 'admin') {
         const auth = verifyRoleElevatePassword(db, req, user, body.confirmPassword);
         if (!auth.ok) return sendJson(res, auth.status, auth.body);
-      }
-      if (wanted === 'admin' || customKey === 'admin') {
-        return sendJson(res, 400, { error: 'Admin role is assigned by the system only.' });
       }
 
       target.role = newRole;
       target.role_custom = roleCustom;
-      target.full_access = newRole === 'owner' ? Number(target.full_access || 0) : 0;
+      target.full_access = (newRole === 'admin' || newRole === 'owner') ? 1 : 0;
       target.updated_at = nowISO();
       logActivity(db, req, user, 'member.role_changed', 'user', target.id, target.name, 'Role changed to ' + roleDisplay(target));
       saveDb(db);
@@ -3718,6 +3742,9 @@ async function handleApi(req, res, url) {
       if (!target) return sendJson(res, 404, { error: 'User not found' });
       if (isAdminEmail(target)) {
         return sendJson(res, 400, { error: 'Admin always has full access.' });
+      }
+      if (!body.fullAccess && ['admin', 'owner'].includes(String(target.role || '').toLowerCase())) {
+        return sendJson(res, 400, { error: 'Admin and Owner always have full access.' });
       }
       const newVal = body.fullAccess ? 1 : 0;
       target.full_access = newVal;
@@ -3797,7 +3824,6 @@ async function handleApi(req, res, url) {
         if (bulkRole === 'owner' || bulkRole === 'admin') {
           const auth = verifyRoleElevatePassword(db, req, user, body.confirmPassword);
           if (!auth.ok) return sendJson(res, auth.status, auth.body);
-          if (bulkRole === 'admin') return sendJson(res, 400, { error: 'Admin role is assigned by the system only.' });
         }
       }
       const results = [];
@@ -3806,19 +3832,31 @@ async function handleApi(req, res, url) {
         if (!target) { results.push({ id: uid, error: 'Not found' }); continue; }
         if (isAdminEmail(target)) { results.push({ id: uid, error: 'Admin cannot be changed' }); continue; }
         if (action === 'role') {
+          if (String(target.role || '').toLowerCase() === 'admin' && permissionRole(user) !== 'admin') {
+            results.push({ id: uid, error: 'Only Admin can change another Admin' });
+            continue;
+          }
           let newRole = String(body.role || '').toLowerCase().replace(/\s+/g, '_');
           if (newRole === 'editor') newRole = 'sales';
-          if (['owner','manager','sales','production','site_engineer','viewer'].includes(newRole)) {
+          if (['admin','owner','manager','sales','production','site_engineer','viewer'].includes(newRole)) {
             target.role = newRole; target.role_custom = null;
-            target.full_access = newRole === 'owner' ? Number(target.full_access || 0) : 0;
+            target.full_access = (newRole === 'admin' || newRole === 'owner') ? 1 : 0;
             target.updated_at = nowISO();
             results.push({ id: uid, ok: true, role: newRole });
           } else { results.push({ id: uid, error: 'Invalid role' }); }
         } else if (action === 'access') {
+          if (!body.fullAccess && ['admin', 'owner'].includes(String(target.role || '').toLowerCase())) {
+            results.push({ id: uid, error: 'Admin/Owner always has full access' });
+            continue;
+          }
           target.full_access = body.fullAccess ? 1 : 0; target.updated_at = nowISO();
           results.push({ id: uid, ok: true, fullAccess: !!body.fullAccess });
         } else if (action === 'delete') {
           if (target.id === user.id) { results.push({ id: uid, error: 'Cannot delete yourself' }); continue; }
+          if (String(target.role || '').toLowerCase() === 'admin' && permissionRole(user) !== 'admin') {
+            results.push({ id: uid, error: 'Only Admin can remove another Admin' });
+            continue;
+          }
           db.sessions = (db.sessions || []).filter((s) => s.user_id !== target.id);
           db.users = (db.users || []).filter((u) => u.id !== target.id);
           results.push({ id: uid, ok: true, deleted: true });
@@ -3872,6 +3910,9 @@ async function handleApi(req, res, url) {
       /* Admin account (ADMIN_EMAIL) cannot be removed. */
       if (isAdminEmail(target)) {
         return sendJson(res, 403, { error: 'The admin account cannot be removed.' });
+      }
+      if (String(target.role || '').toLowerCase() === 'admin' && permissionRole(user) !== 'admin') {
+        return sendJson(res, 403, { error: 'Only an Admin can remove another Admin account.' });
       }
 
       const mine = (row) => row && row.owner_id === target.id;
