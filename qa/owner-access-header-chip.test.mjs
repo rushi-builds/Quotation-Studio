@@ -119,7 +119,7 @@ test('Cloudflare Worker enforces strict admin/owner team & role access even with
 
     const health = await callWorker(DB, null, 'GET', 'health');
     assert.equal(health.status, 200);
-    assert.equal(health.json.codeVersion, 'activity-log-fix-r5');
+    assert.equal(health.json.codeVersion, 'sessions-bulk-fix-r6');
 
     // Non-owner sales account with full_access=1 and department="Civil Engineer"
     const meSalesFa = await callWorker(DB, 'tok-u-sales-fa', 'GET', 'auth/me');
@@ -276,7 +276,7 @@ test('Local Node Server matches Worker owner-only team/role access & health code
 
   try {
     const health = await hit(null, 'GET', 'health');
-    assert.equal(health.json.codeVersion, 'activity-log-fix-r5');
+    assert.equal(health.json.codeVersion, 'sessions-bulk-fix-r6');
 
     const salesMe = await hit('tok-u-sales-fa', 'GET', 'auth/me');
     assert.equal(salesMe.json.user.canManageTeam, false);
@@ -1418,6 +1418,311 @@ test('Worker auto-creates activity_logs on unmigrated DB, repairs users_old FK r
     sqlite.close();
   }
 });
+
+test('14. Active Sessions Force Logout works cleanly across Worker & Local Server (including legacy ellipsis & prefix validation)', async () => {
+  // Worker tests
+  const { sqlite, DB } = openWorkerDb();
+  try {
+    seedWorkerUsers(sqlite);
+    sqlite.prepare('INSERT INTO sessions (token, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)')
+      .run('abcdef1234567890abcdef1234567890', 'u-viewer', '2099-01-01T00:00:00.000Z', '2026-11-21T11:00:00.000Z');
+    sqlite.prepare("UPDATE users SET role = 'custom', role_custom = 'CAD Lead' WHERE id = 'u-sales-plain'").run();
+
+    // Non-manager denied
+    assert.equal((await callWorker(DB, 'tok-u-sales-plain', 'GET', 'sessions')).status, 403);
+    assert.equal((await callWorker(DB, 'tok-u-sales-plain', 'DELETE', 'sessions/abcdef1234567890')).status, 403);
+
+    const list = await callWorker(DB, 'tok-u-owner', 'GET', 'sessions');
+    assert.equal(list.status, 200);
+    const selfSess = list.json.sessions.find((s) => s.userId === 'u-owner');
+    const customSess = list.json.sessions.find((s) => s.userId === 'u-sales-plain');
+    const viewerLongSess = list.json.sessions.find((s) => s.tokenPrefix === 'abcdef1234567890');
+    assert.equal(selfSess.isCurrent, true);
+    assert.equal(customSess.isCurrent, false);
+    assert.equal(customSess.userRoleCustom, 'CAD Lead');
+    assert.ok(viewerLongSess, 'long session returns 16-char tokenPrefix');
+    assert.equal(viewerLongSess.token, 'abcdef12…');
+
+    // Validation & ambiguity guards
+    assert.equal((await callWorker(DB, 'tok-u-owner', 'DELETE', 'sessions/abc')).status, 400);
+    assert.equal((await callWorker(DB, 'tok-u-owner', 'DELETE', 'sessions/deadbeef99')).status, 404);
+    assert.equal((await callWorker(DB, 'tok-u-owner', 'DELETE', 'sessions/tok-u-')).status, 409);
+
+    // Delete via tokenPrefix works
+    const delPrefix = await callWorker(DB, 'tok-u-owner', 'DELETE', `sessions/${encodeURIComponent(viewerLongSess.tokenPrefix)}`);
+    assert.equal(delPrefix.status, 200);
+    assert.equal(delPrefix.json.ok, true);
+    assert.equal(delPrefix.json.self, false);
+
+    // Delete via legacy ellipsis-suffixed display token also works
+    const delEllipsis = await callWorker(DB, 'tok-u-owner', 'DELETE', 'sessions/' + encodeURIComponent('tok-u-viewer…'));
+    assert.equal(delEllipsis.status, 200);
+    assert.equal(delEllipsis.json.ok, true);
+
+    const remaining = await callWorker(DB, 'tok-u-owner', 'GET', 'sessions');
+    assert.equal(remaining.json.sessions.filter((s) => s.userId === 'u-viewer').length, 0);
+  } finally {
+    sqlite.close();
+  }
+
+  // Local server parity
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'qs-sessions-local-'));
+  const now = '2026-11-21T10:00:00.000Z';
+  const pwHash = hashPassword('TestPass!123');
+  fs.writeFileSync(path.join(dataDir, 'db.json'), JSON.stringify({
+    users: [
+      { id: 'u-owner', email: 'owner@ktm.example', name: 'Owner', password_hash: pwHash, role: 'owner', role_custom: null, is_admin: 0, full_access: 1, created_at: now, updated_at: now },
+      { id: 'u-viewer', email: 'viewer@ktm.example', name: 'Viewer', password_hash: pwHash, role: 'viewer', role_custom: 'Trainee', is_admin: 0, full_access: 0, created_at: now, updated_at: now }
+    ],
+    sessions: [
+      { token: 'owner-sess-111122223333', user_id: 'u-owner', expires_at: '2099-01-01T00:00:00.000Z', created_at: now },
+      { token: 'viewer-sess-aaaa1111bbbb', user_id: 'u-viewer', expires_at: '2099-01-01T00:00:00.000Z', created_at: '2026-11-21T11:00:00.000Z' }
+    ],
+    proposals: [], customers: [], versions: [], tokens: [], events: [], sends: [], tasks: [], notifications: [], gallery: [], activity_logs: []
+  }));
+  const { origin, child } = await startLocalServer(dataDir);
+  try {
+    const listRes = await fetch(`${origin}/api/sessions`, {
+      headers: { Authorization: 'Bearer owner-sess-111122223333' }
+    });
+    assert.equal(listRes.status, 200);
+    const listJson = await listRes.json();
+    assert.equal(listJson.sessions.length, 2);
+    assert.equal(listJson.sessions[0].userId, 'u-viewer'); // newest first
+    assert.equal(listJson.sessions[0].userRoleCustom, 'Trainee');
+    assert.equal(listJson.sessions[0].isCurrent, false);
+    assert.equal(listJson.sessions[1].isCurrent, true);
+
+    const delRes = await fetch(`${origin}/api/sessions/${encodeURIComponent(listJson.sessions[0].token)}`, {
+      method: 'DELETE',
+      headers: { Authorization: 'Bearer owner-sess-111122223333' }
+    });
+    assert.equal(delRes.status, 200);
+    assert.equal((await delRes.json()).ok, true);
+
+    const afterList = await (await fetch(`${origin}/api/sessions`, {
+      headers: { Authorization: 'Bearer owner-sess-111122223333' }
+    })).json();
+    assert.equal(afterList.sessions.length, 1);
+    assert.equal(afterList.sessions[0].isCurrent, true);
+  } finally {
+    child.kill('SIGKILL');
+    await new Promise((r) => child.once('exit', r));
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('15. Bulk delete cleans up owned records/kudos, Departments list matches frontend, and legacy users schema self-heals', async () => {
+  // Worker tests
+  const { sqlite, DB } = openWorkerDb();
+  try {
+    seedWorkerUsers(sqlite);
+    const now = '2026-11-21T10:00:00.000Z';
+    sqlite.prepare('INSERT INTO member_likes (liker_id, target_id, created_at) VALUES (?, ?, ?)').run('u-sales-plain', 'u-viewer', now);
+    sqlite.prepare('INSERT INTO member_likes (liker_id, target_id, created_at) VALUES (?, ?, ?)').run('u-owner', 'u-sales-plain', now);
+    sqlite.prepare("INSERT INTO gallery (id, store_key, file_name, mime, caption, category, size, created_by, created_at) VALUES ('gal-1', 'k1', 'x.jpg', 'image/jpeg', 'Site', 'site', 10, 'u-sales-plain', ?)").run(now);
+    sqlite.prepare("INSERT INTO password_resets (id, user_id, code_hash, expires_at, created_at) VALUES ('pr-1', 'u-sales-plain', 'h', '2099-01-01T00:00:00.000Z', ?)").run(now);
+
+    // Departments include EPC engineer roles
+    const teamRes = await callWorker(DB, 'tok-u-owner', 'GET', 'team/members');
+    assert.equal(teamRes.status, 200);
+    for (const dept of ['Project Engineer', 'Site Engineer', 'Electrical Engineer', 'Civil Engineer', 'Technical']) {
+      assert.ok(teamRes.json.departments.includes(dept), `Worker departments includes ${dept}`);
+    }
+
+    // Bulk delete removes u-sales-plain + its likes/gallery/resets/sessions and protects self/admin
+    const bulkDel = await callWorker(DB, 'tok-u-owner', 'POST', 'team/bulk', {
+      userIds: ['u-owner', 'u-admin', 'u-sales-plain'],
+      action: 'delete'
+    });
+    assert.equal(bulkDel.status, 200);
+    assert.equal(bulkDel.json.results[0].error, 'Cannot delete yourself');
+    assert.equal(bulkDel.json.results[1].error, 'Admin cannot be changed');
+    assert.equal(bulkDel.json.results[2].deleted, true);
+
+    assert.equal(sqlite.prepare("SELECT COUNT(*) AS n FROM member_likes WHERE liker_id = 'u-sales-plain' OR target_id = 'u-sales-plain'").get().n, 0);
+    assert.equal(sqlite.prepare("SELECT COUNT(*) AS n FROM gallery WHERE created_by = 'u-sales-plain'").get().n, 0);
+    assert.equal(sqlite.prepare("SELECT COUNT(*) AS n FROM password_resets WHERE user_id = 'u-sales-plain'").get().n, 0);
+    assert.equal(sqlite.prepare("SELECT COUNT(*) AS n FROM sessions WHERE user_id = 'u-sales-plain'").get().n, 0);
+
+    const logs = await callWorker(DB, 'tok-u-owner', 'GET', 'activity?limit=20');
+    assert.ok(logs.json.entries.some((e) => e.action === 'member.deleted' && e.targetId === 'u-sales-plain'));
+    assert.ok(logs.json.entries.some((e) => e.action === 'team.bulk_delete' && /1 succeeded/.test(e.detail)));
+
+    // Legacy users table missing department & full_access auto-heals via ensureUsersSchema
+    const { sqlite: legacySqlite, DB: legacyDb } = openWorkerDb();
+    try {
+      legacySqlite.exec(`
+        DROP TABLE IF EXISTS sessions;
+        DROP TABLE IF EXISTS users;
+        CREATE TABLE users (
+          id TEXT PRIMARY KEY,
+          email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+          name TEXT NOT NULL,
+          password_hash TEXT NOT NULL,
+          role TEXT NOT NULL DEFAULT 'sales',
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        CREATE TABLE sessions (
+          token TEXT PRIMARY KEY,
+          user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          expires_at TEXT NOT NULL,
+          created_at TEXT NOT NULL
+        );
+      `);
+      legacySqlite.prepare("INSERT INTO users (id, email, name, password_hash, role, created_at, updated_at) VALUES ('u-leg', 'owner@ktm.example', 'Legacy Owner', 'h', 'owner', ?, ?)").run(now, now);
+      legacySqlite.prepare("INSERT INTO sessions (token, user_id, expires_at, created_at) VALUES ('tok-leg-owner', 'u-leg', '2099-01-01T00:00:00.000Z', ?)").run(now);
+
+      const healedTeam = await callWorker(legacyDb, 'tok-leg-owner', 'GET', 'team/members');
+      assert.equal(healedTeam.status, 200);
+      assert.equal(healedTeam.json.members[0].fullAccess, true);
+      const deptSet = await callWorker(legacyDb, 'tok-leg-owner', 'POST', 'team/department', { userId: 'u-leg', department: 'Management' });
+      assert.equal(deptSet.status, 200);
+      assert.equal(deptSet.json.member.department, 'Management');
+    } finally {
+      legacySqlite.close();
+    }
+  } finally {
+    sqlite.close();
+  }
+
+  // Local server bulk delete cascade + departments parity
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'qs-bulk-local-'));
+  const now = '2026-11-21T10:00:00.000Z';
+  const pwHash = hashPassword('TestPass!123');
+  fs.writeFileSync(path.join(dataDir, 'db.json'), JSON.stringify({
+    users: [
+      { id: 'u-owner', email: 'owner@ktm.example', name: 'Owner', password_hash: pwHash, role: 'owner', role_custom: null, is_admin: 0, full_access: 1, created_at: now, updated_at: now },
+      { id: 'u-doomed', email: 'doomed@ktm.example', name: 'Doomed User', password_hash: pwHash, role: 'sales', role_custom: null, is_admin: 0, full_access: 0, created_at: now, updated_at: now }
+    ],
+    sessions: [
+      { token: 'tok-owner-1234', user_id: 'u-owner', expires_at: '2099-01-01T00:00:00.000Z', created_at: now },
+      { token: 'tok-doomed-1234', user_id: 'u-doomed', expires_at: '2099-01-01T00:00:00.000Z', created_at: now }
+    ],
+    proposals: [{ id: 'p-doomed', owner_id: 'u-doomed', title: 'X', status: 'draft', form: {}, created_at: now, updated_at: now }],
+    customers: [{ id: 'c-doomed', owner_id: 'u-doomed', name: 'Cust' }],
+    tasks: [{ id: 't-doomed', owner_id: 'u-doomed', title: 'Task' }],
+    notifications: [{ id: 'n-doomed', owner_id: 'u-doomed', title: 'Note' }],
+    member_likes: [{ liker_id: 'u-owner', target_id: 'u-doomed', created_at: now }],
+    versions: [], tokens: [], events: [], sends: [], gallery: [], activity_logs: []
+  }));
+  const { origin, child } = await startLocalServer(dataDir);
+  try {
+    const teamJson = await (await fetch(`${origin}/api/team/members`, {
+      headers: { Authorization: 'Bearer tok-owner-1234' }
+    })).json();
+    assert.ok(teamJson.departments.includes('Electrical Engineer'));
+
+    const res = await fetch(`${origin}/api/team/bulk`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer tok-owner-1234' },
+      body: JSON.stringify({ userIds: ['u-doomed'], action: 'delete' })
+    });
+    assert.equal(res.status, 200);
+    const saved = JSON.parse(fs.readFileSync(path.join(dataDir, 'db.json'), 'utf8'));
+    assert.equal(saved.users.length, 1);
+    assert.equal(saved.proposals.length, 0);
+    assert.equal(saved.customers.length, 0);
+    assert.equal(saved.tasks.length, 0);
+    assert.equal(saved.notifications.length, 0);
+    assert.equal(saved.member_likes.length, 0);
+  } finally {
+    child.kill('SIGKILL');
+    await new Promise((r) => child.once('exit', r));
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('16. Dashboard Sessions UI uses tokenPrefix, protects current session, handles Force Logout, Refresh, and Error Retry', async () => {
+  const html = fs.readFileSync(path.join(ROOT, 'dashboard.html'), 'utf8');
+  const apiJs = fs.readFileSync(path.join(ROOT, 'assets/js/platform-api.js'), 'utf8');
+  const dashJs = fs.readFileSync(path.join(ROOT, 'assets/js/dashboard.js'), 'utf8');
+
+  let sessions = [
+    { token: 'own12345…', tokenPrefix: 'own123456789abcd', isCurrent: true, userId: 'u-owner', userName: 'Owner User', userEmail: 'owner@ktm.example', userRole: 'owner', createdAt: '2026-11-21T10:00:00.000Z', expiresAt: '2099-01-01T00:00:00.000Z' },
+    { token: 'oth98765…', tokenPrefix: 'oth987654321wxyz', isCurrent: false, userId: 'u-sales', userName: 'CAD Lead', userEmail: 'cad@ktm.example', userRole: 'custom', userRoleCustom: 'CAD Lead', createdAt: '2026-11-21T10:05:00.000Z', expiresAt: '2099-01-01T00:00:00.000Z' }
+  ];
+  let failSessions = false;
+  let adminStatsHits = 0;
+  const deletedUrls = [];
+
+  const dom = new JSDOM(html, { url: 'https://studio.test/dashboard.html', runScripts: 'outside-only' });
+  try {
+  const jsonRes = (body, status = 200) => ({
+    ok: status >= 200 && status < 300,
+    status,
+    headers: { get: () => 'application/json' },
+    text: async () => JSON.stringify(body),
+    json: async () => body
+  });
+  dom.window.fetch = async (url, opts = {}) => {
+    const u = new URL(url, 'https://studio.test');
+    const pathname = u.pathname;
+    const method = String(opts.method || 'GET').toUpperCase();
+    if (pathname === '/api/health') return jsonRes({ ok: true });
+    if (pathname === '/api/auth/me') return jsonRes({ user: { id: 'u-owner', name: 'Owner User', email: 'owner@ktm.example', role: 'owner', roleLabel: 'Owner', canManageTeam: true, canWrite: true, profileDone: true } });
+    if (pathname === '/api/proposals') return jsonRes({ proposals: [] });
+    if (pathname === '/api/tasks') return jsonRes({ tasks: [] });
+    if (pathname === '/api/notifications') return jsonRes({ notifications: [], unread: 0 });
+    if (pathname === '/api/gallery') return jsonRes({ gallery: [] });
+    if (pathname === '/api/feedback') return jsonRes({ items: [], stats: {} });
+    if (pathname === '/api/team/members') return jsonRes({ members: [], departments: [], canManageTeam: true });
+    if (pathname === '/api/team/role-auth-status') return jsonRes({ locked: false, attemptsRemaining: 3, passwordConfigured: true });
+    if (pathname === '/api/admin/stats') { adminStatsHits++; return jsonRes({ members: 2, proposals: 0, activeSessions: sessions.length, activityToday: 1 }); }
+    if (pathname === '/api/sessions' && method === 'GET') {
+      if (failSessions) return jsonRes({ error: 'Sessions store offline' }, 500);
+      return jsonRes({ sessions });
+    }
+    if (pathname.startsWith('/api/sessions/') && method === 'DELETE') {
+      deletedUrls.push(pathname);
+      const prefix = decodeURIComponent(pathname.slice('/api/sessions/'.length));
+      sessions = sessions.filter((s) => !s.tokenPrefix.startsWith(prefix));
+      return jsonRes({ ok: true, self: false });
+    }
+    return jsonRes({});
+  };
+
+  dom.window.eval(apiJs);
+  dom.window.eval(dashJs);
+  await new Promise((r) => setTimeout(r, 80));
+
+  const document = dom.window.document;
+  document.getElementById('navSessions').click();
+  await new Promise((r) => setTimeout(r, 80));
+
+  const bodyHtml = document.getElementById('sessionsBody').innerHTML;
+  assert.ok(bodyHtml.includes('This session'), 'current session shows safe indicator instead of Force Logout');
+  assert.ok(bodyHtml.includes('CAD Lead'), 'custom role title renders in Sessions table');
+  const logoutBtn = document.querySelector('#sessionsBody .session-logout');
+  assert.ok(logoutBtn, 'other session renders Force Logout button');
+  assert.equal(logoutBtn.getAttribute('data-token'), 'oth987654321wxyz', 'button carries full tokenPrefix without ellipsis');
+
+  const statsBefore = adminStatsHits;
+  logoutBtn.click();
+  await new Promise((r) => setTimeout(r, 80));
+
+  assert.equal(deletedUrls[0], '/api/sessions/oth987654321wxyz');
+  assert.equal(document.getElementById('sessionsPill').textContent, '1 active');
+  assert.ok(adminStatsHits > statsBefore, 'forcing logout refreshes admin stats');
+
+  // Error + Retry + Refresh
+  failSessions = true;
+  document.getElementById('btnRefreshSessions').click();
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal(document.getElementById('sessionsPill').textContent, 'Unavailable');
+  const retryBtn = document.querySelector('#sessionsBody [data-sessions-retry]');
+  assert.ok(retryBtn, 'sessions load failure shows Retry button');
+
+  failSessions = false;
+  retryBtn.click();
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal(document.getElementById('sessionsPill').textContent, '1 active');
+  } finally {
+    dom.window.close();
+  }
+});
+
 
 
 

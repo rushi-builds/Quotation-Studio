@@ -85,14 +85,16 @@ const SCRYPT = { N: 1 << 15, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
 /* Deployed code marker. /api/health reports it so an operator can prove the
    running Worker is actually the build that contains the role changes,
    instead of inferring it from behaviour. Bump on every behaviour change. */
-const CODE_VERSION = 'activity-log-fix-r5';
+const CODE_VERSION = 'sessions-bulk-fix-r6';
 
 /* Departments are organisation labels, not roles: they decide who is the
    workspace's Super Admin, never what a role may do. A member may carry a
    department that is not in this list — the list only seeds the dropdown. */
 const DEPARTMENTS = [
   'Super Admin', 'Management', 'Sales', 'Estimation', 'Design', 'Procurement',
-  'Production', 'Stores', 'Quality', 'Dispatch', 'Site', 'Accounts', 'HR & Admin'
+  'Production', 'Stores', 'Quality', 'Dispatch', 'Site', 'Accounts', 'HR & Admin',
+  'Project Engineer', 'Site Engineer', 'Electrical Engineer', 'Civil Engineer',
+  'Technical'
 ];
 function departmentValue(raw) {
   return String(raw == null ? '' : raw).trim().replace(/\s+/g, ' ').slice(0, 40);
@@ -214,6 +216,38 @@ async function logActivity(db, request, actor, action, targetType, targetId, tar
       nowISO()
     );
   } catch (_) { /* keep primary workflow non-fatal if mock DB rejects DDL */ }
+}
+
+const USER_EXTRA_COLUMNS = [
+  ['role_custom', 'TEXT'],
+  ['is_admin', 'INTEGER NOT NULL DEFAULT 0'],
+  ['full_access', 'INTEGER NOT NULL DEFAULT 0'],
+  ['phone', "TEXT NOT NULL DEFAULT ''"],
+  ['profile_done', 'INTEGER NOT NULL DEFAULT 0'],
+  ['instagram_url', "TEXT NOT NULL DEFAULT ''"],
+  ['linkedin_url', "TEXT NOT NULL DEFAULT ''"],
+  ['custom_url', "TEXT NOT NULL DEFAULT ''"],
+  ['department', "TEXT NOT NULL DEFAULT ''"]
+];
+const usersSchemaReady = new WeakMap();
+async function ensureUsersSchema(db) {
+  let pending = usersSchemaReady.get(db);
+  if (!pending) {
+    pending = (async () => {
+      try {
+        const cols = await all(db, 'PRAGMA table_info(users)');
+        if (!Array.isArray(cols) || !cols.some((c) => c && c.name)) return;
+        const have = new Set(cols.map((c) => String(c.name || '').toLowerCase()));
+        for (const [col, def] of USER_EXTRA_COLUMNS) {
+          if (!have.has(col)) {
+            await run(db, `ALTER TABLE users ADD COLUMN ${col} ${def}`);
+          }
+        }
+      } catch (_) { /* keep non-fatal on mock DBs or unsupported dialects */ }
+    })().catch(() => { usersSchemaReady.delete(db); });
+    usersSchemaReady.set(db, pending);
+  }
+  await pending;
 }
 
 /* ---------- Welcome Email ---------- */
@@ -2094,6 +2128,7 @@ async function handleApi(request, env, url, ctx) {
   const parts = url.pathname.replace(/^\/api\/?/, '').split('/').filter(Boolean);
 
   try {
+    await ensureUsersSchema(db);
     if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS' &&
         !(parts[0] === 'auth' && parts[1] === 'oauth') && crossSiteBlocked(request, url, env)) {
       return json({
@@ -4288,13 +4323,17 @@ async function handleApi(request, env, url, ctx) {
     if (parts[0] === 'sessions' && method === 'GET') {
       if (!canManageTeam(user, env)) return json({ error: 'Insufficient access' }, 403);
       try {
+        const currentToken = sessionTokenFrom(request);
         const rows = await all(db,
-          `SELECT s.token, s.user_id, s.expires_at, s.created_at, u.name, u.email, u.role
+          `SELECT s.token, s.user_id, s.expires_at, s.created_at, u.name, u.email, u.role, u.role_custom
            FROM sessions s JOIN users u ON s.user_id = u.id
            WHERE s.expires_at > ? ORDER BY s.created_at DESC LIMIT 100`, nowISO());
         return json({ sessions: rows.map((r) => ({
           token: r.token.slice(0, 8) + '…',
-          userId: r.user_id, userName: r.name, userEmail: r.email, userRole: r.role,
+          tokenPrefix: r.token.slice(0, 16),
+          isCurrent: Boolean(currentToken && r.token === currentToken),
+          userId: r.user_id, userName: r.name, userEmail: r.email,
+          userRole: r.role, userRoleCustom: r.role_custom || null,
           expiresAt: r.expires_at, createdAt: r.created_at
         }))});
       } catch (e) {
@@ -4303,14 +4342,52 @@ async function handleApi(request, env, url, ctx) {
     }
     if (parts[0] === 'sessions' && parts[1] && method === 'DELETE') {
       if (!canManageTeam(user, env)) return json({ error: 'Insufficient access' }, 403);
-      const tokenPrefix = String(parts[1]);
-      /* Match by token prefix (we only show first 8 chars in the list). */
-      const matches = await all(db, "SELECT token FROM sessions WHERE token LIKE ?", tokenPrefix + '%');
+      const currentToken = sessionTokenFrom(request);
+      let rawPrefix = String(parts[1]);
+      try { rawPrefix = decodeURIComponent(rawPrefix); } catch (_) {}
+      const tokenPrefix = rawPrefix.replace(/[….\s]+$/g, '');
+      if (tokenPrefix.length < 6 || !/^[A-Za-z0-9_-]+$/.test(tokenPrefix)) {
+        return json({ error: 'Invalid session prefix' }, 400);
+      }
+      const escaped = tokenPrefix.replace(/[\\%_]/g, '\\$&');
+      const matches = await all(db, "SELECT token FROM sessions WHERE token LIKE ? ESCAPE '\\' LIMIT 2", escaped + '%');
       if (!matches.length) return json({ error: 'Session not found' }, 404);
-      await run(db, 'DELETE FROM sessions WHERE token = ?', matches[0].token);
-      await logActivity(db, request, user, 'session.force_logout', 'session', matches[0].token.slice(0, 8), '', 'Forced logout');
-      return json({ ok: true });
+      if (matches.length > 1) return json({ error: 'Session prefix matches multiple sessions; refresh and try again.' }, 409);
+      const targetToken = matches[0].token;
+      await run(db, 'DELETE FROM sessions WHERE token = ?', targetToken);
+      await logActivity(db, request, user, 'session.force_logout', 'session', targetToken.slice(0, 8), '', 'Forced logout');
+      return json({ ok: true, self: Boolean(currentToken && targetToken === currentToken) });
     }
+
+    const purgeAndDeleteMember = async (target) => {
+      const countOwned = async (table, column) => {
+        const r = await one(db, 'SELECT COUNT(*) AS n FROM ' + table + ' WHERE ' + column + ' = ?', target.id);
+        return Number((r && r.n) || 0);
+      };
+      const owned = {
+        proposals: await countOwned('proposals', 'owner_id'),
+        customers: await countOwned('customers', 'owner_id'),
+        tasks: await countOwned('tasks', 'owner_id'),
+        notifications: await countOwned('notifications', 'owner_id'),
+        galleryUploads: await countOwned('gallery', 'created_by'),
+        sessions: await countOwned('sessions', 'user_id')
+      };
+      await ensureAuthThrottle(db);
+      await run(db, 'DELETE FROM auth_throttles WHERE scope = ?', 'email:' + normalizeEmail(target.email));
+      try {
+        await run(db, 'DELETE FROM member_likes WHERE liker_id = ? OR target_id = ?', target.id, target.id);
+      } catch (e) { /* 007 not applied */ }
+      await run(db, 'DELETE FROM gallery WHERE created_by = ?', target.id);
+      await run(db, 'DELETE FROM sessions WHERE user_id = ?', target.id);
+      try {
+        await run(db, 'DELETE FROM password_resets WHERE user_id = ?', target.id);
+      } catch (e) { /* Table not present */ }
+      const removed = await run(db, 'DELETE FROM users WHERE id = ?', target.id);
+      if (!removed.meta || removed.meta.changes === 0) return null;
+      await logActivity(db, request, user, 'member.deleted', 'user', target.id, target.name,
+        'Deleted with ' + JSON.stringify(owned));
+      return owned;
+    };
 
     /* ---- Bulk Team Actions (POST /api/team/bulk) ---- */
     if (parts[0] === 'team' && parts[1] === 'bulk' && method === 'POST') {
@@ -4360,15 +4437,19 @@ async function handleApi(request, env, url, ctx) {
             results.push({ id: uid, error: 'Only Admin can remove another Admin' });
             continue;
           }
-          await run(db, 'DELETE FROM sessions WHERE user_id = ?', target.id);
-          await run(db, 'DELETE FROM users WHERE id = ?', target.id);
+          const owned = await purgeAndDeleteMember(target);
+          if (!owned) { results.push({ id: uid, error: 'Not found' }); continue; }
           results.push({ id: uid, ok: true, deleted: true });
         } else {
           results.push({ id: uid, error: 'Unknown action' });
         }
       }
-      await logActivity(db, request, user, 'team.bulk_' + action, 'team', '', '',
-        action + ' on ' + userIds.length + ' members');
+      const okCount = results.filter((r) => r.ok).length;
+      const failCount = results.length - okCount;
+      if (okCount > 0) {
+        await logActivity(db, request, user, 'team.bulk_' + action, 'team', '', '',
+          action + ': ' + okCount + ' succeeded' + (failCount ? ', ' + failCount + ' skipped' : ''));
+      }
       return json({ results });
     }
 
@@ -4436,47 +4517,8 @@ async function handleApi(request, env, url, ctx) {
       if (String(target.role || '').toLowerCase() === 'admin' && permissionRole(user, env) !== 'admin') {
         return json({ error: 'Only an Admin can remove another Admin account.' }, 403);
       }
-      const countOwned = async (table, column) => {
-        const r = await one(db, 'SELECT COUNT(*) AS n FROM ' + table + ' WHERE ' + column + ' = ?', target.id);
-        return Number((r && r.n) || 0);
-      };
-      const owned = {
-        proposals: await countOwned('proposals', 'owner_id'),
-        customers: await countOwned('customers', 'owner_id'),
-        tasks: await countOwned('tasks', 'owner_id'),
-        notifications: await countOwned('notifications', 'owner_id'),
-        galleryUploads: await countOwned('gallery', 'created_by'),
-        sessions: await countOwned('sessions', 'user_id')
-      };
-      await ensureAuthThrottle(db);
-      await run(db, 'DELETE FROM auth_throttles WHERE scope = ?', 'email:' + normalizeEmail(target.email));
-      /* Kudos rows point both ways — the ones this member gave and the ones it
-         received — and only the team list reads them, so they go with the
-         account instead of surviving as a count of a ghost. */
-      try {
-        await run(db, 'DELETE FROM member_likes WHERE liker_id = ? OR target_id = ?', target.id, target.id);
-      } catch (e) {
-        /* 007 not applied: there is nothing to purge. */
-      }
-      await run(db, 'DELETE FROM gallery WHERE created_by = ?', target.id);
-      /* Sessions are auth artefacts, not business records, so they go with the
-         account. The counts above were taken first, so the response still
-         reports how many there were. requireUser already refuses a deleted
-         member (its user lookup returns nothing), so this is hygiene rather
-         than a security fix — but a live session has no business outliving the
-         person it belongs to. */
-      await run(db, 'DELETE FROM sessions WHERE user_id = ?', target.id);
-      /* password_resets too — the local server already drops them (server.js),
-         so the Worker must not be the one that keeps them. */
-      try {
-        await run(db, 'DELETE FROM password_resets WHERE user_id = ?', target.id);
-      } catch (e) {
-        /* Table not present: nothing to purge. */
-      }
-      const removed = await run(db, 'DELETE FROM users WHERE id = ?', target.id);
-      if (!removed.meta || removed.meta.changes === 0) return json({ error: 'User not found' }, 404);
-      await logActivity(db, request, user, 'member.deleted', 'user', target.id, target.name,
-        'Deleted with ' + JSON.stringify(owned));
+      const owned = await purgeAndDeleteMember(target);
+      if (!owned) return json({ error: 'User not found' }, 404);
       return json({ ok: true, removed: Object.assign({ email: target.email, name: target.name }, owned) });
     }
 
