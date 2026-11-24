@@ -2550,22 +2550,48 @@
     filterStatus(status) { if ($('filterStatus')) $('filterStatus').value = status || ''; if ($('filterQ')) $('filterQ').value = ''; showPanel('proposals'); }
   };
 
-  /* DevTools F12 Console helper to view lock status or rotate the role authorization password. */
+  /* DevTools F12 Console helpers:
+       getRoleGuardPassword()               -> shows current guard password (System Admin only)
+       setRoleGuardPassword('newPassword')  -> changes guard password (System Admin directly, or pass (oldPw, newPw) for Owner) */
+  async function getRoleGuardPassword() {
+    const out = await api.getRoleAuthPassword();
+    if (out && out.password) {
+      console.log('[RoleGuard] Current password:', out.password);
+      return out.password;
+    }
+    const msg = (out && out.message) || 'Initial default guard password is active (hashed). Run setRoleGuardPassword("newPassword") to store a retrievable password.';
+    console.info('[RoleGuard]', msg);
+    return null;
+  }
+
+  async function setRoleGuardPassword(newOrCurrent, maybeNew) {
+    let currentPassword = '';
+    let newPassword = '';
+    if (typeof maybeNew === 'string' && maybeNew.length > 0) {
+      currentPassword = String(newOrCurrent || '');
+      newPassword = maybeNew;
+    } else {
+      newPassword = typeof newOrCurrent === 'string' ? newOrCurrent : '';
+    }
+    if (!newPassword) {
+      const msg = 'Usage: setRoleGuardPassword("newPassword")';
+      console.warn('[RoleGuard]', msg);
+      throw new Error(msg);
+    }
+    const out = await api.setRoleAuthPassword(currentPassword, newPassword);
+    toast('Role guard password updated');
+    console.log('[RoleGuard] Role guard password updated.');
+    return out;
+  }
+
+  window.getRoleGuardPassword = getRoleGuardPassword;
+  window.setRoleGuardPassword = setRoleGuardPassword;
+
   window.QSRoleAuth = {
     status: () => api.roleAuthStatus(),
-    async setPassword(currentPassword, newPassword) {
-      if (typeof newPassword !== 'string' || !newPassword) {
-        const msg = 'Usage: await QSRoleAuth.setPassword("CURRENT_PASSWORD", "NEW_PASSWORD")';
-        console.warn('[QSRoleAuth]', msg);
-        throw new Error(msg);
-      }
-      const out = await api.setRoleAuthPassword(String(currentPassword || ''), newPassword);
-      toast('Role authorization password updated');
-      return out;
-    },
-    changePassword(currentPassword, newPassword) {
-      return this.setPassword(currentPassword, newPassword);
-    }
+    getPassword: () => getRoleGuardPassword(),
+    setPassword: (a, b) => setRoleGuardPassword(a, b),
+    changePassword: (a, b) => setRoleGuardPassword(a, b)
   };
   /* ---------- boot ---------- */
   async function boot() {

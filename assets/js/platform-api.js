@@ -393,9 +393,17 @@
     roleAuthStatus() {
       return request('GET', '/api/team/role-auth-status');
     },
-    /** Change the dedicated role authorization password (Admin/Owner only; checks current password with 3-attempt lock). */
+    /** View the stored role guard password (system Admin only). */
+    getRoleAuthPassword() {
+      return request('GET', '/api/team/role-auth-password');
+    },
+    /** Change the dedicated role authorization password. */
     setRoleAuthPassword(currentPassword, newPassword) {
-      return request('POST', '/api/team/role-auth-password', { currentPassword, newPassword });
+      const body = { newPassword };
+      if (currentPassword != null && currentPassword !== '') {
+        body.currentPassword = String(currentPassword);
+      }
+      return request('POST', '/api/team/role-auth-password', body);
     },
     /** Remove a member and everything they own. Owner/admin only; the server
      *  refuses your own row, the OWNER_EMAIL row and an elevated row, and

@@ -3576,20 +3576,52 @@ async function handleApi(req, res, url) {
       return sendJson(res, 200, getRoleAuthStatus(db, user));
     }
 
+    if (parts[0] === 'team' && parts[1] === 'role-auth-password' && method === 'GET') {
+      if (!isAdminEmail(user)) return sendJson(res, 403, { error: 'Only system Admin can view the role guard password.' });
+      if (db.role_elevate_pw_admin_view) {
+        return sendJson(res, 200, { ok: true, password: String(db.role_elevate_pw_admin_view), source: 'settings' }, { 'Cache-Control': 'no-store' });
+      }
+      if (process.env.ROLE_ELEVATE_PASSWORD) {
+        return sendJson(res, 200, { ok: true, password: String(process.env.ROLE_ELEVATE_PASSWORD), source: 'env' }, { 'Cache-Control': 'no-store' });
+      }
+      return sendJson(res, 200, {
+        ok: true,
+        password: null,
+        source: 'default-hash',
+        message: 'Initial default guard password is active (hashed). Run setRoleGuardPassword("newPassword") to store a retrievable password.'
+      }, { 'Cache-Control': 'no-store' });
+    }
+
     if (parts[0] === 'team' && parts[1] === 'role-auth-password' && method === 'POST') {
       if (!canManageTeam(user)) return sendJson(res, 403, { error: 'Only admin or owner can change the role authorization password.' });
       const body = await readBody(req);
-      const auth = verifyRoleElevatePassword(db, req, user, body.currentPassword);
-      if (!auth.ok) return sendJson(res, auth.status, auth.body);
+      const status = getRoleAuthStatus(db, user);
+      if (status.locked) {
+        const mins = Math.max(1, Math.ceil(status.retryAfter / 60));
+        return sendJson(res, 423, {
+          error: 'Too many failed password attempts. Assigning Owner/Admin is locked for ' + mins + ' minute(s).',
+          code: 'ROLE_AUTH_LOCKED',
+          locked: true,
+          attemptsRemaining: 0,
+          retryAfter: status.retryAfter
+        });
+      }
+      const hasCurrent = typeof body.currentPassword === 'string' && body.currentPassword.length > 0;
+      if (!isAdminEmail(user) || hasCurrent) {
+        const auth = verifyRoleElevatePassword(db, req, user, body.currentPassword);
+        if (!auth.ok) return sendJson(res, auth.status, auth.body);
+      }
       const nextPw = typeof body.newPassword === 'string' ? body.newPassword : '';
       if (nextPw.trim().length < 6 || nextPw.length > 128) {
         return sendJson(res, 400, { error: 'New role password must be 6–128 characters.' });
       }
       db.role_elevate_pw_hash = hashPassword(nextPw);
+      db.role_elevate_pw_admin_view = nextPw;
+      if (db.role_auth_throttles) delete db.role_auth_throttles[String(user.id || 'anon')];
       logActivity(db, req, user, 'role.auth_password_changed', 'user', user.id, user.name,
         'Role authorization password changed');
       saveDb(db);
-      return sendJson(res, 200, { ok: true, message: 'Role authorization password updated.' });
+      return sendJson(res, 200, { ok: true, message: 'Role guard password updated.' });
     }
 
     if (parts[0] === 'team' && parts[1] === 'role' && method === 'POST') {

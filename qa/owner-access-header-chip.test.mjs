@@ -622,6 +622,22 @@ test('Cloudflare Worker enforces 3-attempt password gate + lock + runtime passwo
     assert.equal(adminAttemptNoPw.json.code, 'ROLE_AUTH_REQUIRED');
     const adminAttemptWithPw = await callWorker(DB, 'tok-u-owner', 'POST', 'team/role', { userId: 'u-viewer', role: 'admin', confirmPassword: 'Rotated!999' }, gateEnv);
     assert.equal(adminAttemptWithPw.status, 400);
+
+    // 6. GET /api/team/role-auth-password is Admin-only (403 for Owner & Manager; returns rotated password for Admin)
+    assert.equal((await callWorker(DB, 'tok-u-owner', 'GET', 'team/role-auth-password', undefined, gateEnv)).status, 403);
+    assert.equal((await callWorker(DB, 'tok-u-manager', 'GET', 'team/role-auth-password', undefined, gateEnv)).status, 403);
+    const adminGet = await callWorker(DB, 'tok-u-admin', 'GET', 'team/role-auth-password', undefined, gateEnv);
+    assert.equal(adminGet.status, 200);
+    assert.equal(adminGet.json.password, 'Rotated!999');
+
+    // Clear Admin lock and test 1-arg setRoleGuardPassword('AdminSet!777') for Admin
+    sqlite.prepare('DELETE FROM auth_throttles WHERE scope = ?').run('role-elevate:u-admin');
+    const adminOneArg = await callWorker(DB, 'tok-u-admin', 'POST', 'team/role-auth-password', { newPassword: 'AdminSet!777' }, gateEnv);
+    assert.equal(adminOneArg.status, 200);
+    assert.equal((await callWorker(DB, 'tok-u-admin', 'GET', 'team/role-auth-password', undefined, gateEnv)).json.password, 'AdminSet!777');
+    assert.equal((await callWorker(DB, 'tok-u-owner', 'POST', 'team/role', { userId: 'u-viewer', role: 'owner', confirmPassword: 'AdminSet!777' }, gateEnv)).status, 200);
+    // Owner still cannot call 1-arg setRoleGuardPassword without currentPassword
+    assert.equal((await callWorker(DB, 'tok-u-owner', 'POST', 'team/role-auth-password', { newPassword: 'Hijack!123' }, gateEnv)).status, 403);
   } finally {
     sqlite.close();
   }
@@ -656,9 +672,14 @@ test('Local Node Server matches 3-attempt password gate + rotation + persistent 
   };
 
   try {
-    // Owner rotates password via API and promotes sales to owner using the new password
+    // Admin can set 1-arg password and read it via GET /api/team/role-auth-password; Owner cannot read it
+    assert.equal((await hit('tok-u-owner', 'GET', 'team/role-auth-password')).status, 403);
+    assert.equal((await hit('tok-u-admin', 'POST', 'team/role-auth-password', { newPassword: 'LocalAdmin!1' })).status, 200);
+    assert.equal((await hit('tok-u-admin', 'GET', 'team/role-auth-password')).json.password, 'LocalAdmin!1');
+
+    // Owner rotates password via 2-arg API and promotes sales to owner using the new password
     assert.equal((await hit('tok-u-owner', 'POST', 'team/role', { userId: 'u-sales', role: 'owner', confirmPassword: 'bad' })).status, 403);
-    assert.equal((await hit('tok-u-owner', 'POST', 'team/role-auth-password', { currentPassword: 'GateTest!2026', newPassword: 'Rotated!999' })).status, 200);
+    assert.equal((await hit('tok-u-owner', 'POST', 'team/role-auth-password', { currentPassword: 'LocalAdmin!1', newPassword: 'Rotated!999' })).status, 200);
     const ok = await hit('tok-u-owner', 'POST', 'team/role', { userId: 'u-sales', role: 'owner', confirmPassword: 'Rotated!999' });
     assert.equal(ok.status, 200);
     assert.equal(ok.json.member.role, 'owner');
@@ -727,11 +748,16 @@ test('Dashboard UI opens #roleAuthDialog on Owner assignment, supports QSRoleAut
       if (pathname === '/api/team/role-auth-status') {
         return jsonRes({ locked, attemptsRemaining: locked ? 0 : (3 - fails), retryAfter: locked ? 900 : 0, fails });
       }
+      if (pathname === '/api/team/role-auth-password' && method === 'GET') {
+        return jsonRes({ ok: true, password: activeGatePw, source: 'settings' });
+      }
       if (pathname === '/api/team/role-auth-password' && method === 'POST') {
-        const authFail = checkPw(body && body.currentPassword);
-        if (authFail) return authFail;
+        if (body && body.currentPassword != null) {
+          const authFail = checkPw(body.currentPassword);
+          if (authFail) return authFail;
+        }
         activeGatePw = body.newPassword;
-        return jsonRes({ ok: true, message: 'Role authorization password updated.' });
+        return jsonRes({ ok: true, message: 'Role guard password updated.' });
       }
       if (pathname === '/api/team/role' && method === 'POST') {
         if (body.role === 'owner' || body.role === 'admin') {
@@ -771,8 +797,12 @@ test('Dashboard UI opens #roleAuthDialog on Owner assignment, supports QSRoleAut
     window.QSDash.showSettings('team');
     await new Promise((r) => setTimeout(r, 60));
 
-    // 0. DevTools Console helper QSRoleAuth.setPassword rotates password cleanly
-    const rot = await window.QSRoleAuth.setPassword('Secret!123', 'Updated!456');
+    // 0. DevTools Console helpers getRoleGuardPassword() & setRoleGuardPassword('newPassword')
+    assert.equal(await window.getRoleGuardPassword(), 'Secret!123');
+    const rot1 = await window.setRoleGuardPassword('AdminPass!789');
+    assert.equal(rot1.ok, true);
+    assert.equal(await window.getRoleGuardPassword(), 'AdminPass!789');
+    const rot = await window.QSRoleAuth.setPassword('AdminPass!789', 'Updated!456');
     assert.equal(rot.ok, true);
     assert.equal(activeGatePw, 'Updated!456');
 
