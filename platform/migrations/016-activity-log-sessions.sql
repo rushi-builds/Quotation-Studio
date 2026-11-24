@@ -4,7 +4,7 @@
 -- Activity log: audit trail for admin actions.
 CREATE TABLE IF NOT EXISTS activity_logs (
   id          TEXT PRIMARY KEY,
-  actor_id    TEXT NOT NULL REFERENCES users(id) ON DELETE SET NULL,
+  actor_id    TEXT DEFAULT '' REFERENCES users(id) ON DELETE SET NULL,
   actor_name  TEXT NOT NULL DEFAULT '',
   actor_email TEXT NOT NULL DEFAULT '',
   action      TEXT NOT NULL,

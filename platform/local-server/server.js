@@ -80,7 +80,7 @@ const RECOVERY_429 = 'Too many requests. Please try again in a few minutes.';
    so /api/health reports the same version whichever backend serves it.
    Both backends carry the customer-feedback route, so both report the same
    marker; qa/roles-parity.test.js fails the build if they ever diverge. */
-const CODE_VERSION = 'roles-admin-assign-r4';
+const CODE_VERSION = 'activity-log-fix-r5';
 
 /* ---------- tiny helpers ---------- */
 function nowISO() { return new Date().toISOString(); }
@@ -1884,6 +1884,7 @@ async function handleApi(req, res, url) {
       authThrottleSuccess(email);
       const ttlMs = remember ? SESSION_DAYS * 864e5 : SESSION_HOURS_SHORT * 3600 * 1000;
       const sess = createSession(db, user, ttlMs);
+      logActivity(db, req, user, 'auth.login', 'session', '', user.name, remember ? 'Signed in (remember me)' : 'Signed in');
       saveDb(db);
       return sendJson(res, 200, { user: publicUser(user), token: sess.token, expiresAt: sess.expiresAt }, authSuccessHeaders(sess.token, req, remember));
     }
@@ -1891,7 +1892,10 @@ async function handleApi(req, res, url) {
     if (parts[0] === 'auth' && parts[1] === 'logout' && method === 'POST') {
       const token = sessionTokenFrom(req);
       if (token) {
+        const sess = (db.sessions || []).find((s) => s.token === token);
+        const sessUser = sess ? (db.users || []).find((u) => u.id === sess.user_id) : null;
         db.sessions = (db.sessions || []).filter((s) => s.token !== token);
+        if (sessUser) logActivity(db, req, sessUser, 'auth.logout', 'session', '', sessUser.name, 'Signed out');
         saveDb(db);
       }
       return sendJson(res, 200, { ok: true }, {
@@ -2058,6 +2062,7 @@ async function handleApi(req, res, url) {
       // proven control of the mailbox, and stale cookies must not outlive that.
       revokeUserSessions(db, user.id, null);
       authThrottleSuccess(user.email);
+      logActivity(db, req, user, 'auth.password_changed', 'user', user.id, user.name, 'Reset via verification code');
       saveDb(db);
       return sendJson(res, 200, { ok: true, message: 'Password updated. You can sign in now.' });
     }
@@ -2082,6 +2087,7 @@ async function handleApi(req, res, url) {
       user.updated_at = nowISO();
       const keep = sessionTokenFrom(req);
       revokeUserSessions(db, user.id, keep);
+      logActivity(db, req, user, 'auth.password_changed', 'user', user.id, user.name, 'Changed own password');
       saveDb(db);
       return sendJson(res, 200, {
         ok: true,
@@ -2221,6 +2227,7 @@ async function handleApi(req, res, url) {
          "update your role and info" nudge and appears in no gate. */
       user.profile_done = 1;
       user.updated_at = nowISO();
+      logActivity(db, req, user, 'auth.profile_updated', 'user', user.id, next.name, next.department ? 'Dept: ' + next.department : '');
       saveDb(db);
       return sendJson(res, 200, { user: publicUser(user) });
     }
@@ -2692,6 +2699,7 @@ async function handleApi(req, res, url) {
       };
       item.url='/api/gallery/file/'+encodeURIComponent(item.id);
       db.gallery.push(item);
+      logActivity(db, req, user, 'gallery.uploaded', 'gallery', item.id, item.caption || finalName, 'Category: ' + item.category);
       saveDb(db);
       return sendJson(res, 201, { gallery: item });
     }
@@ -2702,6 +2710,7 @@ async function handleApi(req, res, url) {
       const gone = db.gallery[ix];
       db.gallery.splice(ix, 1);
       try { fs.unlinkSync(path.join(GALLERY_DIR, path.basename(gone.file || ''))); } catch (_) {}
+      logActivity(db, req, user, 'gallery.deleted', 'gallery', gone.id, gone.caption || gone.file || gone.id, '');
       saveDb(db);
       return sendJson(res, 200, { ok: true });
     }
@@ -2791,6 +2800,7 @@ async function handleApi(req, res, url) {
         updated_at: nowISO()
       };
       db.proposals.push(row);
+      logActivity(db, req, user, 'proposal.created', 'proposal', row.id, row.title || row.ref, row.ref || '');
       saveDb(db);
       return sendJson(res, 201, { proposal: proposalFull(row) });
     }
@@ -2821,6 +2831,7 @@ async function handleApi(req, res, url) {
           });
         }
       }
+      const prevStatus = row.status;
       const meta = metaFromBody(body, row);
       if (body.status) row.status = body.status;
       if (body.customerId !== undefined) row.customer_id = body.customerId;
@@ -2848,19 +2859,23 @@ async function handleApi(req, res, url) {
       }
       row.revision = proposalRevision(row) + 1;
       row.updated_at = nowISO();
+      if (body.status && body.status !== prevStatus) {
+        logActivity(db, req, user, 'proposal.status_changed', 'proposal', row.id, row.title || row.ref, (prevStatus || 'draft') + ' -> ' + row.status);
+      }
       saveDb(db);
       return sendJson(res, 200, { proposal: proposalFull(row) });
     }
 
     if (parts[0] === 'proposals' && parts[1] && parts.length === 2 && method === 'DELETE') {
       if (!canWrite) return sendJson(res, 403, { error: 'Your role can view data but cannot delete proposals.' });
-      const before = (db.proposals || []).length;
+      const gone = (db.proposals || []).find((p) => p.id === parts[1] && inScope(scope, p));
+      if (!gone) {
+        return sendJson(res, 404, { error: 'Proposal not found' });
+      }
       db.proposals = (db.proposals || []).filter(
         (p) => !(p.id === parts[1] && inScope(scope, p))
       );
-      if (db.proposals.length === before) {
-        return sendJson(res, 404, { error: 'Proposal not found' });
-      }
+      logActivity(db, req, user, 'proposal.deleted', 'proposal', gone.id, gone.title || gone.ref || gone.id, gone.ref || '');
       saveDb(db);
       return sendJson(res, 200, { ok: true });
     }
@@ -2898,6 +2913,7 @@ async function handleApi(req, res, url) {
         updated_at: nowISO()
       };
       db.proposals.push(copy);
+      logActivity(db, req, user, 'proposal.duplicated', 'proposal', copy.id, copy.title || copy.ref, 'From ' + (row.ref || row.id));
       saveDb(db);
       return sendJson(res, 201, { proposal: proposalFull(copy) });
     }
@@ -2955,6 +2971,7 @@ async function handleApi(req, res, url) {
         event_type: 'version_published',
         meta: { snapshotSha256: version.snapshot_sha256 }
       });
+      logActivity(db, req, user, 'proposal.published', 'proposal', row.id, row.title || row.ref, 'v' + version.version_label);
       saveDb(db);
       return sendJson(res, 201, {
         version: publicVersion(version),
@@ -3022,6 +3039,7 @@ async function handleApi(req, res, url) {
         open_count: 0
       };
       db.tokens.push(tokenRow);
+      logActivity(db, req, user, 'link.created', 'proposal', row.id, row.title || row.ref, tokenRow.label || 'Customer link');
       saveDb(db);
       return sendJson(res, 201, {
         version: publicVersion(version),
@@ -3042,6 +3060,7 @@ async function handleApi(req, res, url) {
         event_type: 'link_revoked',
         meta: {}
       });
+      logActivity(db, req, user, 'link.revoked', 'link', tok.id, tok.label || tok.proposal_id, '');
       saveDb(db);
       return sendJson(res, 200, { access: publicToken(tok, null) });
     }
@@ -3234,6 +3253,7 @@ async function handleApi(req, res, url) {
         event_type: 'send_drafted',
         meta: { channel, sendId: sendRow.id }
       });
+      logActivity(db, req, user, 'send.prepared', 'proposal', row.id, row.title || row.ref, channel);
       saveDb(db);
 
       const launch = {
@@ -3310,6 +3330,7 @@ async function handleApi(req, res, url) {
         event_type: 'send_state_' + next,
         meta: { sendId: sendRow.id, channel: sendRow.channel }
       });
+      logActivity(db, req, user, 'send.updated', 'send', sendRow.id, sendRow.recipient_name || sendRow.channel, sendRow.channel + ': ' + next);
       saveDb(db);
       return sendJson(res, 200, { send: publicSend(sendRow) });
     }
@@ -3364,7 +3385,7 @@ async function handleApi(req, res, url) {
             meta: (() => { try { return JSON.parse(e.meta_json || '{}'); } catch (_) { return {}; } })()
           };
         });
-      return sendJson(res, 200, { activity: list });
+      return sendJson(res, 200, { activity: list, events: list });
     }
 
     if (parts[0] === 'tasks' && parts.length === 1 && method === 'GET') {
@@ -3412,6 +3433,7 @@ async function handleApi(req, res, url) {
         completed_at: null
       };
       db.tasks.push(task);
+      logActivity(db, req, user, 'task.created', 'task', task.id, task.title, dueAt ? 'Due ' + dueAt.slice(0, 10) : '');
       saveDb(db);
       return sendJson(res, 201, { task: publicTask(task) });
     }
@@ -3446,6 +3468,7 @@ async function handleApi(req, res, url) {
           task.due_at = new Date(t).toISOString();
         }
       }
+      const prevTaskStatus = task.status;
       if (body.status) {
         if (!['open', 'done', 'cancelled'].includes(body.status)) {
           return sendJson(res, 400, { error: 'Invalid task status' });
@@ -3455,15 +3478,19 @@ async function handleApi(req, res, url) {
         if (body.status === 'open') task.completed_at = null;
       }
       task.updated_at = nowISO();
+      if (body.status && body.status !== prevTaskStatus) {
+        logActivity(db, req, user, 'task.updated', 'task', task.id, task.title, (prevTaskStatus || 'open') + ' -> ' + task.status);
+      }
       saveDb(db);
       return sendJson(res, 200, { task: publicTask(task) });
     }
 
     if (parts[0] === 'tasks' && parts[1] && parts.length === 2 && method === 'DELETE') {
       if (!canWrite) return sendJson(res, 403, { error: 'Your role can view tasks but cannot delete them.' });
-      const before = (db.tasks || []).length;
+      const gone = (db.tasks || []).find((t) => t.id === parts[1] && inScope(scope, t));
+      if (!gone) return sendJson(res, 404, { error: 'Task not found' });
       db.tasks = (db.tasks || []).filter((t) => !(t.id === parts[1] && inScope(scope, t)));
-      if (db.tasks.length === before) return sendJson(res, 404, { error: 'Task not found' });
+      logActivity(db, req, user, 'task.deleted', 'task', gone.id, gone.title || gone.id, '');
       saveDb(db);
       return sendJson(res, 200, { ok: true });
     }
@@ -3760,7 +3787,12 @@ async function handleApi(req, res, url) {
     /* ---- Activity Log (GET /api/activity?limit=... or /api/admin/activity) ---- */
     if (((parts[0] === 'activity' && parts.length === 1) || (parts[0] === 'admin' && parts[1] === 'activity')) && method === 'GET') {
       if (!canManageTeam(user)) return sendJson(res, 403, { error: 'Insufficient access' });
-      const entries = (db.activity_logs || []).slice(0, 200).map((r) => ({
+      const rawLimit = Number(url.searchParams.get('limit') || 50);
+      const limit = Math.min(Math.max(1, Number.isFinite(rawLimit) ? rawLimit : 50), 200);
+      const before = url.searchParams.get('before') || null;
+      let logs = (db.activity_logs || []).slice().sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
+      if (before) logs = logs.filter((r) => String(r.created_at || '') < before);
+      const entries = logs.slice(0, limit).map((r) => ({
         id: r.id, actorName: r.actor_name, actorEmail: r.actor_email,
         action: r.action, targetType: r.target_type, targetId: r.target_id,
         targetName: r.target_name, detail: r.detail, ip: r.ip, createdAt: r.created_at

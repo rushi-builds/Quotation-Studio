@@ -96,11 +96,11 @@
               <span class="ico" aria-hidden="true">↗</span
               ><span class="label">Studio Pulse</span>
             </button
-            ><button type="button" class="nav-item" data-panel="activity" id="navActivity" hidden>
+            ><button type="button" class="nav-item" data-settings-nav="activity" id="navActivity" hidden>
               <span class="ico" aria-hidden="true">◇</span
               ><span class="label">Activity Log</span>
             </button
-            ><button type="button" class="nav-item" data-panel="sessions" id="navSessions" hidden>
+            ><button type="button" class="nav-item" data-settings-nav="sessions" id="navSessions" hidden>
               <span class="ico" aria-hidden="true">◇</span
               ><span class="label">Sessions</span>
             </button>
@@ -1260,7 +1260,10 @@
                 <section class="card settings-section" id="activityCard" data-settings-section="activity" hidden>
                   <div class="card-head">
                     <h2>Activity Log</h2>
-                    <span class="count-pill" id="activityPill">Audit Trail</span>
+                    <div style="display:flex;gap:8px;align-items:center;">
+                      <button type="button" class="btn btn-sm btn-secondary" id="btnRefreshActivity">Refresh</button>
+                      <span class="count-pill" id="activityPill">Audit Trail</span>
+                    </div>
                   </div>
                   <p class="sub">Every action in your workspace, recorded. Admin, role changes, access grants — all here.</p>
                   <div class="table-wrap">
@@ -1268,7 +1271,7 @@
                       <thead>
                         <tr><th>TIME</th><th>WHO</th><th>ACTION</th><th>TARGET</th><th>DETAIL</th><th>IP</th></tr>
                       </thead>
-                      <tbody id="activityBody">
+                      <tbody id="activityLogBody">
                         <tr><td colspan="6" class="empty">Loading activity…</td></tr>
                       </tbody>
                     </table>
@@ -1634,9 +1637,9 @@
     </dialog>
 
     <div id="toast" role="status"></div>
-      <script src="assets/js/platform-api.js?v=team-ui7"></script>
-      <script src="assets/js/dashboard.js?v=team-ui7"></script>
-      <script src="assets/js/dashboard-home.js?v=team-ui7"></script>
+      <script src="assets/js/platform-api.js?v=team-ui8"></script>
+      <script src="assets/js/dashboard.js?v=team-ui8"></script>
+      <script src="assets/js/dashboard-home.js?v=team-ui8"></script>
     <script src="assets/js/finance.js?v=finance-fixes1"></script>
     <script src="assets/js/equipment.js?v=workspace7-ai4"></script>
     <script src="assets/js/assistant-actions.js?v=workspace7-ai4"></script>
