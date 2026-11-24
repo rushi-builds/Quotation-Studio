@@ -8,15 +8,18 @@ CREATE TABLE IF NOT EXISTS users (
   email         TEXT NOT NULL UNIQUE COLLATE NOCASE,
   name          TEXT NOT NULL,
   password_hash TEXT NOT NULL,
-  /* owner | sales | viewer | custom — custom uses role_custom title */
+  /* admin | owner | manager | sales | production | site_engineer | viewer | custom — custom uses role_custom title */
   role          TEXT NOT NULL DEFAULT 'sales'
-                CHECK (role IN ('owner', 'sales', 'viewer', 'custom')),
+                CHECK (role IN ('admin', 'owner', 'manager', 'sales', 'production', 'site_engineer', 'viewer', 'custom')),
   role_custom   TEXT,
   /* Elevation flag, deliberately NOT a `role` value: it outranks owner without
      changing the role, so no label and no role-reading code moves when it is
      set. Only the designated ADMIN_EMAIL login may set or clear it, and only on
      its own row. Existing databases gain it via migrations/005-is-admin.sql. */
   is_admin      INTEGER NOT NULL DEFAULT 0,
+  /* Proposal visibility flag (0/1). Admin and Owner always have full access;
+     non-admin/non-owner members only see all proposals when granted here. */
+  full_access   INTEGER NOT NULL DEFAULT 0,
   /* Contact number for the team panel. Display data only: never read during
      authentication, never part of a gate. Existing databases gain it via
      migrations/006-profile-info.sql. */

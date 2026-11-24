@@ -22,14 +22,18 @@ const ROOT = path.resolve(__dirname, '..');
 function openWorkerDb() {
   const sqlite = new DatabaseSync(':memory:');
   let schema = fs.readFileSync(path.join(ROOT, 'platform/schema.sql'), 'utf8');
-  schema = schema.replace(
-    "CHECK (role IN ('owner', 'sales', 'viewer', 'custom'))",
-    "CHECK (role IN ('admin', 'owner', 'manager', 'sales', 'production', 'site_engineer', 'viewer', 'custom'))"
-  );
-  schema = schema.replace(
-    'is_admin      INTEGER NOT NULL DEFAULT 0,',
-    'is_admin      INTEGER NOT NULL DEFAULT 0,\n  full_access   INTEGER NOT NULL DEFAULT 0,'
-  );
+  if (!schema.includes("'admin'")) {
+    schema = schema.replace(
+      "CHECK (role IN ('owner', 'sales', 'viewer', 'custom'))",
+      "CHECK (role IN ('admin', 'owner', 'manager', 'sales', 'production', 'site_engineer', 'viewer', 'custom'))"
+    );
+  }
+  if (!schema.includes('full_access')) {
+    schema = schema.replace(
+      'is_admin      INTEGER NOT NULL DEFAULT 0,',
+      'is_admin      INTEGER NOT NULL DEFAULT 0,\n  full_access   INTEGER NOT NULL DEFAULT 0,'
+    );
+  }
   sqlite.exec(schema);
   sqlite.exec(fs.readFileSync(path.join(ROOT, 'platform/migrations/016-activity-log-sessions.sql'), 'utf8'));
 
@@ -115,7 +119,7 @@ test('Cloudflare Worker enforces strict admin/owner team & role access even with
 
     const health = await callWorker(DB, null, 'GET', 'health');
     assert.equal(health.status, 200);
-    assert.equal(health.json.codeVersion, 'roles-owner-only-r3');
+    assert.equal(health.json.codeVersion, 'roles-admin-assign-r4');
 
     // Non-owner sales account with full_access=1 and department="Civil Engineer"
     const meSalesFa = await callWorker(DB, 'tok-u-sales-fa', 'GET', 'auth/me');
@@ -272,7 +276,7 @@ test('Local Node Server matches Worker owner-only team/role access & health code
 
   try {
     const health = await hit(null, 'GET', 'health');
-    assert.equal(health.json.codeVersion, 'roles-owner-only-r3');
+    assert.equal(health.json.codeVersion, 'roles-admin-assign-r4');
 
     const salesMe = await hit('tok-u-sales-fa', 'GET', 'auth/me');
     assert.equal(salesMe.json.user.canManageTeam, false);
@@ -333,7 +337,7 @@ async function mountDashboardDom({ userPayload, membersPayload = [], onApi = nul
       if (custom) return custom;
     }
     if (pathname === '/api/auth/me') return jsonRes({ user: userPayload });
-    if (pathname === '/api/health') return jsonRes({ ok: true, codeVersion: 'roles-owner-only-r3', storage: 'd1', features: {} });
+    if (pathname === '/api/health') return jsonRes({ ok: true, codeVersion: 'roles-admin-assign-r4', storage: 'd1', features: {} });
     if (pathname === '/api/proposals') return jsonRes({ proposals: [] });
     if (pathname === '/api/tasks') return jsonRes({ tasks: [] });
     if (pathname === '/api/notifications') return jsonRes({ notifications: [] });
@@ -616,12 +620,26 @@ test('Cloudflare Worker enforces 3-attempt password gate + lock + runtime passwo
     assert.equal(ownerStatusAfter.json.attemptsRemaining, 3);
     assert.equal(ownerStatusAfter.json.locked, false);
 
-    // Trying to assign 'admin' requires password verification too, and still blocks system-only 'admin' with 400
+    // Assigning 'admin' requires password verification and promotes cleanly with fullAccess + admin permissions
     const adminAttemptNoPw = await callWorker(DB, 'tok-u-owner', 'POST', 'team/role', { userId: 'u-viewer', role: 'admin' }, gateEnv);
     assert.equal(adminAttemptNoPw.status, 403);
     assert.equal(adminAttemptNoPw.json.code, 'ROLE_AUTH_REQUIRED');
     const adminAttemptWithPw = await callWorker(DB, 'tok-u-owner', 'POST', 'team/role', { userId: 'u-viewer', role: 'admin', confirmPassword: 'Rotated!999' }, gateEnv);
-    assert.equal(adminAttemptWithPw.status, 400);
+    assert.equal(adminAttemptWithPw.status, 200);
+    assert.equal(adminAttemptWithPw.json.member.role, 'admin');
+    assert.equal(adminAttemptWithPw.json.member.isAdmin, true);
+    assert.equal(adminAttemptWithPw.json.member.isSystemAdmin, false);
+    assert.equal(adminAttemptWithPw.json.member.fullAccess, true);
+    assert.equal(adminAttemptWithPw.json.member.canManageTeam, true);
+    // Owner cannot demote, reset password, or remove a promoted Admin; cannot revoke fullAccess on Admin/Owner
+    assert.equal((await callWorker(DB, 'tok-u-owner', 'POST', 'team/role', { userId: 'u-viewer', role: 'sales' }, gateEnv)).status, 403);
+    assert.equal((await callWorker(DB, 'tok-u-owner', 'POST', 'team/reset-password', { userId: 'u-viewer', newPassword: 'Hijack!999' }, gateEnv)).status, 403);
+    assert.equal((await callWorker(DB, 'tok-u-owner', 'DELETE', 'team/members/u-viewer', undefined, gateEnv)).status, 403);
+    assert.equal((await callWorker(DB, 'tok-u-admin', 'POST', 'team/access', { userId: 'u-viewer', fullAccess: false }, gateEnv)).status, 400);
+    // Promoted Admin CANNOT read role-auth-password (System Admin only)
+    assert.equal((await callWorker(DB, 'tok-u-viewer', 'GET', 'team/role-auth-password', undefined, gateEnv)).status, 403);
+    // Demote u-viewer back to viewer as System Admin
+    assert.equal((await callWorker(DB, 'tok-u-admin', 'POST', 'team/role', { userId: 'u-viewer', role: 'viewer' }, gateEnv)).status, 200);
 
     // 6. GET /api/team/role-auth-password is Admin-only (403 for Owner & Manager; returns rotated password for Admin)
     assert.equal((await callWorker(DB, 'tok-u-owner', 'GET', 'team/role-auth-password', undefined, gateEnv)).status, 403);
@@ -896,4 +914,220 @@ test('Dashboard UI opens #roleAuthDialog on Owner assignment, supports QSRoleAut
     dom.window.close();
   }
 });
+
+test('Worker & Local Server support assignable Admin role, auto fullAccess, custom Admin/Owner normalization, and hierarchy protection', async () => {
+  const { sqlite, DB } = openWorkerDb();
+  const gateEnv = { ROLE_ELEVATE_PASSWORD_HASH: hashPassword('GateTest!2026') };
+  try {
+    seedWorkerUsers(sqlite);
+
+    // Health + team/members advertise assignable 'admin' role
+    const health = await callWorker(DB, null, 'GET', 'health', undefined, gateEnv);
+    assert.ok(health.json.features.roles.includes('admin'));
+    const team = await callWorker(DB, 'tok-u-admin', 'GET', 'team/members', undefined, gateEnv);
+    assert.ok(team.json.roles.some((r) => r.id === 'admin' && r.canManageTeam === true));
+    assert.equal(team.json.members.find((m) => m.id === 'u-admin').isSystemAdmin, true);
+    assert.equal(team.json.members.find((m) => m.id === 'u-owner').isSystemAdmin, false);
+
+    // Registering a new member with role='admin' requires confirmPassword and grants fullAccess + admin permissions
+    assert.equal((await callWorker(DB, 'tok-u-admin', 'POST', 'auth/register', { name: 'New Admin', email: 'newadmin@ktm.example', password: 'Password!123', role: 'admin', department: 'Management' }, gateEnv)).status, 403);
+    const regAdmin = await callWorker(DB, 'tok-u-admin', 'POST', 'auth/register', { name: 'New Admin', email: 'newadmin@ktm.example', password: 'Password!123', role: 'admin', department: 'Management', confirmPassword: 'GateTest!2026' }, gateEnv);
+    assert.equal(regAdmin.status, 201);
+    assert.equal(regAdmin.json.member.role, 'admin');
+    assert.equal(regAdmin.json.member.isAdmin, true);
+    assert.equal(regAdmin.json.member.isSystemAdmin, false);
+    assert.equal(regAdmin.json.member.fullAccess, true);
+    assert.equal(regAdmin.json.member.canManageTeam, true);
+
+    // Typing custom title 'Admin' normalizes to role='admin' after password verification
+    const customAdmin = await callWorker(DB, 'tok-u-admin', 'POST', 'team/role', { userId: 'u-sales-plain', role: 'custom', title: 'Admin', confirmPassword: 'GateTest!2026' }, gateEnv);
+    assert.equal(customAdmin.status, 200);
+    assert.equal(customAdmin.json.member.role, 'admin');
+    assert.equal(customAdmin.json.member.roleCustom, null);
+    assert.equal(customAdmin.json.member.fullAccess, true);
+
+    // Promoted Admin can see all proposals & manage team, and System Admin can demote via bulk
+    const promotedProps = await callWorker(DB, 'tok-u-sales-plain', 'GET', 'proposals', undefined, gateEnv);
+    assert.equal(promotedProps.json.proposals.length, 2);
+    const bulkDemote = await callWorker(DB, 'tok-u-admin', 'POST', 'team/bulk', { userIds: ['u-sales-plain'], action: 'role', role: 'sales' }, gateEnv);
+    assert.equal(bulkDemote.status, 200);
+    assert.equal(bulkDemote.json.results[0].ok, true);
+
+    // Bulk promote to 'admin' requires password and succeeds with fullAccess=true
+    const bulkAdminFail = await callWorker(DB, 'tok-u-admin', 'POST', 'team/bulk', { userIds: ['u-sales-plain'], action: 'role', role: 'admin' }, gateEnv);
+    assert.equal(bulkAdminFail.status, 403);
+    const bulkAdminOk = await callWorker(DB, 'tok-u-admin', 'POST', 'team/bulk', { userIds: ['u-sales-plain'], action: 'role', role: 'admin', confirmPassword: 'GateTest!2026' }, gateEnv);
+    assert.equal(bulkAdminOk.status, 200);
+    assert.equal((await callWorker(DB, 'tok-u-sales-plain', 'GET', 'auth/me', undefined, gateEnv)).json.user.fullAccess, true);
+
+    // Owner cannot demote, bulk-change, delete, or reset password on promoted Admin
+    assert.equal((await callWorker(DB, 'tok-u-owner', 'POST', 'team/bulk', { userIds: ['u-sales-plain'], action: 'role', role: 'viewer' }, gateEnv)).json.results[0].error, 'Only Admin can change another Admin');
+    assert.equal((await callWorker(DB, 'tok-u-owner', 'POST', 'team/bulk', { userIds: ['u-sales-plain'], action: 'delete' }, gateEnv)).json.results[0].error, 'Only Admin can remove another Admin');
+  } finally {
+    sqlite.close();
+  }
+
+  // Local Server parity check
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'qs-admin-assign-local-'));
+  const now = '2026-11-21T10:00:00.000Z';
+  const pwHash = hashLocalPassword('TestPass!123');
+  const dbJson = {
+    users: [
+      { id: 'u-admin', email: 'rushidhumal.04@gmail.com', name: 'Rushi Dhumal', password_hash: pwHash, role: 'admin', role_custom: null, department: 'Super Admin', is_admin: 1, full_access: 1, phone: '', profile_done: 1, created_at: now, updated_at: now },
+      { id: 'u-owner', email: 'owner@ktm.example', name: 'Workspace Owner', password_hash: pwHash, role: 'owner', role_custom: null, department: 'Management', is_admin: 0, full_access: 1, phone: '', profile_done: 1, created_at: now, updated_at: now },
+      { id: 'u-sales', email: 'sales@ktm.example', name: 'Sales Rep', password_hash: pwHash, role: 'sales', role_custom: null, department: 'Civil Engineer', is_admin: 0, full_access: 0, phone: '', profile_done: 1, created_at: now, updated_at: now }
+    ],
+    sessions: [
+      { token: 'tok-u-admin', user_id: 'u-admin', expires_at: '2099-01-01T00:00:00.000Z', created_at: now },
+      { token: 'tok-u-owner', user_id: 'u-owner', expires_at: '2099-01-01T00:00:00.000Z', created_at: now }
+    ],
+    proposals: [], customers: [], tasks: [], notifications: [], activity_logs: []
+  };
+  fs.writeFileSync(path.join(dataDir, 'db.json'), JSON.stringify(dbJson, null, 2));
+
+  const { origin, child } = await startLocalServer(dataDir, { ROLE_ELEVATE_PASSWORD_HASH: hashPassword('GateTest!2026') });
+  const hit = async (token, method, p, body) => {
+    const res = await fetch(origin + '/api/' + p, {
+      method,
+      headers: { 'Content-Type': 'application/json', ...(token ? { 'X-QS-Session': token } : {}) },
+      ...(body !== undefined && method !== 'GET' ? { body: JSON.stringify(body) } : {})
+    });
+    return { status: res.status, json: await res.json() };
+  };
+  try {
+    const reg = await hit('tok-u-admin', 'POST', 'auth/register', { name: 'Local Admin', email: 'la@ktm.example', password: 'Password!123', role: 'admin', department: 'Technical', confirmPassword: 'GateTest!2026' });
+    assert.equal(reg.status, 201);
+    assert.equal(reg.json.member.role, 'admin');
+    assert.equal(reg.json.member.fullAccess, true);
+    assert.equal(reg.json.member.isSystemAdmin, false);
+
+    assert.equal((await hit('tok-u-owner', 'POST', 'team/role', { userId: reg.json.member.id, role: 'sales' })).status, 403);
+    assert.equal((await hit('tok-u-owner', 'POST', 'team/reset-password', { userId: reg.json.member.id, newPassword: 'Hijack!999' })).status, 403);
+    assert.equal((await hit('tok-u-admin', 'POST', 'team/role', { userId: reg.json.member.id, role: 'sales' })).status, 200);
+  } finally {
+    child.kill('SIGTERM');
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('Dashboard UI renders Admin option, role+dept cells, Admin header chip with dept, and auto-checks Full Access', async () => {
+  const accessCalls = [];
+  const registerCalls = [];
+  const membersPayload = [
+    { id: 'u-sysadmin', name: 'Rushi Dhumal', email: 'rushidhumal.04@gmail.com', role: 'admin', roleLabel: 'Admin', department: 'Super Admin', isAdmin: true, isSystemAdmin: true, fullAccess: true, canManageTeam: true },
+    { id: 'u-promoted', name: 'Civil Admin', email: 'cadmin@ktm.example', role: 'admin', roleLabel: 'Admin', department: 'Civil Engineer', isAdmin: true, isSystemAdmin: false, fullAccess: true, canManageTeam: true },
+    { id: 'u-sales-fa', name: 'Field Sales', email: 'field@ktm.example', role: 'sales', roleLabel: 'Editor', department: 'Sales', isAdmin: false, isSystemAdmin: false, fullAccess: true, canManageTeam: false }
+  ];
+
+  // 1. Promoted Admin logs in: header chip displays 'Admin · Civil Engineer' and Team table keeps promoted Admin editable while System Admin stays permanent
+  const { dom, window, document } = await mountDashboardDom({
+    userPayload: {
+      id: 'u-promoted',
+      name: 'Civil Admin',
+      email: 'cadmin@ktm.example',
+      role: 'admin',
+      roleLabel: 'Admin',
+      department: 'Civil Engineer',
+      isAdmin: true,
+      isSystemAdmin: false,
+      fullAccess: true,
+      canWrite: true,
+      canManageTeam: true,
+      seesAll: true
+    },
+    membersPayload,
+    onApi: async (method, pathname, body, jsonRes) => {
+      if (pathname === '/api/auth/register' && method === 'POST') {
+        registerCalls.push(body);
+        return jsonRes({ member: { id: 'm-admin-new', ...body, role: 'admin', isAdmin: true, isSystemAdmin: false, fullAccess: true } }, 201);
+      }
+      if (pathname === '/api/team/access' && method === 'POST') {
+        accessCalls.push(body);
+        return jsonRes({ ok: true, fullAccess: !!body.fullAccess });
+      }
+      if (pathname === '/api/team/role-auth-status') {
+        return jsonRes({ locked: false, attemptsRemaining: 3, retryAfter: 0 });
+      }
+      return null;
+    }
+  });
+  try {
+    assert.equal(document.getElementById('chipRole').textContent.trim(), 'Admin · Civil Engineer');
+    window.QSDash.showSettings('team');
+    await new Promise((r) => setTimeout(r, 60));
+
+    // Both Add Member and Bulk Role selects include 'admin'
+    assert.ok([...document.querySelectorAll('#amRole option')].some((o) => o.value === 'admin'));
+    assert.ok([...document.querySelectorAll('#bulkRoleSelect option')].some((o) => o.value === 'admin'));
+
+    // System Admin shows 'Admin (permanent)' and stays locked; promoted Admin is editable for Admin viewer
+    assert.equal(document.querySelector('tr[data-member="u-sysadmin"] .team-perm-label').textContent.trim(), 'Admin (permanent)');
+    const promotedRoleSel = document.querySelector('tr[data-member="u-promoted"] .team-role-select');
+    assert.ok(promotedRoleSel);
+    assert.equal(promotedRoleSel.value, 'admin');
+
+    // Role column renders true role badge + department sub-label cleanly (and skips redundant All proposals on Admin)
+    const promotedCell = document.querySelector('tr[data-member="u-promoted"] .team-role-cell');
+    assert.equal(promotedCell.querySelector('.badge-dept').textContent.trim(), 'Admin');
+    assert.equal(promotedCell.querySelector('.team-dept-sub').textContent.trim(), 'Civil Engineer');
+    assert.equal(promotedCell.querySelector('.badge-full-view'), null);
+
+    const salesFaCell = document.querySelector('tr[data-member="u-sales-fa"] .team-role-cell');
+    assert.equal(salesFaCell.querySelector('.badge-dept').textContent.trim(), 'Editor');
+    assert.equal(salesFaCell.querySelector('.team-dept-sub').textContent.trim(), 'Sales');
+    assert.ok(salesFaCell.querySelector('.badge-full-view'));
+
+    // Add Member: picking 'admin' auto-checks and disables #amFullAccess and skips redundant setTeamAccess
+    document.getElementById('btnAddMember').click();
+    const amRole = document.getElementById('amRole');
+    const amFa = document.getElementById('amFullAccess');
+    amRole.value = 'admin';
+    amRole.dispatchEvent(new window.Event('change', { bubbles: true }));
+    assert.equal(amFa.checked, true);
+    assert.equal(amFa.disabled, true);
+
+    document.getElementById('amName').value = 'Third Admin';
+    document.getElementById('amEmail').value = 'a3@ktm.example';
+    document.getElementById('amPassword').value = 'MemberPass!123';
+    document.getElementById('amSave').click();
+    await new Promise((r) => setTimeout(r, 30));
+    assert.match(document.getElementById('raSub').textContent, /Assigning Admin role/);
+    document.getElementById('raPassword').value = 'GateTest!2026';
+    document.getElementById('raConfirm').click();
+    await new Promise((r) => setTimeout(r, 50));
+    assert.equal(registerCalls.length, 1);
+    assert.equal(registerCalls[0].role, 'admin');
+    assert.equal(accessCalls.length, 0);
+  } finally {
+    dom.window.close();
+  }
+
+  // 2. Owner cannot edit promoted Admin in UI -> shows 'Admin (Admin only)'
+  const { dom: ownerDom, window: ownerWin, document: ownerDoc } = await mountDashboardDom({
+    userPayload: {
+      id: 'u-owner',
+      name: 'Workspace Owner',
+      email: 'owner@ktm.example',
+      role: 'owner',
+      roleLabel: 'Owner',
+      department: 'Management',
+      isAdmin: false,
+      isSystemAdmin: false,
+      fullAccess: true,
+      canWrite: true,
+      canManageTeam: true,
+      seesAll: true
+    },
+    membersPayload
+  });
+  try {
+    ownerWin.QSDash.showSettings('team');
+    await new Promise((r) => setTimeout(r, 60));
+    assert.equal(ownerDoc.querySelector('tr[data-member="u-promoted"] .team-perm-label').textContent.trim(), 'Admin (Admin only)');
+    assert.equal(ownerDoc.querySelector('tr[data-member="u-sysadmin"] .team-perm-label').textContent.trim(), 'Admin (permanent)');
+  } finally {
+    ownerDom.window.close();
+  }
+});
+
 
