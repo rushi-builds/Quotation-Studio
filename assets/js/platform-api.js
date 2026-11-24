@@ -207,11 +207,15 @@
       catch (_) { return null; }
     },
     me() { return request('GET', '/api/auth/me'); },
-    register(name, email, password, role, department) {
+    register(name, email, password, role, department, confirmPassword) {
       /* role is free text from Create account — server maps Owner/Sales/Viewer or stores custom. */
-      return request('POST', '/api/auth/register', {
+      const body = {
         name, email, password, role: role || '', department: department || ''
-      });
+      };
+      if (confirmPassword != null && confirmPassword !== '') {
+        body.confirmPassword = String(confirmPassword);
+      }
+      return request('POST', '/api/auth/register', body);
     },
     login(email, password, remember) {
       /* remember === true ticks "Remember me": a 30-day cookie and session row.
@@ -377,10 +381,17 @@
     setTeamDepartment(userId, department) {
       return request('POST', '/api/team/department', { userId, department: department || '' });
     },
-    setTeamRole(userId, role, roleCustom) {
+    setTeamRole(userId, role, roleCustom, confirmPassword) {
       const body = { userId, role };
       if (roleCustom != null) body.roleCustom = String(roleCustom).trim();
+      if (confirmPassword != null && confirmPassword !== '') {
+        body.confirmPassword = String(confirmPassword);
+      }
       return request('POST', '/api/team/role', body);
+    },
+    /** 3-attempt lock status before elevating a member to Owner/Admin. */
+    roleAuthStatus() {
+      return request('GET', '/api/team/role-auth-status');
     },
     /** Remove a member and everything they own. Owner/admin only; the server
      *  refuses your own row, the OWNER_EMAIL row and an elevated row, and

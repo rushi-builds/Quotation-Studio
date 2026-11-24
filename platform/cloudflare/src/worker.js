@@ -85,7 +85,7 @@ const SCRYPT = { N: 1 << 15, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
 /* Deployed code marker. /api/health reports it so an operator can prove the
    running Worker is actually the build that contains the role changes,
    instead of inferring it from behaviour. Bump on every behaviour change. */
-const CODE_VERSION = 'roles-owner-only-r1';
+const CODE_VERSION = 'roles-owner-only-r2';
 
 /* Departments are organisation labels, not roles: they decide who is the
    workspace's Super Admin, never what a role may do. A member may carry a
@@ -1082,6 +1082,121 @@ function authLimited(retryAfterSec) {
   });
 }
 
+/* 3-attempt password gate before assigning Owner/Admin role. Stored in D1
+   `auth_throttles` under `'role-elevate:' + actor.id` so refreshing or switching
+   isolates never resets the 3-attempt lock. */
+const ROLE_AUTH_MAX_ATTEMPTS = 3;
+const ROLE_AUTH_LOCK_MS = 15 * 60 * 1000;
+function roleAuthScope(actor) {
+  return 'role-elevate:' + String((actor && actor.id) || 'anon');
+}
+async function getRoleAuthStatus(db, actor) {
+  await ensureAuthThrottle(db);
+  const now = Date.now();
+  const scope = roleAuthScope(actor);
+  const row = await one(db, 'SELECT * FROM auth_throttles WHERE scope = ?', scope);
+  if (row && row.blocked_until && now < row.blocked_until) {
+    const retryAfter = Math.max(1, Math.ceil((row.blocked_until - now) / 1000));
+    return { locked: true, attemptsRemaining: 0, retryAfter, fails: ROLE_AUTH_MAX_ATTEMPTS };
+  }
+  if (row && row.blocked_until && now >= row.blocked_until) {
+    await run(db, 'DELETE FROM auth_throttles WHERE scope = ?', scope);
+    return { locked: false, attemptsRemaining: ROLE_AUTH_MAX_ATTEMPTS, retryAfter: 0, fails: 0 };
+  }
+  const fails = Number((row && row.fails) || 0);
+  return {
+    locked: false,
+    attemptsRemaining: Math.max(0, ROLE_AUTH_MAX_ATTEMPTS - fails),
+    retryAfter: 0,
+    fails
+  };
+}
+async function verifyRoleElevatePassword(db, request, actor, confirmPassword) {
+  const status = await getRoleAuthStatus(db, actor);
+  if (status.locked) {
+    const mins = Math.max(1, Math.ceil(status.retryAfter / 60));
+    return {
+      ok: false,
+      status: 423,
+      body: {
+        error: 'Too many failed password attempts. Assigning Owner/Admin is locked for ' + mins + ' minute(s).',
+        code: 'ROLE_AUTH_LOCKED',
+        locked: true,
+        attemptsRemaining: 0,
+        retryAfter: status.retryAfter
+      }
+    };
+  }
+  if (!actor || !actor.password_hash || String(actor.password_hash).startsWith('oauth-only$')) {
+    return {
+      ok: false,
+      status: 403,
+      body: {
+        error: 'Set an account password in Security settings before assigning Owner or Admin roles.',
+        code: 'ROLE_AUTH_NO_PASSWORD',
+        locked: false,
+        attemptsRemaining: status.attemptsRemaining
+      }
+    };
+  }
+  const pw = typeof confirmPassword === 'string' ? confirmPassword : '';
+  if (!pw) {
+    return {
+      ok: false,
+      status: 403,
+      body: {
+        error: 'Account password is required to assign Owner or Admin role.',
+        code: 'ROLE_AUTH_REQUIRED',
+        requiresPassword: true,
+        locked: false,
+        attemptsRemaining: status.attemptsRemaining
+      }
+    };
+  }
+  if (verifyPassword(pw, actor.password_hash)) {
+    await run(db, 'DELETE FROM auth_throttles WHERE scope = ?', roleAuthScope(actor));
+    return { ok: true };
+  }
+  const fails = status.fails + 1;
+  const remaining = Math.max(0, ROLE_AUTH_MAX_ATTEMPTS - fails);
+  const locked = fails >= ROLE_AUTH_MAX_ATTEMPTS;
+  const blockedUntil = locked ? Date.now() + ROLE_AUTH_LOCK_MS : 0;
+  await run(
+    db,
+    `INSERT INTO auth_throttles (scope, fails, blocked_until, window_start, window_count)
+     VALUES (?, ?, ?, 0, 0)
+     ON CONFLICT(scope) DO UPDATE SET fails = excluded.fails, blocked_until = excluded.blocked_until`,
+    roleAuthScope(actor), locked ? ROLE_AUTH_MAX_ATTEMPTS : fails, blockedUntil
+  );
+  if (locked) {
+    await logActivity(db, request, actor, 'role.auth_locked', 'user', actor.id, actor.name,
+      'Role elevation locked after 3 failed password attempts');
+    return {
+      ok: false,
+      status: 423,
+      body: {
+        error: 'Too many failed password attempts. Assigning Owner/Admin is locked for 15 minutes.',
+        code: 'ROLE_AUTH_LOCKED',
+        locked: true,
+        attemptsRemaining: 0,
+        retryAfter: Math.ceil(ROLE_AUTH_LOCK_MS / 1000)
+      }
+    };
+  }
+  await logActivity(db, request, actor, 'role.auth_failed', 'user', actor.id, actor.name,
+    'Failed role elevation password (' + remaining + ' attempt(s) left)');
+  return {
+    ok: false,
+    status: 403,
+    body: {
+      error: 'Incorrect password. ' + remaining + ' attempt(s) left before lock.',
+      code: 'ROLE_AUTH_INVALID',
+      locked: false,
+      attemptsRemaining: remaining
+    }
+  };
+}
+
 /* Password recovery has its OWN budget. Reusing the sign-in throttle would be
    wrong on both counts: a recovery REQUEST is not a failure, so counting it in
    `fails` would lock the address out for legitimate use, and a failed CODE check
@@ -1972,7 +2087,13 @@ async function handleApi(request, env, url, ctx) {
       else if (roleKey === 'production') role = 'production';
       else if (roleKey === 'site_engineer') role = 'site_engineer';
       else if (roleKey === 'viewer') role = 'viewer';
-      else { role = 'custom'; roleCustom = String(body.role || '').trim(); }
+      else if (roleKey !== 'admin') { role = 'custom'; roleCustom = String(body.role || '').trim(); }
+
+      /* Require 3-attempt verified actor password whenever creating Owner (or attempting Admin). */
+      if (role === 'owner' || roleKey === 'admin') {
+        const auth = await verifyRoleElevatePassword(db, request, actor, body.confirmPassword);
+        if (!auth.ok) return json(auth.body, auth.status);
+      }
 
       /* Never allow setting admin role through this route. */
       if (roleKey === 'admin') return json({ error: 'Admin role is assigned by the system only.' }, 400);
@@ -3765,6 +3886,11 @@ async function handleApi(request, env, url, ctx) {
       });
     }
 
+    if (parts[0] === 'team' && parts[1] === 'role-auth-status' && method === 'GET') {
+      if (!canManageTeam(user, env)) return json({ error: 'Only admin or owner can view role lock status.' }, 403);
+      return json(await getRoleAuthStatus(db, user));
+    }
+
     if (parts[0] === 'team' && parts[1] === 'role' && method === 'POST') {
       /* Admin or owner can change roles. Admin role itself cannot be changed
          by anyone — it's permanent for the ADMIN_EMAIL account. */
@@ -3799,11 +3925,6 @@ async function handleApi(request, env, url, ctx) {
         return json({ member: selfMemberPayload(target, env) });
       }
 
-      /* Cannot assign 'admin' role to anyone — it's system-assigned only. */
-      if (wanted === 'admin') {
-        return json({ error: 'Admin role is assigned by the system only.' }, 400);
-      }
-
       /* Parse the role. */
       const wKey = wanted.replace(/\s+/g, '_');
       let newRole = 'sales', roleCustom = null;
@@ -3822,6 +3943,19 @@ async function handleApi(request, env, url, ctx) {
       else if (rawTitle) {
         newRole = ['owner','manager','sales','production','site_engineer','viewer'].includes(wKey) ? wKey : 'sales';
         roleCustom = rawTitle.trim().slice(0, 60);
+      }
+
+      /* Assigning Owner or Admin always requires verifying the actor's password
+         (max 3 failed attempts before 15-min lock), even for Admin/Owner. */
+      const customKey = (roleCustom || rawTitle || '').trim().toLowerCase().replace(/\s+/g, '_');
+      if (newRole === 'owner' || wanted === 'admin' || customKey === 'owner' || customKey === 'admin') {
+        const auth = await verifyRoleElevatePassword(db, request, user, body.confirmPassword);
+        if (!auth.ok) return json(auth.body, auth.status);
+      }
+
+      /* Cannot assign 'admin' role to anyone — it's system-assigned only. */
+      if (wanted === 'admin' || customKey === 'admin') {
+        return json({ error: 'Admin role is assigned by the system only.' }, 400);
       }
 
       /* Clear full_access when assigning any non-owner role so a demoted
@@ -3967,6 +4101,15 @@ async function handleApi(request, env, url, ctx) {
       const userIds = Array.isArray(body.userIds) ? body.userIds : [];
       const action = String(body.action || '');
       if (!userIds.length) return json({ error: 'No members selected.' }, 400);
+      if (action === 'role') {
+        let bulkRole = String(body.role || '').toLowerCase().replace(/\s+/g, '_');
+        if (bulkRole === 'editor') bulkRole = 'sales';
+        if (bulkRole === 'owner' || bulkRole === 'admin') {
+          const auth = await verifyRoleElevatePassword(db, request, user, body.confirmPassword);
+          if (!auth.ok) return json(auth.body, auth.status);
+          if (bulkRole === 'admin') return json({ error: 'Admin role is assigned by the system only.' }, 400);
+        }
+      }
       const results = [];
       for (const uid of userIds) {
         const target = await one(db, 'SELECT * FROM users WHERE id = ?', uid);

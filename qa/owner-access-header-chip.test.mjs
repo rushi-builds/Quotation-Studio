@@ -51,8 +51,15 @@ function openWorkerDb() {
   return { sqlite, DB };
 }
 
+function hashPassword(pw) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(pw, salt, 32, { N: 32768, r: 8, p: 1, maxmem: 64 * 1024 * 1024 }).toString('hex');
+  return `scrypt$${salt}$${derived}`;
+}
+
 function seedWorkerUsers(sqlite) {
   const now = '2026-11-21T10:00:00.000Z';
+  const pwHash = hashPassword('TestPass!123');
   const rows = [
     { id: 'u-admin', email: 'rushidhumal.04@gmail.com', name: 'Rushi Dhumal', role: 'admin', department: 'Super Admin', is_admin: 1, full_access: 1 },
     { id: 'u-owner', email: 'owner@ktm.example', name: 'Workspace Owner', role: 'owner', department: 'Management', is_admin: 0, full_access: 1 },
@@ -63,11 +70,11 @@ function seedWorkerUsers(sqlite) {
   ];
   const insUser = sqlite.prepare(
     `INSERT INTO users (id, email, name, password_hash, role, role_custom, is_admin, full_access, department, created_at, updated_at)
-     VALUES (?, ?, ?, 'unused', ?, NULL, ?, ?, ?, ?, ?)`
+     VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)`
   );
   const insSess = sqlite.prepare('INSERT INTO sessions (token, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)');
   for (const u of rows) {
-    insUser.run(u.id, u.email, u.name, u.role, u.is_admin, u.full_access, u.department, now, now);
+    insUser.run(u.id, u.email, u.name, pwHash, u.role, u.is_admin, u.full_access, u.department, now, now);
     insSess.run('tok-' + u.id, u.id, '2099-01-01T00:00:00.000Z', now);
   }
   sqlite.prepare(
@@ -107,7 +114,7 @@ test('Cloudflare Worker enforces strict admin/owner team & role access even with
 
     const health = await callWorker(DB, null, 'GET', 'health');
     assert.equal(health.status, 200);
-    assert.equal(health.json.codeVersion, 'roles-owner-only-r1');
+    assert.equal(health.json.codeVersion, 'roles-owner-only-r2');
 
     // Non-owner sales account with full_access=1 and department="Civil Engineer"
     const meSalesFa = await callWorker(DB, 'tok-u-sales-fa', 'GET', 'auth/me');
@@ -181,9 +188,7 @@ test('Cloudflare Worker enforces strict admin/owner team & role access even with
 });
 
 function hashLocalPassword(pw) {
-  const salt = crypto.randomBytes(16);
-  const derived = crypto.scryptSync(pw, salt, 64, { N: 32768, r: 8, p: 1, maxmem: 64 * 1024 * 1024 });
-  return `scrypt$32768$8$1$${salt.toString('hex')}$${derived.toString('hex')}`;
+  return hashPassword(pw);
 }
 
 async function startLocalServer(dataDir) {
@@ -265,7 +270,7 @@ test('Local Node Server matches Worker owner-only team/role access & health code
 
   try {
     const health = await hit(null, 'GET', 'health');
-    assert.equal(health.json.codeVersion, 'roles-owner-only-r1');
+    assert.equal(health.json.codeVersion, 'roles-owner-only-r2');
 
     const salesMe = await hit('tok-u-sales-fa', 'GET', 'auth/me');
     assert.equal(salesMe.json.user.canManageTeam, false);
@@ -294,7 +299,7 @@ test('Local Node Server matches Worker owner-only team/role access & health code
   }
 });
 
-async function mountDashboardDom({ userPayload, membersPayload = [] }) {
+async function mountDashboardDom({ userPayload, membersPayload = [], onApi = null }) {
   const html = fs.readFileSync(path.join(ROOT, 'dashboard.html'), 'utf8');
   const dom = new JSDOM(html, { url: 'https://studio.test/dashboard.html', pretendToBeVisual: true, runScripts: 'outside-only' });
   const { window } = dom;
@@ -312,6 +317,8 @@ async function mountDashboardDom({ userPayload, membersPayload = [] }) {
 
   window.fetch = async (url, init = {}) => {
     const pathname = new URL(String(url), 'https://studio.test').pathname;
+    const method = (init.method || 'GET').toUpperCase();
+    const parsedBody = init.body ? (() => { try { return JSON.parse(init.body); } catch { return null; } })() : null;
     const jsonRes = (data, status = 200) => ({
       ok: status >= 200 && status < 300,
       status,
@@ -319,8 +326,12 @@ async function mountDashboardDom({ userPayload, membersPayload = [] }) {
       async json() { return data; },
       async text() { return JSON.stringify(data); }
     });
+    if (onApi) {
+      const custom = await onApi(method, pathname, parsedBody, jsonRes);
+      if (custom) return custom;
+    }
     if (pathname === '/api/auth/me') return jsonRes({ user: userPayload });
-    if (pathname === '/api/health') return jsonRes({ ok: true, codeVersion: 'roles-owner-only-r1', storage: 'd1', features: {} });
+    if (pathname === '/api/health') return jsonRes({ ok: true, codeVersion: 'roles-owner-only-r2', storage: 'd1', features: {} });
     if (pathname === '/api/proposals') return jsonRes({ proposals: [] });
     if (pathname === '/api/tasks') return jsonRes({ tasks: [] });
     if (pathname === '/api/notifications') return jsonRes({ notifications: [] });
@@ -518,3 +529,311 @@ test('Owner sees Team & roles, All proposals badge, Engineer dept options, and B
     dom.window.close();
   }
 });
+
+test('Cloudflare Worker enforces 3-attempt password gate + lock when assigning Owner/Admin (even for Admin/Owner)', async () => {
+  const { sqlite, DB } = openWorkerDb();
+  try {
+    seedWorkerUsers(sqlite);
+
+    // 1. Even Admin cannot set Owner without password -> 403 ROLE_AUTH_REQUIRED (3 attempts left)
+    const st0 = await callWorker(DB, 'tok-u-admin', 'GET', 'team/role-auth-status');
+    assert.equal(st0.status, 200);
+    assert.equal(st0.json.locked, false);
+    assert.equal(st0.json.attemptsRemaining, 3);
+
+    const noPw = await callWorker(DB, 'tok-u-admin', 'POST', 'team/role', { userId: 'u-sales-plain', role: 'owner' });
+    assert.equal(noPw.status, 403);
+    assert.equal(noPw.json.code, 'ROLE_AUTH_REQUIRED');
+    assert.equal(noPw.json.attemptsRemaining, 3);
+
+    // 2. Wrong passwords count down 2 -> 1 -> Locked (423)
+    const bad1 = await callWorker(DB, 'tok-u-admin', 'POST', 'team/role', { userId: 'u-sales-plain', role: 'owner', confirmPassword: 'wrong-1' });
+    assert.equal(bad1.status, 403);
+    assert.equal(bad1.json.code, 'ROLE_AUTH_INVALID');
+    assert.equal(bad1.json.attemptsRemaining, 2);
+
+    const bad2 = await callWorker(DB, 'tok-u-admin', 'POST', 'team/bulk', { userIds: ['u-sales-plain'], action: 'role', role: 'owner', confirmPassword: 'wrong-2' });
+    assert.equal(bad2.status, 403);
+    assert.equal(bad2.json.code, 'ROLE_AUTH_INVALID');
+    assert.equal(bad2.json.attemptsRemaining, 1);
+
+    const bad3 = await callWorker(DB, 'tok-u-admin', 'POST', 'auth/register', { name: 'New Owner', email: 'newowner@ktm.example', password: 'NewUser!123', role: 'owner', confirmPassword: 'wrong-3' });
+    assert.equal(bad3.status, 423);
+    assert.equal(bad3.json.code, 'ROLE_AUTH_LOCKED');
+    assert.equal(bad3.json.locked, true);
+    assert.equal(bad3.json.attemptsRemaining, 0);
+
+    // 3. Once locked, even the RIGHT password is blocked with 423 across role, bulk, register, and custom 'Owner' title
+    const stLocked = await callWorker(DB, 'tok-u-admin', 'GET', 'team/role-auth-status');
+    assert.equal(stLocked.json.locked, true);
+    assert.equal(stLocked.json.attemptsRemaining, 0);
+
+    for (const [p, payload] of [
+      ['team/role', { userId: 'u-sales-plain', role: 'owner', confirmPassword: 'TestPass!123' }],
+      ['team/role', { userId: 'u-sales-plain', role: 'custom', roleCustom: 'Owner', confirmPassword: 'TestPass!123' }],
+      ['team/bulk', { userIds: ['u-sales-plain'], action: 'role', role: 'owner', confirmPassword: 'TestPass!123' }],
+      ['auth/register', { name: 'Blocked Owner', email: 'blocked@ktm.example', password: 'NewUser!123', role: 'owner', confirmPassword: 'TestPass!123' }]
+    ]) {
+      const blocked = await callWorker(DB, 'tok-u-admin', 'POST', p, payload);
+      assert.equal(blocked.status, 423);
+      assert.equal(blocked.json.locked, true);
+    }
+
+    // 4. Non-Owner role edits and Admin editing own display title still work normally while elevation is locked
+    const normalChange = await callWorker(DB, 'tok-u-admin', 'POST', 'team/role', { userId: 'u-viewer', role: 'sales' });
+    assert.equal(normalChange.status, 200);
+    const adminTitle = await callWorker(DB, 'tok-u-admin', 'POST', 'team/role', { userId: 'u-admin', role: 'admin', roleCustom: 'Founder' });
+    assert.equal(adminTitle.status, 200);
+    assert.equal(adminTitle.json.member.roleCustom, 'Founder');
+
+    // 5. Separate actor (Workspace Owner) has independent 3 attempts, 1 bad + 1 valid succeeds and resets to 3
+    const ownerBad1 = await callWorker(DB, 'tok-u-owner', 'POST', 'team/role', { userId: 'u-sales-plain', role: 'owner', confirmPassword: 'nope' });
+    assert.equal(ownerBad1.status, 403);
+    assert.equal(ownerBad1.json.attemptsRemaining, 2);
+
+    const ownerOk = await callWorker(DB, 'tok-u-owner', 'POST', 'team/role', { userId: 'u-sales-plain', role: 'owner', confirmPassword: 'TestPass!123' });
+    assert.equal(ownerOk.status, 200);
+    assert.equal(ownerOk.json.member.role, 'owner');
+
+    const ownerStatusAfter = await callWorker(DB, 'tok-u-owner', 'GET', 'team/role-auth-status');
+    assert.equal(ownerStatusAfter.json.attemptsRemaining, 3);
+    assert.equal(ownerStatusAfter.json.locked, false);
+
+    // Trying to assign 'admin' requires password verification too, and still blocks system-only 'admin' with 400
+    const adminAttemptNoPw = await callWorker(DB, 'tok-u-owner', 'POST', 'team/role', { userId: 'u-viewer', role: 'admin' });
+    assert.equal(adminAttemptNoPw.status, 403);
+    assert.equal(adminAttemptNoPw.json.code, 'ROLE_AUTH_REQUIRED');
+    const adminAttemptWithPw = await callWorker(DB, 'tok-u-owner', 'POST', 'team/role', { userId: 'u-viewer', role: 'admin', confirmPassword: 'TestPass!123' });
+    assert.equal(adminAttemptWithPw.status, 400);
+  } finally {
+    sqlite.close();
+  }
+});
+
+test('Local Node Server matches 3-attempt password gate + persistent lock for Owner/Admin assignment', async () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'qs-role-auth-local-'));
+  const now = '2026-11-21T10:00:00.000Z';
+  const pwHash = hashLocalPassword('TestPass!123');
+  const dbJson = {
+    users: [
+      { id: 'u-admin', email: 'rushidhumal.04@gmail.com', name: 'Rushi Dhumal', password_hash: pwHash, role: 'admin', role_custom: null, department: 'Super Admin', is_admin: 1, full_access: 1, phone: '', profile_done: 1, created_at: now, updated_at: now },
+      { id: 'u-owner', email: 'owner@ktm.example', name: 'Workspace Owner', password_hash: pwHash, role: 'owner', role_custom: null, department: 'Management', is_admin: 0, full_access: 1, phone: '', profile_done: 1, created_at: now, updated_at: now },
+      { id: 'u-sales', email: 'sales@ktm.example', name: 'Sales Rep', password_hash: pwHash, role: 'sales', role_custom: null, department: 'Sales', is_admin: 0, full_access: 0, phone: '', profile_done: 1, created_at: now, updated_at: now }
+    ],
+    sessions: [
+      { token: 'tok-u-admin', user_id: 'u-admin', expires_at: '2099-01-01T00:00:00.000Z', created_at: now },
+      { token: 'tok-u-owner', user_id: 'u-owner', expires_at: '2099-01-01T00:00:00.000Z', created_at: now }
+    ],
+    proposals: [], customers: [], tasks: [], notifications: [], activity_logs: []
+  };
+  fs.writeFileSync(path.join(dataDir, 'db.json'), JSON.stringify(dbJson, null, 2));
+
+  const { origin, child } = await startLocalServer(dataDir);
+  const hit = async (token, method, p, body) => {
+    const res = await fetch(origin + '/api/' + p, {
+      method,
+      headers: { 'Content-Type': 'application/json', ...(token ? { 'X-QS-Session': token } : {}) },
+      ...(body !== undefined && method !== 'GET' ? { body: JSON.stringify(body) } : {})
+    });
+    return { status: res.status, json: await res.json() };
+  };
+
+  try {
+    // Owner verifies correctly on 2nd attempt -> promotes sales to owner
+    assert.equal((await hit('tok-u-owner', 'POST', 'team/role', { userId: 'u-sales', role: 'owner', confirmPassword: 'bad' })).status, 403);
+    const ok = await hit('tok-u-owner', 'POST', 'team/role', { userId: 'u-sales', role: 'owner', confirmPassword: 'TestPass!123' });
+    assert.equal(ok.status, 200);
+    assert.equal(ok.json.member.role, 'owner');
+
+    // Admin fails 3 times -> locked (423) and stays locked even with right password
+    assert.equal((await hit('tok-u-admin', 'POST', 'team/role', { userId: 'u-sales', role: 'owner', confirmPassword: 'b1' })).json.attemptsRemaining, 2);
+    assert.equal((await hit('tok-u-admin', 'POST', 'team/bulk', { userIds: ['u-sales'], action: 'role', role: 'owner', confirmPassword: 'b2' })).json.attemptsRemaining, 1);
+    const locked = await hit('tok-u-admin', 'POST', 'auth/register', { name: 'New', email: 'n@ktm.example', password: 'NewUser!123', role: 'owner', confirmPassword: 'b3' });
+    assert.equal(locked.status, 423);
+    assert.equal(locked.json.locked, true);
+    assert.equal((await hit('tok-u-admin', 'GET', 'team/role-auth-status')).json.locked, true);
+    assert.equal((await hit('tok-u-admin', 'POST', 'team/role', { userId: 'u-sales', role: 'owner', confirmPassword: 'TestPass!123' })).status, 423);
+  } finally {
+    child.kill('SIGTERM');
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('Dashboard UI opens #roleAuthDialog on Owner assignment, counts 3 attempts -> locks, and reverts select on cancel', async () => {
+  let fails = 0;
+  let locked = false;
+  const membersPayload = [
+    { id: 'u-owner', name: 'Workspace Owner', email: 'owner@ktm.example', role: 'owner', roleLabel: 'Owner', department: 'Management', isAdmin: false, fullAccess: true, canManageTeam: true },
+    { id: 'm-sales', name: 'Sales Rep', email: 'sales@ktm.example', role: 'sales', roleLabel: 'Editor', department: 'Sales', isAdmin: false, fullAccess: false, canManageTeam: false }
+  ];
+  const roleCalls = [];
+  const registerCalls = [];
+
+  const { dom, window, document, bulkCalls } = await mountDashboardDom({
+    userPayload: {
+      id: 'u-owner',
+      name: 'Workspace Owner',
+      email: 'owner@ktm.example',
+      role: 'owner',
+      roleLabel: 'Owner',
+      department: 'Management',
+      isAdmin: false,
+      fullAccess: true,
+      canWrite: true,
+      canManageTeam: true,
+      seesAll: true
+    },
+    membersPayload,
+    onApi: async (method, pathname, body, jsonRes) => {
+      const checkPw = () => {
+        if (locked) {
+          return jsonRes({ error: 'Too many failed password attempts. Assigning Owner/Admin is locked for 15 minutes.', code: 'ROLE_AUTH_LOCKED', locked: true, attemptsRemaining: 0, retryAfter: 900 }, 423);
+        }
+        if (!body || !body.confirmPassword) {
+          return jsonRes({ error: 'Password required', code: 'ROLE_AUTH_REQUIRED', requiresPassword: true, locked: false, attemptsRemaining: 3 - fails }, 403);
+        }
+        if (body.confirmPassword === 'Secret!123') {
+          fails = 0;
+          return null;
+        }
+        fails += 1;
+        const rem = Math.max(0, 3 - fails);
+        if (rem === 0) {
+          locked = true;
+          return jsonRes({ error: 'Too many failed password attempts. Assigning Owner/Admin is locked for 15 minutes.', code: 'ROLE_AUTH_LOCKED', locked: true, attemptsRemaining: 0, retryAfter: 900 }, 423);
+        }
+        return jsonRes({ error: 'Incorrect password. ' + rem + ' attempt(s) left before lock.', code: 'ROLE_AUTH_INVALID', locked: false, attemptsRemaining: rem }, 403);
+      };
+
+      if (pathname === '/api/team/role-auth-status') {
+        return jsonRes({ locked, attemptsRemaining: locked ? 0 : (3 - fails), retryAfter: locked ? 900 : 0, fails });
+      }
+      if (pathname === '/api/team/role' && method === 'POST') {
+        if (body.role === 'owner' || body.role === 'admin') {
+          const authFail = checkPw();
+          if (authFail) return authFail;
+        }
+        roleCalls.push(body);
+        const m = membersPayload.find((x) => x.id === body.userId) || membersPayload[1];
+        m.role = body.role;
+        m.roleLabel = body.role === 'owner' ? 'Owner' : 'Editor';
+        return jsonRes({ member: m });
+      }
+      if (pathname === '/api/auth/register' && method === 'POST') {
+        if (body.role === 'owner' || body.role === 'admin') {
+          const authFail = checkPw();
+          if (authFail) return authFail;
+        }
+        registerCalls.push(body);
+        return jsonRes({ member: { id: 'm-new', ...body } }, 201);
+      }
+      if (pathname === '/api/team/bulk' && method === 'POST') {
+        if (body.action === 'role' && (body.role === 'owner' || body.role === 'admin')) {
+          const authFail = checkPw();
+          if (authFail) return authFail;
+        }
+        bulkCalls.push(body);
+        return jsonRes({ ok: true, results: body.userIds.map((id) => ({ id, ok: true })) });
+      }
+      if (pathname === '/api/auth/profile' && method === 'POST') {
+        return jsonRes({ user: { id: 'u-owner', name: body.name || 'Workspace Owner', email: 'owner@ktm.example', role: 'owner', roleLabel: 'Owner', department: body.department || 'Management', isAdmin: false, fullAccess: true, canWrite: true, canManageTeam: true, seesAll: true } });
+      }
+      return null;
+    }
+  });
+
+  try {
+    window.QSDash.showSettings('team');
+    await new Promise((r) => setTimeout(r, 60));
+
+    // 1. Selecting 'owner' in team row opens #roleAuthDialog; cancelling reverts select back to 'sales'
+    const sel = document.querySelector('select.team-role-select[data-team-user="m-sales"]');
+    sel.value = 'owner';
+    sel.dispatchEvent(new window.Event('change', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 30));
+    const dlg = document.getElementById('roleAuthDialog');
+    assert.equal(dlg.hasAttribute('open'), true);
+    assert.equal(document.getElementById('raAttemptsBadge').textContent.trim(), '3 attempts left');
+    document.getElementById('raCancel').click();
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(dlg.hasAttribute('open'), false);
+    assert.equal(sel.value, 'sales');
+    assert.equal(roleCalls.length, 0);
+
+    // 2. Owner profile save changing ONLY name/department skips #roleAuthDialog
+    document.getElementById('profileName').value = 'Workspace Owner Updated';
+    document.getElementById('btnSaveProfile').click();
+    await new Promise((r) => setTimeout(r, 20));
+    document.getElementById('cfOk').click();
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(dlg.hasAttribute('open'), false);
+
+    // 3. Re-select 'owner', 1 wrong password -> "2 attempts left", then right password succeeds!
+    const sel2 = document.querySelector('select.team-role-select[data-team-user="m-sales"]');
+    sel2.value = 'owner';
+    sel2.dispatchEvent(new window.Event('change', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 30));
+    document.getElementById('raPassword').value = 'wrong-1';
+    document.getElementById('raConfirm').click();
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(dlg.hasAttribute('open'), true);
+    assert.equal(document.getElementById('raAttemptsBadge').textContent.trim(), '2 attempts left');
+    document.getElementById('raPassword').value = 'Secret!123';
+    document.getElementById('raConfirm').click();
+    await new Promise((r) => setTimeout(r, 50));
+    assert.equal(dlg.hasAttribute('open'), false);
+    assert.equal(roleCalls.length, 1);
+    assert.equal(roleCalls[0].confirmPassword, 'Secret!123');
+
+    // 4. Add Member with 'owner' opens #roleAuthDialog and passes confirmPassword
+    document.getElementById('btnAddMember').click();
+    document.getElementById('amName').value = 'Second Owner';
+    document.getElementById('amEmail').value = 'owner2@ktm.example';
+    document.getElementById('amPassword').value = 'MemberPass!123';
+    document.getElementById('amRole').value = 'owner';
+    document.getElementById('amSave').click();
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(dlg.hasAttribute('open'), true);
+    document.getElementById('raPassword').value = 'Secret!123';
+    document.getElementById('raConfirm').click();
+    await new Promise((r) => setTimeout(r, 50));
+    assert.equal(registerCalls.length, 1);
+    assert.equal(registerCalls[0].confirmPassword, 'Secret!123');
+
+    // 5. Bulk Role -> 'owner' fails 3 times -> popup enters LOCKED state and hides password input
+    const cb = document.querySelector('input.team-bulk-check[data-bulk-id="m-sales"]');
+    cb.checked = true;
+    cb.dispatchEvent(new window.Event('change', { bubbles: true }));
+    document.querySelector('[data-bulk-action="role"]').click();
+    await new Promise((r) => setTimeout(r, 20));
+    document.getElementById('bulkRoleSelect').value = 'owner';
+    document.getElementById('brApply').click();
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(dlg.hasAttribute('open'), true);
+
+    for (const [pw, expectedBadge] of [['x1', '2 attempts left'], ['x2', '1 attempt left'], ['x3', 'Locked']]) {
+      document.getElementById('raPassword').value = pw;
+      document.getElementById('raConfirm').click();
+      await new Promise((r) => setTimeout(r, 30));
+      assert.equal(document.getElementById('raAttemptsBadge').textContent.trim(), expectedBadge);
+    }
+    assert.equal(document.getElementById('raInputRow').hidden, true);
+    assert.equal(document.getElementById('raConfirm').hidden, true);
+    assert.equal(bulkCalls.length, 0);
+    document.getElementById('raCancel').click();
+    await new Promise((r) => setTimeout(r, 20));
+
+    // 6. Opening again after lock immediately shows locked screen
+    const sel3 = document.querySelector('select.team-role-select[data-team-user="m-sales"]');
+    sel3.value = 'owner';
+    sel3.dispatchEvent(new window.Event('change', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(dlg.hasAttribute('open'), true);
+    assert.equal(document.getElementById('raAttemptsBadge').textContent.trim(), 'Locked');
+    assert.equal(document.getElementById('raInputRow').hidden, true);
+    document.getElementById('raCancel').click();
+  } finally {
+    dom.window.close();
+  }
+});
+

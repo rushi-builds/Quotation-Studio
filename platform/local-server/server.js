@@ -80,7 +80,7 @@ const RECOVERY_429 = 'Too many requests. Please try again in a few minutes.';
    so /api/health reports the same version whichever backend serves it.
    Both backends carry the customer-feedback route, so both report the same
    marker; qa/roles-parity.test.js fails the build if they ever diverge. */
-const CODE_VERSION = 'roles-owner-only-r1';
+const CODE_VERSION = 'roles-owner-only-r2';
 
 /* ---------- tiny helpers ---------- */
 function nowISO() { return new Date().toISOString(); }
@@ -205,6 +205,119 @@ function sendAuthLimited(res, retryAfterSec) {
   return sendJson(res, 429, { error: AUTH_429 }, {
     'Retry-After': String(Math.max(1, retryAfterSec || 60))
   });
+}
+
+/* 3-attempt password gate before assigning Owner/Admin role, persisted in
+   db.role_auth_throttles so restarting or refreshing preserves the lock. */
+const ROLE_AUTH_MAX_ATTEMPTS = 3;
+const ROLE_AUTH_LOCK_MS = 15 * 60 * 1000;
+function getRoleAuthStatus(db, actor) {
+  const map = (db && db.role_auth_throttles) || {};
+  const id = String((actor && actor.id) || 'anon');
+  const row = map[id];
+  const now = Date.now();
+  if (row && row.blocked_until && now < row.blocked_until) {
+    const retryAfter = Math.max(1, Math.ceil((row.blocked_until - now) / 1000));
+    return { locked: true, attemptsRemaining: 0, retryAfter, fails: ROLE_AUTH_MAX_ATTEMPTS };
+  }
+  if (row && row.blocked_until && now >= row.blocked_until) {
+    delete map[id];
+    saveDb(db);
+    return { locked: false, attemptsRemaining: ROLE_AUTH_MAX_ATTEMPTS, retryAfter: 0, fails: 0 };
+  }
+  const fails = Number((row && row.fails) || 0);
+  return {
+    locked: false,
+    attemptsRemaining: Math.max(0, ROLE_AUTH_MAX_ATTEMPTS - fails),
+    retryAfter: 0,
+    fails
+  };
+}
+function verifyRoleElevatePassword(db, req, actor, confirmPassword) {
+  db.role_auth_throttles = db.role_auth_throttles || {};
+  const status = getRoleAuthStatus(db, actor);
+  if (status.locked) {
+    const mins = Math.max(1, Math.ceil(status.retryAfter / 60));
+    return {
+      ok: false,
+      status: 423,
+      body: {
+        error: 'Too many failed password attempts. Assigning Owner/Admin is locked for ' + mins + ' minute(s).',
+        code: 'ROLE_AUTH_LOCKED',
+        locked: true,
+        attemptsRemaining: 0,
+        retryAfter: status.retryAfter
+      }
+    };
+  }
+  if (!actor || !actor.password_hash || String(actor.password_hash).startsWith('oauth-only$')) {
+    return {
+      ok: false,
+      status: 403,
+      body: {
+        error: 'Set an account password in Security settings before assigning Owner or Admin roles.',
+        code: 'ROLE_AUTH_NO_PASSWORD',
+        locked: false,
+        attemptsRemaining: status.attemptsRemaining
+      }
+    };
+  }
+  const pw = typeof confirmPassword === 'string' ? confirmPassword : '';
+  if (!pw) {
+    return {
+      ok: false,
+      status: 403,
+      body: {
+        error: 'Account password is required to assign Owner or Admin role.',
+        code: 'ROLE_AUTH_REQUIRED',
+        requiresPassword: true,
+        locked: false,
+        attemptsRemaining: status.attemptsRemaining
+      }
+    };
+  }
+  const id = String(actor.id || 'anon');
+  if (verifyPassword(pw, actor.password_hash)) {
+    delete db.role_auth_throttles[id];
+    saveDb(db);
+    return { ok: true };
+  }
+  const fails = status.fails + 1;
+  const remaining = Math.max(0, ROLE_AUTH_MAX_ATTEMPTS - fails);
+  const locked = fails >= ROLE_AUTH_MAX_ATTEMPTS;
+  db.role_auth_throttles[id] = {
+    fails: locked ? ROLE_AUTH_MAX_ATTEMPTS : fails,
+    blocked_until: locked ? Date.now() + ROLE_AUTH_LOCK_MS : 0
+  };
+  if (locked) {
+    logActivity(db, req, actor, 'role.auth_locked', 'user', actor.id, actor.name,
+      'Role elevation locked after 3 failed password attempts');
+    saveDb(db);
+    return {
+      ok: false,
+      status: 423,
+      body: {
+        error: 'Too many failed password attempts. Assigning Owner/Admin is locked for 15 minutes.',
+        code: 'ROLE_AUTH_LOCKED',
+        locked: true,
+        attemptsRemaining: 0,
+        retryAfter: Math.ceil(ROLE_AUTH_LOCK_MS / 1000)
+      }
+    };
+  }
+  logActivity(db, req, actor, 'role.auth_failed', 'user', actor.id, actor.name,
+    'Failed role elevation password (' + remaining + ' attempt(s) left)');
+  saveDb(db);
+  return {
+    ok: false,
+    status: 403,
+    body: {
+      error: 'Incorrect password. ' + remaining + ' attempt(s) left before lock.',
+      code: 'ROLE_AUTH_INVALID',
+      locked: false,
+      attemptsRemaining: remaining
+    }
+  };
 }
 
 /* --- Password recovery: throttles, delivery, template ---------------------
@@ -1699,14 +1812,19 @@ async function handleApi(req, res, url) {
       const department = departmentValue(body.department);
       const roleKey = String(body.role || 'sales').trim().toLowerCase().replace(/\s+/g, '_');
       let role = 'sales', roleCustom = null;
-      if (roleKey === 'admin') return sendJson(res, 400, { error: 'Admin role is assigned by the system only.' });
       if (roleKey === 'owner') role = 'owner';
       else if (roleKey === 'manager') role = 'manager';
       else if (roleKey === 'sales' || roleKey === 'editor') role = 'sales';
       else if (roleKey === 'production') role = 'production';
       else if (roleKey === 'site_engineer') role = 'site_engineer';
       else if (roleKey === 'viewer') role = 'viewer';
-      else { role = 'custom'; roleCustom = String(body.role || '').trim(); }
+      else if (roleKey !== 'admin') { role = 'custom'; roleCustom = String(body.role || '').trim(); }
+
+      if (role === 'owner' || roleKey === 'admin') {
+        const auth = verifyRoleElevatePassword(db, req, actor, body.confirmPassword);
+        if (!auth.ok) return sendJson(res, auth.status, auth.body);
+      }
+      if (roleKey === 'admin') return sendJson(res, 400, { error: 'Admin role is assigned by the system only.' });
 
       const user = {
         id: uid('usr'), email, name: name.slice(0, 120),
@@ -3446,6 +3564,11 @@ async function handleApi(req, res, url) {
       });
     }
 
+    if (parts[0] === 'team' && parts[1] === 'role-auth-status' && method === 'GET') {
+      if (!canManageTeam(user)) return sendJson(res, 403, { error: 'Only admin or owner can view role lock status.' });
+      return sendJson(res, 200, getRoleAuthStatus(db, user));
+    }
+
     if (parts[0] === 'team' && parts[1] === 'role' && method === 'POST') {
       /* Admin or owner can change roles. */
       if (!canManageTeam(user)) return sendJson(res, 403, { error: 'Only admin or owner can change roles.' });
@@ -3475,9 +3598,6 @@ async function handleApi(req, res, url) {
         saveDb(db);
         return sendJson(res, 200, { member: selfMemberPayload(target) });
       }
-      if (wanted === 'admin') {
-        return sendJson(res, 400, { error: 'Admin role is assigned by the system only.' });
-      }
 
       const wKey = wanted.replace(/\s+/g, '_');
       let newRole = 'sales', roleCustom = null;
@@ -3494,6 +3614,15 @@ async function handleApi(req, res, url) {
       } else if (rawTitle) {
         newRole = ['owner','manager','sales','production','site_engineer','viewer'].includes(wKey) ? wKey : 'sales';
         roleCustom = rawTitle.trim().slice(0, 60);
+      }
+
+      const customKey = (roleCustom || rawTitle || '').trim().toLowerCase().replace(/\s+/g, '_');
+      if (newRole === 'owner' || wanted === 'admin' || customKey === 'owner' || customKey === 'admin') {
+        const auth = verifyRoleElevatePassword(db, req, user, body.confirmPassword);
+        if (!auth.ok) return sendJson(res, auth.status, auth.body);
+      }
+      if (wanted === 'admin' || customKey === 'admin') {
+        return sendJson(res, 400, { error: 'Admin role is assigned by the system only.' });
       }
 
       target.role = newRole;
@@ -3607,6 +3736,15 @@ async function handleApi(req, res, url) {
       const userIds = Array.isArray(body.userIds) ? body.userIds : [];
       const action = String(body.action || '');
       if (!userIds.length) return sendJson(res, 400, { error: 'No members selected.' });
+      if (action === 'role') {
+        let bulkRole = String(body.role || '').toLowerCase().replace(/\s+/g, '_');
+        if (bulkRole === 'editor') bulkRole = 'sales';
+        if (bulkRole === 'owner' || bulkRole === 'admin') {
+          const auth = verifyRoleElevatePassword(db, req, user, body.confirmPassword);
+          if (!auth.ok) return sendJson(res, auth.status, auth.body);
+          if (bulkRole === 'admin') return sendJson(res, 400, { error: 'Admin role is assigned by the system only.' });
+        }
+      }
       const results = [];
       for (const uid of userIds) {
         const target = (db.users || []).find((u) => u.id === uid);
