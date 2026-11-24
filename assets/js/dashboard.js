@@ -1367,6 +1367,7 @@
       memberInFocus = null;
       toast('Removed ' + (m.name || 'member') + (bits.length ? ' — ' + bits.join(', ') : ''));
       await refreshTeamPanel();
+      loadAdminStats();
     } catch (err) {
       if (note) note.textContent = err.message || 'Could not remove this member';
       if (btn) { btn.disabled = false; btn.textContent = 'Delete permanently'; }
@@ -2852,6 +2853,12 @@
         loadAdminStats();
       });
     }
+    if ($('btnRefreshSessions')) {
+      $('btnRefreshSessions').addEventListener('click', () => {
+        loadSessions();
+        loadAdminStats();
+      });
+    }
 
     $('btnNewFromHome').addEventListener('click', createBlankAndOpen);
     $('btnNewProposal').addEventListener('click', createBlankAndOpen);
@@ -3032,6 +3039,7 @@
         closeDialog('addMemberDialog');
         toast('Account created for ' + name.trim() + (hasFa ? ' (full access)' : ''));
         await refreshTeamPanel();
+        loadAdminStats();
       } catch (err) {
         if ($('amNote')) $('amNote').textContent = err.message || 'Could not create account';
       } finally {
@@ -3176,11 +3184,22 @@
   }
 
   /* ---------- Session Management ---------- */
+  let sessionsLoadReq = 0;
+  function fmtSessionTime(iso) {
+    if (!iso) return '—';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '—';
+    return d.toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  }
   async function loadSessions() {
     const body = $('sessionsBody');
     if (!body || !canManage()) return;
+    const reqId = ++sessionsLoadReq;
+    body.innerHTML = '<tr><td colspan="5" class="empty">Loading sessions…</td></tr>';
     try {
       const r = await api.listSessions();
+      if (reqId !== sessionsLoadReq) return;
+      if (r && r.error) throw new Error(r.error);
       const sessions = (r && r.sessions) || [];
       if ($('sessionsPill')) $('sessionsPill').textContent = sessions.length + ' active';
       if (!sessions.length) {
@@ -3188,16 +3207,18 @@
         return;
       }
       body.innerHTML = sessions.map((s) => {
-        const exp = s.expiresAt ? new Date(s.expiresAt) : null;
-        const cre = s.createdAt ? new Date(s.createdAt) : null;
-        const expStr = exp ? exp.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit' }) : '—';
-        const creStr = cre ? cre.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit' }) : '—';
+        const expStr = fmtSessionTime(s.expiresAt);
+        const creStr = fmtSessionTime(s.createdAt);
+        const tokPrefix = s.tokenPrefix || String(s.token || '').replace(/[….\s]+$/g, '');
+        const actionCell = s.isCurrent
+          ? '<span class="badge">This session</span>'
+          : '<button type="button" class="btn btn-sm btn-danger session-logout" data-token="' + escapeHtml(tokPrefix) + '">Force Logout</button>';
         return '<tr>' +
           '<td><strong>' + escapeHtml(s.userName || '—') + '</strong><br><span class="muted micro">' + escapeHtml(s.userEmail || '') + '</span></td>' +
-          '<td><span class="badge badge-power">' + escapeHtml(roleLabel(s.userRole || 'sales')) + '</span></td>' +
+          '<td><span class="badge badge-power">' + escapeHtml(roleLabel({ role: s.userRole || 'sales', roleCustom: s.userRoleCustom || null })) + '</span></td>' +
           '<td class="muted micro">' + escapeHtml(creStr) + '</td>' +
           '<td class="muted micro">' + escapeHtml(expStr) + '</td>' +
-          '<td><button type="button" class="btn btn-sm btn-danger session-logout" data-token="' + escapeHtml(s.token) + '">Force Logout</button></td>' +
+          '<td>' + actionCell + '</td>' +
         '</tr>';
       }).join('');
       /* Wire logout buttons. */
@@ -3205,9 +3226,14 @@
         btn.addEventListener('click', async () => {
           btn.disabled = true;
           try {
-            await api.forceLogout(btn.getAttribute('data-token'));
+            const out = await api.forceLogout(btn.getAttribute('data-token'));
             toast('Session terminated');
+            if (out && out.self) {
+              location.reload();
+              return;
+            }
             await loadSessions();
+            loadAdminStats();
           } catch (err) {
             btn.disabled = false;
             toast(err.message || 'Could not terminate session');
@@ -3215,7 +3241,10 @@
         });
       });
     } catch (err) {
-      body.innerHTML = '<tr><td colspan="5" class="empty">Could not load sessions.</td></tr>';
+      if (reqId !== sessionsLoadReq) return;
+      if ($('sessionsPill')) $('sessionsPill').textContent = 'Unavailable';
+      body.innerHTML = '<tr><td colspan="5" class="empty">' + escapeHtml((err && err.message) || 'Could not load sessions.') + ' <button type="button" class="text-link" data-sessions-retry>Retry</button></td></tr>';
+      body.querySelectorAll('[data-sessions-retry]').forEach((b) => b.addEventListener('click', loadSessions));
     }
   }
 
@@ -3340,6 +3369,7 @@
           const fail = (out.results || []).filter((r) => r.error).length;
           toast(ok + ' updated' + (fail ? ', ' + fail + ' failed' : ''));
           await refreshTeamPanel();
+          loadAdminStats();
         } catch (err) {
           toast(err.message || 'Bulk action failed');
         } finally {

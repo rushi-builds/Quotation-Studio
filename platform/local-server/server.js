@@ -80,7 +80,7 @@ const RECOVERY_429 = 'Too many requests. Please try again in a few minutes.';
    so /api/health reports the same version whichever backend serves it.
    Both backends carry the customer-feedback route, so both report the same
    marker; qa/roles-parity.test.js fails the build if they ever diverge. */
-const CODE_VERSION = 'activity-log-fix-r5';
+const CODE_VERSION = 'sessions-bulk-fix-r6';
 
 /* ---------- tiny helpers ---------- */
 function nowISO() { return new Date().toISOString(); }
@@ -1382,7 +1382,9 @@ function rolesIssues() {
    Worker so local development shows the same team panel. */
 const DEPARTMENTS = [
   'Super Admin', 'Management', 'Sales', 'Estimation', 'Design', 'Procurement',
-  'Production', 'Stores', 'Quality', 'Dispatch', 'Site', 'Accounts', 'HR & Admin'
+  'Production', 'Stores', 'Quality', 'Dispatch', 'Site', 'Accounts', 'HR & Admin',
+  'Project Engineer', 'Site Engineer', 'Electrical Engineer', 'Civil Engineer',
+  'Technical'
 ];
 function departmentValue(raw) {
   return String(raw == null ? '' : raw).trim().replace(/\s+/g, ' ').slice(0, 40);
@@ -3820,28 +3822,75 @@ async function handleApi(req, res, url) {
     /* ---- Session Management ---- */
     if (parts[0] === 'sessions' && method === 'GET') {
       if (!canManageTeam(user)) return sendJson(res, 403, { error: 'Insufficient access' });
+      const currentToken = sessionTokenFrom(req);
       const now = Date.now();
-      const active = (db.sessions || []).filter((s) => Date.parse(s.expires_at) > now);
-      const sessions = active.map((s) => {
+      const active = (db.sessions || [])
+        .filter((s) => Date.parse(s.expires_at) > now)
+        .sort((a, b) => Date.parse(b.created_at || 0) - Date.parse(a.created_at || 0));
+      const sessions = active.slice(0, 100).map((s) => {
         const u = (db.users || []).find((x) => x.id === s.user_id) || {};
         return {
           token: s.token.slice(0, 8) + '…',
-          userId: s.user_id, userName: u.name || '', userEmail: u.email || '', userRole: u.role || '',
+          tokenPrefix: s.token.slice(0, 16),
+          isCurrent: Boolean(currentToken && s.token === currentToken),
+          userId: s.user_id, userName: u.name || '', userEmail: u.email || '',
+          userRole: u.role || '', userRoleCustom: u.role_custom || null,
           expiresAt: s.expires_at, createdAt: s.created_at
         };
-      }).slice(0, 100);
+      });
       return sendJson(res, 200, { sessions });
     }
     if (parts[0] === 'sessions' && parts[1] && method === 'DELETE') {
       if (!canManageTeam(user)) return sendJson(res, 403, { error: 'Insufficient access' });
-      const prefix = String(parts[1]);
-      const match = (db.sessions || []).find((s) => s.token.startsWith(prefix));
-      if (!match) return sendJson(res, 404, { error: 'Session not found' });
+      const currentToken = sessionTokenFrom(req);
+      let rawPrefix = String(parts[1]);
+      try { rawPrefix = decodeURIComponent(rawPrefix); } catch (_) {}
+      const prefix = rawPrefix.replace(/[….\s]+$/g, '');
+      if (prefix.length < 6 || !/^[A-Za-z0-9_-]+$/.test(prefix)) {
+        return sendJson(res, 400, { error: 'Invalid session prefix' });
+      }
+      const matches = (db.sessions || []).filter((s) => s.token && s.token.startsWith(prefix));
+      if (!matches.length) return sendJson(res, 404, { error: 'Session not found' });
+      if (matches.length > 1) return sendJson(res, 409, { error: 'Session prefix matches multiple sessions; refresh and try again.' });
+      const match = matches[0];
       db.sessions = (db.sessions || []).filter((s) => s.token !== match.token);
       logActivity(db, req, user, 'session.force_logout', 'session', match.token.slice(0, 8), '', 'Forced logout');
       saveDb(db);
-      return sendJson(res, 200, { ok: true });
+      return sendJson(res, 200, { ok: true, self: Boolean(currentToken && match.token === currentToken) });
     }
+
+    const purgeAndDeleteMember = (target) => {
+      const mine = (row) => row && row.owner_id === target.id;
+      const ownedProposalIds = new Set((db.proposals || []).filter(mine).map((p) => p.id));
+      const ownedVersionIds = new Set((db.versions || []).filter((v) => mine(v) || ownedProposalIds.has(v.proposal_id)).map((v) => v.id));
+      const ownsProposal = (row) => row && (ownedProposalIds.has(row.proposal_id) || ownedVersionIds.has(row.version_id));
+
+      const owned = {
+        proposals: ownedProposalIds.size,
+        customers: (db.customers || []).filter(mine).length,
+        tasks: (db.tasks || []).filter(mine).length,
+        notifications: (db.notifications || []).filter(mine).length,
+        galleryUploads: (db.gallery || []).filter((g) => g && g.created_by === target.id).length,
+        sessions: (db.sessions || []).filter((s) => s && s.user_id === target.id).length
+      };
+
+      db.tokens = (db.tokens || []).filter((t) => !mine(t) && !ownsProposal(t));
+      db.events = (db.events || []).filter((e) => !ownsProposal(e));
+      db.sends = (db.sends || []).filter((s) => !mine(s) && !ownsProposal(s));
+      db.versions = (db.versions || []).filter((v) => !mine(v) && !ownedProposalIds.has(v.proposal_id));
+      db.proposals = (db.proposals || []).filter((p) => !mine(p));
+      db.customers = (db.customers || []).filter((c) => !mine(c));
+      db.tasks = (db.tasks || []).filter((t) => !mine(t));
+      db.notifications = (db.notifications || []).filter((n) => !mine(n));
+      db.gallery = (db.gallery || []).filter((g) => !(g && g.created_by === target.id));
+      db.sessions = (db.sessions || []).filter((s) => !(s && s.user_id === target.id));
+      db.password_resets = (db.password_resets || []).filter((r) => !(r && r.user_id === target.id));
+      db.member_likes = (db.member_likes || [])
+        .filter((r) => !(r && (r.liker_id === target.id || r.target_id === target.id)));
+      db.users = (db.users || []).filter((u) => u.id !== target.id);
+      logActivity(db, req, user, 'member.deleted', 'user', target.id, target.name, 'Deleted with ' + JSON.stringify(owned));
+      return owned;
+    };
 
     /* ---- Bulk Team Actions (POST /api/team/bulk) ---- */
     if (parts[0] === 'team' && parts[1] === 'bulk' && method === 'POST') {
@@ -3889,12 +3938,16 @@ async function handleApi(req, res, url) {
             results.push({ id: uid, error: 'Only Admin can remove another Admin' });
             continue;
           }
-          db.sessions = (db.sessions || []).filter((s) => s.user_id !== target.id);
-          db.users = (db.users || []).filter((u) => u.id !== target.id);
+          purgeAndDeleteMember(target);
           results.push({ id: uid, ok: true, deleted: true });
         } else { results.push({ id: uid, error: 'Unknown action' }); }
       }
-      logActivity(db, req, user, 'team.bulk_' + action, 'team', '', '', action + ' on ' + userIds.length + ' members');
+      const okCount = results.filter((r) => r.ok).length;
+      const failCount = results.length - okCount;
+      if (okCount > 0) {
+        logActivity(db, req, user, 'team.bulk_' + action, 'team', '', '',
+          action + ': ' + okCount + ' succeeded' + (failCount ? ', ' + failCount + ' skipped' : ''));
+      }
       saveDb(db);
       return sendJson(res, 200, { results });
     }
@@ -3946,39 +3999,7 @@ async function handleApi(req, res, url) {
       if (String(target.role || '').toLowerCase() === 'admin' && permissionRole(user) !== 'admin') {
         return sendJson(res, 403, { error: 'Only an Admin can remove another Admin account.' });
       }
-
-      const mine = (row) => row && row.owner_id === target.id;
-      const ownedProposalIds = new Set((db.proposals || []).filter(mine).map((p) => p.id));
-      const ownedVersionIds = new Set((db.versions || []).filter((v) => mine(v) || ownedProposalIds.has(v.proposal_id)).map((v) => v.id));
-      const ownsProposal = (row) => row && (ownedProposalIds.has(row.proposal_id) || ownedVersionIds.has(row.version_id));
-
-      const owned = {
-        proposals: ownedProposalIds.size,
-        customers: (db.customers || []).filter(mine).length,
-        tasks: (db.tasks || []).filter(mine).length,
-        notifications: (db.notifications || []).filter(mine).length,
-        galleryUploads: (db.gallery || []).filter((g) => g && g.created_by === target.id).length,
-        sessions: (db.sessions || []).filter((s) => s && s.user_id === target.id).length
-      };
-
-      db.tokens = (db.tokens || []).filter((t) => !mine(t) && !ownsProposal(t));
-      db.events = (db.events || []).filter((e) => !ownsProposal(e));
-      db.sends = (db.sends || []).filter((s) => !mine(s) && !ownsProposal(s));
-      db.versions = (db.versions || []).filter((v) => !mine(v) && !ownedProposalIds.has(v.proposal_id));
-      db.proposals = (db.proposals || []).filter((p) => !mine(p));
-      db.customers = (db.customers || []).filter((c) => !mine(c));
-      db.tasks = (db.tasks || []).filter((t) => !mine(t));
-      db.notifications = (db.notifications || []).filter((n) => !mine(n));
-      db.gallery = (db.gallery || []).filter((g) => !(g && g.created_by === target.id));
-      db.sessions = (db.sessions || []).filter((s) => !(s && s.user_id === target.id));
-      db.password_resets = (db.password_resets || []).filter((r) => !(r && r.user_id === target.id));
-      /* Kudos rows point both ways — the ones this member gave and the ones it
-         received — and only the team list reads them, so they go with the
-         account instead of surviving as a count of a ghost. */
-      db.member_likes = (db.member_likes || [])
-        .filter((r) => !(r && (r.liker_id === target.id || r.target_id === target.id)));
-      db.users = (db.users || []).filter((u) => u.id !== target.id);
-      logActivity(db, req, user, 'member.deleted', 'user', target.id, target.name, 'Member deleted');
+      const owned = purgeAndDeleteMember(target);
       saveDb(db);
       return sendJson(res, 200, {
         ok: true,
