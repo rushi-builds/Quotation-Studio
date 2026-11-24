@@ -359,3 +359,22 @@ CREATE TABLE IF NOT EXISTS workspace_access (
 );
 INSERT OR IGNORE INTO workspace_access (id,revision,payload)
 VALUES ('workspace',0,'{"revision":0,"connections":[],"grants":[],"requests":[],"audit":[]}');
+
+-- Activity log: audit trail for workspace and admin actions.
+CREATE TABLE IF NOT EXISTS activity_logs (
+  id          TEXT PRIMARY KEY,
+  actor_id    TEXT NOT NULL DEFAULT '',
+  actor_name  TEXT NOT NULL DEFAULT '',
+  actor_email TEXT NOT NULL DEFAULT '',
+  action      TEXT NOT NULL,
+  target_type TEXT NOT NULL DEFAULT '',
+  target_id   TEXT NOT NULL DEFAULT '',
+  target_name TEXT NOT NULL DEFAULT '',
+  detail      TEXT NOT NULL DEFAULT '',
+  ip          TEXT NOT NULL DEFAULT '',
+  created_at  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_activity_actor ON activity_logs(actor_id);
+CREATE INDEX IF NOT EXISTS idx_activity_created ON activity_logs(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_activity_action ON activity_logs(action);
+

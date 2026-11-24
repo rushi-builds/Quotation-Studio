@@ -61,7 +61,7 @@
       }));
 
     /* Real activity → recent-events feed (texts, not fabricated counters). */
-    const events = zero(activityRes.status === 'fulfilled' && activityRes.value && activityRes.value.events)
+    const events = zero(activityRes.status === 'fulfilled' && activityRes.value && (activityRes.value.events || activityRes.value.activity))
       .slice(0, 40)
       .map(e => ({
         id: 'event-' + e.id,

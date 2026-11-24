@@ -119,7 +119,7 @@ test('Cloudflare Worker enforces strict admin/owner team & role access even with
 
     const health = await callWorker(DB, null, 'GET', 'health');
     assert.equal(health.status, 200);
-    assert.equal(health.json.codeVersion, 'roles-admin-assign-r4');
+    assert.equal(health.json.codeVersion, 'activity-log-fix-r5');
 
     // Non-owner sales account with full_access=1 and department="Civil Engineer"
     const meSalesFa = await callWorker(DB, 'tok-u-sales-fa', 'GET', 'auth/me');
@@ -276,7 +276,7 @@ test('Local Node Server matches Worker owner-only team/role access & health code
 
   try {
     const health = await hit(null, 'GET', 'health');
-    assert.equal(health.json.codeVersion, 'roles-admin-assign-r4');
+    assert.equal(health.json.codeVersion, 'activity-log-fix-r5');
 
     const salesMe = await hit('tok-u-sales-fa', 'GET', 'auth/me');
     assert.equal(salesMe.json.user.canManageTeam, false);
@@ -299,6 +299,15 @@ test('Local Node Server matches Worker owner-only team/role access & health code
     assert.equal(demoted.status, 200);
     assert.equal(demoted.json.member.fullAccess, false);
     assert.equal(demoted.json.member.canManageTeam, false);
+
+    // Local server parity: /api/activity?limit=1 honors limit and /api/activity returns both { events, activity }
+    const limitedLogs = await hit('tok-u-owner', 'GET', 'activity?limit=1');
+    assert.equal(limitedLogs.status, 200);
+    assert.equal(limitedLogs.json.entries.length, 1);
+    const localPortalFeed = await hit('tok-u-owner', 'GET', 'activity');
+    assert.equal(localPortalFeed.status, 200);
+    assert.ok(Array.isArray(localPortalFeed.json.activity));
+    assert.ok(Array.isArray(localPortalFeed.json.events));
   } finally {
     child.kill('SIGTERM');
     fs.rmSync(dataDir, { recursive: true, force: true });
@@ -337,7 +346,7 @@ async function mountDashboardDom({ userPayload, membersPayload = [], onApi = nul
       if (custom) return custom;
     }
     if (pathname === '/api/auth/me') return jsonRes({ user: userPayload });
-    if (pathname === '/api/health') return jsonRes({ ok: true, codeVersion: 'roles-admin-assign-r4', storage: 'd1', features: {} });
+    if (pathname === '/api/health') return jsonRes({ ok: true, codeVersion: 'activity-log-fix-r5', storage: 'd1', features: {} });
     if (pathname === '/api/proposals') return jsonRes({ proposals: [] });
     if (pathname === '/api/tasks') return jsonRes({ tasks: [] });
     if (pathname === '/api/notifications') return jsonRes({ notifications: [] });
@@ -1129,5 +1138,287 @@ test('Dashboard UI renders Admin option, role+dept cells, Admin header chip with
     ownerDom.window.close();
   }
 });
+
+test('Worker repairs legacy 016 activity_logs FK trap, ensures schema on missing DBs, logs workspace actions, and returns portal events parity', async () => {
+  const { sqlite, DB } = openWorkerDb();
+  try {
+    seedWorkerUsers(sqlite);
+    // Simulate a production D1 DB that had migration 016's broken NOT NULL REFERENCES users(id) ON DELETE SET NULL
+    sqlite.exec('DROP TABLE IF EXISTS activity_logs');
+    sqlite.exec(`
+      CREATE TABLE activity_logs (
+        id          TEXT PRIMARY KEY,
+        actor_id    TEXT NOT NULL REFERENCES users(id) ON DELETE SET NULL,
+        actor_name  TEXT NOT NULL DEFAULT '',
+        actor_email TEXT NOT NULL DEFAULT '',
+        action      TEXT NOT NULL,
+        target_type TEXT NOT NULL DEFAULT '',
+        target_id   TEXT NOT NULL DEFAULT '',
+        target_name TEXT NOT NULL DEFAULT '',
+        detail      TEXT NOT NULL DEFAULT '',
+        ip          TEXT NOT NULL DEFAULT '',
+        created_at  TEXT NOT NULL
+      )
+    `);
+    sqlite.prepare(`
+      INSERT INTO activity_logs (id, actor_id, actor_name, actor_email, action, target_type, target_id, target_name, detail, ip, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run('act_legacy_1', 'u-sales-plain', 'Plain Sales', 'sales@ktm.example', 'proposal.created', 'proposal', 'p-1', 'Legacy Quote', 'Ref 1', '127.0.0.1', '2026-11-20T10:00:00.000Z');
+
+    // Also confirm creating a proposal + status update + task works & writes activity_logs without breaking user deletion
+    const createdProp = await callWorker(DB, 'tok-u-sales-plain', 'POST', 'proposals', {
+      title: 'Solar Plant 15 kWp',
+      customerName: 'Apex Steel',
+      capacity: 15
+    });
+    assert.equal(createdProp.status, 201);
+    const propId = createdProp.json.proposal.id;
+
+    // Deleting the user who had a legacy activity_logs row MUST NOT fail with NOT NULL constraint error
+    const delUser = await callWorker(DB, 'tok-u-owner', 'DELETE', 'team/members/u-sales-plain');
+    assert.equal(delUser.status, 200);
+    assert.equal(delUser.json.ok, true);
+
+    // Owner checks /api/activity?limit=50 (Settings -> Activity Log) — preserves legacy row AND new proposal row
+    const audit = await callWorker(DB, 'tok-u-owner', 'GET', 'activity?limit=50');
+    assert.equal(audit.status, 200);
+    assert.equal(audit.json.error, undefined);
+    assert.ok(audit.json.entries.some((e) => e.id === 'act_legacy_1'));
+    assert.ok(audit.json.entries.some((e) => e.action === 'proposal.created' && e.targetId === propId));
+    assert.ok(audit.json.entries.some((e) => e.action === 'member.deleted' && e.targetId === 'u-sales-plain'));
+
+    // Sales user must be denied admin activity log (403), while Customer activity works
+    const forbidden = await callWorker(DB, 'tok-u-sales-fa', 'GET', 'activity?limit=50');
+    assert.equal(forbidden.status, 403);
+
+    // Publish a version & open portal link on an owner proposal so real portal_events exist
+    const ownerProp = await callWorker(DB, 'tok-u-owner', 'POST', 'proposals', {
+      title: 'Apex Steel 25 kWp',
+      customerName: 'Apex Steel',
+      capacity: 25
+    });
+    assert.equal(ownerProp.status, 201);
+    const ownerPropId = ownerProp.json.proposal.id;
+    const pubRes = await callWorker(DB, 'tok-u-owner', 'POST', `proposals/${ownerPropId}/publish`, { versionLabel: '1.0' });
+    assert.equal(pubRes.status, 201);
+    const linkRes = await callWorker(DB, 'tok-u-owner', 'POST', `proposals/${ownerPropId}/links`, { label: 'Primary link' });
+    assert.equal(linkRes.status, 201);
+    const portalOpen = await callWorker(DB, null, 'GET', `portal/proposal?t=${encodeURIComponent(linkRes.json.rawToken)}`);
+    assert.equal(portalOpen.status, 200);
+    const portalFeed = await callWorker(DB, 'tok-u-owner', 'GET', 'activity');
+    assert.equal(portalFeed.status, 200);
+    assert.ok(Array.isArray(portalFeed.json.events));
+    assert.ok(Array.isArray(portalFeed.json.activity));
+    assert.equal(portalFeed.json.events.length, portalFeed.json.activity.length);
+    const ev = portalFeed.json.events.find((x) => x.proposalId === ownerPropId && x.type === 'published');
+    assert.ok(ev);
+    assert.match(ev.proposalTitle, /Apex Steel|Solar/);
+
+    // Admin stats work cleanly even if activity_logs was previously missing/repaired
+    const stats = await callWorker(DB, 'tok-u-owner', 'GET', 'admin/stats');
+    assert.equal(stats.status, 200);
+    assert.ok(stats.json.members >= 3);
+    assert.ok(stats.json.activityToday >= 3);
+  } finally {
+    sqlite.close();
+  }
+});
+
+test('Dashboard separates Customer activity (#activityBody) from Settings Activity Log (#activityLogBody) without duplicate IDs or nav hijacking', async () => {
+  let activityLogRequested = 0;
+  const { dom, document } = await mountDashboardDom({
+    userPayload: {
+      id: 'u-owner',
+      name: 'Workspace Owner',
+      email: 'owner@ktm.example',
+      role: 'owner',
+      roleLabel: 'Owner',
+      department: 'Management',
+      isAdmin: false,
+      fullAccess: true,
+      canWrite: true,
+      canManageTeam: true,
+      seesAll: true
+    },
+    onApi: async (method, urlPath, _body, jsonRes) => {
+      if (urlPath === '/api/activity') {
+        return jsonRes({
+          events: [
+            {
+              id: 'ev_cust_1',
+              type: 'link_opened',
+              proposalId: 'prp_demo',
+              proposalTitle: 'Sharma Solar 10 kWp',
+              createdAt: '2026-11-21T09:15:00.000Z',
+              meta: {}
+            }
+          ]
+        });
+      }
+      return null;
+    }
+  });
+  try {
+    // 1. No duplicate #activityBody or duplicate data-panel="activity" in DOM
+    assert.equal(document.querySelectorAll('#activityBody').length, 1);
+    assert.equal(document.querySelectorAll('#activityLogBody').length, 1);
+    assert.equal(document.querySelectorAll('.nav-item[data-panel="activity"]').length, 1);
+    assert.equal(document.querySelectorAll('.nav-item[data-settings-nav="activity"]').length, 1);
+
+    // Override fetch to distinguish /api/activity?limit=100 vs /api/activity
+    const origFetch = dom.window.fetch;
+    dom.window.fetch = async (url, init = {}) => {
+      const u = new URL(String(url), 'https://studio.test');
+      if (u.pathname === '/api/activity' && u.searchParams.has('limit')) {
+        activityLogRequested += 1;
+        const payload = {
+          entries: [
+            {
+              id: 'act_ui_1',
+              actorName: 'Workspace Owner',
+              actorEmail: 'owner@ktm.example',
+              action: 'proposal.published',
+              targetName: 'Sharma Solar 10 kWp',
+              detail: 'v1.0',
+              ip: '203.0.113.5',
+              createdAt: '2026-11-21T09:20:00.000Z'
+            }
+          ]
+        };
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => 'application/json' },
+          async json() { return payload; },
+          async text() { return JSON.stringify(payload); }
+        };
+      }
+      return origFetch(url, init);
+    };
+
+    // 2. Clicking Customer activity opens #panel-activity and renders #activityBody (NOT Settings)
+    const customerNav = document.querySelector('.nav-item[data-panel="activity"]');
+    customerNav.click();
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(document.getElementById('panel-activity').classList.contains('on'), true);
+    assert.equal(document.getElementById('panel-settings').classList.contains('on'), false);
+    assert.match(document.getElementById('activityBody').textContent, /Link opened/);
+    assert.match(document.getElementById('activityBody').textContent, /Sharma Solar 10 kWp/);
+    assert.equal(activityLogRequested, 0);
+
+    // 3. Clicking #navActivity opens Settings -> Activity Log (#activityCard) and renders #activityLogBody
+    const adminLogNav = document.getElementById('navActivity');
+    adminLogNav.click();
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(document.getElementById('panel-settings').classList.contains('on'), true);
+    assert.equal(document.getElementById('activityCard').hidden, false);
+    assert.equal(adminLogNav.classList.contains('on'), true);
+    assert.equal(customerNav.classList.contains('on'), false);
+    assert.equal(activityLogRequested, 1);
+    assert.match(document.getElementById('activityLogBody').textContent, /Quotation published/);
+    assert.match(document.getElementById('activityLogBody').textContent, /Sharma Solar 10 kWp/);
+    assert.equal(document.getElementById('activityPill').textContent.trim(), '1 entry');
+
+    // 4. Overview Latest Customer Signals receives events when backend only returns { events }
+    assert.match(document.getElementById('homeBody').textContent, /Opened the quotation/);
+  } finally {
+    dom.window.close();
+  }
+
+  // 5. Non-manager (sales) clicking Customer activity also opens #panel-activity cleanly
+  const { dom: salesDom, document: salesDoc } = await mountDashboardDom({
+    userPayload: {
+      id: 'u-sales-act',
+      name: 'Sales Rep',
+      email: 'sales.act@ktm.example',
+      role: 'sales',
+      roleLabel: 'Sales',
+      department: 'Sales',
+      isAdmin: false,
+      fullAccess: false,
+      canWrite: true,
+      canManageTeam: false,
+      seesAll: false
+    },
+    onApi: async (_m, urlPath, _b, jsonRes) => {
+      if (urlPath === '/api/activity') {
+        return jsonRes({
+          events: [{ id: 'ev_s1', type: 'pdf_download_requested', proposalId: 'p1', proposalTitle: 'Sales Deal 5 kWp', createdAt: '2026-11-21T10:00:00.000Z', meta: {} }]
+        });
+      }
+      return null;
+    }
+  });
+  try {
+    salesDoc.querySelector('.nav-item[data-panel="activity"]').click();
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(salesDoc.getElementById('panel-activity').classList.contains('on'), true);
+    assert.match(salesDoc.getElementById('activityBody').textContent, /PDF download requested/);
+    assert.match(salesDoc.getElementById('activityBody').textContent, /Sales Deal 5 kWp/);
+  } finally {
+    salesDom.window.close();
+  }
+});
+
+test('Worker auto-creates activity_logs on unmigrated DB, repairs users_old FK ref, and ignores proposal autosaves without status change', async () => {
+  const { sqlite, DB } = openWorkerDb();
+  try {
+    seedWorkerUsers(sqlite);
+    sqlite.exec('DROP TABLE IF EXISTS activity_logs');
+
+    // Stats & audit read work even when activity_logs table did not exist yet
+    const stats0 = await callWorker(DB, 'tok-u-owner', 'GET', 'admin/stats');
+    assert.equal(stats0.status, 200);
+    assert.equal(stats0.json.activityToday, 0);
+
+    const created = await callWorker(DB, 'tok-u-owner', 'POST', 'proposals', { title: 'Autosave Test 5 kWp', customerName: 'Rao Solar', capacity: 5 });
+    assert.equal(created.status, 201);
+    const id = created.json.proposal.id;
+
+    // Autosave PUT without status change should NOT spam activity_logs
+    const autosave = await callWorker(DB, 'tok-u-owner', 'PUT', `proposals/${id}`, { title: 'Autosave Test 6 kWp' });
+    assert.equal(autosave.status, 200);
+
+    // Explicit status change SHOULD log proposal.status_changed
+    const statusChange = await callWorker(DB, 'tok-u-owner', 'PUT', `proposals/${id}`, { status: 'ready' });
+    assert.equal(statusChange.status, 200);
+
+    const logs = await callWorker(DB, 'tok-u-owner', 'GET', 'activity?limit=50');
+    assert.equal(logs.status, 200);
+    assert.equal(logs.json.entries.filter((e) => e.action === 'proposal.status_changed').length, 1);
+    assert.equal(logs.json.entries.filter((e) => e.targetId === id).length, 2); // created + status_changed only
+
+    // Also test repairing a table that still points to "users_old" (from migration 015 rename)
+    const { sqlite: s2, DB: db2 } = openWorkerDb();
+    try {
+      seedWorkerUsers(s2);
+      s2.exec('DROP TABLE IF EXISTS activity_logs');
+      s2.exec(`CREATE TABLE activity_logs (
+        id TEXT PRIMARY KEY,
+        actor_id TEXT DEFAULT '' REFERENCES "users_old"(id) ON DELETE SET NULL,
+        actor_name TEXT NOT NULL DEFAULT '',
+        actor_email TEXT NOT NULL DEFAULT '',
+        action TEXT NOT NULL,
+        target_type TEXT NOT NULL DEFAULT '',
+        target_id TEXT NOT NULL DEFAULT '',
+        target_name TEXT NOT NULL DEFAULT '',
+        detail TEXT NOT NULL DEFAULT '',
+        ip TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL
+      )`);
+      const repairedProp = await callWorker(db2, 'tok-u-owner', 'POST', 'proposals', { title: 'Repaired FK Quote', customerName: 'FK Test', capacity: 3 });
+      assert.equal(repairedProp.status, 201);
+      const repairedLogs = await callWorker(db2, 'tok-u-owner', 'GET', 'activity?limit=10');
+      assert.equal(repairedLogs.status, 200);
+      assert.ok(repairedLogs.json.entries.some((e) => e.action === 'proposal.created' && e.targetId === repairedProp.json.proposal.id));
+    } finally {
+      s2.close();
+    }
+  } finally {
+    sqlite.close();
+  }
+});
+
+
 
 

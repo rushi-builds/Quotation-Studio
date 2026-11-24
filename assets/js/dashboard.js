@@ -475,12 +475,13 @@
     document.querySelectorAll('.nav-item[data-panel]').forEach((n) => {
       n.classList.toggle('on', n.getAttribute('data-panel') === (name === 'publish' ? 'send' : name));
     });
+    document.querySelectorAll('.nav-item[data-settings-nav]').forEach((n) => n.classList.remove('on'));
     const panel = $('panel-' + name);
     if (panel) panel.classList.add('on');
     const selected = document.querySelector('.nav-item.on');
     if (selected && selected.closest('details')) selected.closest('details').open = true;
     if (name === 'proposals') { renderPropTable(); renderPropStats(); }
-    if (name === 'home') renderHome();
+    if (name === 'home') { renderHome(); if (canManage()) loadAdminStats(); }
     if (name === 'gallery') refreshGalleryPanel();
     if (name === 'publish') refreshPublishPanel();
     if (name === 'send') refreshSendPanel();
@@ -506,6 +507,11 @@
       else b.removeAttribute('aria-current');
     });
     document.querySelectorAll('[data-settings-section]').forEach(n => { n.hidden = n.dataset.settingsSection !== section; });
+    const navMatch = [...document.querySelectorAll('.nav-item[data-settings-nav]')].find((n) => !n.hidden && n.getAttribute('data-settings-nav') === section);
+    document.querySelectorAll('.nav-item[data-settings-nav]').forEach((n) => n.classList.toggle('on', n === navMatch));
+    const settingsNav = document.querySelector('.nav-item[data-panel="settings"]');
+    if (settingsNav) settingsNav.classList.toggle('on', !navMatch);
+    if (navMatch && navMatch.closest('details')) navMatch.closest('details').open = true;
     if (section === 'activity' && canManage()) loadActivityLog();
     if (section === 'sessions' && canManage()) loadSessions();
     if (focus) document.querySelector('[data-settings-section="' + section + '"] h2')?.focus();
@@ -514,6 +520,7 @@
 
   const EVENT_LABELS = {
     version_published: 'Version published',
+    published: 'Version published',
     link_opened: 'Link opened',
     suspected_prefetch: 'Suspected link preview / bot',
     pdf_download_requested: 'PDF download requested',
@@ -2830,17 +2837,21 @@
     document.addEventListener('keydown',e=>{if(e.key==='Escape')document.querySelectorAll('.row-menu[open]').forEach(menu=>menu.open=false);});
     document.querySelectorAll('.nav-item[data-panel]').forEach((n) => {
       n.addEventListener('click', () => {
-        const panel = n.getAttribute('data-panel');
-        /* Activity and Sessions route to Settings sub-sections (admin/owner only). */
-        if (panel === 'activity') {
-          if (!canManage()) return;
-          showPanel('settings'); showSettings('activity'); loadActivityLog();
-        } else if (panel === 'sessions') {
-          if (!canManage()) return;
-          showPanel('settings'); showSettings('sessions'); loadSessions();
-        } else showPanel(panel);
+        showPanel(n.getAttribute('data-panel'));
       });
     });
+    document.querySelectorAll('.nav-item[data-settings-nav]').forEach((n) => {
+      n.addEventListener('click', () => {
+        if (!canManage()) return;
+        showSettings(n.getAttribute('data-settings-nav'));
+      });
+    });
+    if ($('btnRefreshActivity')) {
+      $('btnRefreshActivity').addEventListener('click', () => {
+        loadActivityLog();
+        loadAdminStats();
+      });
+    }
 
     $('btnNewFromHome').addEventListener('click', createBlankAndOpen);
     $('btnNewProposal').addEventListener('click', createBlankAndOpen);
@@ -3086,33 +3097,67 @@
   }
 
   /* ---------- Activity Log ---------- */
+  let activityLogReq = 0;
   async function loadActivityLog() {
-    const body = $('activityBody');
+    const body = $('activityLogBody');
     if (!body || !canManage()) return;
+    const reqId = ++activityLogReq;
+    body.innerHTML = '<tr><td colspan="6" class="empty">Loading activity…</td></tr>';
     try {
       const r = await api.getActivity(100);
+      if (reqId !== activityLogReq) return;
       const entries = (r && r.entries) || [];
-      if ($('activityPill')) $('activityPill').textContent = entries.length + ' entries';
+      if (r && r.error && !entries.length) {
+        if ($('activityPill')) $('activityPill').textContent = 'Unavailable';
+        body.innerHTML = '<tr><td colspan="6" class="empty">' + escapeHtml(r.error) + ' <button type="button" class="text-link" data-activity-log-retry>Retry</button></td></tr>';
+        body.querySelectorAll('[data-activity-log-retry]').forEach((b) => b.addEventListener('click', loadActivityLog));
+        return;
+      }
+      if ($('activityPill')) $('activityPill').textContent = entries.length + (entries.length === 1 ? ' entry' : ' entries');
       if (!entries.length) {
         body.innerHTML = '<tr><td colspan="6" class="empty">No activity recorded yet.</td></tr>';
         return;
       }
       const ACTION_LABEL = {
-        'member.created': '🆕 Account Created',
-        'member.deleted': '🗑️ Account Deleted',
-        'member.role_changed': '🔄 Role Changed',
-        'member.password_reset': '🔑 Password Reset',
-        'access.granted': '✅ Full Access Granted',
-        'access.revoked': '⛔ Full Access Revoked',
-        'session.force_logout': '🚪 Force Logout',
-        'team.bulk_role': '📦 Bulk Role Change',
-        'team.bulk_access': '📦 Bulk Access Change',
-        'team.bulk_delete': '📦 Bulk Delete'
+        'auth.login': 'Signed in',
+        'auth.logout': 'Signed out',
+        'auth.profile_updated': 'Profile updated',
+        'auth.password_changed': 'Password changed',
+        'member.created': 'Account created',
+        'member.deleted': 'Account deleted',
+        'member.role_changed': 'Role changed',
+        'member.department_changed': 'Department changed',
+        'member.password_reset': 'Password reset',
+        'access.granted': 'Full access granted',
+        'access.revoked': 'Full access revoked',
+        'session.force_logout': 'Force logout',
+        'team.bulk_role': 'Bulk role change',
+        'team.bulk_access': 'Bulk access change',
+        'team.bulk_delete': 'Bulk delete',
+        'role.auth_password_changed': 'Role password changed',
+        'role.auth_failed': 'Role unlock failed',
+        'role.auth_locked': 'Role unlock locked',
+        'proposal.created': 'Quotation created',
+        'proposal.status_changed': 'Quotation status updated',
+        'proposal.duplicated': 'Quotation duplicated',
+        'proposal.deleted': 'Quotation deleted',
+        'proposal.published': 'Quotation published',
+        'link.created': 'Customer link created',
+        'link.revoked': 'Customer link revoked',
+        'send.prepared': 'Share message prepared',
+        'send.updated': 'Share status updated',
+        'gallery.uploaded': 'Gallery photo uploaded',
+        'gallery.deleted': 'Gallery photo deleted',
+        'task.created': 'Follow-up created',
+        'task.updated': 'Follow-up updated',
+        'task.deleted': 'Follow-up deleted'
       };
       body.innerHTML = entries.map((e) => {
         const t = e.createdAt ? new Date(e.createdAt) : null;
-        const time = t ? t.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—';
-        const action = ACTION_LABEL[e.action] || e.action;
+        const time = (t && !Number.isNaN(t.getTime()))
+          ? t.toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+          : '—';
+        const action = ACTION_LABEL[e.action] || e.action || '—';
         return '<tr>' +
           '<td class="muted micro">' + escapeHtml(time) + '</td>' +
           '<td><strong>' + escapeHtml(e.actorName || '—') + '</strong><br><span class="muted micro">' + escapeHtml(e.actorEmail || '') + '</span></td>' +
@@ -3123,7 +3168,10 @@
         '</tr>';
       }).join('');
     } catch (err) {
-      body.innerHTML = '<tr><td colspan="6" class="empty">Could not load activity log.</td></tr>';
+      if (reqId !== activityLogReq) return;
+      if ($('activityPill')) $('activityPill').textContent = 'Unavailable';
+      body.innerHTML = '<tr><td colspan="6" class="empty">Could not load activity log. <button type="button" class="text-link" data-activity-log-retry>Retry</button></td></tr>';
+      body.querySelectorAll('[data-activity-log-retry]').forEach((b) => b.addEventListener('click', loadActivityLog));
     }
   }
 

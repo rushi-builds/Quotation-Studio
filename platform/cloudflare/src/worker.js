@@ -85,7 +85,7 @@ const SCRYPT = { N: 1 << 15, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
 /* Deployed code marker. /api/health reports it so an operator can prove the
    running Worker is actually the build that contains the role changes,
    instead of inferring it from behaviour. Bump on every behaviour change. */
-const CODE_VERSION = 'roles-admin-assign-r4';
+const CODE_VERSION = 'activity-log-fix-r5';
 
 /* Departments are organisation labels, not roles: they decide who is the
    workspace's Super Admin, never what a role may do. A member may carry a
@@ -130,15 +130,81 @@ function sha256Hex(text) {
 function hashToken(raw) { return sha256Hex(String(raw).toLowerCase()); }
 
 /* ---------- Activity Logging ---------- */
+const ACTIVITY_LOG_TABLE_DDL = `CREATE TABLE IF NOT EXISTS activity_logs (
+  id          TEXT PRIMARY KEY,
+  actor_id    TEXT NOT NULL DEFAULT '',
+  actor_name  TEXT NOT NULL DEFAULT '',
+  actor_email TEXT NOT NULL DEFAULT '',
+  action      TEXT NOT NULL,
+  target_type TEXT NOT NULL DEFAULT '',
+  target_id   TEXT NOT NULL DEFAULT '',
+  target_name TEXT NOT NULL DEFAULT '',
+  detail      TEXT NOT NULL DEFAULT '',
+  ip          TEXT NOT NULL DEFAULT '',
+  created_at  TEXT NOT NULL
+)`;
+const ACTIVITY_LOG_INDEXES = [
+  'CREATE INDEX IF NOT EXISTS idx_activity_actor ON activity_logs(actor_id)',
+  'CREATE INDEX IF NOT EXISTS idx_activity_created ON activity_logs(created_at DESC)',
+  'CREATE INDEX IF NOT EXISTS idx_activity_action ON activity_logs(action)'
+];
+const activityLogSchemas = new WeakMap();
+async function ensureActivityLogSchema(db) {
+  let pending = activityLogSchemas.get(db);
+  if (!pending) {
+    pending = (async () => {
+      await run(db, ACTIVITY_LOG_TABLE_DDL);
+      /* Repair legacy 016 schema whose `actor_id TEXT NOT NULL REFERENCES users(id) ON DELETE SET NULL`
+         breaks deleting a user with activity rows or inserting logs without a user row. */
+      try {
+        const meta = await one(db, "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'activity_logs'");
+        const sql = String((meta && meta.sql) || '');
+        if (/actor_id\s+TEXT[^,]*\bNOT\s+NULL\b[^,]*\bREFERENCES\b/i.test(sql) || /\bREFERENCES\s+["']?users_old["']?/i.test(sql)) {
+          await run(db, 'DROP TABLE IF EXISTS activity_logs_v2');
+          await run(db, `CREATE TABLE activity_logs_v2 (
+            id          TEXT PRIMARY KEY,
+            actor_id    TEXT NOT NULL DEFAULT '',
+            actor_name  TEXT NOT NULL DEFAULT '',
+            actor_email TEXT NOT NULL DEFAULT '',
+            action      TEXT NOT NULL,
+            target_type TEXT NOT NULL DEFAULT '',
+            target_id   TEXT NOT NULL DEFAULT '',
+            target_name TEXT NOT NULL DEFAULT '',
+            detail      TEXT NOT NULL DEFAULT '',
+            ip          TEXT NOT NULL DEFAULT '',
+            created_at  TEXT NOT NULL
+          )`);
+          await run(db, `INSERT INTO activity_logs_v2 (id, actor_id, actor_name, actor_email, action, target_type, target_id, target_name, detail, ip, created_at)
+            SELECT id, COALESCE(actor_id, ''), COALESCE(actor_name, ''), COALESCE(actor_email, ''), action,
+              COALESCE(target_type, ''), COALESCE(target_id, ''), COALESCE(target_name, ''),
+              COALESCE(detail, ''), COALESCE(ip, ''), created_at
+            FROM activity_logs`);
+          await run(db, 'DROP TABLE activity_logs');
+          await run(db, 'ALTER TABLE activity_logs_v2 RENAME TO activity_logs');
+        }
+      } catch (_) {}
+      for (const idx of ACTIVITY_LOG_INDEXES) {
+        await run(db, idx);
+      }
+    })().catch((err) => {
+      activityLogSchemas.delete(db);
+      throw err;
+    });
+    activityLogSchemas.set(db, pending);
+  }
+  await pending;
+}
+
 async function logActivity(db, request, actor, action, targetType, targetId, targetName, detail) {
   try {
+    await ensureActivityLogSchema(db);
     await run(db,
       `INSERT INTO activity_logs (id, actor_id, actor_name, actor_email, action, target_type, target_id, target_name, detail, ip, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       uid('act'),
-      actor ? actor.id : '',
-      actor ? actor.name : 'System',
-      actor ? actor.email : '',
+      actor && actor.id ? String(actor.id) : '',
+      actor ? (actor.name || 'System') : 'System',
+      actor ? (actor.email || '') : '',
       action,
       targetType || '',
       targetId || '',
@@ -147,7 +213,7 @@ async function logActivity(db, request, actor, action, targetType, targetId, tar
       clientIp(request),
       nowISO()
     );
-  } catch (_) { /* table may not exist yet — fail silent */ }
+  } catch (_) { /* keep primary workflow non-fatal if mock DB rejects DDL */ }
 }
 
 /* ---------- Welcome Email ---------- */
@@ -2178,6 +2244,7 @@ async function handleApi(request, env, url, ctx) {
       await applyOwnerBootstrap(db, env, user);
       const ttlMs = remember ? SESSION_DAYS * 864e5 : SESSION_HOURS_SHORT * 3600 * 1000;
       const sess = await createSession(db, user, ttlMs);
+      await logActivity(db, request, user, 'auth.login', 'session', '', user.name, remember ? 'Signed in (remember me)' : 'Signed in');
       return json(
         { user: publicUser(user, env), token: sess.token, expiresAt: sess.expiresAt },
         200,
@@ -2187,7 +2254,14 @@ async function handleApi(request, env, url, ctx) {
 
     if (parts[0] === 'auth' && parts[1] === 'logout' && method === 'POST') {
       const token = sessionTokenFrom(request);
-      if (token) await run(db, 'DELETE FROM sessions WHERE token = ?', token);
+      if (token) {
+        let sessUser = null;
+        try {
+          sessUser = await one(db, 'SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ?', token);
+        } catch (_) {}
+        await run(db, 'DELETE FROM sessions WHERE token = ?', token);
+        if (sessUser) await logActivity(db, request, sessUser, 'auth.logout', 'session', '', sessUser.name, 'Signed out');
+      }
       return json({ ok: true }, 200, { 'Set-Cookie': sessionCookie('', 0, request) });
     }
 
@@ -2359,6 +2433,7 @@ async function handleApi(request, env, url, ctx) {
       // that decision.
       await revokeUserSessions(db, user.id, null);
       await authThrottleSuccess(db, user.email);
+      await logActivity(db, request, user, 'auth.password_changed', 'user', user.id, user.name, 'Reset via verification code');
       return json({ ok: true, message: 'Password updated. You can sign in now.' }, 200);
     }
 
@@ -2383,6 +2458,7 @@ async function handleApi(request, env, url, ctx) {
       );
       const keep = sessionTokenFrom(request);
       await revokeUserSessions(db, sessionUser.id, keep);
+      await logActivity(db, request, sessionUser, 'auth.password_changed', 'user', sessionUser.id, sessionUser.name, 'Changed own password');
       return json({
         ok: true,
         message: 'Password changed. Other signed-in sessions were signed out.'
@@ -2521,6 +2597,7 @@ async function handleApi(request, env, url, ctx) {
       sessionUser.linkedin_url = next.linkedin;
       sessionUser.custom_url = next.custom;
       sessionUser.profile_done = 1;
+      await logActivity(db, request, sessionUser, 'auth.profile_updated', 'user', sessionUser.id, next.name, next.department ? 'Dept: ' + next.department : '');
       return json({ user: publicUser(sessionUser, env) });
     }
 
@@ -2956,6 +3033,7 @@ async function handleApi(request, env, url, ctx) {
         id, '', safe.name, safe.type, caption, category, buf.byteLength, user.id, now
       );
       await run(db, 'INSERT INTO gallery_blobs (id, data) VALUES (?, ?)', id, buf);
+      await logActivity(db, request, user, 'gallery.uploaded', 'gallery', id, caption || safe.name, 'Category: ' + category);
       return json({ gallery: publicGallery({ id, caption, category, size: buf.byteLength, created_at: now }) }, 201);
     }
     if (parts[0] === 'gallery' && parts[1] === 'file' && parts[2] && method === 'GET') {
@@ -2975,10 +3053,11 @@ async function handleApi(request, env, url, ctx) {
     }
     if (parts[0] === 'gallery' && parts[1] && parts.length === 2 && method === 'DELETE') {
       if (!canWrite) return json({ error: 'Your role can view data but cannot delete photos.' }, 403);
-      const row = await one(db, 'SELECT id FROM gallery WHERE id = ?', parts[1]);
+      const row = await one(db, 'SELECT id, caption, file_name FROM gallery WHERE id = ?', parts[1]);
       if (!row) return json({ error: 'Photo not found.' }, 404);
       await run(db, 'DELETE FROM gallery_blobs WHERE id = ?', parts[1]);
       await run(db, 'DELETE FROM gallery WHERE id = ?', parts[1]);
+      await logActivity(db, request, user, 'gallery.deleted', 'gallery', parts[1], row.caption || row.file_name || parts[1], '');
       return json({ ok: true });
     }
 
@@ -3074,6 +3153,7 @@ async function handleApi(request, env, url, ctx) {
         row.project_images_json, row.page_images_json, row.options_json, row.local_id,
         row.sent_at, row.accepted_at, row.revision, row.created_at, row.updated_at
       );
+      await logActivity(db, request, user, 'proposal.created', 'proposal', row.id, row.title || row.ref, row.ref || '');
       return json({ proposal: proposalFull(row) }, 201);
     }
 
@@ -3139,13 +3219,19 @@ async function handleApi(request, env, url, ctx) {
         revision, updated, row.id, scope, user.id
       );
       const next = await one(db, 'SELECT * FROM proposals WHERE id = ?', row.id);
+      if (status !== row.status) {
+        await logActivity(db, request, user, 'proposal.status_changed', 'proposal', row.id, meta.title || row.title || row.ref, (row.status || 'draft') + ' -> ' + status);
+      }
       return json({ proposal: proposalFull(next) });
     }
 
     if (parts[0] === 'proposals' && parts[1] && parts.length === 2 && method === 'DELETE') {
       if (!canWrite) return json({ error: 'Your role can view data but cannot delete proposals.' }, 403);
+      const gone = await one(db, 'SELECT id, title, ref FROM proposals WHERE id = ? AND ' + OWN_SCOPE, parts[1], scope, user.id);
+      if (!gone) return json({ error: 'Proposal not found' }, 404);
       const r = await run(db, 'DELETE FROM proposals WHERE id = ? AND ' + OWN_SCOPE, parts[1], scope, user.id);
       if (!r.meta || r.meta.changes === 0) return json({ error: 'Proposal not found' }, 404);
+      await logActivity(db, request, user, 'proposal.deleted', 'proposal', gone.id, gone.title || gone.ref || gone.id, gone.ref || '');
       return json({ ok: true });
     }
 
@@ -3194,6 +3280,7 @@ async function handleApi(request, env, url, ctx) {
         copy.content_json, copy.project_images_json, copy.page_images_json, copy.options_json,
         copy.local_id, copy.sent_at, copy.accepted_at, copy.revision, copy.created_at, copy.updated_at
       );
+      await logActivity(db, request, user, 'proposal.duplicated', 'proposal', copy.id, copy.title || copy.ref, 'From ' + (row.ref || row.id));
       return json({ proposal: proposalFull(copy) }, 201);
     }
 
@@ -3240,6 +3327,7 @@ async function handleApi(request, env, url, ctx) {
         event_type: 'published',
         meta: { version: version.version_label }
       });
+      await logActivity(db, request, user, 'proposal.published', 'proposal', row.id, row.title || row.ref, 'v' + version.version_label);
       return json({ version: publicVersion(version) }, 201);
     }
 
@@ -3311,6 +3399,7 @@ async function handleApi(request, env, url, ctx) {
       );
       const origin = publicAppOrigin(env, url);
       const portalUrl = origin + '/portal.html?t=' + encodeURIComponent(raw);
+      await logActivity(db, request, user, 'link.created', 'proposal', row.id, row.title || row.ref, tok.label || 'Customer link');
       return json({ link: publicToken(tok, raw), portalUrl, rawToken: raw }, 201);
     }
 
@@ -3319,6 +3408,7 @@ async function handleApi(request, env, url, ctx) {
       const tok = await one(db, 'SELECT * FROM access_tokens WHERE id = ? AND ' + OWN_SCOPE, parts[1], scope, user.id);
       if (!tok) return json({ error: 'Link not found' }, 404);
       await run(db, 'UPDATE access_tokens SET revoked_at = ? WHERE id = ?', nowISO(), tok.id);
+      await logActivity(db, request, user, 'link.revoked', 'link', tok.id, tok.label || tok.proposal_id, '');
       return json({ ok: true });
     }
 
@@ -3531,6 +3621,7 @@ async function handleApi(request, env, url, ctx) {
         event_type: 'send_drafted',
         meta: { channel, sendId: sendRow.id }
       });
+      await logActivity(db, request, user, 'send.prepared', 'proposal', row.id, row.title || row.ref, channel);
       const wa = channel === 'whatsapp_manual'
         ? 'https://wa.me/' + waDigits + '?text=' + encodeURIComponent(messageBody)
         : null;
@@ -3614,6 +3705,7 @@ async function handleApi(request, env, url, ctx) {
         meta: { sendId: sendRow.id, channel: sendRow.channel }
       });
       const next = await one(db, 'SELECT * FROM sends WHERE id = ?', sendRow.id);
+      await logActivity(db, request, user, 'send.updated', 'send', sendRow.id, sendRow.recipient_name || sendRow.channel, sendRow.channel + ': ' + state);
       return json({ send: publicSend(next) });
     }
 
@@ -3663,21 +3755,25 @@ async function handleApi(request, env, url, ctx) {
       return json({ ok: true });
     }
 
-    if (parts[0] === 'activity' && method === 'GET' && !(new URL(request.url).searchParams.has('limit') || new URL(request.url).searchParams.has('before'))) {
+    if (parts[0] === 'activity' && parts.length === 1 && method === 'GET' && !(new URL(request.url).searchParams.has('limit') || new URL(request.url).searchParams.has('before'))) {
       const list = await all(
         db,
-        'SELECT * FROM portal_events WHERE ' + OWN_SCOPE + ' ORDER BY created_at DESC LIMIT 100',
+        `SELECT e.*, p.title AS proposal_title, p.customer_name AS proposal_customer, p.ref AS proposal_ref
+         FROM portal_events e
+         LEFT JOIN proposals p ON p.id = e.proposal_id
+         WHERE ` + OWN_SCOPE_EVENT + `
+         ORDER BY e.created_at DESC LIMIT 100`,
         scope, user.id
       );
-      return json({
-        events: list.map((e) => ({
-          id: e.id,
-          type: e.event_type,
-          proposalId: e.proposal_id,
-          createdAt: e.created_at,
-          meta: (() => { try { return JSON.parse(e.meta_json || '{}'); } catch (_) { return {}; } })()
-        }))
-      });
+      const events = list.map((e) => ({
+        id: e.id,
+        type: e.event_type,
+        proposalId: e.proposal_id,
+        proposalTitle: e.proposal_title || e.proposal_customer || e.proposal_ref || '',
+        createdAt: e.created_at,
+        meta: (() => { try { return JSON.parse(e.meta_json || '{}'); } catch (_) { return {}; } })()
+      }));
+      return json({ events, activity: events });
     }
 
     if (parts[0] === 'tasks' && parts.length === 1 && method === 'GET') {
@@ -3739,6 +3835,7 @@ async function handleApi(request, env, url, ctx) {
         task.id, task.owner_id, task.proposal_id, task.title, task.notes, task.due_at,
         task.status, task.created_at, task.updated_at
       );
+      await logActivity(db, request, user, 'task.created', 'task', task.id, task.title, dueAt ? 'Due ' + dueAt.slice(0, 10) : '');
       return json({ task: publicTask(task) }, 201);
     }
 
@@ -3791,13 +3888,19 @@ async function handleApi(request, env, url, ctx) {
         title, notes, dueAt, proposalId, status, completedAt, nowISO(), task.id, scope, user.id
       );
       const next = await one(db, 'SELECT * FROM tasks WHERE id = ?', task.id);
+      if (status !== task.status) {
+        await logActivity(db, request, user, 'task.updated', 'task', task.id, title, (task.status || 'open') + ' -> ' + status);
+      }
       return json({ task: publicTask(next) });
     }
 
     if (parts[0] === 'tasks' && parts[1] && parts.length === 2 && method === 'DELETE') {
       if (!canWrite) return json({ error: 'Your role can view tasks but cannot delete them.' }, 403);
+      const gone = await one(db, 'SELECT id, title FROM tasks WHERE id = ? AND ' + OWN_SCOPE, parts[1], scope, user.id);
+      if (!gone) return json({ error: 'Task not found' }, 404);
       const r = await run(db, 'DELETE FROM tasks WHERE id = ? AND ' + OWN_SCOPE, parts[1], scope, user.id);
       if (!r.meta || r.meta.changes === 0) return json({ error: 'Task not found' }, 404);
+      await logActivity(db, request, user, 'task.deleted', 'task', gone.id, gone.title || gone.id, '');
       return json({ ok: true });
     }
 
@@ -4135,9 +4238,11 @@ async function handleApi(request, env, url, ctx) {
     if (((parts[0] === 'activity' && parts.length === 1) || (parts[0] === 'admin' && parts[1] === 'activity')) && method === 'GET') {
       if (!canManageTeam(user, env)) return json({ error: 'Insufficient access' }, 403);
       const url = new URL(request.url);
-      const limit = Math.min(Number(url.searchParams.get('limit') || 50), 200);
+      const rawLimit = Number(url.searchParams.get('limit') || 50);
+      const limit = Math.min(Math.max(1, Number.isFinite(rawLimit) ? rawLimit : 50), 200);
       const before = url.searchParams.get('before') || null;
       try {
+        await ensureActivityLogSchema(db);
         const rows = before
           ? await all(db, 'SELECT * FROM activity_logs WHERE created_at < ? ORDER BY created_at DESC LIMIT ?', before, limit)
           : await all(db, 'SELECT * FROM activity_logs ORDER BY created_at DESC LIMIT ?', limit);
@@ -4158,7 +4263,12 @@ async function handleApi(request, env, url, ctx) {
         const memberCount = await one(db, 'SELECT COUNT(*) AS n FROM users');
         const proposalCount = await one(db, 'SELECT COUNT(*) AS n FROM proposals');
         const activeSessions = await one(db, "SELECT COUNT(*) AS n FROM sessions WHERE expires_at > ?", nowISO());
-        const recentActivity = await one(db, 'SELECT COUNT(*) AS n FROM activity_logs WHERE created_at > ?', new Date(Date.now() - 864e5).toISOString());
+        let activityToday = 0;
+        try {
+          await ensureActivityLogSchema(db);
+          const recentActivity = await one(db, 'SELECT COUNT(*) AS n FROM activity_logs WHERE created_at > ?', new Date(Date.now() - 864e5).toISOString());
+          activityToday = Number((recentActivity && recentActivity.n) || 0);
+        } catch (_) {}
         const proposalsByStatus = await all(db, 'SELECT status, COUNT(*) AS n FROM proposals GROUP BY status');
         const statusMap = {};
         (proposalsByStatus || []).forEach((r) => { statusMap[r.status] = r.n; });
@@ -4166,7 +4276,7 @@ async function handleApi(request, env, url, ctx) {
           members: Number((memberCount && memberCount.n) || 0),
           proposals: Number((proposalCount && proposalCount.n) || 0),
           activeSessions: Number((activeSessions && activeSessions.n) || 0),
-          activityToday: Number((recentActivity && recentActivity.n) || 0),
+          activityToday,
           proposalsByStatus: statusMap
         });
       } catch (e) {

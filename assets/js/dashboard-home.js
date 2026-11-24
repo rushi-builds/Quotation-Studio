@@ -12,10 +12,11 @@
      only the vocabulary. Prefer the member's department (`Civil Engineer`,
      `Sales`, `Super Admin`, etc.) under their name; never show "Editor". */
   const CHIP_ROLE = { Editor: 'Sales', Sales: 'Sales', Production: 'Production', 'Site Engineer': 'Site Engineer', Viewer: 'Engineer' };
-  const EVT = { link_opened: 'Opened the quotation', pdf_download_requested: 'Requested a PDF', survey_requested: 'Requested a survey', interest_recorded: 'Showed interest', version_published: 'Version published', share_clicked: 'Share started', link_revoked: 'Link revoked', section_view: 'Viewed a section' };
-  const ICON = { home: 'M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z M9 22V12h6v10', proposals: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z M14 2v6h6 M8 13h8 M8 17h8', gallery: 'M3 3h18v18H3z M8.5 10a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3 M21 15l-5-5L5 21', publish: 'M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7 M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7', send: 'M22 2L11 13 M22 2l-7 20-4-9-9-4z', activity: 'M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9 M13.7 21a2 2 0 0 1-3.4 0', tasks: 'M9 11l3 3L22 4 M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11', reports: 'M18 20V10 M12 20V4 M6 20v-6', settings: 'M4 21v-7 M4 10V3 M12 21v-9 M12 8V3 M20 21v-5 M20 12V3 M1 14h6 M9 8h6 M17 16h6' };
+  const EVT = { link_opened: 'Opened the quotation', pdf_download_requested: 'Requested a PDF', survey_requested: 'Requested a survey', interest_recorded: 'Showed interest', version_published: 'Version published', published: 'Version published', share_clicked: 'Share started', link_revoked: 'Link revoked', section_view: 'Viewed a section' };
+  const ICON = { home: 'M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z M9 22V12h6v10', proposals: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z M14 2v6h6 M8 13h8 M8 17h8', gallery: 'M3 3h18v18H3z M8.5 10a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3 M21 15l-5-5L5 21', publish: 'M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7 M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7', send: 'M22 2L11 13 M22 2l-7 20-4-9-9-4z', activity: 'M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9 M13.7 21a2 2 0 0 1-3.4 0', 'activity-log': 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z M14 2v6h6 M9 15h6 M9 11h6', sessions: 'M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2z M12 6v6l4 2', tasks: 'M9 11l3 3L22 4 M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11', reports: 'M18 20V10 M12 20V4 M6 20v-6', settings: 'M4 21v-7 M4 10V3 M12 21v-9 M12 8V3 M20 21v-5 M20 12V3 M1 14h6 M9 8h6 M17 16h6' };
   const svg = (d) => '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' + d + '"/></svg>';
   document.querySelectorAll('.nav-item[data-panel] .ico').forEach((el) => { const k = el.parentElement.getAttribute('data-panel'); if (ICON[k]) el.innerHTML = svg(ICON[k]); });
+  document.querySelectorAll('.nav-item[data-settings-nav] .ico').forEach((el) => { const s = el.parentElement.getAttribute('data-settings-nav'); const k = s === 'activity' ? 'activity-log' : s; if (ICON[k]) el.innerHTML = svg(ICON[k]); });
   const bellSvg = svg(ICON.activity);
   const inr = (n) => n >= 1e7 ? '₹' + (n / 1e7).toFixed(2) + ' Cr' : n >= 1e5 ? '₹' + (n / 1e5).toFixed(1) + ' L' : '₹' + Math.round(n).toLocaleString('en-IN');
   function ago(iso) { const t = Date.parse(iso); if (!t) return ''; const m = Math.max(0, Math.round((Date.now() - t) / 6e4)); if (m < 1) return 'just now'; if (m < 60) return m + ' min ago'; if (m < 1440) return Math.round(m / 60) + ' hr ago'; return Math.round(m / 1440) + ' day' + (m >= 2880 ? 's' : '') + ' ago'; }
@@ -46,6 +47,7 @@
           failures.delete(key);
           if (key === 'notes') { X.notes = r.value.notifications || []; X.unread = r.value.unread || 0; }
           else if (key === 'report') X.report = r.value;
+          else if (key === 'activity') X.activity = r.value.activity || r.value.events || [];
           else X[key] = r.value[key] || [];
         });
         render();
@@ -150,7 +152,13 @@
       {label:'New follow-up',detail:'Create a task or reminder',keywords:'new task followup follow up reminder add create',run:()=>{D.showTasks('all');$('taskTitle').focus();}},
       {label:'Upload photo',detail:'Project gallery',keywords:'upload image photo gallery project',run:()=>{D.show('gallery');$('galleryFile').focus();}}
     );
-    if(D.canManage && D.canManage())rows.push({label:'Manage team',detail:'Settings · Team',keywords:'team roles permission members users',run:()=>settings('team')});
+    if(D.canManage && D.canManage()){
+      rows.push(
+        {label:'Manage team',detail:'Settings · Team',keywords:'team roles permission members users',run:()=>settings('team')},
+        {label:'Activity Log',detail:'Settings · Audit trail',keywords:'activity log audit trail history events admin',run:()=>settings('activity')},
+        {label:'Active Sessions',detail:'Settings · Live logins',keywords:'sessions active logins force logout admin',run:()=>settings('sessions')}
+      );
+    }
     return rows;
   }
   const normalise=value=>String(value||'').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim();
