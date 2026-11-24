@@ -106,7 +106,175 @@
   }
   function canManage() {
     if (!user) return false;
-    return user.canManageTeam != null ? !!user.canManageTeam : (user.role === 'admin' || user.role === 'manager');
+    const r = String(user.role || '').toLowerCase();
+    const isAdminOrOwner = !!(user.isAdmin || r === 'admin' || r === 'owner');
+    if (!isAdminOrOwner) return false;
+    return user.canManageTeam != null ? !!user.canManageTeam : true;
+  }
+
+  function isPrivilegedRoleTarget(role, customTitle) {
+    const r = String(role || '').trim().toLowerCase().replace(/\s+/g, '_');
+    const c = String(customTitle || '').trim().toLowerCase().replace(/\s+/g, '_');
+    return r === 'owner' || r === 'admin' || c === 'owner' || c === 'admin';
+  }
+
+  /* Prompts for the actor's account password in #roleAuthDialog (3 attempts max
+     before 15-min server lock) whenever assigning or changing a role to Owner
+     or Admin — even when the actor is Admin or Owner. */
+  async function runWithRolePassword(role, actionFn, contextSub, customTitle) {
+    if (!isPrivilegedRoleTarget(role, customTitle)) {
+      const result = await actionFn(undefined);
+      return { ok: true, result };
+    }
+
+    const dlg = $('roleAuthDialog');
+    if (!dlg) {
+      const pw = window.prompt(contextSub || 'Enter your password to assign Owner or Admin role:');
+      if (pw == null) return { ok: false, cancelled: true };
+      const result = await actionFn(pw);
+      return { ok: true, result };
+    }
+
+    let status = { locked: false, attemptsRemaining: 3, retryAfter: 0 };
+    try {
+      if (api && typeof api.roleAuthStatus === 'function') {
+        status = await api.roleAuthStatus();
+      }
+    } catch (_) {}
+
+    const subEl = $('raSub');
+    const badgeEl = $('raAttemptsBadge');
+    const inputRow = $('raInputRow');
+    const pwEl = $('raPassword');
+    const noteEl = $('raNote');
+    const confirmBtn = $('raConfirm');
+    const cancelBtn = $('raCancel');
+    const closeBtn = $('raClose');
+
+    const renderAttempts = (remaining, locked, retryAfter) => {
+      if (badgeEl) {
+        if (locked) {
+          badgeEl.textContent = 'Locked';
+          badgeEl.className = 'ra-attempts-badge is-locked';
+        } else {
+          const n = Math.max(0, Number(remaining ?? 3));
+          badgeEl.textContent = n === 1 ? '1 attempt left' : (n + ' attempts left');
+          badgeEl.className = 'ra-attempts-badge' + (n <= 1 ? ' is-warn' : '');
+        }
+      }
+      if (inputRow) inputRow.hidden = !!locked;
+      if (confirmBtn) {
+        confirmBtn.hidden = !!locked;
+        confirmBtn.disabled = !!locked;
+        confirmBtn.textContent = 'Verify & continue';
+      }
+      if (cancelBtn) cancelBtn.textContent = locked ? 'Close' : 'Cancel';
+      if (locked && noteEl && !noteEl.textContent) {
+        const mins = Math.max(1, Math.ceil((retryAfter || 900) / 60));
+        noteEl.textContent = 'Too many failed password attempts. Assigning Owner/Admin is locked for ' + mins + ' minute(s).';
+      }
+    };
+
+    if (subEl) {
+      subEl.textContent = contextSub || 'Enter the role authorization password to assign Owner or Admin.';
+    }
+    if (pwEl) pwEl.value = '';
+    if (noteEl) noteEl.textContent = '';
+    let isLocked = !!(status && status.locked);
+    renderAttempts(status ? status.attemptsRemaining : 3, isLocked, status ? status.retryAfter : 0);
+
+    return new Promise((resolve, reject) => {
+      let done = false;
+      let busy = false;
+      const cleanup = () => {
+        dlg.removeEventListener('cancel', onCancel);
+        if (cancelBtn) cancelBtn.removeEventListener('click', onCancel);
+        if (closeBtn) closeBtn.removeEventListener('click', onCancel);
+        if (confirmBtn) confirmBtn.removeEventListener('click', onSubmit);
+        if (pwEl) pwEl.removeEventListener('keydown', onKey);
+      };
+      const finish = (outcome) => {
+        if (done) return;
+        done = true;
+        cleanup();
+        closeDialog('roleAuthDialog');
+        if (pwEl) pwEl.value = '';
+        resolve(outcome);
+      };
+      const failOut = (err) => {
+        if (done) return;
+        done = true;
+        cleanup();
+        closeDialog('roleAuthDialog');
+        if (pwEl) pwEl.value = '';
+        reject(err);
+      };
+      const onCancel = (e) => {
+        if (e && e.preventDefault) e.preventDefault();
+        if (busy) return;
+        finish({ ok: false, cancelled: !isLocked, locked: isLocked });
+      };
+      const onKey = (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          onSubmit();
+        }
+      };
+      const onSubmit = async () => {
+        if (busy || isLocked) return;
+        const pw = pwEl ? pwEl.value : '';
+        if (!pw) {
+          if (noteEl) noteEl.textContent = 'Enter the role authorization password.';
+          if (pwEl) pwEl.focus();
+          return;
+        }
+        busy = true;
+        if (confirmBtn) {
+          confirmBtn.disabled = true;
+          confirmBtn.textContent = 'Verifying…';
+        }
+        if (noteEl) noteEl.textContent = '';
+        try {
+          const result = await actionFn(pw);
+          busy = false;
+          finish({ ok: true, result });
+        } catch (err) {
+          busy = false;
+          const data = err && err.data ? err.data : {};
+          if (err && err.status === 423 || data.code === 'ROLE_AUTH_LOCKED' || data.locked) {
+            isLocked = true;
+            if (noteEl) noteEl.textContent = err.message || 'Locked after 3 failed password attempts.';
+            renderAttempts(0, true, data.retryAfter);
+            return;
+          }
+          if (err && err.status === 403 && data.code === 'ROLE_AUTH_INVALID') {
+            if (noteEl) noteEl.textContent = err.message || 'Incorrect password.';
+            renderAttempts(data.attemptsRemaining != null ? data.attemptsRemaining : 1, false, 0);
+            if (pwEl) {
+              pwEl.value = '';
+              pwEl.focus();
+            }
+            return;
+          }
+          failOut(err);
+        }
+      };
+
+      dlg.addEventListener('cancel', onCancel);
+      if (cancelBtn) cancelBtn.addEventListener('click', onCancel);
+      if (closeBtn) closeBtn.addEventListener('click', onCancel);
+      if (confirmBtn) confirmBtn.addEventListener('click', onSubmit);
+      if (pwEl) pwEl.addEventListener('keydown', onKey);
+
+      if (typeof dlg.showModal === 'function') {
+        try { dlg.showModal(); } catch (_) { dlg.setAttribute('open', ''); }
+      } else {
+        dlg.setAttribute('open', '');
+      }
+      if (!isLocked && pwEl) {
+        setTimeout(() => { try { pwEl.focus(); } catch (_) {} }, 0);
+      }
+    });
   }
   const POWER_LABEL = { admin: 'Admin', owner: 'Owner', manager: 'Manager', editor: 'Editor', sales: 'Editor', production: 'Editor', site_engineer: 'Editor', viewer: 'Viewer' };
   function storedPowerWord(m) {
@@ -166,6 +334,16 @@
     document.dispatchEvent(new CustomEvent('qs:session'));
     $('userName').textContent = user.name || 'User';
     $('userEmail').textContent = user.email || '';
+    if ($('chipName')) {
+      const chipFallback = { Editor: 'Sales', Sales: 'Sales', Production: 'Production', 'Site Engineer': 'Site Engineer', Viewer: 'Engineer' };
+      const dept = String(user.department || '').trim();
+      const custom = String(user.roleCustom || '').trim();
+      $('chipName').textContent = user.name || 'User';
+      if ($('chipRole')) {
+        $('chipRole').textContent = dept || custom || chipFallback[user.roleLabel] || user.roleLabel || user.role || '';
+      }
+      if ($('userAv')) $('userAv').textContent = (user.name || 'U').trim().charAt(0).toUpperCase();
+    }
     $('settingsName').textContent = user.name || '—';
     $('settingsEmail').textContent = user.email || '—';
     if ($('settingsDept')) {
@@ -297,14 +475,14 @@
     if (name === 'reports') refreshReportsPanel();
     if (name === 'settings') {
       refreshHealth();
-      refreshTeamPanel();
+      if (canManage()) refreshTeamPanel();
     }
   }
 
   // One Settings router, shared by the sidebar, direct links and Pulse shortcuts.
   function showSettings(section = 'profile', focus = false) {
     const buttons = [...document.querySelectorAll('[data-settings]')];
-    if (!buttons.some(b => b.dataset.settings === section)) section = 'profile';
+    if (!buttons.some(b => b.dataset.settings === section && !b.hidden)) section = 'profile';
     showPanel('settings');
     buttons.forEach(b => {
       const selected = b.dataset.settings === section;
@@ -313,6 +491,8 @@
       else b.removeAttribute('aria-current');
     });
     document.querySelectorAll('[data-settings-section]').forEach(n => { n.hidden = n.dataset.settingsSection !== section; });
+    if (section === 'activity' && canManage()) loadActivityLog();
+    if (section === 'sessions' && canManage()) loadSessions();
     if (focus) document.querySelector('[data-settings-section="' + section + '"] h2')?.focus();
     document.dispatchEvent(new CustomEvent('qs:settings',{detail:section}));
   }
@@ -835,12 +1015,39 @@
 
       save.disabled = true;
       try {
-        if (nextDept !== prevDept) {
-          const deptOut = await api.setTeamDepartment(user.id, nextDept);
-          if (deptOut && deptOut.member) user.department = deptOut.member.department || '';
-          else user.department = nextDept;
-        }
-        if (isAdminUser) {
+        if (!isAdminUser) {
+          const v = sel.value;
+          const curNorm = ['production', 'site_engineer', 'editor'].includes(String(user.role || '').toLowerCase())
+            ? 'sales'
+            : String(user.role || '').toLowerCase();
+          const roleChanged = Boolean(v && (v !== curNorm || (v === 'custom' && t !== String(user.roleCustom || ''))));
+          if (roleChanged) {
+            const authRes = await runWithRolePassword(
+              v,
+              (pw) => api.setTeamRole(user.id, v, v === 'custom' ? t : '', pw),
+              'Changing your role to Owner requires the role authorization password.',
+              v === 'custom' ? t : ''
+            );
+            if (!authRes.ok) {
+              save.disabled = false;
+              return;
+            }
+            const out = authRes.result;
+            const m = (out && out.member) || null;
+            if (m) {
+              user.role = m.role;
+              user.roleCustom = m.roleCustom || null;
+              user.roleLabel = m.roleLabel || roleLabel(m.role);
+              if (m.isAdmin != null) user.isAdmin = !!m.isAdmin;
+              user.canWrite = m.canWrite != null ? !!m.canWrite : user.canWrite;
+              user.canManageTeam = m.canManageTeam != null ? !!m.canManageTeam : user.canManageTeam;
+            } else {
+              user.role = (v === 'custom' && t) ? 'custom' : v;
+              user.roleCustom = (v === 'custom' && t) ? t : null;
+              user.roleLabel = user.roleCustom || roleLabel(v);
+            }
+          }
+        } else {
           const out = await api.setTeamRole(user.id, 'admin', t);
           if (out && out.member) {
             user.roleCustom = out.member.roleCustom || null;
@@ -848,22 +1055,11 @@
           } else {
             user.roleCustom = t || null;
           }
-        } else {
-          const v = sel.value;
-          const out = await api.setTeamRole(user.id, v, v === 'custom' ? t : '');
-          const m = (out && out.member) || null;
-          if (m) {
-            user.role = m.role;
-            user.roleCustom = m.roleCustom || null;
-            user.roleLabel = m.roleLabel || roleLabel(m.role);
-            if (m.isAdmin != null) user.isAdmin = !!m.isAdmin;
-            user.canWrite = m.canWrite != null ? !!m.canWrite : user.canWrite;
-            user.canManageTeam = m.canManageTeam != null ? !!m.canManageTeam : user.canManageTeam;
-          } else {
-            user.role = (v === 'custom' && t) ? 'custom' : v;
-            user.roleCustom = (v === 'custom' && t) ? t : null;
-            user.roleLabel = user.roleCustom || roleLabel(v);
-          }
+        }
+        if (nextDept !== prevDept) {
+          const deptOut = await api.setTeamDepartment(user.id, nextDept);
+          if (deptOut && deptOut.member) user.department = deptOut.member.department || '';
+          else user.department = nextDept;
         }
         box.hidden = true; box.replaceChildren();
         showApp();
@@ -1277,7 +1473,7 @@
       const members = (r && r.members) || [];
       const serverDepts = (r && r.departments) || [];
       teamMembers = members;
-      const manage = r && r.canManageTeam != null ? !!r.canManageTeam : canManage();
+      const manage = canManage() && (r && r.canManageTeam != null ? !!r.canManageTeam : true);
       teamCanManage = manage;
       if ($('teamAccessPill')) $('teamAccessPill').textContent = manage ? 'Admin access' : 'Read-only';
 
@@ -1323,7 +1519,9 @@
           : '';
         const nameCell = '<td class="team-name-cell"><span class="team-member-name">' + escapeHtml(m.name) + '</span></td>';
         const contactCell = '<td class="team-contact-cell">' + contact + '</td>';
-        const roleCell = '<td class="team-role-cell">' + deptBadgeHtml(m.department, roleLabel(m)) + '</td>';
+        const showFullViewBadge = manage && !isLockedAdmin && String(m.role || '').toLowerCase() !== 'owner' && !!m.fullAccess;
+        const roleCell = '<td class="team-role-cell">' + deptBadgeHtml(m.department, roleLabel(m)) +
+          (showFullViewBadge ? ' <span class="badge-full-view" title="Can view all team proposals">All proposals</span>' : '') + '</td>';
         const signInCell = showSignIn ? '<td class="team-signin-cell">' + fmtTeamDate(m.lastLogin) + '</td>' : '';
         const eyeCell = '<td class="team-info-cell"><button type="button" class="team-info-btn" data-info="' + escapeHtml(m.id) +
           '" aria-label="View profile for ' + escapeHtml(m.name) + '" title="View profile">' + eyeIcon + '</button></td>';
@@ -1363,13 +1561,13 @@
       }).join('') || '<tr><td colspan="' + COLS + '" class="empty">No members.</td></tr>';
       if (!manage && members.length) {
         body.insertAdjacentHTML('beforeend',
-          '<tr><td colspan="' + COLS + '" class="empty micro">Read-only — Only admin or manager can change roles. Your role: ' +
+          '<tr><td colspan="' + COLS + '" class="empty micro">Read-only — Only admin or owner can change roles. Your role: ' +
           escapeHtml(roleLabel(user)) + '.</td></tr>');
       }
       updateBulkBar();
 
-      const applyRole = async (memberId, role, titleVal) => {
-        const out = await api.setTeamRole(memberId, role, titleVal);
+      const applyRole = async (memberId, role, titleVal, confirmPassword) => {
+        const out = await api.setTeamRole(memberId, role, titleVal, confirmPassword);
         if (out && out.note) toast(out.note);
         if (memberId === user.id && out && out.member) {
           user.role = out.member.role;
@@ -1379,6 +1577,9 @@
           user.canManageTeam = out.member.canManageTeam;
           if (out.member.isAdmin != null) user.isAdmin = !!out.member.isAdmin;
           showApp();
+          if (!canManage() && document.querySelector('[data-settings="team"].selected')) {
+            showSettings('profile');
+          }
         }
         return out;
       };
@@ -1449,10 +1650,12 @@
 
       /* Role select */
       body.querySelectorAll('.team-role-select').forEach((sel) => {
+        let prevRole = sel.value;
         sel.addEventListener('change', async () => {
           const id = sel.getAttribute('data-team-user');
           const row = sel.closest('tr');
           const customInput = row ? row.querySelector('.team-role-custom') : null;
+          const memberName = (row && row.querySelector('.team-member-name') && row.querySelector('.team-member-name').textContent) || 'this member';
           const value = sel.value;
 
           if (value === 'custom') {
@@ -1467,11 +1670,24 @@
 
           sel.disabled = true;
           try {
-            await applyRole(id, value, '');
+            const authRes = await runWithRolePassword(
+              value,
+              (pw) => applyRole(id, value, '', pw),
+              'Assigning Owner role to ' + memberName + ' requires the role authorization password.'
+            );
+            if (!authRes.ok) {
+              sel.value = prevRole;
+              if (customInput) customInput.hidden = prevRole !== 'custom';
+              sel.disabled = false;
+              return;
+            }
+            prevRole = value;
             toast('Role updated');
             await refreshTeamPanel();
           } catch (err) {
             toast(err.message || 'Could not change role');
+            sel.value = prevRole;
+            if (customInput) customInput.hidden = prevRole !== 'custom';
             sel.disabled = false;
             await refreshTeamPanel();
           }
@@ -1489,7 +1705,17 @@
           }
           input.disabled = true;
           try {
-            await applyRole(id, 'custom', value);
+            const authRes = await runWithRolePassword(
+              'custom',
+              (pw) => applyRole(id, 'custom', value, pw),
+              'Assigning an Owner or Admin title requires the role authorization password.',
+              value
+            );
+            if (!authRes.ok) {
+              input.disabled = false;
+              await refreshTeamPanel();
+              return;
+            }
             toast('Role updated');
             await refreshTeamPanel();
           } catch (err) {
@@ -2323,6 +2549,50 @@
     showTasks(filter, id) { focusedTaskId = id || null; if ($('taskFilter')) $('taskFilter').value = filter || 'all'; showPanel('tasks'); },
     filterStatus(status) { if ($('filterStatus')) $('filterStatus').value = status || ''; if ($('filterQ')) $('filterQ').value = ''; showPanel('proposals'); }
   };
+
+  /* DevTools F12 Console helpers:
+       getRoleGuardPassword()               -> shows current guard password (System Admin only)
+       setRoleGuardPassword('newPassword')  -> changes guard password (System Admin directly, or pass (oldPw, newPw) for Owner) */
+  async function getRoleGuardPassword() {
+    const out = await api.getRoleAuthPassword();
+    if (out && out.password) {
+      console.log('[RoleGuard] Current password:', out.password);
+      return out.password;
+    }
+    const msg = (out && out.message) || 'Initial default guard password is active (hashed). Run setRoleGuardPassword("newPassword") to store a retrievable password.';
+    console.info('[RoleGuard]', msg);
+    return null;
+  }
+
+  async function setRoleGuardPassword(newOrCurrent, maybeNew) {
+    let currentPassword = '';
+    let newPassword = '';
+    if (typeof maybeNew === 'string' && maybeNew.length > 0) {
+      currentPassword = String(newOrCurrent || '');
+      newPassword = maybeNew;
+    } else {
+      newPassword = typeof newOrCurrent === 'string' ? newOrCurrent : '';
+    }
+    if (!newPassword) {
+      const msg = 'Usage: setRoleGuardPassword("newPassword")';
+      console.warn('[RoleGuard]', msg);
+      throw new Error(msg);
+    }
+    const out = await api.setRoleAuthPassword(currentPassword, newPassword);
+    toast('Role guard password updated');
+    console.log('[RoleGuard] Role guard password updated.');
+    return out;
+  }
+
+  window.getRoleGuardPassword = getRoleGuardPassword;
+  window.setRoleGuardPassword = setRoleGuardPassword;
+
+  window.QSRoleAuth = {
+    status: () => api.roleAuthStatus(),
+    getPassword: () => getRoleGuardPassword(),
+    setPassword: (a, b) => setRoleGuardPassword(a, b),
+    changePassword: (a, b) => setRoleGuardPassword(a, b)
+  };
   /* ---------- boot ---------- */
   async function boot() {
     /* Sign-in lives on index.html now — this page only gates on a live session. */
@@ -2430,10 +2700,20 @@
         });
         if (!ok) { $('btnSaveProfile').disabled = false; return; }
         try {
-          const r = await api.updateProfile(payload);
-          user = r.user;
           if (manage && !isAdminUser && roleChanged && nextRole) {
-            const rOut = await api.setTeamRole(user.id, nextRole, nextRole === 'custom' ? nextTitle : '');
+            const roleAuth = await runWithRolePassword(
+              nextRole,
+              (pw) => api.setTeamRole(user.id, nextRole, nextRole === 'custom' ? nextTitle : '', pw),
+              'Changing your role to Owner requires the role authorization password.',
+              nextRole === 'custom' ? nextTitle : ''
+            );
+            if (!roleAuth.ok) {
+              $('btnSaveProfile').disabled = false;
+              return;
+            }
+            const rOut = roleAuth.result;
+            const r = await api.updateProfile(payload);
+            user = r.user;
             if (rOut && rOut.member) {
               user.role = rOut.member.role;
               user.roleCustom = rOut.member.roleCustom || null;
@@ -2441,11 +2721,14 @@
               user.canWrite = rOut.member.canWrite;
               user.canManageTeam = rOut.member.canManageTeam;
             }
+          } else {
+            const r = await api.updateProfile(payload);
+            user = r.user;
           }
           showApp();
           await renderHome();
           refreshProfileNudge();
-          refreshTeamPanel();
+          if (canManage()) refreshTeamPanel();
           if (msg) msg.textContent = 'Profile saved.';
           toast('Profile saved');
         } catch (err) {
@@ -2498,10 +2781,14 @@
     document.querySelectorAll('.nav-item[data-panel]').forEach((n) => {
       n.addEventListener('click', () => {
         const panel = n.getAttribute('data-panel');
-        /* Activity and Sessions route to Settings sub-sections. */
-        if (panel === 'activity') { showPanel('settings'); showSettings('activity'); loadActivityLog(); }
-        else if (panel === 'sessions') { showPanel('settings'); showSettings('sessions'); loadSessions(); }
-        else showPanel(panel);
+        /* Activity and Sessions route to Settings sub-sections (admin/owner only). */
+        if (panel === 'activity') {
+          if (!canManage()) return;
+          showPanel('settings'); showSettings('activity'); loadActivityLog();
+        } else if (panel === 'sessions') {
+          if (!canManage()) return;
+          showPanel('settings'); showSettings('sessions'); loadSessions();
+        } else showPanel(panel);
       });
     });
 
@@ -2625,6 +2912,7 @@
       if ($('amPassword')) $('amPassword').value = '';
       if ($('amRole')) $('amRole').value = 'sales';
       if ($('amDepartment')) $('amDepartment').value = '';
+      if ($('amFullAccess')) $('amFullAccess').checked = false;
       if ($('amNote')) $('amNote').textContent = '';
       if (typeof dlg.showModal === 'function') dlg.showModal();
       else dlg.setAttribute('open', '');
@@ -2644,8 +2932,22 @@
         return;
       }
       save.disabled = true;
+      if ($('amNote')) $('amNote').textContent = '';
       try {
-        const result = await api.register(name.trim(), email.trim().toLowerCase(), password, role, department);
+        const authRes = await runWithRolePassword(
+          role,
+          (pw) => api.register(name.trim(), email.trim().toLowerCase(), password, role, department, pw),
+          'Assigning Owner role to new member "' + name.trim() + '" requires the role authorization password.'
+        );
+        if (!authRes.ok) {
+          if ($('amNote')) {
+            $('amNote').textContent = authRes.locked
+              ? 'Locked after 3 failed password attempts. Try again later or pick a non-Owner role.'
+              : 'Password confirmation is required to assign the Owner role.';
+          }
+          return;
+        }
+        const result = authRes.result;
         /* If full access was checked, toggle it after account creation. */
         if (fullAccess && result && result.member) {
           await api.setTeamAccess(result.member.id, true);
@@ -2703,7 +3005,10 @@
   /* ---------- Admin Stats Widget ---------- */
   async function loadAdminStats() {
     const widget = $('adminStatsWidget');
-    if (!widget || !user || !user.canManageTeam) return;
+    if (!widget || !canManage()) {
+      if (widget) widget.hidden = true;
+      return;
+    }
     widget.hidden = false;
     try {
       const stats = await api.getAdminStats();
@@ -2717,7 +3022,7 @@
   /* ---------- Activity Log ---------- */
   async function loadActivityLog() {
     const body = $('activityBody');
-    if (!body) return;
+    if (!body || !canManage()) return;
     try {
       const r = await api.getActivity(100);
       const entries = (r && r.entries) || [];
@@ -2759,7 +3064,7 @@
   /* ---------- Session Management ---------- */
   async function loadSessions() {
     const body = $('sessionsBody');
-    if (!body) return;
+    if (!body || !canManage()) return;
     try {
       const r = await api.listSessions();
       const sessions = (r && r.sessions) || [];
@@ -2832,6 +3137,38 @@
     });
   }
 
+  function pickBulkAccess(count) {
+    const dlg = $('bulkAccessDialog');
+    if (!dlg) {
+      const ok = confirm('Grant Full Proposal View to ' + count + ' member(s)?');
+      return Promise.resolve(ok);
+    }
+    return new Promise((resolve) => {
+      if ($('baCount')) $('baCount').textContent = String(count);
+      if ($('bulkAccessSelect')) $('bulkAccessSelect').value = 'grant';
+      let done = false;
+      const finish = (val) => {
+        if (done) return;
+        done = true;
+        closeDialog('bulkAccessDialog');
+        dlg.removeEventListener('cancel', onCancel);
+        if ($('baCancel')) $('baCancel').removeEventListener('click', onCancel);
+        if ($('baApply')) $('baApply').removeEventListener('click', onApply);
+        resolve(val);
+      };
+      const onCancel = (e) => { if (e && e.preventDefault) e.preventDefault(); finish(null); };
+      const onApply = () => {
+        const val = ($('bulkAccessSelect') && $('bulkAccessSelect').value) || 'grant';
+        finish(val === 'grant');
+      };
+      dlg.addEventListener('cancel', onCancel);
+      if ($('baCancel')) $('baCancel').addEventListener('click', onCancel);
+      if ($('baApply')) $('baApply').addEventListener('click', onApply);
+      if (typeof dlg.showModal === 'function') dlg.showModal();
+      else dlg.setAttribute('open', '');
+    });
+  }
+
   /* ---------- Bulk Actions in Team Panel ---------- */
   function wireBulkActions() {
     const bar = $('bulkActionBar');
@@ -2860,13 +3197,30 @@
           if (!role) return;
           opts.role = role;
         } else if (action === 'access') {
-          opts.fullAccess = confirm('Grant Full Access to ' + ids.length + ' members?');
+          const fullAccess = await pickBulkAccess(ids.length);
+          if (fullAccess === null) return;
+          opts.fullAccess = fullAccess;
         } else if (action === 'delete') {
           if (!confirm('DELETE ' + ids.length + ' members? This is irreversible.')) return;
         }
         btn.disabled = true;
         try {
-          const out = await api.bulkTeamAction(ids, action, opts);
+          let out;
+          if (action === 'role') {
+            const authRes = await runWithRolePassword(
+              opts.role,
+              (pw) => api.bulkTeamAction(ids, action, pw ? { ...opts, confirmPassword: pw } : opts),
+              'Assigning Owner role to ' + ids.length + ' member(s) requires the role authorization password.'
+            );
+            if (!authRes.ok) {
+              btn.disabled = false;
+              updateBulkBar();
+              return;
+            }
+            out = authRes.result;
+          } else {
+            out = await api.bulkTeamAction(ids, action, opts);
+          }
           const ok = (out.results || []).filter((r) => r.ok).length;
           const fail = (out.results || []).filter((r) => r.error).length;
           toast(ok + ' updated' + (fail ? ', ' + fail + ' failed' : ''));
@@ -2874,6 +3228,7 @@
         } catch (err) {
           toast(err.message || 'Bulk action failed');
         } finally {
+          btn.disabled = false;
           updateBulkBar();
         }
       });
@@ -2900,24 +3255,23 @@
     bar.querySelectorAll('[data-bulk-action]').forEach((btn) => { btn.disabled = !ids.length; });
   }
 
-  /* ---------- Panel navigation for Activity & Sessions ---------- */
+  /* ---------- Panel navigation for Team, Activity & Sessions (Admin/Owner only) ---------- */
   function wireAdminPanels() {
-    if (!user || !user.canManageTeam) return;
-    /* Show sidebar nav items. */
-    if ($('navActivity')) $('navActivity').hidden = false;
-    if ($('navSessions')) $('navSessions').hidden = false;
-    /* Show settings sub-section buttons. */
-    if ($('settingsBtnActivity')) $('settingsBtnActivity').hidden = false;
-    if ($('settingsBtnSessions')) $('settingsBtnSessions').hidden = false;
-    /* Show the activity/sessions cards (they're hidden by default). */
-    if ($('activityCard')) $('activityCard').hidden = false;
-    if ($('sessionsCard')) $('sessionsCard').hidden = false;
-    /* Load stats on home panel. */
+    const manage = canManage();
+    if ($('navActivity')) $('navActivity').hidden = !manage;
+    if ($('navSessions')) $('navSessions').hidden = !manage;
+    if ($('settingsBtnTeam')) $('settingsBtnTeam').hidden = !manage;
+    if ($('settingsBtnActivity')) $('settingsBtnActivity').hidden = !manage;
+    if ($('settingsBtnSessions')) $('settingsBtnSessions').hidden = !manage;
+    if (!manage) {
+      if ($('teamCard')) $('teamCard').hidden = true;
+      if ($('activityCard')) $('activityCard').hidden = true;
+      if ($('sessionsCard')) $('sessionsCard').hidden = true;
+      if ($('adminStatsWidget')) $('adminStatsWidget').hidden = true;
+      return;
+    }
     loadAdminStats();
   }
-
-  /* Refresh functions for panel navigation. */
-  function refreshActivityPanel() { loadActivityLog(); }
 
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', boot);
