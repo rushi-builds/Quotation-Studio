@@ -11,8 +11,8 @@
 .doc-live-value{background:#edf0f4!important;color:#607085!important;}
 .doc-block-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid #dce5ee;font:10px/1.5 Inter,sans-serif;}
 .doc-user-editor{border-top:1px solid #d5dfeb;padding:10px 0;}
-.doc-flow>.pg-body{display:block!important;height:100%;padding-top:76px;padding-bottom:48px;}
-.doc-flow>.pg-body>.spacer{display:none!important;}
+.doc-flow:not(.pv2)>.pg-body,.doc-flow.doc-split>.pg-body{display:block!important;height:100%;padding-top:76px;padding-bottom:48px;}
+.doc-flow:not(.pv2)>.pg-body>.spacer,.doc-flow.doc-split>.pg-body>.spacer{display:none!important;}
 .doc-flow .sp-hero{height:auto;min-height:303px;grid-template-rows:auto;overflow:visible;}
 .doc-flow .pg-body>*{flex-shrink:0;}
 .doc-flow .pg-body>.doc-user-block{margin:16px 0;}
@@ -26,10 +26,10 @@
 @media print{.document-studio,.doc-editor-panel{display:none!important;}.studio-continuation{break-after:page;}}
 /* Edited documents use normal flow rather than overlapping template furniture.
    Pristine proposals and the approved full-page cover artwork are untouched. */
-.page.doc-flow>.pg-body{padding:76px 38px 48px!important;}
-.page.doc-flow .intro-col{min-height:0!important;max-width:100%!important;}
-.page.doc-flow .photo-top{position:relative!important;top:auto!important;right:auto!important;width:100%!important;height:auto!important;max-height:none!important;margin-bottom:16px;}
-.page.doc-flow .photo-top img{height:auto;max-height:300px;object-fit:contain;}
+.page.doc-flow:not(.pv2)>.pg-body,.page.doc-flow.doc-split>.pg-body{padding:76px 38px 48px!important;}
+.page.doc-flow:not(.pv2) .intro-col,.page.doc-flow.doc-split .intro-col{min-height:0!important;max-width:100%!important;}
+.page.doc-flow:not(.pv2) .photo-top,.page.doc-flow.doc-split .photo-top{position:relative!important;top:auto!important;right:auto!important;width:100%!important;height:auto!important;max-height:none!important;margin-bottom:16px;}
+.page.doc-flow:not(.pv2) .photo-top img,.page.doc-flow.doc-split .photo-top img{height:auto;max-height:300px;object-fit:contain;}
 .page.doc-flow .accept-block,.page.doc-flow .disclaimer-box,.page.doc-flow .disclaimer-line{position:static!important;margin:14px 0!important;}
 .page.doc-flow .closing-card{margin:16px 0;}
 .page.doc-flow .closing-banner{height:auto;min-height:294px;}

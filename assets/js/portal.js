@@ -246,6 +246,7 @@
       await wireCustomerActions(data.snapshot || {}, token, data.access?.feedbackAvailable);
       showMain();
       fitPages();
+      if (window.ProposalV2 && typeof window.ProposalV2.sync === 'function') window.ProposalV2.sync();
       window.addEventListener('resize', fitPages);
       if (document.fonts && document.fonts.ready) {
         document.fonts.ready.then(() => {

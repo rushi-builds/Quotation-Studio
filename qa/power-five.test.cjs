@@ -82,6 +82,25 @@ const pkg=require('@sparticuz/chromium'),bundle=pkg.default||pkg;
     overflow:(window.__qsPageOverflow||[]).slice()
    };
    nasaHost.remove();
+   if (window.DocumentStudio) {
+    const invSol = DocumentStudio.inventory('pageSolution');
+    const solSub = invSol && invSol.texts.find(t => !t.locked && t.node.parentElement && t.node.parentElement.id === 'v_soSub');
+    if (!solSub) throw new Error('pageSolution subheading missing in DocumentStudio inventory');
+    DocumentStudio.setText('pageSolution', solSub.key, 'Custom engineered rooftop solar for Sambhaji Gawade.');
+    const invSpec = DocumentStudio.inventory('pageTechSpec');
+    const specCardText = invSpec && invSpec.texts.filter(t => !t.locked && t.node.parentElement && t.node.parentElement.closest('.pv2-spec'));
+    const pSol = document.getElementById('pageSolution'), pSpec = document.getElementById('pageTechSpec');
+    const solRect = pSol.getBoundingClientRect(), solVals = pSol.querySelector('.pv2-values-wrap').getBoundingClientRect();
+    const solScale = solRect.height / pSol.offsetHeight || 1;
+    output.docStudio = {
+     solValsBottom: (solVals.bottom - solRect.top) / solScale,
+     solHasDocFlow: pSol.classList.contains('doc-flow'),
+     specCards: pSpec.querySelectorAll('.pv2-card').length,
+     specEyebrowEm: pSpec.querySelectorAll('#v_tsGroupsLabel em').length,
+     specCardEditableCount: specCardText ? specCardText.length : 0
+    };
+    DocumentStudio.restorePage('pageSolution');
+   }
    return output;
   });
   assert.equal(result.count,9);
@@ -98,6 +117,10 @@ const pkg=require('@sparticuz/chromium'),bundle=pkg.default||pkg;
   assert(result.numbers[0]===null&&result.numbers.slice(1).every((n,i)=>n===`Page ${i+2} of 9`));
   assert(result.aliases,'source-ID design rules are carried into the snapshot');
   assert(result.unchanged,'building the compact extract does not mutate the saved proposal');
+  if (result.docStudio) {
+   assert(!result.docStudio.solHasDocFlow && result.docStudio.solValsBottom >= 1070 && result.docStudio.specCards === 4 && result.docStudio.specEyebrowEm === 2 && result.docStudio.specCardEditableCount > 5,
+    'DocumentStudio edits on pageSolution/pageTechSpec preserve ProposalV2 cards, eyebrow highlights, and footer-anchored value bar: ' + JSON.stringify(result.docStudio));
+  }
   assert.deepEqual(errors,[]);
   console.log('PASS: nine-page source order, combined scope/warranty sheet, vertical preview/export, exact page-3 body, shared numbered chrome, saved figures, no mutation.');
  }finally{await browser.close();}
