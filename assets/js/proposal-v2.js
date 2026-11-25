@@ -264,7 +264,11 @@
        nothing in it could be text-sharp at any zoom. Every label below is the same
        editable content the rest of the proposal uses, and every arrow and badge is
        SVG. His drawings still supply the seven equipment images. */
-    ov.innerHTML = label(P.diagramTitle || 'SYSTEM OVERVIEW', 'sec-label') + '<div class="pv2-ov-box">' + flowDiagram(s, f) + '</div>';
+    const nextOv = label(P.diagramTitle || 'SYSTEM OVERVIEW', 'sec-label') + '<div class="pv2-ov-box">' + flowDiagram(s, f) + '</div>';
+    if (ov.dataset.html !== nextOv || !ov.querySelector('.pv2-flow')) {
+      ov.innerHTML = nextOv;
+      ov.dataset.html = nextOv;
+    }
     /* The artwork carries its own note, so the boilerplate scope note would print
        the same advice twice. It is only suppressed while it is boilerplate: when
        an additional system (battery, rainwater) is quoted, the renderer puts the
@@ -456,6 +460,9 @@
     if (byKind._sitedata) (byKind.design || cards[cards.length - 1] || {}).rows?.push(...byKind._sitedata);
     return cards;
   }
+  const LEGACY_SPEC_CLASSES = ['is-tight-spec', 'is-tighter-spec', 'is-lead-trim', 'is-diagram-spec',
+    'is-diagram-tighter', 'is-diagram-tiny', 'is-diagram-min', 'is-table-min'];
+
   function techSpec() {
     const page = $('pageTechSpec'); if (!page) return;
     chrome(page); page.classList.add('pv2-tech');
@@ -464,8 +471,7 @@
       return;
     }
     /* The legacy fit ladder measured the old table layout; this page fits itself. */
-    ['is-tight-spec', 'is-tighter-spec', 'is-lead-trim', 'is-diagram-spec', 'is-diagram-tighter', 'is-diagram-tiny', 'is-diagram-min', 'is-table-min']
-      .forEach((c) => page.classList.remove(c));
+    LEGACY_SPEC_CLASSES.forEach((c) => page.classList.remove(c));
     const body = page.querySelector(':scope > .pg-body'); const table = $('v_tsTable');
     if (!body || !table) return;
     /* The section opener used to shout "DETAILED SPECIFICATION" in a dark slab.
@@ -494,12 +500,13 @@
   function fit(page, steps) {
     steps.forEach((c) => page.classList.remove(c));
     const foot = page.querySelector(':scope > .pg-foot, :scope > footer'); const body = page.querySelector(':scope > .pg-body');
-    if (!foot || !body || !page.getBoundingClientRect().height) {
+    const rect = page && page.getBoundingClientRect ? page.getBoundingClientRect() : null;
+    if (!foot || !body || !page.offsetHeight || !rect || !rect.height) {
       if (page) page.dataset.pv2FitPending = '1';
       return;
     }
     delete page.dataset.pv2FitPending;
-    const scale = page.getBoundingClientRect().height / page.offsetHeight;
+    const scale = rect.height / page.offsetHeight;
     const pad = page.classList.contains('pv2-solution') ? -3.5 : -5;
     const vals = page.classList.contains('pv2-solution') ? body.querySelector(':scope > .pv2-values-wrap') : null;
     /* .pv2-values-wrap uses margin-top:auto so it sits 8px above the footer;
@@ -509,9 +516,20 @@
     if (vals) vals.style.marginTop = '16px';
     try {
       const ok = () => {
-        const limit = foot.getBoundingClientRect().top + pad * scale;
-        let low = 0; for (const kid of body.children) { const r = kid.getBoundingClientRect(); if (r.height && r.bottom > low) low = r.bottom; }
-        return low <= limit;
+        /* Measure relative to page top in unscaled sheet pixels so scrolling
+           above the viewport (negative client rects) never leaves low=0 above
+           a negative limit and falsely cascades through all pv2-fit-* steps. */
+        const top = page.getBoundingClientRect().top;
+        const limit = (foot.getBoundingClientRect().top - top) / scale + pad;
+        let low = -Infinity;
+        for (const kid of body.children) {
+          const r = kid.getBoundingClientRect();
+          if (r.height && (!kid.getClientRects || kid.getClientRects().length)) {
+            const bottom = (r.bottom - top) / scale;
+            if (bottom > low) low = bottom;
+          }
+        }
+        return low === -Infinity || low <= limit;
       };
       for (let i = 0; i < steps.length && !ok(); i++) page.classList.add(steps[i]);
     } finally {
@@ -550,11 +568,37 @@
   }
   const previous = root.Render.renderAll;
   root.Render.renderAll = function (...args) { const out = previous.apply(this, args); sync(); return out; };
+  const previousFit = root.Render.fitPages;
+  if (typeof previousFit === 'function') {
+    root.Render.fitPages = function (...args) {
+      const out = previousFit.apply(this, args);
+      const tech = $('pageTechSpec');
+      if (tech && tech.classList.contains('pv2-tech')) {
+        LEGACY_SPEC_CLASSES.forEach((c) => tech.classList.remove(c));
+        if (root.Render.lastState) fitPage(tech);
+      }
+      const sol = $('pageSolution');
+      if (sol && sol.classList.contains('pv2-solution') && root.Render.lastState) fitPage(sol);
+      refreshOverflow();
+      return Array.isArray(root.__qsPageOverflow) ? [...root.__qsPageOverflow] : out;
+    };
+  }
   let frame = 0;
   const schedule = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(sync); };
+  let fitFrame = 0;
+  const scheduleFit = () => {
+    cancelAnimationFrame(fitFrame);
+    fitFrame = requestAnimationFrame(() => {
+      if (!root.Render.lastState) return;
+      fitPage($('pageSolution')); fitPage($('pageTechSpec')); refreshOverflow();
+    });
+  };
   root.addEventListener('resize', schedule);
   doc.fonts && doc.fonts.ready.then(schedule);
   doc.addEventListener('DOMContentLoaded', schedule);
+  doc.addEventListener('load', (e) => {
+    if (e.target && e.target.matches && e.target.matches('#pageSolution img,#pageTechSpec img,#sharePages img')) scheduleFit();
+  }, true);
   /* Document Studio edits land on the hidden table; mirror them onto the cards. */
   const watch = () => {
     const t = $('v_tsTable'); if (!t || t.dataset.pv2Watch) return;
