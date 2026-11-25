@@ -466,7 +466,7 @@
     const groupsLabel = $('v_tsGroupsLabel');
     if (groupsLabel) {
       groupsLabel.classList.add('pv2-eyebrow');
-      if (groupsLabel.dataset.pv2Copy !== 'spec-intro') {
+      if (groupsLabel.dataset.pv2Copy !== 'spec-intro' || !groupsLabel.querySelector('em')) {
         groupsLabel.dataset.pv2Copy = 'spec-intro';
         groupsLabel.innerHTML = '<span>Every component below is chosen for '
           + '<em>compatibility</em>, <em>certified performance</em> and long-term reliability.</span>';
@@ -488,12 +488,37 @@
     if (!foot || !body || !page.getBoundingClientRect().height) return;
     const scale = page.getBoundingClientRect().height / page.offsetHeight;
     const pad = page.classList.contains('pv2-solution') ? -3.5 : -5;
-    const ok = () => {
-      const limit = foot.getBoundingClientRect().top + pad * scale;
-      let low = 0; for (const kid of body.children) { const r = kid.getBoundingClientRect(); if (r.height && r.bottom > low) low = r.bottom; }
-      return low <= limit;
-    };
-    for (let i = 0; i < steps.length && !ok(); i++) page.classList.add(steps[i]);
+    const vals = page.classList.contains('pv2-solution') ? body.querySelector(':scope > .pv2-values-wrap') : null;
+    /* .pv2-values-wrap uses margin-top:auto so it sits 8px above the footer;
+       measuring with auto pins low at ~1081px (0.5px headroom) and makes
+       every tighten step look ineffective, slamming through pv2-fit-1..3.
+       Measure with its 16px minimum floor gap, then restore auto margin. */
+    if (vals) vals.style.marginTop = '16px';
+    try {
+      const ok = () => {
+        const limit = foot.getBoundingClientRect().top + pad * scale;
+        let low = 0; for (const kid of body.children) { const r = kid.getBoundingClientRect(); if (r.height && r.bottom > low) low = r.bottom; }
+        return low <= limit;
+      };
+      for (let i = 0; i < steps.length && !ok(); i++) page.classList.add(steps[i]);
+    } finally {
+      if (vals) vals.style.marginTop = '';
+    }
+  }
+
+  function refreshOverflow() {
+    if (!Array.isArray(root.__qsPageOverflow)) return;
+    const managed = ['pageSolution', 'pageTechSpec'];
+    const next = root.__qsPageOverflow.filter((id) => !managed.includes(id));
+    managed.forEach((id) => {
+      const el = $(id);
+      if (!el) return;
+      const wrap = el.closest('.page-wrap');
+      const shown = wrap ? root.getComputedStyle(wrap).display !== 'none' : true;
+      const box = el.clientHeight || 1123;
+      if (shown && el.scrollHeight > box + 2) next.push(id);
+    });
+    root.__qsPageOverflow = next;
   }
 
   let busy = false;
@@ -502,7 +527,7 @@
     busy = true;
     try {
       let f = null; try { f = root.Finance && root.Finance.compute ? root.Finance.compute(s) : null; } catch (e) { f = null; }
-      solution(s, f); techSpec(); watch();
+      solution(s, f); techSpec(); refreshOverflow(); watch();
     } finally { busy = false; }
   }
   const previous = root.Render.renderAll;

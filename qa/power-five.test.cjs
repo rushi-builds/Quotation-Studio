@@ -11,8 +11,9 @@ const pkg=require('@sparticuz/chromium'),bundle=pkg.default||pkg;
   await page.goto(base+'/quotation.html');
   await page.waitForFunction(()=>window.Render?.lastState);
   await page.evaluate(()=>document.fonts.ready);
-  const result=await page.evaluate(async()=>{
+   const result=await page.evaluate(async()=>{
    StateStore.applyForm({...StateStore.DEFAULTS,custName:'Compact QA',propRef:'QA-COMPACT',capacity:'12.5',moduleWattage:'620',tariff:'8.75'});
+   Render.renderAll();
    Render.renderAll();
    const state=JSON.stringify(Render.lastState),finance=JSON.stringify(Finance.compute(Render.lastState));
    const digest=node=>node.nodeType===1?['e',node.tagName,[...node.attributes].map(a=>[a.name,a.value]).sort((a,b)=>a[0].localeCompare(b[0])),[...node.childNodes].map(digest)]:node.nodeType===3?['t',node.nodeValue]:['n',node.nodeType];
@@ -42,8 +43,20 @@ const pkg=require('@sparticuz/chromium'),bundle=pkg.default||pkg;
    });
    const footGaps=pages.map(p=>{const foot=p.querySelector(':scope > footer');if(!foot)return null;const body=p.querySelector('.pg-body')||p,content=[...body.querySelectorAll('*')].filter(n=>n.getClientRects().length&&!n.matches('style,script')&&!n.closest('footer'));const bottom=Math.max(...content.map(n=>n.getBoundingClientRect().bottom));return foot.getBoundingClientRect().top-bottom;});
    const third=pages[2],sourceSpec=document.getElementById('pageTechSpec');
+   const p2=pages[1],p2Vals=p2.querySelector('.pv2-values-wrap'),p2Foot=p2.querySelector(':scope > footer');
+   const p2Scale=p2.getBoundingClientRect().height/p2.offsetHeight||1;
+   p2.classList.add('pv2-fit-1','pv2-fit-2');
+   const p2Fit2FooterGap=(p2Foot.getBoundingClientRect().top-p2Vals.getBoundingClientRect().bottom)/p2Scale;
+   const p2Fit2ValsBottom=(p2Vals.getBoundingClientRect().bottom-p2.getBoundingClientRect().top)/p2Scale;
+   p2.classList.remove('pv2-fit-1','pv2-fit-2');
+   const eyebrow=third.querySelector('#v_tsGroupsLabel');
+   const eyebrowStyle=eyebrow?getComputedStyle(eyebrow):null;
    const output={count:pages.length,sourceOrder,parity,footGaps,
     exactSpec:third.querySelector('.pg-body').innerHTML===sourceSpec.querySelector('.pg-body').innerHTML,
+    p2Fit2ValsBottom,
+    p2Fit2FooterGap,
+    p2FitClasses:[...p2.classList].filter(c=>c.startsWith('pv2-fit-')),
+    specEyebrowIntact:!!eyebrow&&eyebrow.querySelectorAll('em').length===2&&eyebrowStyle.textTransform==='none'&&!eyebrow.textContent.includes('DETAILED SPECIFICATION'),
     specIntroSurvivesTightFit:(()=>{third.classList.add('pv2-fit-4');const visible=['.v_tsHeading','.v_tsSub','.v_tsPara'].every(sel=>{const n=third.querySelector(sel);return n&&getComputedStyle(n).display!=='none'&&n.getClientRects().length>0;});third.classList.remove('pv2-fit-4');return visible;})(),
     specIntroRestored:!third.classList.contains('is-lead-trim')&&['.v_tsHeading','.v_tsSub','.v_tsPara'].every(sel=>{const n=third.querySelector(sel);return n&&getComputedStyle(n).display!=='none'&&n.getClientRects().length>0;}),
     specCards:third.querySelectorAll('.pv2-card').length,
@@ -53,7 +66,23 @@ const pkg=require('@sparticuz/chromium'),bundle=pkg.default||pkg;
     numbers:pages.map(p=>p.querySelector('.pf-right')?.textContent.trim()||null),
     aliases:host.querySelector('style[data-power-source-aliases]')?.textContent.includes('data-source-page'),
     unchanged:state===JSON.stringify(Render.lastState)&&finance===JSON.stringify(Finance.compute(Render.lastState))&&pagesBefore===JSON.stringify([...document.querySelectorAll('.preview-panel .page')].map(digest))};
-   host.remove();return output;
+   host.remove();
+   StateStore.applyForm({...StateStore.DEFAULTS,custName:'Sambhaji Gawade',propRef:'KTM/2026/Solar/059',capacity:'3.3',moduleMake:'Renew Power',moduleTech:'N-Type TOPCon',moduleWattage:'550',inverterMake:'Growatt',inverterModel:'MIN 3000TL-X',inverterKw:'3',siteGeoName:'Dhanore, Barshitakli, Akola District, Maharashtra, India',siteGeoLat:'20.40',siteGeoLng:'77.15',nasaGhi:'1862.59',nasaWindowStart:'2025-11-01',nasaWindowEnd:'2026-10-31',nasaWind:'3.6'});
+   Render.renderAll();
+   const nasaHost=Experience.buildPowerPages(Render.lastState);
+   const np2=nasaHost.querySelector('#powerPage2'),np3=nasaHost.querySelector('#powerPage3');
+   const nNote=np3.querySelector('.note-box'),nFoot=np3.querySelector(':scope > footer');
+   const np3Scale=np3.getBoundingClientRect().height/np3.offsetHeight||1;
+   output.nasa={
+    p2FitClasses:[...np2.classList].filter(c=>c.startsWith('pv2-fit-')),
+    p3FitClasses:[...np3.classList].filter(c=>c.startsWith('pv2-fit-')),
+    p3EyebrowIntact:np3.querySelectorAll('#v_tsGroupsLabel em').length===2&&getComputedStyle(np3.querySelector('#v_tsGroupsLabel')).textTransform==='none',
+    p3NoteFooterGap:(nFoot.getBoundingClientRect().top-nNote.getBoundingClientRect().bottom)/np3Scale,
+    p3HasFit5:np3.classList.contains('pv2-fit-5'),
+    overflow:(window.__qsPageOverflow||[]).slice()
+   };
+   nasaHost.remove();
+   return output;
   });
   assert.equal(result.count,9);
   assert.deepEqual(result.parity.map(p=>p.source),result.sourceOrder);
@@ -61,7 +90,9 @@ const pkg=require('@sparticuz/chromium'),bundle=pkg.default||pkg;
   assert(result.parity.every((p,i)=>p.originalStructure&&p.index===String(i+1)&&(i===0?!p.header&&!p.footerOK&&p.number===null:i===8?!p.header&&p.footerOK&&p.number==='Page 9 of 9':p.header&&p.footerOK&&p.number===`Page ${i+1} of 9`)),'selected sheets preserve their native page artwork/chrome and only running pages are renumbered: '+JSON.stringify(result.parity));
   assert(result.parity.every(p=>p.sourceWidth===p.copyWidth&&p.sourceHead===p.copyHead),'A4 sheet and chrome geometry stays identical');
   assert(result.footGaps[0]===null&&result.footGaps.slice(1).every(g=>g>=3),'all selected Detailed Proposal sheets clear their footer: '+JSON.stringify(result.footGaps));
-  assert(result.exactSpec&&result.specCards>=1&&result.specIntroSurvivesTightFit&&result.specIntroRestored,'page 3 keeps its original technical sheet and restores the full heading intro even if legacy fit hid it');
+  assert(result.exactSpec&&result.specCards>=1&&result.specEyebrowIntact&&result.specIntroSurvivesTightFit&&result.specIntroRestored,'page 3 keeps its original technical sheet, sentence-case highlighted eyebrow across re-renders, and full heading intro');
+  assert(result.p2FitClasses.length===0&&result.p2Fit2ValsBottom>=1060&&result.p2Fit2FooterGap>=3,'page 2 value bar stays footer-anchored even under pv2-fit-2: '+JSON.stringify({p2FitClasses:result.p2FitClasses,p2Fit2ValsBottom:result.p2Fit2ValsBottom,p2Fit2FooterGap:result.p2Fit2FooterGap}));
+  assert(result.nasa.p2FitClasses.length===0&&result.nasa.p3EyebrowIntact&&!result.nasa.p3HasFit5&&result.nasa.p3NoteFooterGap>=6&&result.nasa.p3NoteFooterGap<=45&&!result.nasa.overflow.includes('pageSolution')&&!result.nasa.overflow.includes('pageTechSpec'),'NASA site-data quote fits cleanly on page 2 and page 3 without cascading to pv2-fit-5 or leaving a trailing void: '+JSON.stringify(result.nasa));
   assert(result.scopeLayout.sections===4&&result.scopeLayout.ordered&&result.scopeLayout.footerGap>=8&&result.scopeLayout.noRepeatedBand&&result.scopeLayout.qualityChecks===4&&result.scopeLayout.valueIcons===4&&result.scopeLayout.overflow,'page 4 uses one clear pre-handover section with four checks, four unique footer icons, balanced spacing and footer clearance: '+JSON.stringify(result.scopeLayout));
   assert(result.investment&&result.savings,'saved quote values stay in the compact report');
   assert(result.numbers[0]===null&&result.numbers.slice(1).every((n,i)=>n===`Page ${i+2} of 9`));

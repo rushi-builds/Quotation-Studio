@@ -908,6 +908,39 @@ t('the value row still keeps a floor gap for the tight steps', () => {
   assert.equal(floor.length, 1, 'the tight step sets the note and the row together');
 });
 
+t('the value row stays footer-anchored even when page 2 enters pv2-fit-1..3', () => {
+  for (const step of ['.pv2-fit-1', '.pv2-fit-2', '.pv2-fit-3']) {
+    const sel = '#pageSolution.pv2.pv2-solution' + step + ' .pv2-values-wrap';
+    assert.ok(css.includes(sel), 'footer guard covers ' + step + ' with equal ID+class specificity');
+  }
+  assert.match(js, /marginTop\s*=\s*'16px'[\s\S]{0,600}for\s*\(let i = 0; i < steps\.length && !ok\(\); i\+\+\)/,
+    'fit() measures page 2 without letting margin-top:auto inflate the bottom bound');
+});
+
+t('page 3 eyebrow keeps sentence case, orange highlights across re-renders, and ordered pv2-fit-1..5 steps', () => {
+  assert.match(css, /\.pv2-tech \.v_tsGroupsLabel\.pv2-eyebrow\{[^}]*text-transform:none;/,
+    'eyebrow overrides uppercase section-label styling');
+  assert.match(js, /!groupsLabel\.querySelector\('em'\)/,
+    'sync() re-restores the highlighted eyebrow after Render rewrites textContent');
+  const fitIndices = [1, 2, 3, 4, 5].map((n) => css.indexOf('.pv2-tech.pv2-fit-' + n + ' '));
+  assert.ok(fitIndices.every((idx, i) => idx !== -1 && (i === 0 || idx > fitIndices[i - 1])),
+    'pv2-fit-1..5 appear in strict ascending order so tighter steps override earlier ones');
+});
+
+t('all four proposal entrypoints load the same proposal-v2 cache-buster', () => {
+  const versions = ['quotation.html', 'portal.html', 'share.html', 'power-preview.html'].map((file) => {
+    const html = read(file);
+    const cssV = html.match(/proposal-v2\.css\?v=([^"']+)/)?.[1];
+    assert.ok(cssV, file + ' loads proposal-v2.css with cache-buster');
+    if (/proposal-v2\.js/.test(html)) {
+      const jsV = html.match(/proposal-v2\.js\?v=([^"']+)/)?.[1];
+      assert.equal(jsV, cssV, file + ' pairs proposal-v2 CSS/JS versions: ' + cssV + ' / ' + jsV);
+    }
+    return cssV;
+  });
+  assert.equal(new Set(versions).size, 1, 'all entrypoints share one proposal-v2 version: ' + versions.join(', '));
+});
+
 /* ------------------------------------------------------------- CSS sanity */
 t('both stylesheets stay brace-balanced', () => {
   for (const [name, text] of [['proposal-v2.css', css], ['proposal-values.css', valuesCss]]) {
