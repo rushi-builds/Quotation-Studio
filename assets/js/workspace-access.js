@@ -116,14 +116,14 @@
     try{
       const result=await api.workspaceCommand(command,{...fields,revision});
       if(uid!==identity())return;
-      state=result;version++;render();dialog.close();window.QSDash?.toast('Access settings saved. No provider action performed.');
+      state=result;version++;render();dialog.close();window.QSDash?.toast('Access settings saved. No provider action performed.', 'ok');
       const pulse=$('workspacePulse');if(pulse)await renderPulse(pulse,version);
       window.QSDashHome?.refresh();
     }catch(e){
       if(uid!==identity())return;
       if($('waError'))$('waError').textContent=e.message;
       // Never replay an approval or grant automatically after a conflict.
-      if(e.status===409){state=null;dialog.close();await refresh();window.QSDash?.toast(e.message);}
+      if(e.status===409){state=null;dialog.close();await refresh();window.QSDash?.toast(e.message, 'err');}
     }finally{busy=false;dialog.setAttribute('aria-busy','false');if(save)save.textContent=caption;dialog.querySelectorAll('button').forEach(b=>b.disabled=false);}
   }
   function prepare(){

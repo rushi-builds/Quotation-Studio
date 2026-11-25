@@ -122,7 +122,7 @@
     const record = e.target.closest('#homeBody [data-task-focus]'); if (record) { D.showTasks('all', record.dataset.taskFocus); return; }
     const task = e.target.closest('#homeBody [data-tasks]'); if (task) { D.showTasks(task.dataset.tasks); return; }
     const done = e.target.closest('#homeBody [data-done]');
-    if (done) { e.stopPropagation(); done.disabled = true; try { await api.updateTask(done.getAttribute('data-done'), { status: 'done' }); D.toast('Follow-up completed'); await D.refresh(); } catch (err) { D.toast(err.message || 'Could not complete task'); done.disabled = false; } return; }
+    if (done) { e.stopPropagation(); done.disabled = true; try { await api.updateTask(done.getAttribute('data-done'), { status: 'done' }); D.toast('Follow-up completed', 'ok'); await D.refresh(); } catch (err) { D.toast(err.message || 'Could not complete task', 'err'); done.disabled = false; } return; }
     const t = e.target.closest('#homeBody [data-open],#bellDrop [data-open]'); if (t) { D.open(t.getAttribute('data-open')); return; }
     const s = e.target.closest('#homeBody [data-status]'); if (s) { D.filterStatus(s.getAttribute('data-status')); return; }
     const g = e.target.closest('#homeBody [data-go]'); if (g) { D.show(g.getAttribute('data-go')); return; }
@@ -142,7 +142,7 @@
       {label:'Forgot password',detail:'Open sign-in password recovery',keywords:'forgot fogot forget reset recover password login bhool',run:()=>{location.href='index.html#forgotPassword';}},
       {label:'Change password',detail:'Settings · Security',keywords:'password security update',run:()=>{settings('security');$('currPassword').focus();}},
       {label:'Edit profile',detail:'Settings · Profile',keywords:'name account profile email',run:()=>{settings('profile');$('profileName').focus();}},
-      {label:'Appearance',detail:'Light / Dark / System',keywords:'theme appearance mode light dark system glass color',run:()=>$('dashboardTheme').focus()},
+      {label:'Appearance',detail:'Light / Dark / System',keywords:'theme appearance mode light dark system glass color',run:()=>{setTimeout(()=>{const t=$('themeTrigger');if(t){t.focus();if(!$('themeMenu')?.classList.contains('open'))t.click();}else $('dashboardTheme')?.focus();},0);}},
       {label:'Ask Studio AI',detail:'Open assistant',keywords:'ai assistant artificial intelligence chatbot chat bot help pricing price cost 3kw',run:()=>{if($('assistantPanel').hidden)$('assistantLauncher').click();$('assistantPrompt').focus();}},
       {label:'Open quotation Studio',detail:'Editor · Pricing, system settings and PDF export',keywords:'editor studio edit rate gst capacity module inverter engineering finance pdf export download save quotation',run:()=>{location.href='quotation.html';}},
       {label:'Versions & links',detail:'Sharing · Published quotation versions',keywords:'publish published versions customer links',run:()=>D.show('publish')}
@@ -212,7 +212,7 @@
       const r=await api.listNotifications();if(ticket!==bellVersion||uid!==homeIdentity())return;
       const rows=(r?.notifications||[]).slice(0,6);
       box.innerHTML='<div class="dhead"><strong>Notifications</strong><button type="button" id="bellAll" '+(!r?.unread?'disabled':'')+'>Mark all read</button></div>'+(rows.length?rows.map(n=>'<button type="button" class="nrow'+(n.unread?' un':'')+'" '+(n.kind==='access_request'?'data-workspace-access':n.proposalId?go('open',n.proposalId):'')+'><strong>'+esc(n.title)+'</strong><i>'+esc(n.body||'')+'</i><em>'+ago(n.createdAt)+'</em></button>').join(''):'<div class="hempty">You’re all caught up.</div>')+'<button type="button" class="dfoot" id="bellView">View all activity →</button>';
-      $('bellAll').onclick=async event=>{event.currentTarget.disabled=true;try{await api.markAllNotificationsRead();if(uid!==homeIdentity())return;D.toast('Notifications marked read');closeBell();D.refresh();}catch(err){if(uid!==homeIdentity())return;D.toast(err.message||'Could not mark notifications read');if($('bellAll'))$('bellAll').disabled=false;}};
+      $('bellAll').onclick=async event=>{event.currentTarget.disabled=true;try{await api.markAllNotificationsRead();if(uid!==homeIdentity())return;D.toast('Notifications marked read', 'ok');closeBell();D.refresh();}catch(err){if(uid!==homeIdentity())return;D.toast(err.message||'Could not mark notifications read', 'err');if($('bellAll'))$('bellAll').disabled=false;}};
       $('bellView').onclick=()=>{closeBell();D.show('activity');};
     }catch(err){if(ticket!==bellVersion||uid!==homeIdentity())return;box.innerHTML='<div class="hempty" role="status">Notifications unavailable. <button type="button" class="text-link" data-bell-retry>Retry</button></div>';box.querySelector('[data-bell-retry]').onclick=loadBell;}
     finally{if(ticket===bellVersion)box.setAttribute('aria-busy','false');}

@@ -75,9 +75,9 @@
       const node = event.target.closest('[data-pulse-action]'); if (!node || node.disabled) return;
       if (!node.closest('#panel-sales,#ghDialog')) return;
       const action = node.dataset.pulseAction, id = node.dataset.id, now = Date.now(), data = activeData();
-      if(!PulseAccess.allowLegacy(action)){ctx.announce('Owner / Admin access required.');return;}
+      if(!PulseAccess.allowLegacy(action)){ctx.announce('Owner / Admin access required.', 'err');return;}
       const writeActions=['rule-state','run-internal','compose','test-reply','job-approve','job-cancel','pause-customer','optout-customer','permission','quiet-hours','plan-task','backup'];
-      if(writeActions.includes(action)&&!window.PulseData?.writable){ctx.announce('Saving is unavailable: the Studio persistence backend is not connected yet.');return;}
+      if(writeActions.includes(action)&&!window.PulseData?.writable){ctx.announce('Saving is unavailable: the Studio persistence backend is not connected yet.', 'err');return;}
       try {
         if (action === 'open-desk') ctx.show('desk');
         if (action === 'desk-filter') { deskKind = id; deskLimit=25;ctx.render(); }
@@ -106,22 +106,22 @@
           if(!thread){thread={id:'studio-thread-'+data.ops.nextId++,leadId:job.leadId,provider:job.channel,subject:'Safety-test conversation (session-only)',owner:'Sales',waiting:'Team',handled:false,receivedAt:new Date(now).toISOString(),messages:[],notes:[]};data.threads.push(thread);}
           O.receiveReply(data,{threadId:thread.id,id:'test-reply-'+data.ops.nextId++,time:new Date(now).toISOString(),text:'Simulated customer reply for safety testing. Please pause follow-ups while we discuss.'},now);
           O.audit(data,'Simulated reply safety test','Simulated only; no provider webhook or customer message received',now,job.leadId);
-          ctx.render();inspect(id);ctx.announce('Simulated reply applied. Pending outreach stopped; no live customer event occurred.');
+          ctx.render();inspect(id);ctx.announce('Simulated reply applied. Pending outreach stopped; no live customer event occurred.', 'ok');
         }
-        if (action === 'job-approve') { O.approveJob(data, id, now); ctx.render(); inspect(id); ctx.announce('Configuration reviewed. Provider delivery remains blocked.'); }
+        if (action === 'job-approve') { O.approveJob(data, id, now); ctx.render(); inspect(id); ctx.announce('Configuration reviewed. Provider delivery remains blocked.', 'ok'); }
         if (action === 'job-cancel') { const job = data.ops.jobs.find(j => j.id === id); if (job && !['Done', 'Cancelled'].includes(job.status)) { job.status = 'Cancelled'; job.reason = 'Cancelled by Studio operator (session-only)'; O.audit(data, 'Action cancelled', job.subject, now, job.leadId); commit('Pending action cancelled.'); } }
         if (action === 'pause-customer' || action === 'optout-customer') {
           const lead = data.leads.find(l => l.id === id), key = action === 'pause-customer' ? 'outreachPaused' : 'optedOut';
           if (key === 'optedOut' && lead.optedOut) { ctx.dialog('Re-consent requires review', clean(lead.company), '<p class="gh-note">This preview does not clear a recorded opt-out. Record new permission evidence for review; existing cancelled actions stay cancelled.</p>'); return; }
-          O.customerControl(data, id, key, !lead[key], now); ctx.render(); ctx.leadDialog(id); ctx.announce('Customer control saved. No provider action occurred.');
+          O.customerControl(data, id, key, !lead[key], now); ctx.render(); ctx.leadDialog(id); ctx.announce('Customer control saved. No provider action occurred.', 'ok');
         }
         if (action === 'permission') permission(id);
         if (action === 'quiet-hours') ctx.dialog('Allowed sending hours', 'IST · affects readiness only; no provider sender is installed', '<form data-pulse-form="quiet"><div class="gh-fields">' + field('From hour (0–23)', '<input name="start" type="number" min="0" max="23" required value="' + data.ops.quiet.start + '">') + field('Until hour (1–24)', '<input name="end" type="number" min="1" max="24" required value="' + data.ops.quiet.end + '">') + '</div><p id="pulseError" class="gh-validation" role="status"></p><button class="gh-primary" type="submit">Save sending hours</button></form>');
         if (action === 'backup') return; /* no local workspace snapshot in production */
-        if (action === 'desk-export') { const rows = PulseGovernance.visible(data, now).filter(r => (deskKind === 'All' || r.kind === deskKind) && (deskOwner === 'All' || r.owner === deskOwner)); ctx.download('Studio_Pulse_Actions.csv', E.csv([['STUDIO PULSE ACTION LIST · STUDIOS TASKS AND SIGNALS · LEAD-CRM ROWS NOT CONNECTED'], ['Company', 'Priority', 'Action', 'Detail', 'Assigned to', 'Recorded time'], ...rows.map(r => [r.company, r.priority, actionLabel(r.kind), r.detail, r.owner, r.due])])); }
-        if (action === 'audit-export') ctx.download('Studio_Pulse_Control_History.csv', E.csv([['SESSION-ONLY CONTROL HISTORY · NOT PERSISTED · NOT PROVIDER DELIVERY'], ['Type', 'Detail', 'At', 'Actor'], ...data.ops.audit.map(r => [r.type, r.detail, r.at, r.actor])]));
+        if (action === 'desk-export') { const rows = PulseGovernance.visible(data, now).filter(r => (deskKind === 'All' || r.kind === deskKind) && (deskOwner === 'All' || r.owner === deskOwner)); ctx.download('Studio_Pulse_Actions.csv', E.csv([['STUDIO PULSE ACTION LIST · STUDIOS TASKS AND SIGNALS · LEAD-CRM ROWS NOT CONNECTED'], ['Company', 'Priority', 'Action', 'Detail', 'Assigned to', 'Recorded time'], ...rows.map(r => [r.company, r.priority, actionLabel(r.kind), r.detail, r.owner, r.due])])); ctx.announce('Action list exported.', 'ok'); }
+        if (action === 'audit-export') { ctx.download('Studio_Pulse_Control_History.csv', E.csv([['SESSION-ONLY CONTROL HISTORY · NOT PERSISTED · NOT PROVIDER DELIVERY'], ['Type', 'Detail', 'At', 'Actor'], ...data.ops.audit.map(r => [r.type, r.detail, r.at, r.actor])])); ctx.announce('Control history exported.', 'ok'); }
         window.PulseGovernanceUI?.lockLegacy();
-      } catch (error) { ctx.announce(error.message); }
+      } catch (error) { ctx.announce(error.message, 'err'); }
     });
     document.addEventListener('change', event => {
       if (event.target.id === 'pulseDeskOwner') { deskOwner = event.target.value;deskLimit=25; ctx.render(); }
@@ -129,13 +129,13 @@
     });
     document.addEventListener('submit', event => {
       const form = event.target.closest('[data-pulse-form]'); if (!form) return; event.preventDefault();
-      if(!PulseAccess.canEdit()){ctx.announce('Owner / Admin access required.');return;}
-      if(!window.PulseData?.writable){ctx.announce('Saving is unavailable: the Studio persistence backend is not connected yet.');return;}
+      if(!PulseAccess.canEdit()){ctx.announce('Owner / Admin access required.', 'err');return;}
+      if(!window.PulseData?.writable){ctx.announce('Saving is unavailable: the Studio persistence backend is not connected yet.', 'err');return;}
       const values = Object.fromEntries(new FormData(form)), data = activeData(), now = Date.now();
       try {
         if (form.dataset.pulseForm === 'compose') {
           const job = O.enqueue(data, { ...values, dueAt: values.date + 'T' + values.time + ':00+05:30' }, now);
-          ctx.render(); inspect(job.id); ctx.announce('Draft queued for review. Not sent.');
+          ctx.render(); inspect(job.id); ctx.announce('Draft queued for review. Not sent.', 'ok');
         }
         if (form.dataset.pulseForm === 'permission') {
           const lead = data.leads.find(l => l.id === form.dataset.id);
@@ -143,14 +143,14 @@
           lead.permissions ||= {}; lead.permissions[values.channel] = { allowed: values.decision === 'Allowed', evidence: values.evidence.trim(), recordedAt: new Date(now).toISOString() };
           if (values.decision !== 'Allowed') for (const job of data.ops.jobs.filter(j => j.leadId === lead.id && j.channel === values.channel && !['Done', 'Cancelled'].includes(j.status))) { job.status = 'Cancelled'; job.reason = 'Channel permission withdrawn / not recorded'; }
           O.audit(data, 'Permission evidence recorded', values.channel + ' · ' + values.decision, now, lead.id);
-          ctx.render(); permission(lead.id); ctx.announce('Staff evidence recorded; provider eligibility is not verified.');
+          ctx.render(); permission(lead.id); ctx.announce('Staff evidence recorded; provider eligibility is not verified.', 'ok');
         }
         if (form.dataset.pulseForm === 'quiet') {
           const start = Number(values.start), end = Number(values.end);
           if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end > 24 || start >= end) throw Error('Choose valid same-day hours: start must be before end');
           data.ops.quiet = { start, end }; O.audit(data, 'Sending hours updated', start + ':00–' + end + ':00 IST', now); ctx.close(); commit('Allowed hours updated.');
         }
-      } catch (error) { const el = document.getElementById('pulseError'); if (el) el.textContent = error.message; else ctx.announce(error.message); }
+      } catch (error) { const el = document.getElementById('pulseError'); if (el) el.textContent = error.message; else ctx.announce(error.message, 'err'); }
     });
   }
   window.PulseUI = Object.freeze({ actionLabel, mount, desk, room, timeline, overviewStrip, results, storageCard, organizeCustomer:lead=>PulseCustomer.organize(ctx,lead) });
