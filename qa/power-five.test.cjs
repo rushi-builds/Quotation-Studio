@@ -73,6 +73,8 @@ const pkg=require('@sparticuz/chromium'),bundle=pkg.default||pkg;
    const np2=nasaHost.querySelector('#powerPage2'),np3=nasaHost.querySelector('#powerPage3');
    const nNote=np3.querySelector('.note-box'),nFoot=np3.querySelector(':scope > footer');
    const np3Scale=np3.getBoundingClientRect().height/np3.offsetHeight||1;
+   const baselineSolClasses=[...document.getElementById('pageSolution').classList].filter(c=>c.startsWith('pv2-fit-'));
+   const baselineTechClasses=[...document.getElementById('pageTechSpec').classList].filter(c=>c.startsWith('pv2-fit-'));
    output.nasa={
     p2FitClasses:[...np2.classList].filter(c=>c.startsWith('pv2-fit-')),
     p3FitClasses:[...np3.classList].filter(c=>c.startsWith('pv2-fit-')),
@@ -82,6 +84,48 @@ const pkg=require('@sparticuz/chromium'),bundle=pkg.default||pkg;
     overflow:(window.__qsPageOverflow||[]).slice()
    };
    nasaHost.remove();
+   const previewPanel=document.querySelector('.preview-panel');
+   const closingPage=document.getElementById('pageClosing');
+   const prevPanelScroll=previewPanel?previewPanel.scrollTop:0;
+   const prevWinScroll=window.scrollY;
+   if(closingPage){
+    closingPage.scrollIntoView({block:'center'});
+    if(previewPanel&&previewPanel.scrollHeight>previewPanel.clientHeight)previewPanel.scrollTop=previewPanel.scrollHeight;
+   }
+   Render.renderAll();
+   const preflightOverflow=Render.fitPages();
+   const scrolledHost=Experience.buildPowerPages(Render.lastState);
+   const sp2=scrolledHost.querySelector('#powerPage2'),sp3=scrolledHost.querySelector('#powerPage3');
+   output.scrolled={
+    solTop:document.getElementById('pageSolution').getBoundingClientRect().top,
+    techTop:document.getElementById('pageTechSpec').getBoundingClientRect().top,
+    solFitClasses:[...document.getElementById('pageSolution').classList].filter(c=>c.startsWith('pv2-fit-')),
+    techFitClasses:[...document.getElementById('pageTechSpec').classList].filter(c=>c.startsWith('pv2-fit-')),
+    techLegacyClasses:['is-tight-spec','is-tighter-spec','is-lead-trim','is-diagram-spec','is-diagram-tighter','is-diagram-tiny','is-diagram-min','is-table-min'].filter(c=>document.getElementById('pageTechSpec').classList.contains(c)||sp3.classList.contains(c)),
+    p2FitClasses:[...sp2.classList].filter(c=>c.startsWith('pv2-fit-')),
+    p3FitClasses:[...sp3.classList].filter(c=>c.startsWith('pv2-fit-')),
+    baselineSolClasses,
+    baselineTechClasses,
+    preflightOverflow:(preflightOverflow||[]).slice()
+   };
+   scrolledHost.remove();
+   const solWrap=document.getElementById('pageSolution').closest('.page-wrap');
+   const techWrap=document.getElementById('pageTechSpec').closest('.page-wrap');
+   if(solWrap&&techWrap){
+    solWrap.style.display='none';techWrap.style.display='none';
+    Render.renderAll();
+    const hiddenHost=Experience.buildPowerPages(Render.lastState);
+    const hp2=hiddenHost.querySelector('#powerPage2'),hp3=hiddenHost.querySelector('#powerPage3');
+    output.hiddenBuild={
+     p2FitClasses:[...hp2.classList].filter(c=>c.startsWith('pv2-fit-')),
+     p3FitClasses:[...hp3.classList].filter(c=>c.startsWith('pv2-fit-'))
+    };
+    hiddenHost.remove();
+    solWrap.style.display='';techWrap.style.display='';
+    Render.renderAll();
+   }
+   if(previewPanel)previewPanel.scrollTop=prevPanelScroll;
+   window.scrollTo(0,prevWinScroll);
    if (window.DocumentStudio) {
     const invSol = DocumentStudio.inventory('pageSolution');
     const solSub = invSol && invSol.texts.find(t => !t.locked && t.node.parentElement && t.node.parentElement.id === 'v_soSub');
@@ -112,6 +156,10 @@ const pkg=require('@sparticuz/chromium'),bundle=pkg.default||pkg;
   assert(result.exactSpec&&result.specCards>=1&&result.specEyebrowIntact&&result.specIntroSurvivesTightFit&&result.specIntroRestored,'page 3 keeps its original technical sheet, sentence-case highlighted eyebrow across re-renders, and full heading intro');
   assert(result.p2FitClasses.length===0&&result.p2Fit2ValsBottom>=1060&&result.p2Fit2FooterGap>=3,'page 2 value bar stays footer-anchored even under pv2-fit-2: '+JSON.stringify({p2FitClasses:result.p2FitClasses,p2Fit2ValsBottom:result.p2Fit2ValsBottom,p2Fit2FooterGap:result.p2Fit2FooterGap}));
   assert(result.nasa.p2FitClasses.length===0&&result.nasa.p3EyebrowIntact&&!result.nasa.p3HasFit5&&result.nasa.p3NoteFooterGap>=6&&result.nasa.p3NoteFooterGap<=45&&!result.nasa.overflow.includes('pageSolution')&&!result.nasa.overflow.includes('pageTechSpec'),'NASA site-data quote fits cleanly on page 2 and page 3 without cascading to pv2-fit-5 or leaving a trailing void: '+JSON.stringify(result.nasa));
+  assert(result.scrolled.solTop<0&&result.scrolled.techTop<0&&JSON.stringify(result.scrolled.solFitClasses)===JSON.stringify(result.scrolled.baselineSolClasses)&&JSON.stringify(result.scrolled.techFitClasses)===JSON.stringify(result.scrolled.baselineTechClasses)&&JSON.stringify(result.scrolled.p2FitClasses)===JSON.stringify(result.scrolled.baselineSolClasses)&&JSON.stringify(result.scrolled.p3FitClasses)===JSON.stringify(result.scrolled.baselineTechClasses)&&result.scrolled.techLegacyClasses.length===0&&!result.scrolled.preflightOverflow.includes('pageSolution')&&!result.scrolled.preflightOverflow.includes('pageTechSpec'),'scrolled-offscreen pages keep identical fit classes without Render.fitPages table pollution or false overflow: '+JSON.stringify(result.scrolled));
+  if(result.hiddenBuild){
+   assert(JSON.stringify(result.hiddenBuild.p2FitClasses)===JSON.stringify(result.scrolled.baselineSolClasses)&&JSON.stringify(result.hiddenBuild.p3FitClasses)===JSON.stringify(result.scrolled.baselineTechClasses),'Power Proposal clones fit cleanly even if source wraps were display:none during renderAll: '+JSON.stringify(result.hiddenBuild));
+  }
   assert(result.scopeLayout.sections===4&&result.scopeLayout.ordered&&result.scopeLayout.footerGap>=8&&result.scopeLayout.noRepeatedBand&&result.scopeLayout.qualityChecks===4&&result.scopeLayout.valueIcons===4&&result.scopeLayout.overflow,'page 4 uses one clear pre-handover section with four checks, four unique footer icons, balanced spacing and footer clearance: '+JSON.stringify(result.scopeLayout));
   assert(result.investment&&result.savings,'saved quote values stay in the compact report');
   assert(result.numbers[0]===null&&result.numbers.slice(1).every((n,i)=>n===`Page ${i+2} of 9`));

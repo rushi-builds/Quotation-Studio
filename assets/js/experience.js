@@ -278,6 +278,12 @@
        the snapshot root; the document editor and PDF exporter both enumerate pages. */
     host.querySelector('.power-page')?.prepend(aliasStyle);
     document.body.appendChild(host);
+    if(root.ProposalV2&&typeof root.ProposalV2.fitPage==='function'){
+      host.querySelectorAll(':scope > .power-page').forEach(copy=>{
+        if(!copy.dataset.docApplied&&(copy.dataset.sourcePage==='pageSolution'||copy.dataset.sourcePage==='pageTechSpec'))
+          root.ProposalV2.fitPage(copy);
+      });
+    }
     return host;
   }
   document.addEventListener('qs:rendered',sync);

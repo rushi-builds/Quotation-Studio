@@ -913,8 +913,17 @@ t('the value row stays footer-anchored even when page 2 enters pv2-fit-1..3', ()
     const sel = '#pageSolution.pv2.pv2-solution' + step + ' .pv2-values-wrap';
     assert.ok(css.includes(sel), 'footer guard covers ' + step + ' with equal ID+class specificity');
   }
-  assert.match(js, /marginTop\s*=\s*'16px'[\s\S]{0,600}for\s*\(let i = 0; i < steps\.length && !ok\(\); i\+\+\)/,
+  assert.match(js, /marginTop\s*=\s*'16px'[\s\S]{0,1200}for\s*\(let i = 0; i < steps\.length && !ok\(\); i\+\+\)/,
     'fit() measures page 2 without letting margin-top:auto inflate the bottom bound');
+});
+
+t('fit() measures relative to page top and wraps Render.fitPages against legacy table classes', () => {
+  assert.match(js, /page\.getBoundingClientRect\(\)\.top[\s\S]{0,300}foot\.getBoundingClientRect\(\)\.top\s*-\s*top/,
+    'fit() measures page-local coordinates so scrolling past pages cannot trigger false pv2-fit-* cascade');
+  assert.match(js, /let low\s*=\s*-Infinity;/,
+    'fit() initializes low below zero so negative offscreen client rects never read as overflow');
+  assert.match(js, /root\.Render\.fitPages\s*=\s*function/,
+    'ProposalV2 wraps Render.fitPages so preflight never leaves retired table fit classes on .pv2-tech');
 });
 
 t('page 3 eyebrow keeps sentence case, orange highlights across re-renders, and ordered pv2-fit-1..5 steps', () => {
