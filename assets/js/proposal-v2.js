@@ -486,8 +486,10 @@
     steps.forEach((c) => page.classList.remove(c));
     const foot = page.querySelector(':scope > .pg-foot'); const body = page.querySelector(':scope > .pg-body');
     if (!foot || !body || !page.getBoundingClientRect().height) return;
+    const scale = page.getBoundingClientRect().height / page.offsetHeight;
+    const pad = page.classList.contains('pv2-solution') ? -3.5 : -5;
     const ok = () => {
-      const limit = foot.getBoundingClientRect().top + 12 * (page.getBoundingClientRect().height / page.offsetHeight);
+      const limit = foot.getBoundingClientRect().top + pad * scale;
       let low = 0; for (const kid of body.children) { const r = kid.getBoundingClientRect(); if (r.height && r.bottom > low) low = r.bottom; }
       return low <= limit;
     };

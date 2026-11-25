@@ -31,33 +31,33 @@
 <link rel="stylesheet" href="assets/css/proposal-v2.css?v=pv2-3">
 <link rel="stylesheet" href="assets/css/workspace-start.css?v=workspace-firstfold3">
 <style>
-  :root{ --bg:#0f1b26; --ink:#e8eef4; --dim:#9db0c0; --line:#26394a; --ok:#38b87c; }
+  :root{ --preview-bg:#0f1b26; --preview-ink:#e8eef4; --preview-dim:#9db0c0; --preview-line:#26394a; --preview-ok:#38b87c; }
   *{box-sizing:border-box}
-  body{margin:0;background:var(--bg);color:var(--ink);
+  body{margin:0;background:var(--preview-bg);color:var(--preview-ink);
        font:15px/1.55 'Poppins','Inter',system-ui,sans-serif;padding:26px 22px 70px;}
   header.top{max-width:850px;margin:0 auto 22px;}
   h1{font-size:20px;font-weight:600;margin:0 0 6px;letter-spacing:.01em}
-  .sub{color:var(--dim);font-size:13.5px;margin:0 0 18px}
+  .sub{color:var(--preview-dim);font-size:13.5px;margin:0 0 18px}
   .actions{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:6px}
   button{font:inherit;font-size:13.5px;padding:9px 16px;border-radius:9px;cursor:pointer;
-         border:1px solid var(--line);background:#182a38;color:var(--ink);}
+         border:1px solid var(--preview-line);background:#182a38;color:var(--preview-ink);}
   button:hover{background:#20374a}
   button.primary{background:#dc8629;border-color:#dc8629;color:#231303;font-weight:600}
   button.primary:hover{background:#e89542}
-  .field{display:inline-flex;align-items:center;gap:8px;background:#182a38;border:1px solid var(--line);
-         padding:6px 12px;border-radius:9px;font-size:13px;color:var(--dim)}
+  .field{display:inline-flex;align-items:center;gap:8px;background:#182a38;border:1px solid var(--preview-line);
+         padding:6px 12px;border-radius:9px;font-size:13px;color:var(--preview-dim)}
   .field input[type=color]{width:30px;height:24px;border:0;background:none;padding:0;cursor:pointer}
   .field input[type=range]{width:120px;accent-color:#dc8629}
   .verdict{margin:16px 0 0;padding:12px 16px;border-radius:10px;font-size:13.5px;
-           background:#16232e;border:1px solid var(--line);color:var(--dim)}
-  .verdict b{color:var(--ink)}
-  .verdict .pass{color:var(--ok);font-weight:600}
+           background:#16232e;border:1px solid var(--preview-line);color:var(--preview-dim)}
+  .verdict b{color:var(--preview-ink)}
+  .verdict .pass{color:var(--preview-ok);font-weight:600}
   .verdict .fail{color:#ff8a7a;font-weight:600}
   .sheetwrap{max-width:850px;margin:24px auto 0;overflow-x:auto;padding:0 8px 24px}
   .report{display:flex;flex-direction:column;gap:26px;align-items:center;width:100%;}
   /* One A4 sheet per row: read the compact proposal top-to-bottom, like a PDF. */
-  .report .power-page{width:794px;flex:0 0 auto;box-shadow:0 10px 34px rgba(0,0,0,.45);border-radius:2px;}
-  .cap{max-width:850px;margin:0 auto;color:var(--dim);font-size:12.5px}
+  .report .power-page{width:794px;flex:0 0 auto;box-shadow:0 10px 34px rgba(0,0,0,.45);border-radius:2px;color:var(--navy);font:400 16px/normal 'Inter',-apple-system,'Segoe UI',Roboto,sans-serif;}
+  .cap{max-width:850px;margin:0 auto;color:var(--preview-dim);font-size:12.5px}
   #frame{position:fixed;left:-20000px;top:0;width:1440px;height:1200px;border:0;visibility:hidden}
   .spin{display:inline-block;animation:r 1s linear infinite}
   @keyframes r{to{transform:rotate(360deg)}}
@@ -114,7 +114,17 @@
     aliasStyle=sourceAliases?sourceAliases.cloneNode(true):null;
     if(aliasStyle)document.head.appendChild(aliasStyle);
     const pick = which.value === 'all' ? pages : pages.filter((p) => p.dataset.powerIndex === which.value);
-    pick.forEach((p) => report.appendChild(p.cloneNode(true)));
+    pick.forEach((p) => {
+      const clone = p.cloneNode(true);
+      const srcCanvases = p.querySelectorAll('canvas');
+      clone.querySelectorAll('canvas').forEach((canvas, idx) => {
+        const src = srcCanvases[idx];
+        if (src && src.width && src.height) {
+          try { canvas.getContext('2d').drawImage(src, 0, 0); } catch (e) {}
+        }
+      });
+      report.appendChild(clone);
+    });
   }
 
   function measure(host) {
@@ -149,13 +159,21 @@
     });
   }
 
-  function build() {
+  async function build() {
     const w = frame.contentWindow, d = frame.contentDocument;
     if (!w || !w.Experience || !w.Experience.buildPowerPages) {
       say('App load nahi hui. <code>quotation.html</code> khol ke dekho console me error to nahi.');
       return;
     }
     if (!w.Render || !w.Render.lastState) { say('App ne abhi state nahi banai — thoda ruk ke dobara try karo.'); return; }
+
+    try {
+      if (d && d.fonts && d.fonts.ready) await d.fonts.ready;
+      if (w.Experience.whenReady) await w.Experience.whenReady();
+      if (w.ProposalValueFooters && w.ProposalValueFooters.sync) w.ProposalValueFooters.sync();
+    } catch (_) {}
+
+    if (built && built.parentNode) built.remove();
 
     let host = null;
     try {
@@ -167,7 +185,7 @@
     if (!host) { say('Report build ne kuch return nahi kiya.'); return; }
 
     /* buildPowerPages() appends its host to the hidden frame's body. Measure there,
-       then move the pages into this document so they are visible at 1:1. */
+       then copy the pages and their canvas buffers into this document at 1:1. */
     const rows = measure(host);
     built = host;
     paint();
@@ -177,7 +195,7 @@
     const badges = page3 ? page3.querySelectorAll('.pv2-brand') : [];
     const photos = page3 ? page3.querySelectorAll('.pv2-photo img') : [];
 
-    const bad = rows.filter((r) => !(r.deep <= r.sheet && (r.gap === null || r.gap >= 4) && r.fit));
+    const bad = rows.filter((r) => !(r.deep <= r.sheet && (r.gap === null || r.gap >= 3) && r.fit));
 
     say(
       '<b>' + rows.length + ' pages</b> · ' +
