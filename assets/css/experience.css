@@ -298,9 +298,10 @@
 .power-six.power-compact .power-readiness{margin-top:10px;}
 /* Same portfolio card on the Detailed Proposal, within its existing A4 page. */
 #pageProjects .spacer{display:none;}
-#pageProjects .proj-cat-label{margin:7px 0 5px;}
-#pageProjects .proj-grid{margin-bottom:7px;}
-#pageProjects .portfolio-link{padding:14px 20px;margin-top:12px;gap:20px;}
+#pageProjects .rule-orange{margin:11px 0;}
+#pageProjects .proj-cat-label{margin:6px 0 4px;}
+#pageProjects .proj-grid{margin-bottom:6px;}
+#pageProjects .portfolio-link{padding:12px 20px;margin-top:10px;gap:20px;}
 #pageProjects .portfolio-link h2{font-size:19px;margin:7px 0;}
 #pageProjects .portfolio-link p{font-size:9px;margin:6px 0;}
 #pageProjects .portfolio-link>div>a{font-size:10px;}
@@ -555,3 +556,14 @@
 #powerPage4.power-scope-warranty .sw-value-mark svg{display:block;width:21px;height:21px;}
 #powerPage4.power-scope-warranty .sw-value-label{font:500 7.6px/1.3 'Inter',Arial,sans-serif;overflow-wrap:anywhere;}
 @media(max-width:680px){#powerPage4.power-scope-warranty .sw-value-row{gap:6px;}#powerPage4.power-scope-warranty .sw-value-item{gap:4px;}}
+
+/* Isolate cloned Power Proposal sheets from host viewer typography/theme tokens. */
+.power-page.power-clone{font-family:'Inter',-apple-system,'Segoe UI',Roboto,sans-serif;font-size:16px;line-height:normal;color:var(--navy,#1C2B3F);}
+
+/* Balance Why KTM lower-page breathing room cleanly above its 4-icon footer band
+   on both Detailed Proposal page 11 and Power Proposal page 7 (within QA 24-70px range). */
+#pageWhyKtm.page:not(.doc-flow) .spacer{max-height:46px;}
+#pageWhyKtm.page:not(.doc-flow) #v_wkDiffs{gap:16px 14px;}
+#pageWhyKtm.page:not(.doc-flow) .diff-card{padding-top:22px;padding-bottom:22px;}
+#pageWhyKtm.page:not(.doc-flow) #v_wkCommitLabel{margin-top:18px;}
+#pageWhyKtm.page:not(.doc-flow) .commit-card{padding-top:24px;padding-bottom:24px;}
