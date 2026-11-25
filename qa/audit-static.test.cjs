@@ -79,6 +79,8 @@ for (const file of [
     const contents = fs.readFileSync(headersFile, 'utf8');
     t('_headers sets nosniff', contents.includes('X-Content-Type-Options: nosniff'));
     t('_headers sets referrer no-referrer', contents.includes('Referrer-Policy: no-referrer'));
+    t('_headers revalidates HTML entrypoints',
+      contents.includes('/*.html\n  Cache-Control: public, max-age=0, must-revalidate'));
   } finally {
     if (backup !== null) fs.writeFileSync(knowledge, backup);
   }

@@ -197,6 +197,14 @@
     body.appendChild(values);
   }
   function buildPowerPages(s) {
+    const solEl=$('pageSolution'), techEl=$('pageTechSpec');
+    if(root.ProposalV2&&typeof root.ProposalV2.sync==='function'&&solEl&&techEl&&
+       !solEl.dataset.docApplied&&!techEl.dataset.docApplied&&
+       (!solEl.classList.contains('pv2-solution')||!techEl.classList.contains('pv2-tech')||
+        !techEl.querySelector('.pv2-spec')||
+        solEl.dataset.pv2FitPending==='1'||techEl.dataset.pv2FitPending==='1')){
+      root.ProposalV2.sync();
+    }
     const sourcePages=powerSourcePages(s);
     const host=document.createElement('div');
     host.className='pdf-snapshot power-proposal-snapshot';

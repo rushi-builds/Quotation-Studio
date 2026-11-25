@@ -209,6 +209,10 @@
   function solution(s, f) {
     const page = $('pageSolution'); if (!page) return;
     chrome(page); page.classList.add('pv2-solution');
+    if (page.dataset.docApplied === '1') {
+      if (!page.classList.contains('doc-split')) fit(page, ['pv2-fit-1', 'pv2-fit-2', 'pv2-fit-3']);
+      return;
+    }
     const body = page.querySelector(':scope > .pg-body'); if (!body) return;
     const intro = body.querySelector('.intro-col');
     const rule = intro && intro.querySelector('.rule-orange');
@@ -246,8 +250,9 @@
     });
     let ov = body.querySelector(':scope > .pv2-overview');
     if (!ov) {
-      ov = doc.createElement('div'); ov.className = 'pv2-overview'; ov.dataset.docAdded = 'true';
-      body.insertBefore(ov, $('v_soScopeNote') || null);
+      ov = doc.createElement('div'); ov.className = 'pv2-overview';
+      const scopeAnchor = $('v_soScopeNote');
+      body.insertBefore(ov, scopeAnchor && scopeAnchor.parentNode === body ? scopeAnchor : null);
     }
     const P = (root.CONTENT && root.CONTENT.pageTechSpec) || {};
     /* The artwork was cropped down to just the flow box, so the section heading is
@@ -271,7 +276,7 @@
     }
     let vals = body.querySelector(':scope > .pv2-values-wrap');
     if (!vals) {
-      vals = doc.createElement('div'); vals.className = 'pv2-values-wrap'; vals.dataset.docAdded = 'true';
+      vals = doc.createElement('div'); vals.className = 'pv2-values-wrap';
       body.append(vals);
       /* Page 5 keeps its own four promises. The band's shape (mark + two-line
          label, ticks, accent underline) is shared with every other page, but the
@@ -454,6 +459,10 @@
   function techSpec() {
     const page = $('pageTechSpec'); if (!page) return;
     chrome(page); page.classList.add('pv2-tech');
+    if (page.dataset.docApplied === '1') {
+      if (!page.classList.contains('doc-split')) fit(page, ['pv2-fit-1', 'pv2-fit-2', 'pv2-fit-3', 'pv2-fit-4', 'pv2-fit-5']);
+      return;
+    }
     /* The legacy fit ladder measured the old table layout; this page fits itself. */
     ['is-tight-spec', 'is-tighter-spec', 'is-lead-trim', 'is-diagram-spec', 'is-diagram-tighter', 'is-diagram-tiny', 'is-diagram-min', 'is-table-min']
       .forEach((c) => page.classList.remove(c));
@@ -475,7 +484,7 @@
     const cards = cardsFromTable(table);
     const html = cards.map(cardMarkup).join('');
     let wrap = body.querySelector(':scope > .pv2-spec');
-    if (!wrap) { wrap = doc.createElement('div'); wrap.className = 'pv2-spec'; wrap.dataset.docAdded = 'true'; table.after(wrap); }
+    if (!wrap) { wrap = doc.createElement('div'); wrap.className = 'pv2-spec'; table.after(wrap); }
     if (wrap.dataset.html !== html) { wrap.innerHTML = html; wrap.dataset.html = html; }
     fit(page, ['pv2-fit-1', 'pv2-fit-2', 'pv2-fit-3', 'pv2-fit-4', 'pv2-fit-5']);
   }
@@ -484,8 +493,12 @@
      clear of the footer. jsdom has no layout, so this is inert there. */
   function fit(page, steps) {
     steps.forEach((c) => page.classList.remove(c));
-    const foot = page.querySelector(':scope > .pg-foot'); const body = page.querySelector(':scope > .pg-body');
-    if (!foot || !body || !page.getBoundingClientRect().height) return;
+    const foot = page.querySelector(':scope > .pg-foot, :scope > footer'); const body = page.querySelector(':scope > .pg-body');
+    if (!foot || !body || !page.getBoundingClientRect().height) {
+      if (page) page.dataset.pv2FitPending = '1';
+      return;
+    }
+    delete page.dataset.pv2FitPending;
     const scale = page.getBoundingClientRect().height / page.offsetHeight;
     const pad = page.classList.contains('pv2-solution') ? -3.5 : -5;
     const vals = page.classList.contains('pv2-solution') ? body.querySelector(':scope > .pv2-values-wrap') : null;
@@ -504,6 +517,11 @@
     } finally {
       if (vals) vals.style.marginTop = '';
     }
+  }
+  function fitPage(page) {
+    if (!page || !page.classList) return;
+    if (page.classList.contains('pv2-solution')) fit(page, ['pv2-fit-1', 'pv2-fit-2', 'pv2-fit-3']);
+    else if (page.classList.contains('pv2-tech')) fit(page, ['pv2-fit-1', 'pv2-fit-2', 'pv2-fit-3', 'pv2-fit-4', 'pv2-fit-5']);
   }
 
   function refreshOverflow() {
@@ -549,6 +567,6 @@
      hides it with display:none, and on documents saved after the redesign it is not
      there at all, so the report printed an empty framed box under a caption that
      said "Conceptual grid-tied flow". */
-  root.ProposalV2 = { sync, flowDiagram, cardsFromTable, cardMarkup };
+  root.ProposalV2 = { sync, fitPage, flowDiagram, cardsFromTable, cardMarkup };
   if (root.Render.lastState) schedule();
 })(window);

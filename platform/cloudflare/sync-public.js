@@ -66,7 +66,11 @@ copyDir(path.join(ROOT, 'assets'), path.join(PUB, 'assets'));
 fs.writeFileSync(path.join(PUB, '_headers'),
   '/*\n' +
   '  X-Content-Type-Options: nosniff\n' +
-  '  Referrer-Policy: no-referrer\n');
+  '  Referrer-Policy: no-referrer\n' +
+  '/*.html\n' +
+  '  Cache-Control: public, max-age=0, must-revalidate\n' +
+  '/\n' +
+  '  Cache-Control: public, max-age=0, must-revalidate\n');
 
 function countFiles(dir) {
   let n = 0;
