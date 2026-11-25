@@ -67,13 +67,12 @@ fs.writeFileSync(path.join(PUB, '_headers'),
   '/*\n' +
   '  X-Content-Type-Options: nosniff\n' +
   '  Referrer-Policy: no-referrer\n' +
-  '  Cache-Control: no-store, no-cache, must-revalidate\n' +
   '/*.html\n' +
-  '  Cache-Control: no-store, no-cache, must-revalidate\n' +
+  '  Cache-Control: public, max-age=0, must-revalidate\n' +
   '/assets/*\n' +
-  '  Cache-Control: no-store, no-cache, must-revalidate\n' +
+  '  Cache-Control: public, max-age=0, must-revalidate\n' +
   '/\n' +
-  '  Cache-Control: no-store, no-cache, must-revalidate\n');
+  '  Cache-Control: public, max-age=0, must-revalidate\n');
 
 function countFiles(dir) {
   let n = 0;
