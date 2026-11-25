@@ -43,13 +43,36 @@
     return (v % 1 === 0) ? String(v) : v.toFixed(2).replace(/0+$/, '').replace(/\.$/, '');
   }
 
+  /* Cache the HTML width/height attributes before setup() scales the backing
+     bitmap by DPR, and never pin inline style dimensions while hidden (client
+     box is 0x0, e.g. portalMain[hidden]): otherwise a hidden-pass fallback
+     sticks even after the sheet becomes visible. */
+  function measure(canvas, fallbackW, fallbackH) {
+    if (!canvas.dataset.qsAttrW) {
+      canvas.dataset.qsAttrW = String(Number(canvas.getAttribute('width')) || fallbackW);
+      canvas.dataset.qsAttrH = String(Number(canvas.getAttribute('height')) || fallbackH);
+    }
+    const cw = canvas.clientWidth, ch = canvas.clientHeight;
+    const visible = cw > 0 && ch > 0;
+    return {
+      W: cw || Number(canvas.dataset.qsAttrW) || fallbackW,
+      H: ch || Number(canvas.dataset.qsAttrH) || fallbackH,
+      visible
+    };
+  }
+
   /* Prepare a canvas for crisp drawing; returns 2d ctx in CSS-pixel space. */
-  function setup(canvas, cssW, cssH) {
+  function setup(canvas, cssW, cssH, visible) {
     const dpr = Math.min((root.devicePixelRatio || 1) * 1.75, 3);
     canvas.width = Math.round(cssW * dpr);
     canvas.height = Math.round(cssH * dpr);
-    canvas.style.width = cssW + 'px';
-    canvas.style.height = cssH + 'px';
+    if (visible === false) {
+      canvas.style.width = '';
+      canvas.style.height = '';
+    } else {
+      canvas.style.width = cssW + 'px';
+      canvas.style.height = cssH + 'px';
+    }
     const ctx = canvas.getContext('2d');
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, cssW, cssH);
@@ -89,8 +112,8 @@
   /* ------------------------------------------------------------------ */
   function cumulative(canvas, f) {
     if (!canvas) return;
-    const W = canvas.clientWidth || 700, H = canvas.clientHeight || 300;
-    const ctx = setup(canvas, W, H);
+    const { W, H, visible } = measure(canvas, 718, 224);
+    const ctx = setup(canvas, W, H, visible);
     const s = f.series;
     if (!s || f.netInvestment <= 0 || f.lifetimeSaving <= 0) {
       emptyNote(ctx, 'Enter capacity, generation and cost inputs to see the payback projection.');
@@ -203,8 +226,8 @@
   /* ------------------------------------------------------------------ */
   function annual(canvas, f) {
     if (!canvas) return;
-    const W = canvas.clientWidth || 700, H = canvas.clientHeight || 210;
-    const ctx = setup(canvas, W, H);
+    const { W, H, visible } = measure(canvas, 718, 160);
+    const ctx = setup(canvas, W, H, visible);
     const s = f.series;
     if (!s || f.annualSaving <= 0) {
       emptyNote(ctx, 'Enter capacity, generation and tariff inputs to see annual savings.');
@@ -264,8 +287,8 @@
   /* ------------------------------------------------------------------ */
   function bridge(canvas, f) {
     if (!canvas) return;
-    const W = canvas.clientWidth || 700, H = canvas.clientHeight || Number(canvas.dataset.h) || 230;
-    const ctx = setup(canvas, W, H);
+    const { W, H, visible } = measure(canvas, 718, Number(canvas.dataset.h) || 300);
+    const ctx = setup(canvas, W, H, visible);
     if (f.projectCost <= 0) {
       emptyNote(ctx, 'Enter the project cost inputs to see the cost build-up.');
       return;
@@ -378,8 +401,8 @@
   const DONUT_COLORS = ['#F2811D', '#1C2B3F', '#F7A45C', '#D96A0E', '#5B6B80', '#8FA1B5', '#3E5470', '#C4CBD4'];
   function donut(canvas, items, total) {
     if (!canvas) return;
-    const W = canvas.clientWidth || 240, H = canvas.clientHeight || 240;
-    const ctx = setup(canvas, W, H);
+    const { W, H, visible } = measure(canvas, 230, 230);
+    const ctx = setup(canvas, W, H, visible);
     items = (items || []).filter((it) => it.value > 0);
     if (!items.length || total <= 0) {
       emptyNote(ctx, 'Enter BOM amounts to see the cost composition.');

@@ -246,7 +246,10 @@
       await wireCustomerActions(data.snapshot || {}, token, data.access?.feedbackAvailable);
       showMain();
       fitPages();
-      if (window.ProposalV2 && typeof window.ProposalV2.sync === 'function') window.ProposalV2.sync();
+      /* applySnapshot ran while #portalMain was hidden (client box 0x0). Re-run
+         once visible so charts, fitPages and ProposalV2 measure live A4 sheets. */
+      if (window.Render && window.Render.renderAll) window.Render.renderAll(state);
+      else if (window.ProposalV2 && typeof window.ProposalV2.sync === 'function') window.ProposalV2.sync();
       window.addEventListener('resize', fitPages);
       if (document.fonts && document.fonts.ready) {
         document.fonts.ready.then(() => {
