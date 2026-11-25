@@ -340,10 +340,10 @@
       paintBadge();
       index.loaded = false;
       loadIndex();
-      if (root.QSDash && root.QSDash.toast) root.QSDash.toast('Feedback deleted.');
+      if (root.QSDash && root.QSDash.toast) root.QSDash.toast('Feedback deleted.', 'ok');
     } catch (error) {
       if (button) button.disabled = false;
-      if (root.QSDash && root.QSDash.toast) root.QSDash.toast((error && error.message) || 'Could not delete that note.');
+      if (root.QSDash && root.QSDash.toast) root.QSDash.toast((error && error.message) || 'Could not delete that note.', 'err');
     }
   }
 
@@ -369,10 +369,10 @@
       paintBadge();
       index.loaded = false;
       loadIndex();
-      if (root.QSDash && root.QSDash.toast) root.QSDash.toast(next ? 'Marked as handled.' : 'Re-opened — it is back in the inbox.');
+      if (root.QSDash && root.QSDash.toast) root.QSDash.toast(next ? 'Marked as handled.' : 'Re-opened — it is back in the inbox.', 'ok');
     } catch (error) {
       if (button) button.disabled = false;
-      if (root.QSDash && root.QSDash.toast) root.QSDash.toast((error && error.message) || 'Could not update that note.');
+      if (root.QSDash && root.QSDash.toast) root.QSDash.toast((error && error.message) || 'Could not update that note.', 'err');
     }
   }
 
@@ -389,9 +389,9 @@
       link.click();
       link.remove();
       setTimeout(() => URL.revokeObjectURL(url), 2000);
-      if (root.QSDash && root.QSDash.toast) root.QSDash.toast('Exported the notes you can see.');
+      if (root.QSDash && root.QSDash.toast) root.QSDash.toast('Exported the notes you can see.', 'ok');
     } catch (error) {
-      if (root.QSDash && root.QSDash.toast) root.QSDash.toast('Could not export just now.');
+      if (root.QSDash && root.QSDash.toast) root.QSDash.toast('Could not export just now.', 'err');
     }
   }
 

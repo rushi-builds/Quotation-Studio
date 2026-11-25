@@ -10,10 +10,10 @@
   const mutable=new Set(['save','new-lead','new-task','new-event','complete','rule','new-rule','simulate','connection','handle-thread','rule-state','run-internal','compose','job-approve','job-cancel','test-reply','pause-customer','optout-customer','permission','quiet-hours','plan-task']);
   function allowLegacy(action){return !mutable.has(action)||canEdit();}
   async function perform(command){
-    if(!window.PulseData?.writable){ctx.close();ctx.announce('Saving is unavailable: the Studio persistence backend is not connected yet. Nothing changed.');return;}
+    if(!window.PulseData?.writable){ctx.close();ctx.announce('Saving is unavailable: the Studio persistence backend is not connected yet. Nothing changed.', 'err');return;}
     if(local())await PulseStorage.control(command);
     else G.execute(ctx.state,actor,command,Date.now());
-    ctx.close();ctx.render();ctx.announce('Control saved. No customer record deleted and no provider connected.');
+    ctx.close();ctx.render();ctx.announce('Control saved. No customer record deleted and no provider connected.', 'ok');
   }
   function decorate(){
     if(ctx.state.tab==='desk'&&!document.querySelector('[data-gov-action="alert-history"]'))document.querySelector('.pulse-hero-strip')?.insertAdjacentHTML('beforeend',button('alert-history','Managed alerts & requests'));
@@ -49,7 +49,7 @@
         if(form.dataset.govForm==='reason')command={type:form.dataset.type,id:form.dataset.id,reason:values.reason};
         if(form.dataset.govForm==='alert')command={type:values.operation,rowId:form.dataset.id,signature:form.dataset.signature,reason:values.reason,until:new Date(Date.now()+Number(values.duration)*3600000).toISOString()};
         await perform(command);
-      }catch(error){const errorNode=document.getElementById('pgError');if(errorNode)errorNode.textContent=error.message;else ctx.announce(error.message);}
+      }catch(error){const errorNode=document.getElementById('pgError');if(errorNode)errorNode.textContent=error.message;else ctx.announce(error.message, 'err');}
     });
   }
   window.PulseAccess=Object.freeze({canEdit,allowLegacy,get actor(){return actor;},trustActor(value){if(value?.id&&G.roles.includes(value.role))actor=value;}});

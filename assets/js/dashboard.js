@@ -52,13 +52,23 @@
     negotiation: 'accepted'
   };
 
-  function toast(msg) {
+  const TOAST_ERR_RE = /(\bfail(?:ed)?\b|\bcould not\b|\bunavailable\b|\berror\b|\binvalid\b|\brequired\b|\benter a\b|\bplease enter\b|\bselect (?:a |at least)\b|\bcannot be empty\b|\bnothing to copy\b|\balready\b|\bask admin\b|\bnot found\b|\blocked\b|\bmismatch\b|\bdo not match\b|\btoo large\b|\bno external launch\b|\bchanged while it was saving\b|\bwrong\b|\bincorrect\b)/i;
+
+  function inferToastKind(msg) {
+    const s = String(msg || '');
+    if (TOAST_ERR_RE.test(s)) return 'err';
+    return 'ok';
+  }
+
+  function toast(msg, kind) {
     const el = $('toast');
     if (!el) return;
+    const resolved = kind === 'ok' || kind === 'err' || kind === 'info' ? kind : inferToastKind(msg);
+    el.setAttribute('data-kind', resolved);
     el.textContent = msg;
     el.classList.add('on');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => el.classList.remove('on'), 2800);
+    toastTimer = setTimeout(() => el.classList.remove('on'), resolved === 'err' ? 3600 : 3000);
   }
 
   function banner(type, msg) {
@@ -565,7 +575,7 @@
     const body = $('notifBody'); if (!body) return;
     body.innerHTML = rows.length ? rows.map(n => '<article class="notification-item ' + (n.unread ? 'unread' : '') + '"><span class="activity-dot" aria-hidden="true"></span><div class="notification-copy"><h3>' + escapeHtml(n.title) + '</h3><p>' + escapeHtml(n.body || '') + '</p><small>' + escapeHtml(fmtDate(n.createdAt)) + '</small></div>' + (n.kind==='access_request' ? '<button type="button" class="text-link" data-workspace-access>Review access</button>' : n.unread ? '<button type="button" class="text-link" data-read="' + escapeHtml(n.id) + '">Mark read</button>' : '') + '</article>').join('') : emptyState('You’re all caught up.','New notifications will appear here.','✓');
     body.querySelectorAll('[data-read]').forEach(btn => btn.addEventListener('click',async()=>{
-      btn.disabled=true;try { await api.markNotificationRead(btn.dataset.read); await refreshActivityPanel(); await refreshAll(); } catch(err) { toast(err.message || 'Could not mark read'); btn.disabled=false; }
+      btn.disabled=true;try { await api.markNotificationRead(btn.dataset.read); toast('Marked as read', 'ok'); await refreshActivityPanel(); await refreshAll(); } catch(err) { toast(err.message || 'Could not mark read', 'err'); btn.disabled=false; }
     }));
   }
 
@@ -714,11 +724,11 @@
       else if (act === 'task-cancel') await api.updateTask(id, { status: 'cancelled' });
       else if (act === 'task-reopen') await api.updateTask(id, { status: 'open' });
       else if (act === 'task-del') await api.deleteTask(id);
-      toast(({ 'task-done':'Follow-up completed', 'task-cancel':'Follow-up cancelled', 'task-reopen':'Follow-up reopened', 'task-del':'Follow-up deleted' })[act] || 'Follow-up updated');
+      toast(({ 'task-done':'Follow-up completed', 'task-cancel':'Follow-up cancelled', 'task-reopen':'Follow-up reopened', 'task-del':'Follow-up deleted' })[act] || 'Follow-up updated', 'ok');
       await refreshTasksPanel();
       await refreshAll();
     } catch (err) {
-      toast(err.message || 'Task update failed');
+      toast(err.message || 'Task update failed', 'err');
     } finally {
       btn.disabled = false;
     }
@@ -727,7 +737,7 @@
   async function addTask() {
     const title = ($('taskTitle') && $('taskTitle').value || '').trim();
     if (!title) {
-      toast('Enter a task title');
+      toast('Enter a task title', 'err');
       return;
     }
     const due = $('taskDue') && $('taskDue').value;
@@ -742,16 +752,16 @@
     try {
       if (editingTaskId) {
         await api.updateTask(editingTaskId, payload);
-        toast('Follow-up updated');
+        toast('Follow-up updated', 'ok');
       } else {
         await api.createTask(payload);
-        toast('Follow-up added');
+        toast('Follow-up added', 'ok');
       }
       resetTaskEditor();
       await refreshTasksPanel();
       await refreshAll();
     } catch (err) {
-      toast(err.message || (editingTaskId ? 'Could not update follow-up' : 'Could not add task'));
+      toast(err.message || (editingTaskId ? 'Could not update follow-up' : 'Could not add task'), 'err');
     } finally {
       if (btn) btn.disabled = !canEdit();
     }
@@ -904,13 +914,13 @@
     if (deptLocked && !deptLocked.dataset.wired) {
       deptLocked.dataset.wired = '1';
       deptLocked.addEventListener('click', () => {
-        toast('Your department was set by admin. Ask admin to change it.');
+        toast('Your department was set by admin. Ask admin to change it.', 'err');
       });
     }
     if (roleLocked && !roleLocked.dataset.wired) {
       roleLocked.dataset.wired = '1';
       roleLocked.addEventListener('click', () => {
-        toast('Your role was set when the account was created. Ask admin to change it.');
+        toast('Your role was set when the account was created. Ask admin to change it.', 'err');
       });
     }
     if (deptSel && !deptSel.dataset.wired) {
@@ -935,7 +945,7 @@
       adminRow.dataset.wired = '1';
       adminRow.addEventListener('click', () => {
         if (titleInp && !titleInp.hidden) titleInp.focus();
-        toast('System Admin access stays permanent — edit your Display Title or Department here.');
+        toast('System Admin access stays permanent — edit your Display Title or Department here.', 'info');
       });
     }
   }
@@ -948,7 +958,7 @@
     btn.addEventListener('click', () => {
       if (!canManage()) {
         btn.title = 'Ask admin to change it';
-        toast('Your role & department were set by admin. Ask admin to change it.');
+        toast('Your role & department were set by admin. Ask admin to change it.', 'err');
         return;
       }
       if (!box.hidden) { box.hidden = true; box.replaceChildren(); return; }
@@ -1027,12 +1037,12 @@
       let nextDept = deptSel.value;
       if (nextDept === '__custom__') {
         nextDept = deptCustom.value.trim();
-        if (!nextDept) { toast('Enter a department name'); deptCustom.focus(); return; }
+        if (!nextDept) { toast('Enter a department name', 'err'); deptCustom.focus(); return; }
       }
       const prevDept = String((user && user.department) || '');
       const t = title.value.trim();
       if (!isSysAdmin && sel.value === 'custom' && !t) {
-        toast('Enter a custom role title, or pick a permission level');
+        toast('Enter a custom role title, or pick a permission level', 'err');
         title.focus();
         return;
       }
@@ -1093,10 +1103,10 @@
         showApp();
         refreshTeamPanel();
         if (window.QSDashHome && window.QSDashHome.refresh) window.QSDashHome.refresh();
-        toast('Profile role & department updated');
+        toast('Profile role & department updated', 'ok');
       } catch (err) {
         save.disabled = false;
-        toast(err.message || 'Could not update profile');
+        toast(err.message || 'Could not update profile', 'err');
       }
     });
 
@@ -1253,7 +1263,7 @@
         }
       }
     } catch (err) {
-      toast(err.message || 'Could not save that');
+      toast(err.message || 'Could not save that', 'err');
     }
   }
 
@@ -1365,13 +1375,13 @@
       push(rc.sessions, 'active session', 'active sessions');
       closeDialog('deleteConfirm');
       memberInFocus = null;
-      toast('Removed ' + (m.name || 'member') + (bits.length ? ' — ' + bits.join(', ') : ''));
+      toast('Removed ' + (m.name || 'member') + (bits.length ? ' — ' + bits.join(', ') : ''), 'ok');
       await refreshTeamPanel();
       loadAdminStats();
     } catch (err) {
       if (note) note.textContent = err.message || 'Could not remove this member';
       if (btn) { btn.disabled = false; btn.textContent = 'Delete permanently'; }
-      toast(err.message || 'Could not remove this member');
+      toast(err.message || 'Could not remove this member', 'err');
     }
   }
 
@@ -1612,7 +1622,7 @@
 
       const applyRole = async (memberId, role, titleVal, confirmPassword) => {
         const out = await api.setTeamRole(memberId, role, titleVal, confirmPassword);
-        if (out && out.note) toast(out.note);
+        if (out && out.note) toast(out.note, 'ok');
         if (memberId === user.id && out && out.member) {
           user.role = out.member.role;
           user.roleCustom = out.member.roleCustom || null;
@@ -1657,13 +1667,13 @@
               showApp();
             }
             if (out && out.member && out.member.department && out.member.department !== value.trim().slice(0, 40)) {
-              toast('Department saved as ' + out.member.department);
+              toast('Department saved as ' + out.member.department, 'ok');
             } else {
-              toast('Department updated');
+              toast('Department updated', 'ok');
             }
             await refreshTeamPanel();
           } catch (err) {
-            toast(err.message || 'Could not change department');
+            toast(err.message || 'Could not change department', 'err');
             sel.disabled = false;
             sel.value = current;
           }
@@ -1672,14 +1682,17 @@
 
       /* Custom department input */
       body.querySelectorAll('.team-dept-custom').forEach((input) => {
-        input.addEventListener('change', async () => {
+        let saving = false;
+        const saveCustomDept = async () => {
+          if (saving || input.disabled) return;
           const id = input.getAttribute('data-team-dept-custom');
           const value = input.value.trim();
           if (!value) {
-            toast('Please enter a department name');
+            toast('Please enter a department name', 'err');
             await refreshTeamPanel();
             return;
           }
+          saving = true;
           input.disabled = true;
           try {
             const out = await api.setTeamDepartment(id, value);
@@ -1687,13 +1700,20 @@
               user.department = out.member.department || '';
               showApp();
             }
-            toast('Department updated');
+            toast('Department updated', 'ok');
             await refreshTeamPanel();
           } catch (err) {
-            toast(err.message || 'Could not save department');
+            toast(err.message || 'Could not save department', 'err');
             input.disabled = false;
             await refreshTeamPanel();
+          } finally {
+            saving = false;
           }
+        };
+        input.addEventListener('change', saveCustomDept);
+        input.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') { e.preventDefault(); saveCustomDept(); }
+          else if (e.key === 'Escape') { e.preventDefault(); saving = true; refreshTeamPanel(); }
         });
       });
 
@@ -1732,10 +1752,10 @@
               return;
             }
             prevRole = value;
-            toast('Role updated');
+            toast('Role updated', 'ok');
             await refreshTeamPanel();
           } catch (err) {
-            toast(err.message || 'Could not change role');
+            toast(err.message || 'Could not change role', 'err');
             sel.value = prevRole;
             if (customInput) customInput.hidden = prevRole !== 'custom';
             sel.disabled = false;
@@ -1746,14 +1766,17 @@
 
       /* Custom role input */
       body.querySelectorAll('.team-role-custom').forEach((input) => {
-        input.addEventListener('change', async () => {
+        let saving = false;
+        const saveCustomRole = async () => {
+          if (saving || input.disabled) return;
           const id = input.getAttribute('data-team-role-custom');
           const value = input.value.trim();
           if (!value) {
-            toast('Please enter a role name');
+            toast('Please enter a role name', 'err');
             await refreshTeamPanel();
             return;
           }
+          saving = true;
           input.disabled = true;
           try {
             const authRes = await runWithRolePassword(
@@ -1767,13 +1790,20 @@
               await refreshTeamPanel();
               return;
             }
-            toast('Role updated');
+            toast('Role updated', 'ok');
             await refreshTeamPanel();
           } catch (err) {
-            toast(err.message || 'Could not save role');
+            toast(err.message || 'Could not save role', 'err');
             input.disabled = false;
             await refreshTeamPanel();
+          } finally {
+            saving = false;
           }
+        };
+        input.addEventListener('change', saveCustomRole);
+        input.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') { e.preventDefault(); saveCustomRole(); }
+          else if (e.key === 'Escape') { e.preventDefault(); saving = true; refreshTeamPanel(); }
         });
       });
 
@@ -1870,7 +1900,7 @@
     const body = $('sendsBody'); if (!body) return;
     if (!rows.length) { body.innerHTML = emptyState('Nothing shared yet.','Prepare a message to start the conversation.','↗'); return; }
     body.innerHTML = rows.map(s => '<article class="send-item"><span class="client-icon" aria-hidden="true">↗</span><div><strong>' + escapeHtml(s.recipientName || s.recipientTo || 'Customer') + '</strong><p>' + escapeHtml(s.channelLabel || s.channel) + '</p><span class="badge ' + (s.state === 'failed' || s.state === 'cancelled' ? 'rejected' : s.state === 'share_clicked' ? 'sent' : '') + '">' + escapeHtml(s.stateLabel || s.state) + '</span><p><small>' + escapeHtml(fmtDate(s.createdAt)) + '</small></p></div>' + (canEdit() && !['cancelled','failed'].includes(s.state) ? '<button type="button" class="text-link" data-cancel-send="' + escapeHtml(s.id) + '">Cancel</button>' : '') + '</article>').join('');
-    body.querySelectorAll('[data-cancel-send]').forEach(btn=>btn.addEventListener('click',async()=>{btn.disabled=true;try{await api.updateSendState(btn.dataset.cancelSend,'cancelled');await refreshSendPanelKeepMessage();toast('Send cancelled');}catch(err){toast(err.message || 'Could not cancel');btn.disabled=false;}}));
+    body.querySelectorAll('[data-cancel-send]').forEach(btn=>btn.addEventListener('click',async()=>{btn.disabled=true;try{await api.updateSendState(btn.dataset.cancelSend,'cancelled');await refreshSendPanelKeepMessage();toast('Send cancelled', 'ok');}catch(err){toast(err.message || 'Could not cancel', 'err');btn.disabled=false;}}));
   }
 
   function invalidatePreparedSend() {
@@ -1891,7 +1921,7 @@
   async function prepareSend() {
     const id = $('sendSelect') && $('sendSelect').value;
     if (!id) {
-      toast('Select a proposal first');
+      toast('Select a proposal first', 'err');
       return;
     }
     const btn = $('btnSendPrepare');
@@ -1922,7 +1952,7 @@
         lastSendChannel = null;
         if ($('btnSendLaunch')) $('btnSendLaunch').hidden = true;
         if ($('btnSendCopy')) $('btnSendCopy').hidden = true;
-        toast('A draft was prepared, but the form changed while it was saving. Review it and prepare again.');
+        toast('A draft was prepared, but the form changed while it was saving. Review it and prepare again.', 'err');
         await refreshAll();
         return;
       }
@@ -1956,13 +1986,13 @@
         $('btnSendCopy').textContent = lastSendChannel === 'copy_link' ? 'Copy link' : 'Copy message';
         $('btnSendCopy').hidden = false;
       }
-      toast('Message prepared — not shared yet');
+      toast('Message prepared — not shared yet', 'ok');
       await refreshAll();
       if ($('sendSelect')?.value !== id) return;
       fillSendSelect(id);
       await refreshSendPanelKeepMessage();
     } catch (err) {
-      toast(err.message || 'Could not prepare send');
+      toast(err.message || 'Could not prepare send', 'err');
     } finally {
       if (btn) btn.disabled = false;
     }
@@ -1992,7 +2022,7 @@
 
   async function recordShareAction(note) {
     if (!lastSendId) {
-      toast('Prepare a message first');
+      toast('Prepare a message first', 'err');
       return false;
     }
     try {
@@ -2004,31 +2034,31 @@
         const actionText = lastSendChannel === 'copy_link' ? 'copied the customer link' : 'launched the channel or copied the message';
         box.innerHTML = '<strong>Share action started.</strong> This only records that you ' + actionText + '; delivery is not confirmed.';
       }
-      toast('Share action started — delivery not confirmed');
+      toast('Share action started — delivery not confirmed', 'ok');
       await refreshAll();
       await refreshSendPanelKeepMessage();
       return !!(result && result.send);
     } catch (err) {
-      toast('The action was started, but its status could not sync. ' + (err.message || 'Try again when online.'));
+      toast('The action was started, but its status could not sync. ' + (err.message || 'Try again when online.'), 'err');
       return false;
     }
   }
 
   function launchChannel() {
     if (!lastLaunch) {
-      toast('Prepare a send first');
+      toast('Prepare a send first', 'err');
       return;
     }
     const url = lastLaunch.whatsappUrl || lastLaunch.mailtoUrl;
     if (!url) {
-      toast('This channel has no external launch URL — use Copy message');
+      toast('This channel has no external launch URL — use Copy message', 'err');
       return;
     }
     try {
       window.open(url, '_blank', 'noopener,noreferrer');
       void recordShareAction(lastLaunch.whatsappUrl ? 'User initiated WhatsApp share' : 'User initiated email share');
     } catch (_) {
-      toast('Could not launch the share app. The send remains a draft.');
+      toast('Could not launch the share app. The send remains a draft.', 'err');
     }
   }
 
@@ -2036,7 +2066,7 @@
     const text = (lastLaunch && lastLaunch.copyText) ||
       ($('sendMessage') && $('sendMessage').value) || '';
     if (!text) {
-      toast('Nothing to copy');
+      toast('Nothing to copy', 'err');
       return;
     }
     try {
@@ -2045,7 +2075,7 @@
         ? 'User copied the customer link to clipboard'
         : 'User copied the message to clipboard');
     } catch (_) {
-      toast('Copy failed — select the message text manually. The send remains a draft.');
+      toast('Copy failed — select the message text manually. The send remains a draft.', 'err');
     }
   }
 
@@ -2135,10 +2165,10 @@
         btn.disabled = true;
         try {
           await api.revokeLink(btn.getAttribute('data-id'));
-          toast('Link revoked');
+          toast('Link revoked', 'ok');
           await refreshPublishPanel();
         } catch (err) {
-          toast(err.message || 'Could not revoke link');
+          toast(err.message || 'Could not revoke link', 'err');
         } finally {
           btn.disabled = false;
         }
@@ -2176,7 +2206,7 @@
   async function publishSelected() {
     const id = $('publishSelect') && $('publishSelect').value;
     if (!id) {
-      toast('Select a proposal first');
+      toast('Select a proposal first', 'err');
       return;
     }
     const btn = $('btnPublish');
@@ -2205,19 +2235,19 @@
           copyBtn.addEventListener('click', async () => {
             try {
               await navigator.clipboard.writeText(absolute || path);
-              toast('Link copied');
+              toast('Link copied', 'ok');
             } catch (_) {
-              toast('Copy failed — select the link text manually');
+              toast('Copy failed — select the link text manually', 'err');
             }
           });
         }
       }
-      toast('Version published');
+      toast('Version published', 'ok');
       await refreshAll();
       fillPublishSelect(id);
       await refreshPublishPanel();
     } catch (err) {
-      toast(err.message || 'Publish failed');
+      toast(err.message || 'Publish failed', 'err');
     } finally {
       if (btn) btn.disabled = false;
     }
@@ -2365,11 +2395,11 @@
       btn.disabled = true;
       try {
         await api.updateProposal(id, { status: next });
-        toast('Status \u2192 ' + (STATUS_LABEL[next] || next));
+        toast('Status \u2192 ' + (STATUS_LABEL[next] || next), 'ok');
         await refreshAll();
         renderPropStats();
       } catch (err) {
-        toast(err.message || 'Status update failed');
+        toast(err.message || 'Status update failed', 'err');
       } finally {
         btn.disabled = false;
       }
@@ -2379,10 +2409,11 @@
       btn.disabled = true;
       try {
         await api.duplicateProposal(id);
-        toast('Proposal duplicated');
+        toast('Proposal duplicated', 'ok');
         await refreshAll();
+        if (canManage()) loadAdminStats();
       } catch (err) {
-        toast(err.message || 'Duplicate failed');
+        toast(err.message || 'Duplicate failed', 'err');
       } finally {
         btn.disabled = false;
       }
@@ -2393,10 +2424,11 @@
       btn.disabled = true;
       try {
         await api.deleteProposal(id);
-        toast('Proposal deleted');
+        toast('Proposal deleted', 'ok');
         await refreshAll();
+        if (canManage()) loadAdminStats();
       } catch (err) {
-        toast(err.message || 'Delete failed');
+        toast(err.message || 'Delete failed', 'err');
       } finally {
         btn.disabled = false;
       }
@@ -2424,11 +2456,18 @@
         title: 'Untitled customer — 0 kWp'
       });
       const id = r && r.proposal && r.proposal.id;
-      toast('Draft created in cloud');
-      if (id) openInStudio(id);
-      else await refreshAll();
+      toast('Draft created in cloud', 'ok');
+      if (id) {
+        try {
+          sessionStorage.setItem('qs.flashToast', JSON.stringify({ msg: 'Draft created in cloud', kind: 'ok', at: Date.now() }));
+        } catch (_) {}
+        openInStudio(id);
+      } else {
+        await refreshAll();
+        if (canManage()) loadAdminStats();
+      }
     } catch (err) {
-      toast(err.message || 'Could not create proposal');
+      toast(err.message || 'Could not create proposal', 'err');
     } finally { creatingDraft = false; buttons.forEach(b => b.disabled = false); }
   }
 
@@ -2519,10 +2558,10 @@
     if (btn) btn.disabled = true;
     try {
       await api.deleteGallery(id);
-      toast('Photo deleted');
+      toast('Photo deleted', 'ok');
       await refreshGalleryPanel();
     } catch (err) {
-      toast(err.message || 'Delete failed');
+      toast(err.message || 'Delete failed', 'err');
       if (btn) btn.disabled = false;
     }
   }
@@ -2571,8 +2610,8 @@
     const msg = $('galleryMsg');
     const file = fileInput && fileInput.files && fileInput.files[0];
     if (msg) msg.textContent = '';
-    if (!file) { if (msg) msg.textContent = 'Choose a photo file first.'; return; }
-    if (file.size > 20 * 1024 * 1024) { if (msg) msg.textContent = 'File is over 20 MB.'; return; }
+    if (!file) { if (msg) msg.textContent = 'Choose a photo file first.'; toast('Choose a photo file first.', 'err'); return; }
+    if (file.size > 20 * 1024 * 1024) { if (msg) msg.textContent = 'File is over 20 MB.'; toast('File is over 20 MB.', 'err'); return; }
     const btn = $('btnGalleryUpload');
     if (btn) btn.disabled = true;
     if (msg) msg.textContent = 'Optimizing photo…';
@@ -2586,11 +2625,11 @@
       if (fileInput) fileInput.value = '';
       if ($('galleryCaption')) $('galleryCaption').value = '';
       if (msg) msg.textContent = 'Uploaded.';
-      toast('Photo uploaded');
+      toast('Photo uploaded', 'ok');
       await refreshGalleryPanel();
     } catch (err) {
       if (msg) msg.textContent = err.message || 'Upload failed';
-      toast(err.message || 'Upload failed');
+      toast(err.message || 'Upload failed', 'err');
     } finally {
       if (btn) btn.disabled = false;
     }
@@ -2631,7 +2670,7 @@
       throw new Error(msg);
     }
     const out = await api.setRoleAuthPassword(currentPassword, newPassword);
-    toast('Role guard password updated');
+    toast('Role guard password updated', 'ok');
     console.log('[RoleGuard] Role guard password updated.');
     return out;
   }
@@ -2665,11 +2704,15 @@
         const n2 = ($('newPassword2') && $('newPassword2').value) || '';
         if (msg) msg.textContent = '';
         if (!cur || !n1) {
-          if (msg) msg.textContent = 'Enter your current and new passwords.';
+          const text = 'Enter your current and new passwords.';
+          if (msg) msg.textContent = text;
+          toast(text, 'err');
           return;
         }
         if (n1 !== n2) {
-          if (msg) msg.textContent = 'New password and confirmation do not match.';
+          const text = 'New password and confirmation do not match.';
+          if (msg) msg.textContent = text;
+          toast(text, 'err');
           return;
         }
         $('btnChangePassword').disabled = true;
@@ -2679,9 +2722,11 @@
           if ($('newPassword')) $('newPassword').value = '';
           if ($('newPassword2')) $('newPassword2').value = '';
           if (msg) msg.textContent = r.message || 'Password updated.';
-          toast('Password changed');
+          toast('Password changed', 'ok');
         } catch (err) {
-          if (msg) msg.textContent = err.message || 'Could not change password';
+          const text = err.message || 'Could not change password';
+          if (msg) msg.textContent = text;
+          toast(text, 'err');
         } finally {
           $('btnChangePassword').disabled = false;
         }
@@ -2698,7 +2743,7 @@
         if (msg) msg.textContent = '';
         if (!name) {
           if (msg) msg.textContent = 'Name cannot be empty.';
-          toast('Name cannot be empty');
+          toast('Name cannot be empty', 'err');
           return;
         }
 
@@ -2718,7 +2763,7 @@
             if (deptVal === '__custom__') {
               deptVal = (deptInp && deptInp.value || '').trim();
               if (!deptVal) {
-                toast('Please enter a department name');
+                toast('Please enter a department name', 'err');
                 if (deptInp) deptInp.focus();
                 return;
               }
@@ -2732,7 +2777,7 @@
             nextRole = $('profileRoleSelect').value;
             nextTitle = ($('profileTitle') && $('profileTitle').value || '').trim();
             if (nextRole === 'custom' && !nextTitle) {
-              toast('Please enter a custom role title');
+              toast('Please enter a custom role title', 'err');
               if ($('profileTitle')) $('profileTitle').focus();
               return;
             }
@@ -2788,10 +2833,10 @@
           refreshProfileNudge();
           if (canManage()) refreshTeamPanel();
           if (msg) msg.textContent = 'Profile saved.';
-          toast('Profile saved');
+          toast('Profile saved', 'ok');
         } catch (err) {
           if (msg) msg.textContent = err.message || 'Could not save profile';
-          toast(err.message || 'Could not save profile');
+          toast(err.message || 'Could not save profile', 'err');
         } finally {
           $('btnSaveProfile').disabled = false;
         }
@@ -2904,11 +2949,12 @@
         invalidatePreparedSend();
         /* Refresh defaults for the new channel without wiping a custom message. */
         const id = $('sendSelect') && $('sendSelect').value;
+        const chAtStart = $('sendChannel').value;
         if (!id) return;
         api.sendPreview(id).then((preview) => {
-          const ch = $('sendChannel').value;
+          if (($('sendSelect') && $('sendSelect').value) !== id || ($('sendChannel') && $('sendChannel').value) !== chAtStart) return;
           if ($('sendRecipientTo')) {
-            $('sendRecipientTo').value = ch === 'email_manual'
+            $('sendRecipientTo').value = chAtStart === 'email_manual'
               ? (preview.defaultEmail || '')
               : (preview.defaultWhatsApp || '');
           }
@@ -2919,11 +2965,11 @@
       $('btnMarkAllRead').addEventListener('click', async () => {
         try {
           await api.markAllNotificationsRead();
-          toast('Notifications marked read');
+          toast('Notifications marked read', 'ok');
           await refreshActivityPanel();
           await refreshAll();
         } catch (err) {
-          toast(err.message || 'Could not update notifications');
+          toast(err.message || 'Could not update notifications', 'err');
         }
       });
     }
@@ -2956,7 +3002,7 @@
         await refreshAll();
         const handoff = new URLSearchParams(location.search), panel = handoff.get('panel'), id = handoff.get('proposal');
         if (panel === 'settings') showSettings(handoff.get('section') || 'profile');
-        if (['home','proposals','tasks','activity','reports','send','sales'].includes(panel)) {
+        if (['home','proposals','tasks','activity','feedback','reports','send','publish','gallery','sales'].includes(panel)) {
           if (!id || allProposals.some(p=>p.id===id)) showPanel(panel,id);
         }
       } else {
@@ -3010,7 +3056,9 @@
       const department = ($('amDepartment') || {}).value || '';
       const fullAccess = ($('amFullAccess') || {}).checked || false;
       if (!name.trim() || !email.trim() || !password) {
-        if ($('amNote')) $('amNote').textContent = 'All fields are required.';
+        const msg = 'All fields are required.';
+        if ($('amNote')) $('amNote').textContent = msg;
+        toast(msg, 'err');
         return;
       }
       save.disabled = true;
@@ -3023,25 +3071,36 @@
           'Assigning ' + targetRoleName + ' role to new member "' + name.trim() + '" requires the role authorization password.'
         );
         if (!authRes.ok) {
-          if ($('amNote')) {
-            $('amNote').textContent = authRes.locked
-              ? 'Locked after 3 failed password attempts. Try again later or pick a non-privileged role.'
-              : 'Password confirmation is required to assign the ' + targetRoleName + ' role.';
-          }
+          const msg = authRes.locked
+            ? 'Locked after 3 failed password attempts. Try again later or pick a non-privileged role.'
+            : 'Password confirmation is required to assign the ' + targetRoleName + ' role.';
+          if ($('amNote')) $('amNote').textContent = msg;
+          toast(msg, 'err');
           return;
         }
         const result = authRes.result;
         /* Admin/Owner already get fullAccess on creation; only call setTeamAccess for other roles when checked. */
+        let accessErr = null;
         if (fullAccess && result && result.member && !result.member.fullAccess) {
-          await api.setTeamAccess(result.member.id, true);
+          try {
+            await api.setTeamAccess(result.member.id, true);
+          } catch (e) {
+            accessErr = e;
+          }
         }
-        const hasFa = fullAccess || !!(result && result.member && result.member.fullAccess);
+        const hasFa = !accessErr && (fullAccess || !!(result && result.member && result.member.fullAccess));
         closeDialog('addMemberDialog');
-        toast('Account created for ' + name.trim() + (hasFa ? ' (full access)' : ''));
+        if (accessErr) {
+          toast('Account created for ' + name.trim() + ', but full access failed: ' + (accessErr.message || 'try again in Team'), 'err');
+        } else {
+          toast('Account created for ' + name.trim() + (hasFa ? ' (full access)' : ''), 'ok');
+        }
         await refreshTeamPanel();
         loadAdminStats();
       } catch (err) {
-        if ($('amNote')) $('amNote').textContent = err.message || 'Could not create account';
+        const msg = err.message || 'Could not create account';
+        if ($('amNote')) $('amNote').textContent = msg;
+        toast(msg, 'err');
       } finally {
         save.disabled = false;
       }
@@ -3071,16 +3130,20 @@
       if (!m) return;
       const password = ($('rpPassword') || {}).value || '';
       if (!password) {
-        if ($('rpNote')) $('rpNote').textContent = 'Enter a new password.';
+        const msg = 'Enter a new password.';
+        if ($('rpNote')) $('rpNote').textContent = msg;
+        toast(msg, 'err');
         return;
       }
       save.disabled = true;
       try {
         await api.resetTeamPassword(m.id, password);
         closeDialog('resetPasswordDialog');
-        toast('Password reset for ' + (m.name || 'member'));
+        toast('Password reset for ' + (m.name || 'member'), 'ok');
       } catch (err) {
-        if ($('rpNote')) $('rpNote').textContent = err.message || 'Could not reset password';
+        const msg = err.message || 'Could not reset password';
+        if ($('rpNote')) $('rpNote').textContent = msg;
+        toast(msg, 'err');
       } finally {
         save.disabled = false;
       }
@@ -3227,7 +3290,7 @@
           btn.disabled = true;
           try {
             const out = await api.forceLogout(btn.getAttribute('data-token'));
-            toast('Session terminated');
+            toast('Session terminated', 'ok');
             if (out && out.self) {
               location.reload();
               return;
@@ -3236,7 +3299,7 @@
             loadAdminStats();
           } catch (err) {
             btn.disabled = false;
-            toast(err.message || 'Could not terminate session');
+            toast(err.message || 'Could not terminate session', 'err');
           }
         });
       });
@@ -3333,7 +3396,7 @@
       btn.addEventListener('click', async () => {
         const action = btn.getAttribute('data-bulk-action');
         const ids = getSelectedTeamIds();
-        if (!ids.length) { toast('Select at least one member'); return; }
+        if (!ids.length) { toast('Select at least one member', 'err'); return; }
         let opts = {};
         if (action === 'role') {
           const role = await pickBulkRole(ids.length);
@@ -3367,11 +3430,11 @@
           }
           const ok = (out.results || []).filter((r) => r.ok).length;
           const fail = (out.results || []).filter((r) => r.error).length;
-          toast(ok + ' updated' + (fail ? ', ' + fail + ' failed' : ''));
+          toast(ok + ' updated' + (fail ? ', ' + fail + ' failed' : ''), (ok > 0 && fail === 0) ? 'ok' : (ok === 0 ? 'err' : 'info'));
           await refreshTeamPanel();
           loadAdminStats();
         } catch (err) {
-          toast(err.message || 'Bulk action failed');
+          toast(err.message || 'Bulk action failed', 'err');
         } finally {
           btn.disabled = false;
           updateBulkBar();

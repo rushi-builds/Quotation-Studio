@@ -27,6 +27,68 @@
 
   const COMPANY_KEY = 'qstudio.companyDefaults';
 
+  /* ---------- studio toast (explicit actions & feedback) ---------- */
+  function studioToast(msg, kind) {
+    if (!msg) return;
+    let el = $('studioToast');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'studioToast';
+      el.className = 'qs-toast';
+      el.setAttribute('data-builder-only', '');
+      el.setAttribute('role', 'status');
+      el.setAttribute('aria-live', 'polite');
+      document.body.appendChild(el);
+    }
+    el.textContent = String(msg);
+    el.dataset.kind = kind === 'error' || kind === 'err' ? 'error' : 'ok';
+    el.classList.add('is-visible');
+    clearTimeout(el._t);
+    el._t = setTimeout(() => el.classList.remove('is-visible'), el.dataset.kind === 'error' ? 3600 : 2800);
+  }
+  window.__qsStudioToast = studioToast;
+
+  function wireCloudSaveToast() {
+    const btn = $('cloudSaveBtn');
+    if (!btn || btn.dataset.toastWired) return;
+    btn.dataset.toastWired = '1';
+    let pendingManual = false;
+    let sawDisabled = false;
+    let safetyTimer = 0;
+    const finish = (overrideMsg, overrideKind) => {
+      if (!pendingManual) return;
+      pendingManual = false;
+      sawDisabled = false;
+      clearTimeout(safetyTimer);
+      if (overrideMsg) { studioToast(overrideMsg, overrideKind || 'ok'); return; }
+      const chip = $('cloudChip');
+      const state = chip && chip.dataset.state;
+      const statusText = ($('statusMsg') && $('statusMsg').textContent || '').trim();
+      if (state === 'err' || state === 'off') {
+        studioToast(statusText || (chip && chip.textContent) || 'Could not save to cloud', 'error');
+      } else if (state === 'on' || state === 'sync') {
+        studioToast(statusText || 'Saved to cloud', 'ok');
+      }
+    };
+    const mo = new MutationObserver(() => {
+      if (!pendingManual) return;
+      if (btn.disabled) sawDisabled = true;
+      else if (sawDisabled) finish();
+    });
+    mo.observe(btn, { attributes: true, attributeFilter: ['disabled'] });
+    btn.addEventListener('click', () => {
+      pendingManual = true;
+      sawDisabled = btn.disabled;
+      clearTimeout(safetyTimer);
+      safetyTimer = setTimeout(() => { pendingManual = false; sawDisabled = false; }, 20000);
+      setTimeout(() => {
+        if (pendingManual && !btn.disabled && !sawDisabled) {
+          finish('Wait for the quotation to finish loading.', 'error');
+        }
+      }, 0);
+    });
+  }
+
   /* ---------- autosave ---------- */
   let saveTimer = null;
   function showSaveState(state) {
@@ -120,6 +182,7 @@
           opts2.splice(i, 1);
           persistOptions();
           renderOptionsUI();
+          studioToast('Option removed', 'ok');
         }
       });
     });
@@ -146,6 +209,7 @@
       nameEl.value = '';
       persistOptions();
       renderOptionsUI();
+      studioToast('Option saved', 'ok');
     });
   }
 
@@ -414,7 +478,9 @@
   function creationSaved(blob) {
     if (blob && window.Proposals.get(blob.id) && window.Proposals.list().some(p => p.id === blob.id)) return true;
     showSaveState('error');
-    $('statusMsg').textContent = 'Could not create the proposal in browser storage. Your current proposal is still open; export a backup before freeing storage.';
+    const msg = 'Could not create the proposal in browser storage. Your current proposal is still open; export a backup before freeing storage.';
+    $('statusMsg').textContent = msg;
+    studioToast('Browser storage full — export a backup', 'error');
     return false;
   }
 
@@ -425,7 +491,7 @@
 
     $('pmNew').addEventListener('click', async () => {
       if ($('pmNew').disabled) return;
-      if (!saveNow()) return; /* keep unsaved edits if browser storage is full */
+      if (!saveNow()) { studioToast('Could not save current proposal — browser storage full', 'error'); return; } /* keep unsaved edits if browser storage is full */
       const form = Object.assign({}, pristine);
       const company = window.__qsCompanyDefaults && window.__qsCompanyDefaults();
       if (company) Object.assign(form, company);   /* reusable branding for new proposals */
@@ -442,6 +508,7 @@
         if (window.Proposals.activeId() !== sourceId || !saveNow()) return;
       } catch (error) {
         $('statusMsg').textContent = 'Could not issue a new reference. Your current quotation is unchanged. ' + (error.message || 'Please try again.');
+        studioToast(error.message || 'Could not issue a new reference', 'error');
         return;
       } finally { $('pmNew').disabled = false; }
 
@@ -452,6 +519,7 @@
       loadActiveIntoUI();
       window.Render.renderAll();
       refreshManager();
+      studioToast('New proposal created', 'ok');
     });
 
     $('pmDup').addEventListener('click', async () => {
@@ -466,16 +534,17 @@
         }
         if (window.Proposals.activeId() !== sourceId || !saveNow()) return;
         const b = window.Proposals.duplicate(sourceId, reference);
-        if (creationSaved(b)) switchTo(b.id);
+        if (creationSaved(b)) { switchTo(b.id); studioToast('Proposal duplicated', 'ok'); }
       } catch (error) {
         $('statusMsg').textContent = 'Could not duplicate this quotation. ' + error.message;
+        studioToast(error.message || 'Could not duplicate proposal', 'error');
       } finally { $('pmDup').disabled = false; }
     });
 
     $('pmVersion').addEventListener('click', () => {
-      if (!saveNow()) return;
+      if (!saveNow()) { studioToast('Could not save — browser storage full', 'error'); return; }
       const b = window.Proposals.saveAsVersion(window.Proposals.activeId());
-      if (creationSaved(b)) switchTo(b.id);
+      if (creationSaved(b)) { switchTo(b.id); studioToast('New version saved', 'ok'); }
     });
 
     $('pmDelete').addEventListener('click', async () => {
@@ -497,6 +566,7 @@
           if (window.Proposals.activeId() !== blob.id || window.Proposals.list().length !== 1) return;
         } catch (error) {
           $('statusMsg').textContent = 'Could not prepare a fresh proposal. Nothing was deleted. ' + error.message;
+          studioToast(error.message || 'Could not prepare a fresh proposal', 'error');
           return;
         } finally { $('pmDelete').disabled = false; }
       }
@@ -510,13 +580,20 @@
       loadActiveIntoUI();
       window.Render.renderAll();
       refreshManager();
+      studioToast('Proposal deleted', 'ok');
     });
 
     $('pmStatus').addEventListener('change', function () {
-      if (!saveNow()) { this.value = window.Proposals.active()?.status || 'draft'; return; }
+      if (!saveNow()) {
+        this.value = window.Proposals.active()?.status || 'draft';
+        studioToast('Could not save status change', 'error');
+        return;
+      }
       window.Proposals.setStatus(window.Proposals.activeId(), this.value);
       refreshManager();
       scheduleSave();
+      const label = (this.options[this.selectedIndex] && this.options[this.selectedIndex].textContent) || this.value;
+      studioToast('Status \u2192 ' + label, 'ok');
     });
   }
 
@@ -660,8 +737,10 @@
         $('statusMsg').textContent = 'Saved in this browser at '
           + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
           + '. Export a backup for a portable copy.';
+        studioToast('Saved in this browser', 'ok');
       } else {
         $('statusMsg').textContent = 'Could not save to this browser\u2019s storage. Your work is still open - use Export backup now.';
+        studioToast('Could not save — browser storage full', 'error');
       }
       refreshManager(false);
     }
@@ -670,11 +749,15 @@
     /* ----- Site location resolve: geocode + NASA resource (Excel-style flow) ----- */
     const GEO_PR = 0.78; /* system performance ratio used only for the suggestion; shown openly */
     let lastGeoQuery = '';
-    async function resolveSiteLocation() {
+    async function resolveSiteLocation(explicit) {
       const btn = $('siteFetchBtn'), status = $('siteFetchStatus'), qEl = $('custAddress');
       if (!btn || !status || !qEl) return;
       const q = qEl.value.trim();
-      if (!q) { status.textContent = 'Type the customer address first - the location is fetched from it.'; return; }
+      if (!q) {
+        status.textContent = 'Type the customer address first - the location is fetched from it.';
+        if (explicit) studioToast('Type the customer address first', 'error');
+        return;
+      }
       btn.disabled = true;
       status.textContent = 'Resolving location…';
       try {
@@ -718,21 +801,25 @@
           window.Render.renderAll();
           scheduleSave();
           status.textContent = 'Generation factor set to ' + suggest + ' from NASA POWER data (' + rdata.source + ').';
+          studioToast('Generation factor updated to ' + suggest, 'ok');
         });
         status.append(apply);
+        if (explicit) studioToast('Site solar data fetched', 'ok');
       } catch (e) {
-        status.textContent = e && e.message ? e.message : 'Resolve failed';
+        const msg = e && e.message ? e.message : 'Resolve failed';
+        status.textContent = msg;
+        if (explicit) studioToast(msg, 'error');
       } finally {
         btn.disabled = false;
       }
     }
-    if ($('siteFetchBtn')) $('siteFetchBtn').addEventListener('click', resolveSiteLocation);
+    if ($('siteFetchBtn')) $('siteFetchBtn').addEventListener('click', () => resolveSiteLocation(true));
     /* Minimum input: leaving the address field with a changed address fetches
        automatically, so the location never has to be typed twice. */
     if ($('custAddress')) {
       $('custAddress').addEventListener('change', () => {
         const q = ($('custAddress').value || '').trim();
-        if (q && q !== lastGeoQuery) resolveSiteLocation();
+        if (q && q !== lastGeoQuery) resolveSiteLocation(false);
       });
     }
     (function restoreSiteStatus() {
@@ -787,6 +874,7 @@
         window.Render.renderAll();
         refreshManager(false);
         $('statusMsg').textContent = 'This proposal was reset to the template defaults. Other proposals, earlier versions and the shared equipment library were not touched.';
+        studioToast('Proposal reset to template defaults', 'ok');
       } catch (error) {
         /* Storage failed: put the working content back rather than losing it. */
         const snapshot = JSON.parse(before);
@@ -803,6 +891,7 @@
         refreshManager(false);
         showSaveState('error');
         $('statusMsg').textContent = 'The reset could not be saved to this browser\u2019s storage, so nothing was cleared. Export a backup first.';
+        studioToast('Reset failed — browser storage full', 'error');
       }
     }
     const RESET_QUESTION = 'Reset this proposal to the template defaults?\n\n'
@@ -831,10 +920,12 @@
       $('companyDefaultStatus').textContent = ok
         ? 'Saved. New proposals in this browser start with these company details (this browser only - it is not shared with other devices or people).'
         : 'Could not save these defaults: browser storage is full. They are still used for this proposal.';
+      studioToast(ok ? 'Company defaults saved' : 'Could not save defaults — browser storage full', ok ? 'ok' : 'error');
     });
     if ($('companyDefaultClear')) $('companyDefaultClear').addEventListener('click', () => {
       try { localStorage.removeItem(COMPANY_KEY); } catch (e) {}
       $('companyDefaultStatus').textContent = 'Saved company defaults cleared. The current proposal keeps its details.';
+      studioToast('Company defaults cleared', 'ok');
     });
     window.__qsCompanyDefaults = savedCompanyDefaults;
     $('exportBtn').addEventListener('click', () => {
@@ -843,6 +934,7 @@
       $('statusMsg').textContent = saved
         ? 'Backup file for this proposal downloaded. It contains what is on screen right now, including anything that failed to autosave.'
         : 'Autosave could not write to this browser, so the backup file contains what is on screen right now - keep that file.';
+      studioToast(saved ? 'Backup file downloaded' : 'Backup downloaded (browser storage full)', 'ok');
     });
     $('importFile').addEventListener('change', async function () {
       const input = this;
@@ -856,16 +948,21 @@
         refreshManager();
         window.__qsUploadToken = uploadToken() + 1;  /* drop stale pending uploads */
         if (typeof window.Proposals.markAccepted === 'function') window.Proposals.markAccepted(created.id);
-        $('statusMsg').textContent = 'Imported "' + ((created.form && created.form.custName) || 'proposal')
+        const importedName = (created.form && created.form.custName) || 'proposal';
+        $('statusMsg').textContent = 'Imported "' + importedName
           + '" as a new draft. Your previous proposal is still saved and was not changed.';
+        studioToast('Imported "' + importedName + '" as a draft', 'ok');
       } catch (err) {
         const message = String((err && err.message) || '');
         if (message === 'storage' || /storage/i.test(message)) {
           $('statusMsg').textContent = 'Import failed: this browser is out of storage for another proposal. Your current proposal is unchanged - free some space or export a backup first.';
+          studioToast('Import failed — browser storage full', 'error');
         } else if (/JSON|Unexpected|proposal file|Not a proposal/i.test(message)) {
           $('statusMsg').textContent = 'That file is not a Quotation Studio backup (.json). Nothing was imported and your current proposal is unchanged.';
+          studioToast('Not a valid Quotation Studio backup (.json)', 'error');
         } else {
           $('statusMsg').textContent = 'Import failed (' + message + '). Nothing was imported and your current proposal is unchanged.';
+          studioToast('Import failed' + (message ? ': ' + message : ''), 'error');
         }
       } finally {
         input.value = '';   /* allow choosing the same file again */
@@ -913,10 +1010,19 @@
        nothing, and the zones that do exist are live before the first render. */
     window.CustomArt?.wire();
     wireForm();
+    wireCloudSaveToast();
 
     wireManager();
     wireOptions();
     wireShare();
+    try {
+      const rawFlash = sessionStorage.getItem('qs.flashToast');
+      if (rawFlash) {
+        sessionStorage.removeItem('qs.flashToast');
+        const flash = JSON.parse(rawFlash);
+        if (flash && flash.msg) setTimeout(() => studioToast(flash.msg, flash.kind), 180);
+      }
+    } catch (_) {}
     const form = $('quoteForm');
     const MODE_KEY = 'qstudio.formMode'; /* legacy global UI preference only */
     const setMode = (mode, remember = true) => {
