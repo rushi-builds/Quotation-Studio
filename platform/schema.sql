@@ -378,3 +378,38 @@ CREATE INDEX IF NOT EXISTS idx_activity_actor ON activity_logs(actor_id);
 CREATE INDEX IF NOT EXISTS idx_activity_created ON activity_logs(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_activity_action ON activity_logs(action);
 
+-- App settings key/value store (role guard password, ARS rules, lightweight sync stamp).
+CREATE TABLE IF NOT EXISTS app_settings (
+  key        TEXT PRIMARY KEY,
+  value      TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+-- AMC & Maintenance contracts (Pillar 2).
+CREATE TABLE IF NOT EXISTS amc_contracts (
+  id              TEXT PRIMARY KEY,
+  owner_id        TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  proposal_id     TEXT REFERENCES proposals(id) ON DELETE SET NULL,
+  customer_name   TEXT NOT NULL DEFAULT '',
+  site_name       TEXT NOT NULL DEFAULT '',
+  capacity_kw     TEXT NOT NULL DEFAULT '',
+  plan_type       TEXT NOT NULL DEFAULT 'Comprehensive'
+                  CHECK (plan_type IN ('Comprehensive', 'Preventive', 'Cleaning')),
+  start_date      TEXT,
+  end_date        TEXT,
+  next_service_at TEXT,
+  last_service_at TEXT,
+  assigned_to     TEXT,
+  assigned_name   TEXT NOT NULL DEFAULT '',
+  status          TEXT NOT NULL DEFAULT 'active'
+                  CHECK (status IN ('active', 'pending_renewal', 'paused', 'expired', 'completed')),
+  notes           TEXT NOT NULL DEFAULT '',
+  visit_count     INTEGER NOT NULL DEFAULT 0,
+  created_at      TEXT NOT NULL,
+  updated_at      TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_amc_owner ON amc_contracts(owner_id);
+CREATE INDEX IF NOT EXISTS idx_amc_status ON amc_contracts(status);
+CREATE INDEX IF NOT EXISTS idx_amc_next_service ON amc_contracts(next_service_at);
+
+

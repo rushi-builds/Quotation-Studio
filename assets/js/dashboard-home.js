@@ -13,10 +13,10 @@
      `Sales`, `Super Admin`, etc.) under their name; never show "Editor". */
   const CHIP_ROLE = { Editor: 'Sales', Sales: 'Sales', Production: 'Production', 'Site Engineer': 'Site Engineer', Viewer: 'Engineer' };
   const EVT = { link_opened: 'Opened the quotation', pdf_download_requested: 'Requested a PDF', survey_requested: 'Requested a survey', interest_recorded: 'Showed interest', version_published: 'Version published', published: 'Version published', share_clicked: 'Share started', link_revoked: 'Link revoked', section_view: 'Viewed a section' };
-  const ICON = { home: 'M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z M9 22V12h6v10', proposals: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z M14 2v6h6 M8 13h8 M8 17h8', gallery: 'M3 3h18v18H3z M8.5 10a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3 M21 15l-5-5L5 21', publish: 'M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7 M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7', send: 'M22 2L11 13 M22 2l-7 20-4-9-9-4z', activity: 'M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9 M13.7 21a2 2 0 0 1-3.4 0', 'activity-log': 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z M14 2v6h6 M9 15h6 M9 11h6', sessions: 'M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2z M12 6v6l4 2', tasks: 'M9 11l3 3L22 4 M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11', reports: 'M18 20V10 M12 20V4 M6 20v-6', settings: 'M4 21v-7 M4 10V3 M12 21v-9 M12 8V3 M20 21v-5 M20 12V3 M1 14h6 M9 8h6 M17 16h6' };
+  const ICON = { home: 'M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z M9 22V12h6v10', proposals: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z M14 2v6h6 M8 13h8 M8 17h8', amc: 'M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z', gallery: 'M3 3h18v18H3z M8.5 10a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3 M21 15l-5-5L5 21', publish: 'M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7 M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7', send: 'M22 2L11 13 M22 2l-7 20-4-9-9-4z', activity: 'M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9 M13.7 21a2 2 0 0 1-3.4 0', 'activity-log': 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z M14 2v6h6 M9 15h6 M9 11h6', sessions: 'M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2z M12 6v6l4 2', tasks: 'M9 11l3 3L22 4 M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11', reports: 'M18 20V10 M12 20V4 M6 20v-6', settings: 'M4 21v-7 M4 10V3 M12 21v-9 M12 8V3 M20 21v-5 M20 12V3 M1 14h6 M9 8h6 M17 16h6', users: 'M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2 M9 7a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M23 21v-2a4 4 0 0 0-3-3.87 M16 3.13a4 4 0 0 1 0 7.75' };
   const svg = (d) => '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' + d + '"/></svg>';
   document.querySelectorAll('.nav-item[data-panel] .ico').forEach((el) => { const k = el.parentElement.getAttribute('data-panel'); if (ICON[k]) el.innerHTML = svg(ICON[k]); });
-  document.querySelectorAll('.nav-item[data-settings-nav] .ico').forEach((el) => { const s = el.parentElement.getAttribute('data-settings-nav'); const k = s === 'activity' ? 'activity-log' : s; if (ICON[k]) el.innerHTML = svg(ICON[k]); });
+  document.querySelectorAll('.nav-item[data-settings-nav] .ico').forEach((el) => { const s = el.parentElement.getAttribute('data-settings-nav'); const k = s === 'activity' ? 'activity-log' : s === 'team' ? 'users' : s; if (ICON[k]) el.innerHTML = svg(ICON[k]); });
   const bellSvg = svg(ICON.activity);
   const inr = (n) => n >= 1e7 ? '₹' + (n / 1e7).toFixed(2) + ' Cr' : n >= 1e5 ? '₹' + (n / 1e5).toFixed(1) + ' L' : '₹' + Math.round(n).toLocaleString('en-IN');
   function ago(iso) { const t = Date.parse(iso); if (!t) return ''; const m = Math.max(0, Math.round((Date.now() - t) / 6e4)); if (m < 1) return 'just now'; if (m < 60) return m + ' min ago'; if (m < 1440) return Math.round(m / 60) + ' hr ago'; return Math.round(m / 1440) + ' day' + (m >= 2880 ? 's' : '') + ' ago'; }
@@ -68,6 +68,10 @@
     const mStart = new Date(now.getFullYear(), now.getMonth(), 1);
     const thisM = P.filter((p) => { const d = new Date(p.createdAt); return d >= mStart && d <= now; }).length;
     const waiting = P.filter((p) => ['sent', 'viewed'].includes(p.status)), unread = X.unread;
+    if ($('quotationsNavBadge')) {
+      $('quotationsNavBadge').textContent = active.length > 99 ? '99+' : String(active.length);
+      $('quotationsNavBadge').hidden = !active.length;
+    }
     if ($('bellCount')) { $('bellCount').textContent = failures.has('notes') ? '!' : unread > 9 ? '9+' : unread; $('bellCount').hidden = !failures.has('notes') && !unread; }
     if ($('chipName')) {
       const dept = String(u.department || '').trim();
@@ -131,12 +135,14 @@
   $('btnUserChip').addEventListener('click', () => D.show('settings'));
   const gs = $('gSearch'), searchBox = $('gResults');
   let results = [], activeResult = -1;
-  const pages = [['home','Overview'],['proposals','Quotations'],['tasks','Follow-ups'],['activity','Customer activity'],['send','Sharing'],['gallery','Project gallery'],['reports','Analytics'],['sales','Studio Pulse'],['settings','Settings']];
+  const pages = [['home','Overview'],['proposals','Quotations'],['amc','AMC & Maintenance'],['tasks','Follow-ups'],['activity','Customer activity'],['feedback','Feedback'],['send','Sharing'],['gallery','Project gallery'],['reports','Analytics'],['sales','Studio Pulse'],['settings','Settings']];
   function settings(tab) { D.show('settings'); document.querySelector('[data-settings="'+tab+'"]').click(); }
   function closeSearch() { searchBox.classList.remove('on'); gs.setAttribute('aria-expanded','false'); gs.removeAttribute('aria-activedescendant'); activeResult=-1; }
   function commands() {
     const writable = !!(D.user() && D.canEdit && D.canEdit());
-    const rows = pages.map(([id,label])=>({label,detail:'Page',keywords:id+' '+({home:'dashboard workspace',proposals:'quotes proposals customers customer',tasks:'tasks reminders pending calls',activity:'notifications timeline events',send:'send whatsapp email share customer',gallery:'photos images portfolio projects',reports:'reports business summary analytics',settings:'account profile preferences'}[id]||''),run:()=>D.show(id)}));
+    const galleryWritable = !!(D.user() && (D.canGalleryWrite ? D.canGalleryWrite() : writable));
+    const amcWritable = !!(D.user() && (D.canAmcWrite ? D.canAmcWrite() : writable));
+    const rows = pages.map(([id,label])=>({label,detail:'Page',keywords:id+' '+({home:'dashboard workspace',proposals:'quotes proposals customers customer',amc:'amc maintenance annual service contract solar plant visit',tasks:'tasks reminders pending calls',activity:'notifications timeline events',feedback:'feedback comments ratings inbox',send:'send whatsapp email share customer',gallery:'photos images portfolio projects',reports:'reports business summary analytics',settings:'account profile preferences'}[id]||''),run:()=>D.show(id)}));
     rows.push(
       {label:'Log out',detail:'Sign out of your account',keywords:'logout log out signout sign out exit account session',run:()=>$('btnLogout').click()},
       {label:'Forgot password',detail:'Open sign-in password recovery',keywords:'forgot fogot forget reset recover password login bhool',run:()=>{location.href='index.html#forgotPassword';}},
@@ -149,8 +155,13 @@
     );
     if(writable) rows.unshift(
       {label:'New quotation',detail:'Create a quotation in Studio',keywords:'new quotation proposal quote create add banana',run:()=>$('btnNewProposal').click()},
-      {label:'New follow-up',detail:'Create a task or reminder',keywords:'new task followup follow up reminder add create',run:()=>{D.showTasks('all');$('taskTitle').focus();}},
-      {label:'Upload photo',detail:'Project gallery',keywords:'upload image photo gallery project',run:()=>{D.show('gallery');$('galleryFile').focus();}}
+      {label:'New follow-up',detail:'Create a task or reminder',keywords:'new task followup follow up reminder add create',run:()=>{D.showTasks('all');$('taskTitle').focus();}}
+    );
+    if(galleryWritable) rows.unshift(
+      {label:'Upload photo',detail:'Project gallery',keywords:'upload image photo gallery project',run:()=>{D.show('gallery');if(D.openGalleryUploadDrawer)D.openGalleryUploadDrawer(true);else $('galleryFile')?.focus();}}
+    );
+    if(amcWritable) rows.unshift(
+      {label:'New AMC contract',detail:'AMC & Maintenance',keywords:'new amc maintenance service contract add create',run:()=>{D.show('amc');setTimeout(()=>$('btnAmcAdd')?.click(),40);}}
     );
     if(D.canManage && D.canManage()){
       rows.push(
