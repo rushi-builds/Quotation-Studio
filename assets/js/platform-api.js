@@ -159,6 +159,34 @@
     return res.text();
   }
 
+  async function requestBlob(path) {
+    assertPreviewBackendSafe();
+    const opts = { method: 'GET', credentials: 'same-origin', cache: 'no-store', headers: {} };
+    const token = readToken();
+    if (token) {
+      writeClientCookie(token);
+      opts.headers['Authorization'] = 'Bearer ' + token;
+      opts.headers['X-QS-Session'] = token;
+    }
+    let res;
+    try {
+      res = await fetch(BASE + path, opts);
+    } catch (err) {
+      const e = new Error('Cannot reach the platform server. Please try again.');
+      e.code = 'NETWORK'; e.cause = err; throw e;
+    }
+    if (!res.ok) {
+      let msg = 'Download failed (' + res.status + ')';
+      try { const j = await res.json(); if (j && j.error) msg = j.error; } catch (_) {}
+      const e = new Error(msg);
+      e.status = res.status;
+      throw e;
+    }
+    const cd = res.headers.get('content-disposition') || '';
+    const m = cd.match(/filename="([^"]+)"/i);
+    return { blob: await res.blob(), filename: (m && m[1]) || '' };
+  }
+
   async function requestRaw(method, path, buf, extraHeaders) {
     assertPreviewBackendSafe();
     const opts = {
@@ -391,6 +419,40 @@
     },
     deleteAmc(id) {
       return mutate('amc', () => request('DELETE', '/api/amc/' + encodeURIComponent(id)));
+    },
+    createAmcTask(payload) {
+      return mutate('amc', () => request('POST', '/api/amc/tasks', payload || {}));
+    },
+    updateAmcTask(id, payload) {
+      return mutate('amc', () => request('PUT', '/api/amc/tasks/' + encodeURIComponent(id), payload || {}));
+    },
+    deleteAmcTask(id) {
+      return mutate('amc', () => request('DELETE', '/api/amc/tasks/' + encodeURIComponent(id)));
+    },
+    recordAmcWork(payload) {
+      return mutate('amc', () => request('POST', '/api/amc/work', payload || {}));
+    },
+    getAmcSiteReport(siteId, taskId) {
+      const qs = taskId ? '?taskId=' + encodeURIComponent(taskId) : '';
+      return request('GET', '/api/amc/report/' + encodeURIComponent(siteId) + qs);
+    },
+    downloadAmcCsv(kind) {
+      return requestBlob('/api/amc/export.csv?kind=' + encodeURIComponent(kind || 'sites'));
+    },
+    getAmcExcelStatus(fresh = false) {
+      return request('GET', '/api/amc/excel/status' + (fresh ? '?fresh=1' : ''));
+    },
+    saveAmcExcelConfig(payload) {
+      return mutate('amc', () => request('PUT', '/api/amc/excel/config', payload || {}));
+    },
+    syncAmcExcel(payload) {
+      return mutate('amc', () => request('POST', '/api/amc/excel/sync', payload || {}));
+    },
+    importAmcExcel(payload) {
+      return mutate('amc', () => request('POST', '/api/amc/excel/import', payload || {}));
+    },
+    downloadAmcWorkbook() {
+      return requestBlob('/api/amc/excel/export');
     },
     reportSummary() {
       return request('GET', '/api/reports/summary');

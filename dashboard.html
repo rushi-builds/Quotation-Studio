@@ -841,26 +841,59 @@
           <section id="panel-amc" class="panel" aria-labelledby="amcHeading">
             <div class="page-heading">
               <div>
-                <span class="eyebrow">POST-INSTALLATION CARE</span>
+                <span class="eyebrow">KTM SOLAR O&amp;M OPERATIONS</span>
                 <h1 id="amcHeading">AMC &amp; Maintenance</h1>
-                <p class="sub">Track active maintenance contracts, preventive visits and upcoming renewals.</p>
+                <p class="sub">Central 81-site master, cleaning &amp; visit tracking, field photo logs, PDF customer reports, and separate AMC Excel sync.</p>
               </div>
-              <div class="topbar-actions">
+              <div class="topbar-actions amc-top-actions">
+                <button type="button" id="btnAmcExcelSync" class="btn btn-secondary">
+                  <span class="amc-sync-dot" id="amcSyncDot" aria-hidden="true"></span>
+                  <span id="amcSyncBtnLabel">AMC Excel Sync</span>
+                </button>
+                <button type="button" id="btnAmcAssignTask" class="btn btn-secondary">+ Assign Visit / Cleaning</button>
                 <button type="button" id="btnAmcAdd" class="btn btn-primary">+ Add AMC contract</button>
               </div>
             </div>
-            <div id="amcKpis" class="amc-kpis">
-              <div class="amc-kpi"><span>Active contracts</span><strong id="amcStatActive">0</strong><small>Currently under service</small></div>
-              <div class="amc-kpi"><span>Service due this month</span><strong id="amcStatDue">0</strong><small>Scheduled visits</small></div>
-              <div class="amc-kpi amc-kpi-warn"><span>Overdue visits</span><strong id="amcStatOverdue">0</strong><small>Needs follow-up</small></div>
-              <div class="amc-kpi"><span>Expiring in 30 days</span><strong id="amcStatExpiring">0</strong><small>Renewal pipeline</small></div>
+            <div id="amcExcelBanner" class="amc-excel-banner" hidden>
+              <div class="amc-excel-banner-copy">
+                <strong id="amcExcelBannerTitle">AMC Excel Sync</strong>
+                <span id="amcExcelBannerSub" class="micro muted"></span>
+              </div>
+              <div class="amc-excel-banner-actions">
+                <button type="button" id="btnAmcBannerSync" class="btn btn-primary btn-sm">Sync Now</button>
+                <button type="button" id="btnAmcBannerExport" class="btn btn-secondary btn-sm">Download .xlsx</button>
+                <button type="button" id="btnAmcBannerConfig" class="btn btn-ghost btn-sm">Sheet settings</button>
+              </div>
             </div>
-            <section class="card amc-board" aria-label="AMC contracts">
+            <div id="amcKpis" class="amc-kpis">
+              <div class="amc-kpi"><span>Active AMC sites</span><strong id="amcStatActive">0</strong><small id="amcStatActiveSub">Of 81 master sites</small></div>
+              <div class="amc-kpi"><span>Open / scheduled visits</span><strong id="amcStatDue">0</strong><small id="amcStatDueSub">Field visits &amp; cleanings</small></div>
+              <div class="amc-kpi amc-kpi-warn"><span>Overdue visits</span><strong id="amcStatOverdue">0</strong><small id="amcStatOverdueSub">Needs immediate action</small></div>
+              <div class="amc-kpi"><span>Missing / needs verify</span><strong id="amcStatExpiring">0</strong><small id="amcStatExpiringSub">Incomplete site details</small></div>
+            </div>
+            <div class="amc-subtabs" id="amcSubtabs" role="tablist" aria-label="AMC workspace sections">
+              <button type="button" class="amc-subtab active" data-amc-tab="sites" id="amcTabSites" role="tab" aria-selected="true">Site Master <span class="count-pill" id="amcSitesCountPill">0</span></button>
+              <button type="button" class="amc-subtab" data-amc-tab="tasks" id="amcTabTasks" role="tab" aria-selected="false">Visits &amp; Cleaning <span class="count-pill" id="amcTasksCountPill">0</span></button>
+              <button type="button" class="amc-subtab" data-amc-tab="overview" id="amcTabOverview" role="tab" aria-selected="false">Overview &amp; Queue</button>
+              <button type="button" class="amc-subtab" data-amc-tab="reports" id="amcTabReports" role="tab" aria-selected="false">Reports &amp; Audit</button>
+            </div>
+            <!-- Tab 1: Site Master -->
+            <section class="card amc-board amc-tab-pane active" id="amcPaneSites" data-amc-pane="sites" aria-label="AMC Site Master">
               <div class="amc-toolbar">
                 <div class="search-field">
                   <span aria-hidden="true">⌕</span>
-                  <input type="search" id="amcSearch" placeholder="Customer, site, engineer or notes…" aria-label="Search AMC contracts" />
+                  <input type="search" id="amcSearch" placeholder="Code (S-001), site name, customer, city, phone…" aria-label="Search AMC sites" />
                 </div>
+                <label class="library-select">AMC
+                  <select id="amcFilterAmc" aria-label="Filter by AMC status">
+                    <option value="all">All sites</option>
+                    <option value="Active">Active AMC</option>
+                    <option value="Needs verification">Needs verification</option>
+                    <option value="No AMC">No AMC</option>
+                    <option value="Expired">Expired</option>
+                    <option value="missing">Missing details</option>
+                  </select>
+                </label>
                 <label class="library-select">Plan
                   <select id="amcFilterPlan" aria-label="Filter by AMC plan">
                     <option value="all">All plans</option>
@@ -870,27 +903,28 @@
                   </select>
                 </label>
                 <label class="library-select">Status
-                  <select id="amcFilterStatus" aria-label="Filter by AMC status">
+                  <select id="amcFilterStatus" aria-label="Filter by AMC lifecycle status">
                     <option value="all">All statuses</option>
                     <option value="active">Active</option>
                     <option value="pending_renewal">Pending renewal</option>
                     <option value="overdue">Overdue visit</option>
                     <option value="expiring">Expiring soon</option>
-                    <option value="paused">Paused</option>
+                    <option value="paused">Paused / No AMC</option>
                     <option value="expired">Expired</option>
                     <option value="completed">Completed</option>
                   </select>
                 </label>
+                <button type="button" id="btnAmcExportSitesCsv" class="btn btn-secondary btn-sm">CSV</button>
                 <button type="button" id="btnAmcRefresh" class="btn btn-secondary btn-sm">Refresh</button>
               </div>
               <div class="table-wrap">
                 <table class="data amc-table">
                   <thead>
                     <tr>
-                      <th>CUSTOMER / SITE</th>
-                      <th>CAPACITY</th>
-                      <th>PLAN</th>
-                      <th>CONTRACT TERM</th>
+                      <th>SITE / CUSTOMER</th>
+                      <th>CAPACITY &amp; LOCATION</th>
+                      <th>AMC &amp; SCOPE</th>
+                      <th>FREQ / TERM</th>
                       <th>NEXT SERVICE</th>
                       <th>ASSIGNED</th>
                       <th>STATUS</th>
@@ -898,9 +932,113 @@
                     </tr>
                   </thead>
                   <tbody id="amcTableBody">
-                    <tr><td colspan="8" class="empty">Loading AMC contracts…</td></tr>
+                    <tr><td colspan="8" class="empty">Loading AMC sites &amp; contracts…</td></tr>
                   </tbody>
                 </table>
+              </div>
+            </section>
+            <!-- Tab 2: Visits & Cleaning -->
+            <section class="card amc-board amc-tab-pane" id="amcPaneTasks" data-amc-pane="tasks" hidden aria-label="Visits and Cleaning Tasks">
+              <div class="amc-toolbar">
+                <div class="search-field">
+                  <span aria-hidden="true">⌕</span>
+                  <input type="search" id="amcTaskSearch" placeholder="Site, engineer, city, hold reason…" aria-label="Search visit and cleaning tasks" />
+                </div>
+                <label class="library-select">Type
+                  <select id="amcTaskFilterType" aria-label="Filter by task type">
+                    <option value="all">Visit &amp; Cleaning</option>
+                    <option value="Cleaning">Cleaning only</option>
+                    <option value="Visit">Visit only</option>
+                  </select>
+                </label>
+                <label class="library-select">Task status
+                  <select id="amcTaskFilterStatus" aria-label="Filter by task status">
+                    <option value="all">All statuses</option>
+                    <option value="open">Open queue</option>
+                    <option value="Scheduled">Scheduled</option>
+                    <option value="In progress">In progress</option>
+                    <option value="Hold">On Hold</option>
+                    <option value="Done">Completed</option>
+                    <option value="overdue">Overdue</option>
+                  </select>
+                </label>
+                <label class="amc-check-pill">
+                  <input type="checkbox" id="amcTaskOnlyMine" />
+                  <span>My assigned</span>
+                </label>
+                <button type="button" id="btnAmcExportTasksCsv" class="btn btn-secondary btn-sm">CSV</button>
+              </div>
+              <div id="amcTasksCards" class="amc-task-cards">
+                <div class="empty">Loading field tasks…</div>
+              </div>
+            </section>
+            <!-- Tab 3: Overview & Queue -->
+            <section class="amc-tab-pane" id="amcPaneOverview" data-amc-pane="overview" hidden aria-label="AMC Overview">
+              <div class="amc-overview-grid">
+                <section class="card">
+                  <div class="card-head">
+                    <h2>Priority Field Queue</h2>
+                    <span class="count-pill" id="amcQueueCount">0 open</span>
+                  </div>
+                  <div id="amcOverviewQueue" class="amc-overview-list">
+                    <p class="muted micro">Loading priority visits…</p>
+                  </div>
+                </section>
+                <section class="card">
+                  <div class="card-head">
+                    <h2>Site Master Coverage</h2>
+                    <span class="count-pill" id="amcCoveragePill">81 sites</span>
+                  </div>
+                  <div id="amcOverviewCoverage" class="amc-coverage-list"></div>
+                </section>
+              </div>
+            </section>
+            <!-- Tab 4: Reports & Audit -->
+            <section class="amc-tab-pane" id="amcPaneReports" data-amc-pane="reports" hidden aria-label="AMC Reports and Audit Trail">
+              <section class="card amc-report-launcher">
+                <div class="amc-report-bar">
+                  <div>
+                    <h2>Customer Service Report (PDF) &amp; Exports</h2>
+                    <p class="micro muted">Generate a branded KTM Customer Service Report with 4-point checklist, photos and engineer sign-off for any site.</p>
+                  </div>
+                  <div class="amc-report-controls">
+                    <select id="amcReportSiteSelect" class="input" aria-label="Choose site for service report"></select>
+                    <button type="button" id="btnAmcOpenReport" class="btn btn-primary">Generate Customer Report</button>
+                    <button type="button" id="btnAmcDownloadXlsx" class="btn btn-secondary">Download .xlsx Backup</button>
+                  </div>
+                </div>
+              </section>
+              <div class="amc-overview-grid" style="margin-top:14px;">
+                <section class="card">
+                  <div class="card-head">
+                    <h2>Work &amp; Photo Log</h2>
+                    <span class="count-pill" id="amcWorkCountPill">0 entries</span>
+                  </div>
+                  <div id="amcWorkLogBody" class="amc-work-log-list">
+                    <p class="muted micro">No field work logged yet.</p>
+                  </div>
+                </section>
+                <section class="card">
+                  <div class="card-head">
+                    <h2>Who Did What (Immutable Audit)</h2>
+                    <span class="count-pill" id="amcAuditCountPill">0 events</span>
+                  </div>
+                  <div class="table-wrap" style="max-height:460px;overflow:auto;">
+                    <table class="data">
+                      <thead>
+                        <tr>
+                          <th>WHEN</th>
+                          <th>USER</th>
+                          <th>SITE / TASK</th>
+                          <th>ACTION</th>
+                        </tr>
+                      </thead>
+                      <tbody id="amcAuditBody">
+                        <tr><td colspan="4" class="empty">Loading audit trail…</td></tr>
+                      </tbody>
+                    </table>
+                  </div>
+                </section>
               </div>
             </section>
           </section>
@@ -1361,17 +1499,19 @@
                           <thead>
                             <tr>
                               <th>DEPARTMENT</th>
-                              <th>ALL PROPOSALS</th>
-                              <th>QUOTATIONS WRITE</th>
-                              <th>EXPORT &amp; SHARE</th>
-                              <th>AMC WRITE</th>
-                              <th>GALLERY WRITE</th>
+                              <th>ALL QUOTES</th>
+                              <th>QUOTES WRITE</th>
+                              <th>SHARE / PDF</th>
+                              <th>AMC SITES</th>
+                              <th>ASSIGN VISITS</th>
+                              <th>FIELD WORK</th>
+                              <th>GALLERY</th>
                               <th>ANALYTICS</th>
                               <th>RULE</th>
                             </tr>
                           </thead>
                           <tbody id="arsDeptBody">
-                            <tr><td colspan="8" class="empty">Loading department policies…</td></tr>
+                            <tr><td colspan="10" class="empty">Loading department policies…</td></tr>
                           </tbody>
                         </table>
                       </div>
@@ -1383,17 +1523,19 @@
                           <thead>
                             <tr>
                               <th>MEMBER</th>
-                              <th>ALL PROPOSALS</th>
-                              <th>QUOTATIONS WRITE</th>
-                              <th>EXPORT &amp; SHARE</th>
-                              <th>AMC WRITE</th>
-                              <th>GALLERY WRITE</th>
+                              <th>ALL QUOTES</th>
+                              <th>QUOTES WRITE</th>
+                              <th>SHARE / PDF</th>
+                              <th>AMC SITES</th>
+                              <th>ASSIGN VISITS</th>
+                              <th>FIELD WORK</th>
+                              <th>GALLERY</th>
                               <th>ANALYTICS</th>
                               <th>SOURCE</th>
                             </tr>
                           </thead>
                           <tbody id="arsIndivBody">
-                            <tr><td colspan="8" class="empty">Loading member overrides…</td></tr>
+                            <tr><td colspan="10" class="empty">Loading member overrides…</td></tr>
                           </tbody>
                         </table>
                       </div>
@@ -1703,20 +1845,55 @@
       <p id="amNote" class="micro" role="status"></p>
     </dialog>
 
-    <!-- AMC Contract dialog -->
-    <dialog id="amcDialog" class="member-dialog" aria-label="AMC Contract">
+    <!-- AMC Site / Contract dialog -->
+    <dialog id="amcDialog" class="member-dialog amc-wide-dialog" aria-label="AMC Site and Contract">
       <button type="button" class="dlg-close" id="amcClose" aria-label="Close">×</button>
-      <h2 id="amcDialogTitle">Add AMC Contract</h2>
-      <p class="sub">Schedule preventive care, cleaning visits and renewal dates.</p>
+      <h2 id="amcDialogTitle">Add AMC Site / Contract</h2>
+      <p class="sub">Central KTM Site Master &amp; AMC schedule (auto-synced with Excel backup).</p>
       <div class="amc-form-grid">
-        <label>Customer name <input type="text" id="amcCustomer" class="input" required maxlength="140" placeholder="e.g. Suncrest Industries"></label>
-        <label>Site / Location <input type="text" id="amcSite" class="input" maxlength="160" placeholder="e.g. Chakan MIDC Phase II"></label>
+        <label>Site code <input type="text" id="amcSiteCode" class="input" maxlength="20" placeholder="Auto (e.g. S-082)"></label>
+        <label>Customer / contact name <input type="text" id="amcCustomer" class="input" required maxlength="140" placeholder="e.g. Suncrest Industries"></label>
+        <label>Site / Plant name <input type="text" id="amcSite" class="input" maxlength="160" placeholder="e.g. Chakan MIDC Phase II"></label>
+        <label>Phone <input type="text" id="amcPhone" class="input" maxlength="40" placeholder="e.g. 9822012345"></label>
+        <label>City / Location <input type="text" id="amcLocation" class="input" maxlength="120" placeholder="e.g. Chakan / Pune"></label>
         <label>Linked quotation
           <select id="amcProposal" class="input">
             <option value="">— Optional linked quotation —</option>
           </select>
         </label>
-        <label>System capacity <input type="text" id="amcCapacity" class="input" maxlength="40" placeholder="e.g. 120 kWp"></label>
+        <label>System capacity (kWp) <input type="text" id="amcCapacity" class="input" maxlength="40" placeholder="e.g. 120"></label>
+        <label>Subsidy
+          <select id="amcSubsidy" class="input">
+            <option value="Non-subsidy">Non-subsidy</option>
+            <option value="Subsidy">Subsidy</option>
+            <option value="Unknown">Unknown</option>
+          </select>
+        </label>
+        <label>AMC Status
+          <select id="amcAmcStatus" class="input">
+            <option value="Active">Active</option>
+            <option value="No AMC">No AMC</option>
+            <option value="Needs verification">Needs verification</option>
+            <option value="Expired">Expired</option>
+            <option value="Paused">Paused</option>
+          </select>
+        </label>
+        <label>Service Scope
+          <select id="amcServiceScope" class="input">
+            <option value="Cleaning + Visit">Cleaning + Visit</option>
+            <option value="Only visit – No cleaning">Only visit – No cleaning</option>
+            <option value="Not confirmed">Not confirmed</option>
+          </select>
+        </label>
+        <label>Visit Frequency
+          <select id="amcVisitFreq" class="input">
+            <option value="Monthly">Monthly</option>
+            <option value="Quarterly">Quarterly</option>
+            <option value="Half-yearly">Half-yearly</option>
+            <option value="Yearly">Yearly</option>
+            <option value="Not set">Not set</option>
+          </select>
+        </label>
         <label>Plan type
           <select id="amcPlan" class="input">
             <option value="Comprehensive">Comprehensive</option>
@@ -1724,7 +1901,7 @@
             <option value="Cleaning">Cleaning</option>
           </select>
         </label>
-        <label>Status
+        <label>Lifecycle status
           <select id="amcStatus" class="input">
             <option value="active">Active</option>
             <option value="pending_renewal">Pending renewal</option>
@@ -1736,20 +1913,179 @@
         <label>Start date <input type="date" id="amcStart" class="input"></label>
         <label>End date <input type="date" id="amcEnd" class="input"></label>
         <label>Next service visit <input type="date" id="amcNextService" class="input"></label>
-        <label>Assigned engineer
+        <label>Default engineer
           <select id="amcAssigned" class="input">
             <option value="">— Unassigned —</option>
           </select>
         </label>
       </div>
-      <label style="display:flex;flex-direction:column;gap:4px;margin-top:8px;">Notes
-        <textarea id="amcNotes" class="input" rows="3" maxlength="2000" placeholder="Inverter inspection, thermography, module wash cycle…"></textarea>
+      <label style="display:flex;flex-direction:column;gap:4px;margin-top:8px;">Remarks / Site Notes
+        <textarea id="amcNotes" class="input" rows="2" maxlength="1000" placeholder="Inverter online status, roof access notes, module wash cycle…"></textarea>
       </label>
       <div class="dc-actions">
         <button type="button" id="amcCancel" class="btn btn-ghost">Cancel</button>
-        <button type="button" id="amcSave" class="btn btn-primary">Save contract</button>
+        <button type="button" id="amcSave" class="btn btn-primary">Save site / contract</button>
       </div>
       <p id="amcMsg" class="micro" role="status"></p>
+    </dialog>
+
+    <!-- Assign / Edit Visit or Cleaning Task dialog -->
+    <dialog id="amcTaskDialog" class="member-dialog" aria-label="Assign AMC Visit or Cleaning">
+      <button type="button" class="dlg-close" id="amcTaskClose" aria-label="Close">×</button>
+      <h2 id="amcTaskDialogTitle">Assign Visit / Cleaning</h2>
+      <p class="sub">Schedule a field engineer for site inspection or module cleaning.</p>
+      <div class="amc-form-grid">
+        <label style="grid-column:1 / -1;">Solar Site
+          <select id="amcTaskSite" class="input"></select>
+        </label>
+        <label>Task Type
+          <select id="amcTaskType" class="input">
+            <option value="Cleaning">Cleaning</option>
+            <option value="Visit">Visit</option>
+          </select>
+        </label>
+        <label>Planned Date
+          <input type="date" id="amcTaskDate" class="input">
+        </label>
+        <label style="grid-column:1 / -1;">Assign Engineer
+          <select id="amcTaskAssignee" class="input"></select>
+        </label>
+      </div>
+      <p id="amcTaskScopeHint" class="micro muted" style="margin-top:6px;"></p>
+      <label style="display:flex;flex-direction:column;gap:4px;margin-top:8px;">Task Instructions / Notes
+        <textarea id="amcTaskNotes" class="input" rows="2" maxlength="1000" placeholder="Gate contact, water line point, inverter check…"></textarea>
+      </label>
+      <div class="dc-actions">
+        <button type="button" id="amcTaskCancel" class="btn btn-ghost">Cancel</button>
+        <button type="button" id="amcTaskSave" class="btn btn-primary">Save assignment</button>
+      </div>
+      <p id="amcTaskMsg" class="micro" role="status"></p>
+    </dialog>
+
+    <!-- Field Work Execution, Hold Reason, 4-Point Checklist & Photo Upload dialog -->
+    <dialog id="amcWorkDialog" class="member-dialog amc-wide-dialog" aria-label="Field Work Execution">
+      <button type="button" class="dlg-close" id="amcWorkClose" aria-label="Close">×</button>
+      <h2 id="amcWorkTitle">Record Field Work</h2>
+      <p id="amcWorkSubtitle" class="sub"></p>
+      <div id="amcWorkHistoryWrap" class="amc-work-timeline" hidden></div>
+      <div id="amcWorkFormWrap">
+        <div class="amc-form-grid">
+          <label>Work Date
+            <input type="date" id="amcWorkDate" class="input">
+          </label>
+          <label id="amcWorkNextWrap" hidden>Next Visit Date (Auto)
+            <input type="date" id="amcWorkNextDate" class="input">
+          </label>
+        </div>
+        <div id="amcHoldGroup" hidden style="margin-top:10px;">
+          <label style="display:flex;flex-direction:column;gap:4px;">Hold Reason (Required)
+            <input type="text" id="amcHoldReason" class="input" maxlength="400" placeholder="e.g. Customer closed gate / Heavy rain / Waiting for spare fuse">
+          </label>
+          <div class="amc-quick-chips" style="margin-top:6px;">
+            <button type="button" class="chip-btn amc-hold-chip" data-hold="Customer / gate locked">Customer / gate locked</button>
+            <button type="button" class="chip-btn amc-hold-chip" data-hold="Rain / weather hold">Rain / weather</button>
+            <button type="button" class="chip-btn amc-hold-chip" data-hold="Water supply unavailable">No water supply</button>
+            <button type="button" class="chip-btn amc-hold-chip" data-hold="Material / spare pending">Spare pending</button>
+          </div>
+        </div>
+        <div id="amcChecklistGroup" hidden class="amc-checklist-box">
+          <h3>4-Point Inspection Checklist</h3>
+          <div class="amc-form-grid">
+            <label id="amcChkModulesWrap">1. Module Cleaning
+              <select id="amcChkModules" class="input">
+                <option value="Checked – OK">Checked – OK</option>
+                <option value="Attention required">Attention required</option>
+                <option value="Issue found">Issue found</option>
+                <option value="N/A (Visit only)">N/A (Visit only)</option>
+              </select>
+            </label>
+            <label>2. Inverter &amp; String Check
+              <select id="amcChkInverter" class="input">
+                <option value="Checked – OK">Checked – OK</option>
+                <option value="Attention required">Attention required</option>
+                <option value="Issue found">Issue found</option>
+              </select>
+            </label>
+            <label>3. ACDB / DCDB Protection
+              <select id="amcChkAcdb" class="input">
+                <option value="Checked – OK">Checked – OK</option>
+                <option value="Attention required">Attention required</option>
+                <option value="Issue found">Issue found</option>
+              </select>
+            </label>
+            <label>4. Earthing &amp; Mounting
+              <select id="amcChkEarthing" class="input">
+                <option value="Checked – OK">Checked – OK</option>
+                <option value="Attention required">Attention required</option>
+                <option value="Issue found">Issue found</option>
+              </select>
+            </label>
+          </div>
+        </div>
+        <div id="amcPhotoGroup" class="amc-photo-box" style="margin-top:10px;">
+          <div class="amc-photo-head">
+            <span>Site Photos (Auto-compressed, up to 6)</span>
+            <label class="btn btn-secondary btn-sm amc-photo-pick">
+              + Add / Camera Photo
+              <input type="file" id="amcWorkPhotoFile" accept="image/*" multiple hidden />
+            </label>
+          </div>
+          <div id="amcWorkPhotoList" class="amc-photo-grid"></div>
+        </div>
+        <label style="display:flex;flex-direction:column;gap:4px;margin-top:10px;">Engineer Note / Summary
+          <textarea id="amcWorkNote" class="input" rows="2" maxlength="1500" placeholder="Readings, generation note, dust cleared, inverter normal…"></textarea>
+        </label>
+      </div>
+      <div class="dc-actions">
+        <button type="button" id="amcWorkReportBtn" class="btn btn-secondary" hidden>Customer Report (PDF)</button>
+        <button type="button" id="amcWorkCancel" class="btn btn-ghost">Close</button>
+        <button type="button" id="amcWorkSave" class="btn btn-primary">Record entry</button>
+      </div>
+      <p id="amcWorkMsg" class="micro" role="status"></p>
+    </dialog>
+
+    <!-- Branded KTM Customer Service Report (Print / Save PDF) dialog -->
+    <dialog id="amcReportDialog" class="member-dialog amc-report-dialog" aria-label="Customer Service Report">
+      <div class="amc-report-modal-bar no-print">
+        <strong>KTM Customer Service Report</strong>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button type="button" id="btnAmcReportWhatsapp" class="btn btn-secondary btn-sm">Copy WhatsApp Summary</button>
+          <button type="button" id="btnAmcReportPrint" class="btn btn-primary btn-sm">Print / Save PDF</button>
+          <button type="button" id="amcReportClose" class="btn btn-ghost btn-sm">Close</button>
+        </div>
+      </div>
+      <div id="amcPrintableReport" class="amc-printable-sheet"></div>
+    </dialog>
+
+    <!-- Separate AMC Excel / Google Sheet Sync dialog -->
+    <dialog id="amcExcelDialog" class="member-dialog amc-wide-dialog" aria-label="AMC Excel and Google Sheet Sync">
+      <button type="button" class="dlg-close" id="amcExcelClose" aria-label="Close">×</button>
+      <h2>AMC Excel &amp; Google Sheet Sync</h2>
+      <p class="sub">Dedicated workbook sync strictly for AMC Sites, Visits &amp; Field Logs — kept completely separate from the Quotation Equipment Catalogue.</p>
+      <div class="amc-excel-status-box" id="amcExcelStatusBox">
+        <strong id="amcExcelStatusState">Checking sync state…</strong>
+        <div class="micro muted" id="amcExcelStatusMeta"></div>
+      </div>
+      <div class="amc-form-grid" style="margin-top:12px;">
+        <label style="grid-column:1 / -1;">Google Sheet Link or Google Drive File ID (Separate AMC Workbook)
+          <input type="text" id="amcExcelUrl" class="input" placeholder="https://docs.google.com/spreadsheets/d/... or Drive File ID" />
+        </label>
+        <label style="grid-column:1 / -1;">Workbook Label (Optional)
+          <input type="text" id="amcExcelName" class="input" placeholder="e.g. KTM AMC Master 2026" />
+        </label>
+      </div>
+      <div class="dc-actions" style="justify-content:flex-start;flex-wrap:wrap;gap:8px;margin-top:12px;">
+        <button type="button" id="btnAmcExcelSaveCfg" class="btn btn-secondary">Save Sheet Link</button>
+        <button type="button" id="btnAmcExcelSyncNow" class="btn btn-primary">Two-Way Sync Now</button>
+        <button type="button" id="btnAmcExcelCheck" class="btn btn-secondary">Check Updates</button>
+        <button type="button" id="btnAmcExcelDownload" class="btn btn-secondary">Download .xlsx Backup</button>
+        <label class="btn btn-secondary" style="margin:0;cursor:pointer;">
+          Upload Updated .xlsx / .csv
+          <input type="file" id="amcExcelUploadFile" accept=".xlsx,.xlsm,.xls,.csv" hidden />
+        </label>
+        <button type="button" id="btnAmcExcelDisconnect" class="btn btn-ghost">Disconnect</button>
+      </div>
+      <p id="amcExcelMsg" class="micro" role="status" style="margin-top:8px;"></p>
     </dialog>
 
     <!-- Reset Password dialog -->

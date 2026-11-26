@@ -385,14 +385,21 @@ CREATE TABLE IF NOT EXISTS app_settings (
   updated_at TEXT NOT NULL
 );
 
--- AMC & Maintenance contracts (Pillar 2).
+-- AMC & Maintenance Site Master + Field Operations (KTM Maintenance Tracking).
 CREATE TABLE IF NOT EXISTS amc_contracts (
   id              TEXT PRIMARY KEY,
-  owner_id        TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  owner_id        TEXT REFERENCES users(id) ON DELETE SET NULL,
   proposal_id     TEXT REFERENCES proposals(id) ON DELETE SET NULL,
+  site_code       TEXT NOT NULL DEFAULT '',
   customer_name   TEXT NOT NULL DEFAULT '',
   site_name       TEXT NOT NULL DEFAULT '',
+  phone           TEXT NOT NULL DEFAULT '',
+  location        TEXT NOT NULL DEFAULT '',
   capacity_kw     TEXT NOT NULL DEFAULT '',
+  subsidy         TEXT NOT NULL DEFAULT 'Non-subsidy',
+  amc_status      TEXT NOT NULL DEFAULT 'No AMC',
+  service_scope   TEXT NOT NULL DEFAULT 'Not confirmed',
+  visit_freq      TEXT NOT NULL DEFAULT 'Not set',
   plan_type       TEXT NOT NULL DEFAULT 'Comprehensive'
                   CHECK (plan_type IN ('Comprehensive', 'Preventive', 'Cleaning')),
   start_date      TEXT,
@@ -404,6 +411,9 @@ CREATE TABLE IF NOT EXISTS amc_contracts (
   status          TEXT NOT NULL DEFAULT 'active'
                   CHECK (status IN ('active', 'pending_renewal', 'paused', 'expired', 'completed')),
   notes           TEXT NOT NULL DEFAULT '',
+  remarks         TEXT NOT NULL DEFAULT '',
+  source_label    TEXT NOT NULL DEFAULT '',
+  updated_by      TEXT NOT NULL DEFAULT '',
   visit_count     INTEGER NOT NULL DEFAULT 0,
   created_at      TEXT NOT NULL,
   updated_at      TEXT NOT NULL
@@ -411,5 +421,67 @@ CREATE TABLE IF NOT EXISTS amc_contracts (
 CREATE INDEX IF NOT EXISTS idx_amc_owner ON amc_contracts(owner_id);
 CREATE INDEX IF NOT EXISTS idx_amc_status ON amc_contracts(status);
 CREATE INDEX IF NOT EXISTS idx_amc_next_service ON amc_contracts(next_service_at);
+CREATE INDEX IF NOT EXISTS idx_amc_site_code ON amc_contracts(site_code);
+
+CREATE TABLE IF NOT EXISTS amc_tasks (
+  id              TEXT PRIMARY KEY,
+  site_id         TEXT NOT NULL REFERENCES amc_contracts(id) ON DELETE CASCADE,
+  task_type       TEXT NOT NULL DEFAULT 'Visit' CHECK (task_type IN ('Visit', 'Cleaning')),
+  planned_date    TEXT NOT NULL,
+  assignee_id     TEXT NOT NULL DEFAULT '',
+  assignee_name   TEXT NOT NULL DEFAULT '',
+  status          TEXT NOT NULL DEFAULT 'Scheduled' CHECK (status IN ('Scheduled', 'In progress', 'Hold', 'Done')),
+  hold_reason     TEXT NOT NULL DEFAULT '',
+  started_at      TEXT,
+  completed_at    TEXT,
+  notes           TEXT NOT NULL DEFAULT '',
+  created_by_id   TEXT NOT NULL DEFAULT '',
+  created_by_name TEXT NOT NULL DEFAULT '',
+  created_at      TEXT NOT NULL,
+  updated_by_name TEXT NOT NULL DEFAULT '',
+  updated_at      TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_amc_tasks_site ON amc_tasks(site_id);
+CREATE INDEX IF NOT EXISTS idx_amc_tasks_assignee ON amc_tasks(assignee_id);
+CREATE INDEX IF NOT EXISTS idx_amc_tasks_planned ON amc_tasks(planned_date);
+CREATE INDEX IF NOT EXISTS idx_amc_tasks_status ON amc_tasks(status);
+
+CREATE TABLE IF NOT EXISTS amc_work_entries (
+  id              TEXT PRIMARY KEY,
+  uid             TEXT NOT NULL,
+  task_id         TEXT NOT NULL REFERENCES amc_tasks(id) ON DELETE CASCADE,
+  site_id         TEXT NOT NULL DEFAULT '',
+  kind            TEXT NOT NULL CHECK (kind IN ('start', 'hold', 'resume', 'complete')),
+  work_date       TEXT NOT NULL,
+  at              TEXT NOT NULL,
+  by_name         TEXT NOT NULL,
+  note            TEXT NOT NULL DEFAULT '',
+  hold_reason     TEXT NOT NULL DEFAULT '',
+  checklist_json  TEXT NOT NULL DEFAULT '{}',
+  photos_json     TEXT NOT NULL DEFAULT '[]'
+);
+CREATE UNIQUE INDEX IF NOT EXISTS one_complete_per_amc_task ON amc_work_entries(task_id) WHERE kind='complete';
+CREATE INDEX IF NOT EXISTS idx_amc_work_task ON amc_work_entries(task_id);
+CREATE INDEX IF NOT EXISTS idx_amc_work_site ON amc_work_entries(site_id);
+CREATE TRIGGER IF NOT EXISTS amc_work_no_update BEFORE UPDATE ON amc_work_entries BEGIN SELECT RAISE(ABORT, 'Recorded work cannot be changed'); END;
+CREATE TRIGGER IF NOT EXISTS amc_work_no_delete BEFORE DELETE ON amc_work_entries BEGIN SELECT RAISE(ABORT, 'Recorded work cannot be deleted'); END;
+
+CREATE TABLE IF NOT EXISTS amc_audit_logs (
+  id              INTEGER PRIMARY KEY AUTOINCREMENT,
+  at              TEXT NOT NULL,
+  by_id           TEXT NOT NULL DEFAULT '',
+  by_name         TEXT NOT NULL DEFAULT '',
+  by_role         TEXT NOT NULL DEFAULT '',
+  action          TEXT NOT NULL,
+  entity          TEXT NOT NULL DEFAULT '',
+  summary         TEXT NOT NULL DEFAULT '',
+  details         TEXT NOT NULL DEFAULT '',
+  site_id         TEXT NOT NULL DEFAULT '',
+  task_id         TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_amc_audit_at ON amc_audit_logs(at DESC);
+CREATE TRIGGER IF NOT EXISTS amc_audit_no_update BEFORE UPDATE ON amc_audit_logs BEGIN SELECT RAISE(ABORT, 'Audit log cannot be changed'); END;
+CREATE TRIGGER IF NOT EXISTS amc_audit_no_delete BEFORE DELETE ON amc_audit_logs BEGIN SELECT RAISE(ABORT, 'Audit log cannot be deleted'); END;
+
 
 

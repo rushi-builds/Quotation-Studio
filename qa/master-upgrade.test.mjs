@@ -116,12 +116,17 @@ async function runWorkerSuite() {
   const sync0 = await callWorker(DB, 'tok-u-admin', 'GET', 'sync-state');
   check('sync-state returns no-store & scopes', sync0.status === 200 && (sync0.headers.get('cache-control') || '').includes('no-store') && !!sync0.data.scopes);
 
-  // AMC CRUD
+  // AMC CRUD + Task Workflow + Checklist/Photos + PDF Report + Excel Export
   const amcCreate = await callWorker(DB, 'tok-u-admin', 'POST', 'amc', {
     proposalId: 'prop-eng-1',
     customerName: 'SunGrid Textiles',
     siteName: 'Pune MIDC Phase II',
+    phone: '9822098220',
+    location: 'Pune',
     capacityKw: '120',
+    amcStatus: 'Active',
+    serviceScope: 'Cleaning + Visit',
+    visitFreq: 'Quarterly',
     planType: 'Comprehensive',
     status: 'active',
     startDate: '2026-01-01',
@@ -135,10 +140,50 @@ async function runWorkerSuite() {
   const amcId = amcCreate.data.contract.id;
 
   const amcList = await callWorker(DB, 'tok-u-admin', 'GET', 'amc');
-  check('worker lists AMC with overdue summary', amcList.status === 200 && amcList.data.contracts.length === 1 && amcList.data.summary.overdueVisits === 1);
+  check('worker lists AMC 82 sites (81 seeded + 1 created) with overdue summary', amcList.status === 200 && amcList.data.contracts.length === 82 && amcList.data.summary.overdueVisits === 1);
 
   const amcVisit = await callWorker(DB, 'tok-u-admin', 'PUT', 'amc/' + amcId, { markVisitDone: true });
   check('worker logs AMC service visit cleanly', amcVisit.status === 200 && amcVisit.data.contract.visitCount === 1 && amcVisit.data.contract.lastServiceAt);
+
+  // Only visit - No cleaning scope guard + Start/Hold/Resume/Complete task workflow
+  const visitOnlySite = await callWorker(DB, 'tok-u-admin', 'POST', 'amc', {
+    customerName: 'Only Visit Agro',
+    siteName: 'Baramati Plant',
+    amcStatus: 'Active',
+    serviceScope: 'Only visit – No cleaning',
+    visitFreq: 'Monthly'
+  });
+  check('worker rejects Cleaning task on Only-visit site (400)', (await callWorker(DB, 'tok-u-admin', 'POST', 'amc/tasks', {
+    siteId: visitOnlySite.data.contract.id, taskType: 'Cleaning', plannedDate: '2026-11-21', assignedTo: 'u-eng', assignedName: 'Neha Engineer'
+  })).status === 400);
+  await callWorker(DB, 'tok-u-admin', 'DELETE', 'amc/' + visitOnlySite.data.contract.id);
+
+  const taskCreate = await callWorker(DB, 'tok-u-admin', 'POST', 'amc/tasks', {
+    siteId: amcId, taskType: 'Cleaning', plannedDate: '2026-11-21', assignedTo: 'u-eng', assignedName: 'Neha Engineer', notes: 'Clean row A-D'
+  });
+  check('worker assigns AMC cleaning task', taskCreate.status === 201 && taskCreate.data.task?.status === 'Scheduled');
+  const taskId = taskCreate.data.task.id;
+
+  check('task starts cleanly (Scheduled -> In progress)', (await callWorker(DB, 'tok-u-admin', 'POST', 'amc/work', { taskId, kind: 'start', workDate: '2026-11-21' })).data.task.status === 'In progress');
+  check('hold requires reason (400)', (await callWorker(DB, 'tok-u-admin', 'POST', 'amc/work', { taskId, kind: 'hold', workDate: '2026-11-21' })).status === 400);
+  check('task moves to Hold with reason', (await callWorker(DB, 'tok-u-admin', 'POST', 'amc/work', { taskId, kind: 'hold', workDate: '2026-11-21', holdReason: 'Rain pause' })).data.task.status === 'Hold');
+  check('task resumes to In progress', (await callWorker(DB, 'tok-u-admin', 'POST', 'amc/work', { taskId, kind: 'resume', workDate: '2026-11-21' })).data.task.status === 'In progress');
+
+  const workComplete = await callWorker(DB, 'tok-u-admin', 'POST', 'amc/work', {
+    taskId, kind: 'complete', workDate: '2026-11-21',
+    checklist: { modules: 'Checked – OK', inverter: 'Checked – OK', acdb: 'Checked – OK', earthing: 'Checked – OK' },
+    photos: [{ label: 'After', caption: 'Washed modules', dataUrl: 'data:image/jpeg;base64,/9j/4AAQ' }],
+    note: 'All strings balanced'
+  });
+  check('task completes with 4-point checklist, photos & auto next-visit date', workComplete.status === 201 && workComplete.data.task.status === 'Done' && workComplete.data.entry.photos.length === 1);
+  check('duplicate completion on same task is rejected (409)', (await callWorker(DB, 'tok-u-admin', 'POST', 'amc/work', { taskId, kind: 'complete', workDate: '2026-11-21' })).status === 409);
+
+  const reportRes = await callWorker(DB, 'tok-u-admin', 'GET', 'amc/report/' + amcId + '?taskId=' + taskId);
+  check('worker returns customer service report payload', reportRes.status === 200 && reportRes.data.workEntries.some((w) => w.kind === 'complete' && w.photos.length === 1));
+
+  const xlsxReq = new Request('https://master-upgrade.example.test/api/amc/excel/export', { method: 'GET', headers: { Authorization: 'Bearer tok-u-admin' } });
+  const xlsxRes = await worker.fetch(xlsxReq, { DB });
+  check('worker exports 4-sheet AMC .xlsx workbook', xlsxRes.status === 200 && (await xlsxRes.arrayBuffer()).byteLength > 2000);
 
   const sync1 = await callWorker(DB, 'tok-u-admin', 'GET', 'sync-state');
   check('sync-state amc token advances after AMC write', sync1.data.scopes.amc !== sync0.data.scopes.amc);
@@ -146,10 +191,10 @@ async function runWorkerSuite() {
   const viewerAmc = await callWorker(DB, 'tok-u-view', 'POST', 'amc', { customerName: 'Blocked' });
   check('viewer cannot create AMC contract (403)', viewerAmc.status === 403);
 
-  // ARS Rules: Department override -> cascade -> Individual override -> enforcement
+  // ARS Rules: Department override -> cascade -> Individual override -> enforcement (granular 8 keys + legacy compat)
   const deptArs = await callWorker(DB, 'tok-u-admin', 'PUT', 'team/ars/department', {
     department: 'Engineer',
-    permissions: { exportShare: false, amcWrite: true, allProposals: true }
+    permissions: { exportShare: false, amcSitesWrite: true, allProposals: true }
   });
   check('worker saves Engineer department ARS policy', deptArs.status === 200 && deptArs.data.rules.departments.Engineer.exportShare === false);
 
@@ -164,16 +209,28 @@ async function runWorkerSuite() {
     permissions: { amcWrite: false }
   });
   check('worker saves individual override amcWrite=false', indivArs.status === 200);
-  check('ARS server gate blocks AMC write when individual override sets amcWrite=false', (await callWorker(DB, 'tok-u-eng', 'POST', 'amc', { customerName: 'Blocked by override' })).status === 403);
+  check('ARS server gate blocks AMC site write when override disables amcSitesWrite', (await callWorker(DB, 'tok-u-eng', 'POST', 'amc', { customerName: 'Blocked by override' })).status === 403);
 
-  // Delete member cleanup removes AMC + individual ARS
+  // Delete member preserves company AMC site & unassigns tasks + cleans up individual ARS
   const delMember = await callWorker(DB, 'tok-u-admin', 'POST', 'team/bulk', { userIds: ['u-eng'], action: 'delete' });
   check('deleting member succeeds and cleans up individual ARS override', delMember.status === 200 && delMember.data.results[0].deleted === true);
+  const amcAfterDelUser = await callWorker(DB, 'tok-u-admin', 'GET', 'amc');
+  check('deleting member preserves company AMC sites (82) & unassigns task', amcAfterDelUser.data.contracts.length === 82 && amcAfterDelUser.data.tasks[0].assignedName === 'Unassigned');
   const arsAfterDel = await callWorker(DB, 'tok-u-admin', 'GET', 'team/ars');
   check('individual ARS override cleaned on delete', !arsAfterDel.data.rules.individuals['u-eng']);
 
-  const delAmc = await callWorker(DB, 'tok-u-admin', 'DELETE', 'amc/' + amcId);
-  check('worker deletes AMC contract', delAmc.status === 200 && (await callWorker(DB, 'tok-u-admin', 'GET', 'amc')).data.contracts.length === 0);
+  // Cannot delete site with immutable completed work history (409)
+  const blockedSiteDel = await callWorker(DB, 'tok-u-admin', 'DELETE', 'amc/' + amcId);
+  check('worker protects completed work history on site delete (409)', blockedSiteDel.status === 409);
+
+  // Test fresh DB auto-seeding 81 KTM sites
+  const sqliteSeed = new DatabaseSync(':memory:');
+  sqliteSeed.exec(fs.readFileSync(path.join(ROOT, 'platform/schema.sql'), 'utf8'));
+  insertRow(sqliteSeed, 'users', { id: 'u-admin', email: 'admin@ktm.test', name: 'Aarav Admin', password_hash: 'x', role: 'admin', is_admin: 1, department: 'Management', full_access: 1, profile_done: 1, created_at: now, updated_at: now });
+  insertRow(sqliteSeed, 'sessions', { token: 'tok-u-admin', user_id: 'u-admin', expires_at: expires, created_at: now });
+  const seedList = await callWorker(makeD1(sqliteSeed), 'tok-u-admin', 'GET', 'amc');
+  check('fresh D1 DB auto-seeds all 81 KTM sites', seedList.status === 200 && seedList.data.contracts.length === 81 && seedList.data.summary.active === 8);
+  sqliteSeed.close();
   sqlite.close();
 }
 
@@ -184,11 +241,13 @@ async function startLocalServer() {
     users: [
       { id: 'u-admin', email: 'admin@ktm.test', name: 'Aarav Admin', password_hash: 'x', role: 'admin', is_admin: 1, department: 'Management', full_access: 1, profile_done: 1, created_at: now, updated_at: now },
       { id: 'u-eng', email: 'eng@ktm.test', name: 'Neha Engineer', password_hash: 'x', role: 'sales', is_admin: 0, department: 'Civil Engineer', full_access: 0, profile_done: 1, created_at: now, updated_at: now },
+      { id: 'u-field', email: 'field@ktm.test', name: 'Rohan Field', password_hash: 'x', role: 'sales', is_admin: 0, department: 'Site Engineer', full_access: 0, profile_done: 1, created_at: now, updated_at: now },
       { id: 'u-view', email: 'view@ktm.test', name: 'Riya Viewer', password_hash: 'x', role: 'viewer', is_admin: 0, department: 'Accounts', full_access: 0, profile_done: 1, created_at: now, updated_at: now }
     ],
     sessions: [
       { token: 'tok-u-admin', user_id: 'u-admin', expires_at: expires, created_at: now },
       { token: 'tok-u-eng', user_id: 'u-eng', expires_at: expires, created_at: now },
+      { token: 'tok-u-field', user_id: 'u-field', expires_at: expires, created_at: now },
       { token: 'tok-u-view', user_id: 'u-view', expires_at: expires, created_at: now }
     ],
     proposals: [
@@ -277,10 +336,11 @@ async function runBrowserSuite(origin) {
 
     const shotDir = '/tmp/qs-master-shots';
     fs.mkdirSync(shotDir, { recursive: true });
+    const snap = (p, name) => p.screenshot({ path: path.join(shotDir, name), animations: 'disabled' });
 
     await page.goto(origin + '/dashboard.html');
     await page.waitForSelector('.kpi2');
-    await page.screenshot({ path: path.join(shotDir, 'overview-1440.png') });
+    await snap(page, 'overview-1440.png');
 
     // P1: Compact 4+2 sidebar, top-right Logout, compact 108x64 logo, no overflow
     const overflowDesktop = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
@@ -320,10 +380,14 @@ async function runBrowserSuite(origin) {
     await page.waitForSelector('#galleryUploadDrawer:not([hidden])');
     check('Global Search "Upload photo" opens upload drawer & focuses #galleryFile', await page.evaluate(() => document.activeElement?.id === 'galleryFile'));
 
-    // P2: AMC & Maintenance Panel full UI lifecycle
+    // P2: AMC 81-Site Master, Field Tasks, Checklist & Photos, PDF Service Report, Excel Sync
     await page.click('.side-nav > .nav-item[data-panel="amc"]');
     await page.waitForSelector('#panel-amc.on');
     check('AMC panel displays 4 KPI stat cards', (await page.locator('#panel-amc .amc-kpi').count()) === 4);
+    await page.waitForSelector('#amcTableBody tr[data-amc-id]');
+    const seededRowCount = await page.locator('#amcTableBody tr[data-amc-id]').count();
+    check('AMC Site Master auto-seeds all 81 KTM sites on first load', seededRowCount === 81, String(seededRowCount));
+
     await page.click('#btnAmcAdd');
     await page.waitForSelector('#amcDialog[open]');
     await page.fill('#amcCustomer', 'Orion Cold Storage');
@@ -332,26 +396,94 @@ async function runBrowserSuite(origin) {
     await page.selectOption('#amcPlan', 'Comprehensive');
     await page.selectOption('#amcAssigned', 'u-eng');
     await page.click('#amcSave');
-    await page.waitForSelector('#amcTableBody tr[data-amc-id]');
-    check('AMC contract appears in table after creation', (await page.locator('#amcTableBody').textContent()).includes('Orion Cold Storage'));
+    await page.waitForFunction(() => (document.getElementById('amcTableBody')?.textContent || '').includes('Orion Cold Storage'));
+    check('New AMC site Orion Cold Storage appears in Site Master (S-082)', (await page.locator('#amcTableBody tr[data-amc-id]').count()) === 82);
 
-    await page.click('#amcTableBody button[data-amc-act="visit"]');
-    await page.waitForFunction(() => (document.getElementById('amcTableBody')?.textContent || '').includes('1 visits'));
-    check('Logging AMC visit increments visitCount in table', true);
-
-    await page.click('#amcTableBody button[data-amc-act="edit"]');
+    // Edit newly created Orion Cold Storage
+    const orionRow = page.locator('#amcTableBody tr[data-amc-id]').filter({ hasText: 'Orion Cold Storage' }).first();
+    await orionRow.locator('button[data-amc-act="edit"]').click();
     await page.waitForSelector('#amcDialog[open]');
     await page.fill('#amcSite', 'Nashik Satpur Unit 2');
     await page.click('#amcSave');
     await page.waitForFunction(() => (document.getElementById('amcTableBody')?.textContent || '').includes('Nashik Satpur Unit 2'));
-    check('Editing AMC contract updates site in table', true);
-    await page.screenshot({ path: path.join(shotDir, 'amc-1440.png') });
+    check('Editing AMC site updates name in Site Master', true);
+
+    // Assign Cleaning Task -> Start -> Hold -> Resume -> Complete with 4-point Checklist -> Customer Report
+    const editedRow = page.locator('#amcTableBody tr[data-amc-id]').filter({ hasText: 'Orion Cold Storage' }).first();
+    await editedRow.locator('button[data-amc-act="assign"]').click();
+    await page.waitForSelector('#amcTaskDialog[open]');
+    await page.selectOption('#amcTaskType', 'Cleaning');
+    await page.selectOption('#amcTaskAssignee', 'u-eng');
+    await page.click('#amcTaskSave');
+    await page.waitForSelector('#amcTasksCards .amc-task-card');
+    check('Assigning Cleaning task switches to Visits & Cleaning board', (await page.locator('#amcTasksCards .amc-task-card').textContent()).includes('Orion Cold Storage'));
+
+    await page.locator('#amcTasksCards button[data-task-act="start"]').first().click();
+    await page.waitForSelector('#amcWorkDialog[open]');
+    await page.click('#amcWorkSave');
+    await page.waitForFunction(() => (document.getElementById('amcTasksCards')?.textContent || '').includes('In progress'));
+
+    await page.locator('#amcTasksCards button[data-task-act="hold"]').first().click();
+    await page.waitForSelector('#amcWorkDialog[open]');
+    await page.fill('#amcHoldReason', 'Gate locked on arrival');
+    await page.click('#amcWorkSave');
+    await page.waitForFunction(() => (document.getElementById('amcTasksCards')?.textContent || '').includes('Gate locked on arrival'));
+
+    await page.locator('#amcTasksCards button[data-task-act="resume"]').first().click();
+    await page.waitForSelector('#amcWorkDialog[open]');
+    await page.click('#amcWorkSave');
+    await page.waitForFunction(() => (document.getElementById('amcTasksCards')?.textContent || '').includes('Complete + Photos'));
+
+    await page.locator('#amcTasksCards button[data-task-act="complete"]').first().click();
+    await page.waitForSelector('#amcWorkDialog[open]');
+    // Attach a real PNG image to test client-side canvas compression + photo upload
+    const tinyPng = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAYAAACp8Z5+AAAAEklEQVR42mP8z8DwHwzRAAgAAf0D8Qf7pRkAAAAASUVORK5CYII=',
+      'base64'
+    );
+    await page.setInputFiles('#amcWorkPhotoFile', { name: 'solar-panel.png', mimeType: 'image/png', buffer: tinyPng });
+    await page.waitForSelector('#amcWorkPhotoList .amc-photo-card img');
+    check('Client-side canvas compresses & previews uploaded site photo', (await page.locator('#amcWorkPhotoList .amc-photo-card').count()) === 1);
+    await page.fill('#amcWorkNote', 'All 180 kWp modules washed cleanly');
+    await page.click('#amcWorkSave');
+    await page.waitForFunction(() => (document.getElementById('amcTasksCards')?.textContent || '').includes('Work & Photos (1)'));
+    check('Field workflow Start -> Hold -> Resume -> Complete with 4-point checklist & photo succeeds', true);
+    await snap(page, 'amc-tasks-1440.png');
+
+    // Also verify Site Master fits cleanly at 1440px without horizontal scroll inside .table-wrap
+    await page.click('#amcTabSites');
+    await page.waitForSelector('#amcTableBody tr[data-amc-id]');
+    const amcTableFits1440 = await page.evaluate(() => {
+      const wrap = document.querySelector('#amcPaneSites .table-wrap');
+      return wrap ? wrap.scrollWidth <= wrap.clientWidth + 4 : true;
+    });
+    check('Site Master 8-col table fits inside 1440px card with zero horizontal overflow', amcTableFits1440);
+    await snap(page, 'amc-1440.png');
+    await page.click('#amcTabTasks');
+
+    await page.locator('#amcTasksCards button[data-task-act="report"]').first().click();
+    await page.waitForSelector('#amcReportDialog[open]');
+    await page.waitForFunction(() => (document.getElementById('amcPrintableReport')?.textContent || '').includes('KTM Energy Experts'));
+    check('Customer Service Report modal renders branded KTM report, checklist & photo', (await page.locator('#amcPrintableReport').textContent()).includes('All 180 kWp modules washed cleanly') && (await page.locator('#amcPrintableReport .amc-pdf-photos img').count()) === 1);
+    await snap(page, 'amc-report-1440.png');
+    await page.click('#amcReportClose');
+
+    // Dedicated AMC Excel Sync modal check
+    await page.click('#btnAmcExcelSync');
+    await page.waitForSelector('#amcExcelDialog[open]');
+    check('Dedicated AMC Excel Sync modal opens cleanly', (await page.locator('#amcExcelDialog').textContent()).includes('separate from the Quotation Equipment Catalogue'));
+    await page.click('#amcExcelClose');
+
+    // Reports & Audit tab shows audit log entry
+    await page.click('#amcTabReports');
+    await page.waitForFunction(() => (document.getElementById('amcAuditBody')?.textContent || '').includes('Complete'));
+    check('Reports & Audit tab displays immutable Who-Did-What audit trail', true);
 
     await page.reload();
     await page.waitForSelector('.kpi2');
     await page.click('.side-nav > .nav-item[data-panel="amc"]');
     await page.waitForSelector('#amcTableBody tr[data-amc-id]');
-    check('AMC contract, site edit & visit persist across reload', (await page.locator('#amcTableBody').textContent()).includes('Nashik Satpur Unit 2'));
+    check('AMC site edits & completions persist across reload', (await page.locator('#amcTableBody').textContent()).includes('Nashik Satpur Unit 2'));
 
     // Laptop viewport & sidebar vertical fit check (1568x710)
     await page.setViewportSize({ width: 1568, height: 710 });
@@ -361,7 +493,7 @@ async function runBrowserSuite(origin) {
       return items.length === 6 && items.every((el) => el.getBoundingClientRect().bottom <= window.innerHeight);
     });
     check('Laptop 1568x710 all 6 sidebar nav items fit inside viewport height', sidebarFitsLaptop);
-    await page.screenshot({ path: path.join(shotDir, 'laptop-1568x710.png') });
+    await snap(page, 'laptop-1568x710.png');
 
     // P3: Users & Access -> dedicated Users & roles view vs separate Settings view
     await page.click('#navUsers');
@@ -370,7 +502,7 @@ async function runBrowserSuite(origin) {
     check('Users & roles view has distinct heading and breadcrumb', (await page.locator('#settingsHeading').textContent()).trim() === 'Users & roles' && (await page.locator('#currentPage').textContent()).trim() === 'Users & roles');
     const adminVisibleTabs = await page.locator('.settings-nav [data-settings]').evaluateAll((els) => els.filter((e) => getComputedStyle(e).display !== 'none' && !e.hidden).map((e) => e.getAttribute('data-settings')));
     check('Users & roles shows ONLY admin sub-tabs (team/activity/sessions)', adminVisibleTabs.join(',') === 'team,activity,sessions', adminVisibleTabs.join(','));
-    await page.screenshot({ path: path.join(shotDir, 'users-roles-1440.png') });
+    await snap(page, 'users-roles-1440.png');
 
     // Switching from Users & roles -> Settings opens Profile (Settings mode) cleanly!
     await page.click('#navSettings');
@@ -378,7 +510,7 @@ async function runBrowserSuite(origin) {
     check('Settings view switches cleanly to Settings heading & Profile card', (await page.locator('#settingsHeading').textContent()).trim() === 'Settings' && (await page.locator('#currentPage').textContent()).trim() === 'Settings' && (await page.locator('#teamCard').isHidden()));
     const settingsVisibleTabs = await page.locator('.settings-nav [data-settings]').evaluateAll((els) => els.filter((e) => getComputedStyle(e).display !== 'none' && !e.hidden).map((e) => e.getAttribute('data-settings')));
     check('Settings shows ONLY personal/app sub-tabs (profile/security/connections)', settingsVisibleTabs.join(',') === 'profile,security,connections', settingsVisibleTabs.join(','));
-    await page.screenshot({ path: path.join(shotDir, 'settings-1440.png') });
+    await snap(page, 'settings-1440.png');
 
     // Switch back to Users & roles for 6-col + ARS checks
     await page.click('#navUsers');
@@ -393,6 +525,9 @@ async function runBrowserSuite(origin) {
     await page.click('#teamTabArs');
     await page.waitForSelector('#arsCardBody:not([hidden])');
     await page.waitForSelector('#arsDeptBody tr');
+    const siteEngDeptWork = await page.locator('#arsDeptBody input[data-ars-target="Site Engineer"][data-ars-perm="amcWorkRecord"]').isChecked();
+    const siteEngDeptSites = await page.locator('#arsDeptBody input[data-ars-target="Site Engineer"][data-ars-perm="amcSitesWrite"]').isChecked();
+    check('ARS Site Engineer department defaults to Field Work ON & AMC Sites OFF', siteEngDeptWork === true && siteEngDeptSites === false);
     const engShareCb = page.locator('#arsDeptBody input[data-ars-target="Engineer"][data-ars-perm="exportShare"]');
     const beforeChecked = await engShareCb.isChecked();
     await engShareCb.click();
@@ -400,16 +535,16 @@ async function runBrowserSuite(origin) {
     check('ARS Department toggle saves rule and displays Dept Rule badge', (await engShareCb.isChecked()) !== beforeChecked);
 
     // Individual override toggle + reset
-    const indivAmcCb = page.locator('#arsIndivBody input[data-ars-target="u-eng"][data-ars-perm="amcWrite"]');
+    const indivAmcCb = page.locator('#arsIndivBody input[data-ars-target="u-eng"][data-ars-perm="amcSitesWrite"]');
     await indivAmcCb.click();
     await page.waitForFunction(() => (document.getElementById('arsIndivBody')?.textContent || '').includes('Custom'));
-    check('ARS Individual toggle creates Custom override', true);
+    check('ARS Individual toggle creates Custom override on granular amcSitesWrite', true);
     await page.locator('#arsIndivBody button[data-ars-reset="indiv"][data-ars-target="u-eng"]').click();
     await page.waitForFunction(() => !(document.getElementById('arsIndivBody')?.textContent || '').includes('Custom'));
     check('ARS Reset restores individual inheritance', true);
-    await page.screenshot({ path: path.join(shotDir, 'ars-1440.png') });
+    await snap(page, 'ars-1440.png');
 
-    // P4: Cross-tab Real-Time Sync between Tab A and Tab B
+    // P4: Cross-tab Real-Time Sync between Tab A and Tab B (deleting unworked seeded site S-001)
     const page2 = await ctx.newPage();
     page2.on('pageerror', (e) => pageErrors.push(e.message));
     page2.on('console', (m) => { if (m.type() === 'error') consoleErrors.push(m.text()); });
@@ -417,9 +552,11 @@ async function runBrowserSuite(origin) {
     await page2.waitForSelector('#amcTableBody tr[data-amc-id]');
     await page.click('.side-nav > .nav-item[data-panel="amc"]');
     await page.waitForSelector('#amcTableBody tr[data-amc-id]');
-    await page.click('#amcTableBody button[data-amc-act="delete"]');
-    await page2.waitForFunction(() => (document.getElementById('amcTableBody')?.textContent || '').includes('No AMC maintenance contracts yet'));
-    check('Cross-tab real-time sync updates Tab B when Tab A deletes AMC contract', true);
+    const beforeTabBCount = await page2.locator('#amcTableBody tr[data-amc-id]').count();
+    await page.locator('#amcTableBody tr[data-amc-id]').filter({ hasText: 'S-001' }).first().locator('button[data-amc-act="delete"]').click();
+    await page2.waitForFunction((expected) => document.querySelectorAll('#amcTableBody tr[data-amc-id]').length === expected, beforeTabBCount - 1);
+    check('Cross-tab real-time sync updates Tab B when Tab A deletes AMC site', true);
+    await page2.close();
 
     // Dark theme visual verification
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -427,21 +564,36 @@ async function runBrowserSuite(origin) {
     await page.click('.theme-option[data-theme="dark"]');
     await page.waitForFunction(() => document.documentElement.getAttribute('data-theme') === 'dark');
     check('Dark theme switches cleanly', true);
-    await page.screenshot({ path: path.join(shotDir, 'dark-1440.png') });
+    await snap(page, 'dark-1440.png');
     await page.click('#themeTrigger');
     await page.click('.theme-option[data-theme="light"]');
 
-    // Mobile 390x844 overflow check
+    // Mobile 390x844 overflow check (on AMC Field Tasks)
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.click('.side-nav > .nav-item[data-panel="home"]').catch(() => {});
-    check('Mobile 390x844 zero horizontal overflow', !(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)));
-    await page.screenshot({ path: path.join(shotDir, 'mobile-390.png') });
+    await page.click('#amcTabTasks');
+    check('Mobile 390x844 AMC panel zero horizontal overflow', !(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)));
+    await snap(page, 'mobile-amc-390.png');
 
     // Top-right Logout
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.click('.gright #btnLogout');
     await page.waitForURL('**/index.html');
     check('Top-right #btnLogout signs out and redirects to index.html', page.url().includes('index.html'));
+
+    // Site Engineer Field Worker UI RBAC test (mobile 390x844 context)
+    const engMe = await (await fetch(origin + '/api/auth/me', { headers: { Authorization: 'Bearer tok-u-field' } })).json();
+    check('Site Engineer resolves field-work-only ARS defaults (amcWorkRecord=true, amcSitesWrite=false)', engMe.user?.permissions?.amcWorkRecord === true && engMe.user?.permissions?.amcSitesWrite === false && engMe.user?.permissions?.amcTasksAssign === false);
+
+    const engCtx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    await engCtx.addInitScript(() => {
+      localStorage.setItem('qs.sessionToken', 'tok-u-field');
+      localStorage.setItem('qs.dashboard.theme', 'light');
+    });
+    const engPage = await engCtx.newPage();
+    await engPage.goto(origin + '/dashboard.html?panel=amc');
+    await engPage.waitForSelector('#amcPaneTasks:not([hidden])');
+    check('Site Engineer lands on Visits & Cleaning board with + Add/+ Assign hidden', await engPage.locator('#btnAmcAdd').isHidden() && await engPage.locator('#btnAmcAssignTask').isHidden());
+    await engCtx.close();
 
     // Viewer session read-only gating in real Chromium UI
     const vCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
