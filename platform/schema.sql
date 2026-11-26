@@ -42,6 +42,14 @@ CREATE TABLE IF NOT EXISTS users (
      power still comes from `role`, `full_access` and ADMIN_EMAIL. Existing
      databases gain it via migrations/017-departments.sql. */
   department    TEXT NOT NULL DEFAULT '',
+  /* Profile avatar (browser-cropped JPEG/PNG/WebP data URL, capped at 60 KB) + stamp for immutable ETag cache. */
+  photo         TEXT NOT NULL DEFAULT '',
+  photo_at      INTEGER NOT NULL DEFAULT 0,
+  /* Synced theme preference ('light' | 'dark' | 'system' | ''), email opt-out, soft-disable, and activity tracking. */
+  theme         TEXT NOT NULL DEFAULT '',
+  mail_off      INTEGER NOT NULL DEFAULT 0,
+  disabled      INTEGER NOT NULL DEFAULT 0,
+  last_seen     TEXT NOT NULL DEFAULT '',
   created_at    TEXT NOT NULL,
   updated_at    TEXT NOT NULL
 );
@@ -82,6 +90,9 @@ CREATE INDEX IF NOT EXISTS idx_password_resets_user ON password_resets(user_id);
 CREATE TABLE IF NOT EXISTS sessions (
   token      TEXT PRIMARY KEY,
   user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  device     TEXT NOT NULL DEFAULT '',
+  ip         TEXT NOT NULL DEFAULT '',
+  last_seen  TEXT NOT NULL DEFAULT '',
   expires_at TEXT NOT NULL,
   created_at TEXT NOT NULL
 );
@@ -483,5 +494,20 @@ CREATE INDEX IF NOT EXISTS idx_amc_audit_at ON amc_audit_logs(at DESC);
 CREATE TRIGGER IF NOT EXISTS amc_audit_no_update BEFORE UPDATE ON amc_audit_logs BEGIN SELECT RAISE(ABORT, 'Audit log cannot be changed'); END;
 CREATE TRIGGER IF NOT EXISTS amc_audit_no_delete BEFORE DELETE ON amc_audit_logs BEGIN SELECT RAISE(ABORT, 'Audit log cannot be deleted'); END;
 
+-- Access & Mail Opt-out Requests (submitted by members; decided by admins/team managers).
+CREATE TABLE IF NOT EXISTS access_requests (
+  id          TEXT PRIMARY KEY,
+  user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  kind        TEXT NOT NULL DEFAULT 'access' CHECK (kind IN ('access', 'mail')),
+  perm_key    TEXT NOT NULL DEFAULT '',
+  reason      TEXT NOT NULL DEFAULT '',
+  status      TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'denied')),
+  decided_by  TEXT NOT NULL DEFAULT '',
+  decided_at  TEXT NOT NULL DEFAULT '',
+  note        TEXT NOT NULL DEFAULT '',
+  created_at  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_access_requests_user ON access_requests(user_id);
+CREATE INDEX IF NOT EXISTS idx_access_requests_status ON access_requests(status);
 
 

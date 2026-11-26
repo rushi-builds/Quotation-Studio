@@ -170,8 +170,28 @@
     if (!user) return false;
     const r = String(user.role || '').toLowerCase();
     const isAdminOrOwner = !!(user.isAdmin || r === 'admin' || r === 'owner');
-    if (!isAdminOrOwner) return false;
-    return user.canManageTeam != null ? !!user.canManageTeam : true;
+    if (isAdminOrOwner) return user.canManageTeam != null ? !!user.canManageTeam : true;
+    return arsPerm('teamAccess') === true;
+  }
+
+  function avatarInnerHtml(entity, fallbackChar) {
+    const initial = escapeHtml((String((entity && (entity.name || entity.userName)) || fallbackChar || 'U').trim().charAt(0) || 'U').toUpperCase());
+    if (entity && (entity.hasPhoto || entity.photoUrl)) {
+      const url = entity.photoUrl
+        ? entity.photoUrl
+        : ('/api/avatar/' + encodeURIComponent(entity.id) + (entity.photoAt ? '?v=' + encodeURIComponent(entity.photoAt) : ''));
+      return '<img class="av-img" src="' + escapeHtml(url) + '" alt="" onerror="this.remove()"><span>' + initial + '</span>';
+    }
+    return initial;
+  }
+
+  function applyDashboardTheme(themeVal) {
+    if (!['light', 'dark', 'system'].includes(themeVal)) return;
+    const sel = $('dashboardTheme');
+    if (sel && sel.value !== themeVal) {
+      sel.value = themeVal;
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+    }
   }
 
   function isSystemAdminUser(u) {
@@ -419,8 +439,13 @@
           ? (dept ? (/^(super\s*admin|admin)$/i.test(dept) ? dept : 'Admin · ' + dept) : (custom || 'Admin'))
           : (dept || custom || chipFallback[user.roleLabel] || user.roleLabel || user.role || '');
       }
-      if ($('userAv')) $('userAv').textContent = (user.name || 'U').trim().charAt(0).toUpperCase();
+      if ($('userAv')) $('userAv').innerHTML = avatarInnerHtml(user, 'U');
     }
+    if ($('profileSymbolAvatar')) {
+      $('profileSymbolAvatar').innerHTML = user.hasPhoto ? avatarInnerHtml(user, '◎') : '◎';
+      $('profileSymbolAvatar').classList.toggle('has-photo', !!user.hasPhoto);
+    }
+    if ($('btnRemovePhoto')) $('btnRemovePhoto').hidden = !user.hasPhoto;
     $('settingsName').textContent = user.name || '—';
     $('settingsEmail').textContent = user.email || '—';
     if ($('settingsDept')) {
@@ -444,6 +469,10 @@
     wireAdminPanels();
     wireAmcHandlers();
     wireArsHandlers();
+    wireAvatarCropper();
+    wireProfileExtras();
+    wireSecurityExtras();
+    wireThemeCloudSync();
     /* Show/hide the Add Member button based on management permission. */
     if ($('btnAddMember')) $('btnAddMember').hidden = !canManage();
     /* Own pencil stays visible for everyone; only the affordance changes. */
@@ -459,6 +488,12 @@
     if ($('profileInstagram')) $('profileInstagram').value = user.instagram || '';
     if ($('profileLinkedin')) $('profileLinkedin').value = user.linkedin || '';
     if ($('profileCustom')) $('profileCustom').value = user.custom || '';
+    if ($('profileThemeSelect')) $('profileThemeSelect').value = user.theme || '';
+    if (user.theme && ['light', 'dark', 'system'].includes(user.theme)) {
+      applyDashboardTheme(user.theme);
+    }
+    syncProfileMailControls();
+    renderProfileAccessCard();
     refreshProfileNudge();
     if ($('profileSaveMsg')) $('profileSaveMsg').textContent = '';
     if ($('currPassword')) $('currPassword').value = '';
@@ -627,9 +662,16 @@
     const settingsNav = document.querySelector('.nav-item[data-panel="settings"]');
     if (settingsNav) settingsNav.classList.toggle('on', !adminMode);
     if (navMatch && navMatch.closest('details')) navMatch.closest('details').open = true;
+    if (section === 'profile') {
+      renderProfileAccessCard();
+    }
+    if (section === 'security') {
+      loadMySessions();
+    }
     if (section === 'team' && canManage()) {
       refreshTeamPanel();
       if ($('teamTabArs')?.classList.contains('on')) refreshArsPanel();
+      if ($('teamTabRequests')?.classList.contains('on')) loadAccessRequests();
     }
     if (section === 'activity' && canManage()) loadActivityLog();
     if (section === 'sessions' && canManage()) loadSessions();
@@ -1405,9 +1447,12 @@
       if (href) { el.href = href; el.hidden = false; }
       else { el.removeAttribute('href'); el.hidden = true; }
     };
-    set('miAvatar', (String(m.name || '?').trim().charAt(0) || '?').toUpperCase());
+    if ($('miAvatar')) {
+      $('miAvatar').innerHTML = avatarInnerHtml(m, '?');
+      $('miAvatar').classList.toggle('has-photo', !!m.hasPhoto);
+    }
     set('miName', m.name || '—');
-    set('miSubtitle', m.department ? m.department + ' · ' + powerLabel(pwr) : powerLabel(pwr));
+    set('miSubtitle', (m.department ? m.department + ' · ' + powerLabel(pwr) : powerLabel(pwr)) + (m.disabled ? ' · Disabled' : ''));
     /* Every member receives these fields — the eye opens the same card for
        everyone — so this is an honest reading of the row, never an unhide. */
     set('miEmail', m.email || 'Not shared');
@@ -1424,7 +1469,7 @@
        becomes WhatsApp, the account address becomes the mail link, and an
        empty value hides the pill rather than greying it out. */
     applyAvatarTint($('miAvatar'), m.email || m.name);
-    const st = statusOf(m.lastLogin);
+    const st = m.disabled ? { text: 'Account disabled', live: false } : statusOf(m.lastLogin);
     if ($('miStatus')) $('miStatus').textContent = st.text;
     if ($('miStatusDot')) $('miStatusDot').classList.toggle('is-live', st.live);
     setLink('miWa', waHref(m.phone));
@@ -1442,6 +1487,11 @@
       const targetRowAdmin = !!(m.isAdmin || String(m.role || '').toLowerCase() === 'admin');
       const blockedTarget = (targetSysAdmin && (!user || m.id !== user.id)) || (targetRowAdmin && !(user && user.isAdmin));
       manage.hidden = !teamCanManage || blockedTarget;
+    }
+    const disBtn = $('miToggleDisable');
+    if (disBtn) {
+      disBtn.hidden = !!(user && m.id === user.id);
+      disBtn.textContent = m.disabled ? 'Enable user' : 'Disable user';
     }
     /* Sign-in times answer "when was this person last active". An owner/admin
        may read everyone's; every other account reads its OWN row and nothing
@@ -1682,7 +1732,7 @@
               ? '<td class="team-check-cell"><input type="checkbox" class="team-checkbox team-bulk-check-locked" disabled aria-label="' + escapeHtml(m.name) + ' cannot be selected"></td>'
               : '<td class="team-check-cell"><input type="checkbox" class="team-checkbox team-bulk-check" data-bulk-id="' + escapeHtml(m.id) + '" aria-label="Select ' + escapeHtml(m.name) + '"></td>')
           : '';
-        const nameCell = '<td class="team-name-cell"><span class="team-member-name">' + escapeHtml(m.name) + '</span>' + contact + '</td>';
+        const nameCell = '<td class="team-name-cell"><div class="team-member-head"><span class="team-mini-av' + (m.hasPhoto ? ' has-photo' : '') + '" aria-hidden="true">' + avatarInnerHtml(m, '?') + '</span><span class="team-member-name">' + escapeHtml(m.name) + '</span>' + (m.disabled ? '<span class="badge expired">Disabled</span>' : '') + '</div>' + contact + '</td>';
         const roleText = roleLabel(m);
         const deptText = String(m.department || '').trim();
         const showDeptSub = Boolean(deptText && deptText.toLowerCase() !== String(roleText || '').toLowerCase());
@@ -2921,6 +2971,7 @@
         const instagram = (($('profileInstagram') && $('profileInstagram').value) || '').trim();
         const linkedin = (($('profileLinkedin') && $('profileLinkedin').value) || '').trim();
         const custom = (($('profileCustom') && $('profileCustom').value) || '').trim();
+        const themeSel = $('profileThemeSelect');
         const msg = $('profileSaveMsg');
         if (msg) msg.textContent = '';
         if (!name) {
@@ -2933,6 +2984,11 @@
         const isAdminUser = !!(user && user.isAdmin);
         const isSysAdmin = isSystemAdminUser(user);
         const payload = { name, phone, instagram, linkedin, custom };
+        if (themeSel && ['light', 'dark', 'system'].includes(themeSel.value)) {
+          payload.theme = themeSel.value;
+        } else if (themeSel && themeSel.value === '') {
+          payload.theme = '';
+        }
         let nextRole = null;
         let nextTitle = '';
         let roleChanged = false;
@@ -3029,6 +3085,34 @@
        re-render of the table can never stack a second listener. */
     if ($('memberInfoClose')) $('memberInfoClose').addEventListener('click', () => closeDialog('memberInfo'));
     if ($('miDelete')) $('miDelete').addEventListener('click', askRemoveMember);
+    if ($('miToggleDisable')) {
+      $('miToggleDisable').addEventListener('click', async () => {
+        const m = memberInFocus;
+        if (!m || !canManage()) return;
+        const willDisable = !m.disabled;
+        const ok = await confirmDialog({
+          title: willDisable ? 'Disable this account?' : 'Re-enable this account?',
+          body: willDisable
+            ? ((m.name || m.email) + ' will be signed out immediately and blocked from logging in.')
+            : ((m.name || m.email) + ' will be allowed to sign in again.'),
+          confirm: willDisable ? 'Disable user' : 'Enable user'
+        });
+        if (!ok) return;
+        $('miToggleDisable').disabled = true;
+        try {
+          const out = await api.setMemberDisabled(m.id, willDisable);
+          if (out && out.member) Object.assign(m, out.member);
+          openMemberInfo(m.id);
+          await refreshTeamPanel();
+          loadAdminStats();
+          toast(willDisable ? 'Account disabled' : 'Account re-enabled', 'ok');
+        } catch (err) {
+          toast(err.message || 'Could not update account status', 'err');
+        } finally {
+          if ($('miToggleDisable')) $('miToggleDisable').disabled = false;
+        }
+      });
+    }
     /* The heart lives in the card, which is rebuilt only as HTML — so it is
        bound once, here, and reads memberInFocus on click. Every other pill in
        the reach-out row is a plain <a>, so the browser does the navigating and
@@ -3396,66 +3480,135 @@
 
   /* ---------- Activity Log ---------- */
   let activityLogReq = 0;
-  async function loadActivityLog() {
+  let activityOffset = 0;
+  let activityEntries = [];
+  let activitySearchTimer = null;
+  const ACTIVITY_ACTION_LABEL = {
+    'auth.login': 'Signed in',
+    'auth.logout': 'Signed out',
+    'auth.profile_updated': 'Profile updated',
+    'auth.avatar_updated': 'Profile photo updated',
+    'auth.avatar_removed': 'Profile photo removed',
+    'auth.theme_changed': 'Theme updated',
+    'auth.mail_off_changed': 'Mail notifications updated',
+    'auth.password_changed': 'Password changed',
+    'member.created': 'Account created',
+    'member.deleted': 'Account deleted',
+    'member.role_changed': 'Role changed',
+    'member.department_changed': 'Department changed',
+    'member.password_reset': 'Password reset',
+    'member.disabled': 'Account disabled',
+    'member.enabled': 'Account enabled',
+    'access.granted': 'Full access granted',
+    'access.revoked': 'Full access revoked',
+    'ars.saved': 'ARS policy saved',
+    'ars.department_updated': 'Department ARS saved',
+    'ars.individual_updated': 'Member ARS override',
+    'ars.control_added': 'Custom control added',
+    'ars.control_removed': 'Custom control removed',
+    'ars.dept_added': 'Custom department added',
+    'ars.role_added': 'Custom role added',
+    'access_request.created': 'Access requested',
+    'access_request.approved': 'Access approved',
+    'access_request.denied': 'Access denied',
+    'session.force_logout': 'Force logout',
+    'session.self_revoked': 'Signed out device',
+    'sessions.self_revoked_others': 'Signed out other devices',
+    'team.bulk_role': 'Bulk role change',
+    'team.bulk_access': 'Bulk access change',
+    'team.bulk_delete': 'Bulk delete',
+    'role.auth_password_changed': 'Role password changed',
+    'role.auth_failed': 'Role unlock failed',
+    'role.auth_locked': 'Role unlock locked',
+    'proposal.created': 'Quotation created',
+    'proposal.status_changed': 'Quotation status updated',
+    'proposal.duplicated': 'Quotation duplicated',
+    'proposal.deleted': 'Quotation deleted',
+    'proposal.published': 'Quotation published',
+    'link.created': 'Customer link created',
+    'link.revoked': 'Customer link revoked',
+    'send.prepared': 'Share message prepared',
+    'send.updated': 'Share status updated',
+    'gallery.uploaded': 'Gallery photo uploaded',
+    'gallery.deleted': 'Gallery photo deleted',
+    'task.created': 'Follow-up created',
+    'task.updated': 'Follow-up updated',
+    'task.deleted': 'Follow-up deleted'
+  };
+
+  function wireActivityFilters() {
+    if (wireActivityFilters._wired) return;
+    wireActivityFilters._wired = true;
+    const searchEl = $('activitySearch');
+    const entityEl = $('activityEntityFilter');
+    const clearEl = $('btnActivityClear');
+    const syncClear = () => {
+      if (!clearEl) return;
+      clearEl.hidden = !((searchEl && searchEl.value.trim()) || (entityEl && entityEl.value && entityEl.value !== 'all'));
+    };
+    searchEl?.addEventListener('input', () => {
+      syncClear();
+      clearTimeout(activitySearchTimer);
+      activitySearchTimer = setTimeout(() => loadActivityLog(false), 260);
+    });
+    entityEl?.addEventListener('change', () => {
+      syncClear();
+      loadActivityLog(false);
+    });
+    clearEl?.addEventListener('click', () => {
+      if (searchEl) searchEl.value = '';
+      if (entityEl) entityEl.value = 'all';
+      syncClear();
+      loadActivityLog(false);
+    });
+    $('btnActivityLoadMore')?.addEventListener('click', () => loadActivityLog(true));
+  }
+
+  async function loadActivityLog(append) {
     const body = $('activityLogBody');
     if (!body || !canManage()) return;
+    wireActivityFilters();
+    const isAppend = append === true;
+    if (!isAppend) {
+      activityOffset = 0;
+      activityEntries = [];
+      body.innerHTML = '<tr><td colspan="6" class="empty">Loading activity…</td></tr>';
+    }
     const reqId = ++activityLogReq;
-    body.innerHTML = '<tr><td colspan="6" class="empty">Loading activity…</td></tr>';
+    const q = (($('activitySearch') && $('activitySearch').value) || '').trim();
+    const entity = ($('activityEntityFilter') && $('activityEntityFilter').value) || 'all';
+    const moreWrap = $('activityLoadMoreWrap');
+    const moreBtn = $('btnActivityLoadMore');
+    if (moreBtn) moreBtn.disabled = true;
     try {
-      const r = await api.getActivity(100);
+      const r = await api.getActivity({ limit: 50, q, entity, offset: activityOffset });
       if (reqId !== activityLogReq) return;
-      const entries = (r && r.entries) || [];
-      if (r && r.error && !entries.length) {
+      const pageEntries = (r && r.entries) || [];
+      if (r && r.error && !pageEntries.length && !activityEntries.length) {
         if ($('activityPill')) $('activityPill').textContent = 'Unavailable';
         body.innerHTML = '<tr><td colspan="6" class="empty">' + escapeHtml(r.error) + ' <button type="button" class="text-link" data-activity-log-retry>Retry</button></td></tr>';
-        body.querySelectorAll('[data-activity-log-retry]').forEach((b) => b.addEventListener('click', loadActivityLog));
+        body.querySelectorAll('[data-activity-log-retry]').forEach((b) => b.addEventListener('click', () => loadActivityLog(false)));
+        if (moreWrap) moreWrap.hidden = true;
         return;
       }
-      if ($('activityPill')) $('activityPill').textContent = entries.length + (entries.length === 1 ? ' entry' : ' entries');
-      if (!entries.length) {
-        body.innerHTML = '<tr><td colspan="6" class="empty">No activity recorded yet.</td></tr>';
+      activityEntries = isAppend ? activityEntries.concat(pageEntries) : pageEntries;
+      activityOffset = activityEntries.length;
+      if ($('activityPill')) {
+        const tot = typeof (r && r.total) === 'number' ? r.total : activityEntries.length;
+        $('activityPill').textContent = activityEntries.length + (tot > activityEntries.length ? ' of ' + tot : '') + (activityEntries.length === 1 ? ' entry' : ' entries');
+      }
+      if (moreWrap) moreWrap.hidden = !(r && r.hasMore);
+      if (moreBtn) moreBtn.disabled = false;
+      if (!activityEntries.length) {
+        body.innerHTML = '<tr><td colspan="6" class="empty">' + (q || entity !== 'all' ? 'No matching activity entries.' : 'No activity recorded yet.') + '</td></tr>';
         return;
       }
-      const ACTION_LABEL = {
-        'auth.login': 'Signed in',
-        'auth.logout': 'Signed out',
-        'auth.profile_updated': 'Profile updated',
-        'auth.password_changed': 'Password changed',
-        'member.created': 'Account created',
-        'member.deleted': 'Account deleted',
-        'member.role_changed': 'Role changed',
-        'member.department_changed': 'Department changed',
-        'member.password_reset': 'Password reset',
-        'access.granted': 'Full access granted',
-        'access.revoked': 'Full access revoked',
-        'session.force_logout': 'Force logout',
-        'team.bulk_role': 'Bulk role change',
-        'team.bulk_access': 'Bulk access change',
-        'team.bulk_delete': 'Bulk delete',
-        'role.auth_password_changed': 'Role password changed',
-        'role.auth_failed': 'Role unlock failed',
-        'role.auth_locked': 'Role unlock locked',
-        'proposal.created': 'Quotation created',
-        'proposal.status_changed': 'Quotation status updated',
-        'proposal.duplicated': 'Quotation duplicated',
-        'proposal.deleted': 'Quotation deleted',
-        'proposal.published': 'Quotation published',
-        'link.created': 'Customer link created',
-        'link.revoked': 'Customer link revoked',
-        'send.prepared': 'Share message prepared',
-        'send.updated': 'Share status updated',
-        'gallery.uploaded': 'Gallery photo uploaded',
-        'gallery.deleted': 'Gallery photo deleted',
-        'task.created': 'Follow-up created',
-        'task.updated': 'Follow-up updated',
-        'task.deleted': 'Follow-up deleted'
-      };
-      body.innerHTML = entries.map((e) => {
+      body.innerHTML = activityEntries.map((e) => {
         const t = e.createdAt ? new Date(e.createdAt) : null;
         const time = (t && !Number.isNaN(t.getTime()))
           ? t.toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
           : '—';
-        const action = ACTION_LABEL[e.action] || e.action || '—';
+        const action = ACTIVITY_ACTION_LABEL[e.action] || e.action || '—';
         return '<tr>' +
           '<td class="muted micro">' + escapeHtml(time) + '</td>' +
           '<td><strong>' + escapeHtml(e.actorName || '—') + '</strong><br><span class="muted micro">' + escapeHtml(e.actorEmail || '') + '</span></td>' +
@@ -3468,8 +3621,11 @@
     } catch (err) {
       if (reqId !== activityLogReq) return;
       if ($('activityPill')) $('activityPill').textContent = 'Unavailable';
-      body.innerHTML = '<tr><td colspan="6" class="empty">Could not load activity log. <button type="button" class="text-link" data-activity-log-retry>Retry</button></td></tr>';
-      body.querySelectorAll('[data-activity-log-retry]').forEach((b) => b.addEventListener('click', loadActivityLog));
+      if (moreBtn) moreBtn.disabled = false;
+      if (!isAppend) {
+        body.innerHTML = '<tr><td colspan="6" class="empty">Could not load activity log. <button type="button" class="text-link" data-activity-log-retry>Retry</button></td></tr>';
+        body.querySelectorAll('[data-activity-log-retry]').forEach((b) => b.addEventListener('click', () => loadActivityLog(false)));
+      }
     }
   }
 
@@ -3498,13 +3654,14 @@
       }
       body.innerHTML = sessions.map((s) => {
         const expStr = fmtSessionTime(s.expiresAt);
-        const creStr = fmtSessionTime(s.createdAt);
+        const creStr = fmtSessionTime(s.lastSeen || s.createdAt);
         const tokPrefix = s.tokenPrefix || String(s.token || '').replace(/[….\s]+$/g, '');
+        const metaLine = [s.device, s.ip].filter(Boolean).join(' · ');
         const actionCell = s.isCurrent
           ? '<span class="badge">This session</span>'
           : '<button type="button" class="btn btn-sm btn-danger session-logout" data-token="' + escapeHtml(tokPrefix) + '">Force Logout</button>';
         return '<tr>' +
-          '<td><strong>' + escapeHtml(s.userName || '—') + '</strong><br><span class="muted micro">' + escapeHtml(s.userEmail || '') + '</span></td>' +
+          '<td><strong>' + escapeHtml(s.userName || '—') + '</strong><br><span class="muted micro">' + escapeHtml(s.userEmail || '') + '</span>' + (metaLine ? '<br><span class="muted micro">' + escapeHtml(metaLine) + '</span>' : '') + '</td>' +
           '<td><span class="badge badge-power">' + escapeHtml(roleLabel({ role: s.userRole || 'sales', roleCustom: s.userRoleCustom || null })) + '</span></td>' +
           '<td class="muted micro">' + escapeHtml(creStr) + '</td>' +
           '<td class="muted micro">' + escapeHtml(expStr) + '</td>' +
@@ -3633,6 +3790,13 @@
           const fullAccess = await pickBulkAccess(ids.length);
           if (fullAccess === null) return;
           opts.fullAccess = fullAccess;
+        } else if (action === 'disable') {
+          const ok = await confirmDialog({
+            title: 'Disable ' + ids.length + ' selected account(s)?',
+            body: 'They will be signed out immediately and blocked from signing in until re-enabled.',
+            confirm: 'Disable'
+          });
+          if (!ok) return;
         } else if (action === 'delete') {
           if (!confirm('DELETE ' + ids.length + ' members? This is irreversible.')) return;
         }
@@ -3701,6 +3865,7 @@
     if ($('settingsBtnActivity')) $('settingsBtnActivity').hidden = !manage;
     if ($('settingsBtnSessions')) $('settingsBtnSessions').hidden = !manage;
     if ($('teamTabArs')) $('teamTabArs').hidden = !manage;
+    if ($('teamTabRequests')) $('teamTabRequests').hidden = !manage;
     if (!manage) {
       if ($('teamCard')) $('teamCard').hidden = true;
       if ($('activityCard')) $('activityCard').hidden = true;
@@ -3710,6 +3875,20 @@
     }
     if ($('teamCard')) $('teamCard').hidden = false;
     loadAdminStats();
+    refreshRequestsBadge();
+  }
+
+  async function refreshRequestsBadge() {
+    if (!canManage() || !api.listAccessRequests) return;
+    try {
+      const r = await api.listAccessRequests();
+      const pending = ((r && r.requests) || []).filter((x) => x.status === 'pending').length;
+      const badgeEl = $('teamRequestsBadge');
+      if (badgeEl) {
+        badgeEl.textContent = String(pending);
+        badgeEl.hidden = pending === 0;
+      }
+    } catch (_) {}
   }
 
   /* ---------- AMC & Field Maintenance Module ---------- */
@@ -4908,14 +5087,20 @@
     });
   }
 
-  /* ---------- ARS Access Control Panel ---------- */
+  /* ---------- ARS Access Control & Access Requests Panel ---------- */
   let arsPayload = null;
   let arsReq = 0;
+  let arsSelectedDept = '';
+  let arsSelectedTarget = '__dept__';
+  let arsDesignerDraft = null;
+  let arsInlineMode = null;
 
   function switchTeamTab(tabName) {
-    const tab = tabName === 'ars' && canManage() ? 'ars' : 'members';
+    const allowed = ['members', 'ars', 'requests'];
+    const tab = (tabName && tabName !== 'members' && canManage() && allowed.includes(tabName)) ? tabName : 'members';
     const membersWrap = $('teamSurfaceCard');
     const arsBody = $('arsCardBody');
+    const reqBody = $('requestsCardBody');
     document.querySelectorAll('#teamSubtabs [data-team-tab]').forEach((b) => {
       const on = b.getAttribute('data-team-tab') === tab;
       b.classList.toggle('on', on);
@@ -4923,7 +5108,9 @@
     });
     if (membersWrap) membersWrap.hidden = tab !== 'members';
     if (arsBody) arsBody.hidden = tab !== 'ars';
+    if (reqBody) reqBody.hidden = tab !== 'requests';
     if (tab === 'ars') refreshArsPanel();
+    if (tab === 'requests') loadAccessRequests();
   }
 
   async function refreshArsPanel() {
@@ -4933,6 +5120,7 @@
       const data = await api.getArsRules();
       if (reqId !== arsReq) return;
       arsPayload = data;
+      arsDesignerDraft = null;
       renderArsPanel();
     } catch (err) {
       if (reqId !== arsReq) return;
@@ -4940,24 +5128,217 @@
     }
   }
 
+  function allArsDepts() {
+    const depts = [];
+    const seen = new Set();
+    const addDept = (d) => {
+      const v = String(d || '').trim();
+      if (!v || seen.has(v)) return;
+      seen.add(v);
+      depts.push(v);
+    };
+    TEAM_DEPARTMENTS.forEach(addDept);
+    const rules = (arsPayload && arsPayload.rules) || {};
+    (rules.customDepts || []).forEach(addDept);
+    Object.keys(rules.departments || {}).forEach(addDept);
+    ((arsPayload && arsPayload.members) || []).forEach((m) => addDept(m.department));
+    return depts;
+  }
+
+  function renderArsDesigner() {
+    if (!arsPayload) return;
+    const rules = arsPayload.rules || { departments: {}, individuals: {}, customDepts: [], customRoles: [], customControls: [] };
+    const roleDefaults = arsPayload.roleDefaults || {};
+    const deptDefaults = arsPayload.deptDefaults || {};
+    const members = arsPayload.members || [];
+    const depts = allArsDepts();
+    if (!arsSelectedDept || !depts.includes(arsSelectedDept)) arsSelectedDept = depts[0] || 'Sales';
+
+    if ($('arsVersionBadge')) {
+      const ver = arsPayload.version || rules.version || 1;
+      $('arsVersionBadge').textContent = 'v' + ver;
+      $('arsVersionBadge').hidden = false;
+    }
+
+    const deptSel = $('arsDesignerDept');
+    if (deptSel) {
+      deptSel.innerHTML = depts.map((d) => '<option value="' + escapeHtml(d) + '">' + escapeHtml(d) + '</option>').join('');
+      deptSel.value = arsSelectedDept;
+    }
+
+    const targetSel = $('arsDesignerTarget');
+    const deptMembers = members.filter((m) => {
+      const d = String(m.department || '').trim();
+      return !arsSelectedDept || d.toLowerCase() === arsSelectedDept.toLowerCase();
+    });
+    if (targetSel) {
+      const opts = ['<option value="__dept__">Everyone in ' + escapeHtml(arsSelectedDept) + '</option>']
+        .concat(deptMembers.map((m) => '<option value="' + escapeHtml(m.id) + '">' + escapeHtml(m.name || m.email) + ' (' + escapeHtml(roleLabel(m)) + ')</option>'));
+      targetSel.innerHTML = opts.join('');
+      if (arsSelectedTarget !== '__dept__' && !deptMembers.some((m) => m.id === arsSelectedTarget)) {
+        arsSelectedTarget = '__dept__';
+      }
+      targetSel.value = arsSelectedTarget;
+    }
+
+    const isMemberScope = arsSelectedTarget !== '__dept__';
+    const memberObj = isMemberScope ? members.find((m) => m.id === arsSelectedTarget) : null;
+    const memberIsPriv = memberObj ? !!(memberObj.isAdmin || ['admin', 'owner'].includes(String(memberObj.role || '').toLowerCase())) : false;
+
+    const deptBase = deptDefaults[arsSelectedDept] || roleDefaults.sales || {};
+    const deptRule = (rules.departments && rules.departments[arsSelectedDept]) || null;
+    const indivRule = (isMemberScope && rules.individuals && rules.individuals[arsSelectedTarget]) || null;
+    const baseResolved = isMemberScope && memberObj
+      ? Object.assign({}, roleDefaults[String(memberObj.role || '').toLowerCase()] || roleDefaults.sales || {}, deptBase, deptRule || {}, indivRule || {})
+      : Object.assign({}, deptBase, deptRule || {});
+    if (baseResolved.login === undefined) baseResolved.login = true;
+    if (baseResolved.teamAccess === undefined) baseResolved.teamAccess = memberIsPriv;
+
+    if (!arsDesignerDraft) arsDesignerDraft = Object.assign({}, baseResolved);
+
+    const badgeEl = $('arsDesignerScopeBadge');
+    if (badgeEl) {
+      if (isMemberScope) {
+        badgeEl.textContent = memberIsPriv ? 'Admin / Owner (protected)' : (indivRule ? 'Member override' : 'Inheriting dept/role');
+      } else {
+        badgeEl.textContent = deptRule ? 'Department rule' : 'Role default';
+      }
+    }
+    const resetBtn = $('btnArsDesignerReset');
+    if (resetBtn) resetBtn.disabled = isMemberScope ? (!indivRule || memberIsPriv) : !deptRule;
+
+    const actorIsTopPower = !!(user && (user.isAdmin || String(user.role || '').toLowerCase() === 'owner'));
+    const allControls = [{ key: 'login', label: 'Portal Access', desc: 'Allow sign-in & workspace entry' }]
+      .concat(arsPayload.permissions || [])
+      .concat(actorIsTopPower ? [{ key: 'teamAccess', label: 'Team Delegate', desc: 'Manage members, sessions & ARS' }] : [])
+      .concat((rules.customControls || []).map((c) => ({ key: c.key, label: c.label, desc: c.description || 'Added workspace control', isCustomControl: true })));
+
+    const grid = $('arsDesignerSwitches');
+    if (grid) {
+      grid.innerHTML = allControls.map((ctrl) => {
+        const checked = !!arsDesignerDraft[ctrl.key];
+        const locked = memberIsPriv && (ctrl.key === 'login' || !ctrl.isCustomControl);
+        return '<label class="ars-switch-card' + (checked ? ' is-on' : '') + (locked ? ' is-locked' : '') + '">' +
+          '<div class="ars-switch-meta">' +
+            '<strong>' + escapeHtml(ctrl.label) + '</strong>' +
+            '<span class="muted micro">' + escapeHtml(ctrl.desc || '') + '</span>' +
+          '</div>' +
+          '<div class="ars-switch-right">' +
+            (ctrl.isCustomControl ? '<button type="button" class="ars-ctrl-del" data-del-ctrl="' + escapeHtml(ctrl.key) + '" title="Delete control" aria-label="Delete control">×</button>' : '') +
+            '<input type="checkbox" class="ars-designer-cb" data-designer-key="' + escapeHtml(ctrl.key) + '"' + (checked ? ' checked' : '') + (locked ? ' disabled' : '') + '>' +
+          '</div>' +
+        '</label>';
+      }).join('');
+
+      grid.querySelectorAll('.ars-designer-cb').forEach((cb) => {
+        cb.addEventListener('change', () => {
+          const k = cb.getAttribute('data-designer-key');
+          arsDesignerDraft[k] = !!cb.checked;
+          cb.closest('.ars-switch-card')?.classList.toggle('is-on', !!cb.checked);
+        });
+      });
+      grid.querySelectorAll('[data-del-ctrl]').forEach((btn) => {
+        btn.addEventListener('click', async (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          const key = btn.getAttribute('data-del-ctrl');
+          try {
+            const res = await api.saveArsControl({ action: 'remove', key });
+            if (res && res.rules) arsPayload.rules = res.rules;
+            if (res && res.version) arsPayload.version = res.version;
+            arsDesignerDraft = null;
+            renderArsPanel();
+            toast('Control removed', 'ok');
+          } catch (err) {
+            toast(err.message || 'Could not remove control', 'err');
+          }
+        });
+      });
+    }
+  }
+
+  function openArsInlineCreator(mode) {
+    const box = $('arsInlineCreator');
+    if (!box) return;
+    if (arsInlineMode === mode && !box.hidden) {
+      box.hidden = true;
+      arsInlineMode = null;
+      return;
+    }
+    arsInlineMode = mode;
+    box.hidden = false;
+    if (mode === 'dept') {
+      box.innerHTML = '<div class="ars-inline-row">' +
+        '<input type="text" id="arsNewDeptName" class="input input-sm" maxlength="40" placeholder="New department name (e.g. Solar O&M)">' +
+        '<button type="button" id="arsInlineSaveBtn" class="btn btn-sm btn-primary">Add department</button>' +
+        '<button type="button" id="arsInlineCancelBtn" class="btn btn-sm btn-ghost">Cancel</button>' +
+      '</div>';
+      $('arsInlineSaveBtn')?.addEventListener('click', async () => {
+        const name = ($('arsNewDeptName')?.value || '').trim();
+        if (!name) { toast('Enter a department name', 'err'); return; }
+        try {
+          const res = await api.saveArsCustomDept({ action: 'add', name });
+          if (res && res.rules) arsPayload.rules = res.rules;
+          if (res && res.version) arsPayload.version = res.version;
+          arsSelectedDept = name;
+          arsDesignerDraft = null;
+          box.hidden = true; arsInlineMode = null;
+          renderArsPanel();
+          toast('Department added: ' + name, 'ok');
+        } catch (err) { toast(err.message || 'Could not add department', 'err'); }
+      });
+    } else if (mode === 'role') {
+      box.innerHTML = '<div class="ars-inline-row">' +
+        '<input type="text" id="arsNewRoleName" class="input input-sm" maxlength="40" placeholder="New role preset name (e.g. Field Supervisor)">' +
+        '<button type="button" id="arsInlineSaveBtn" class="btn btn-sm btn-primary">Save preset</button>' +
+        '<button type="button" id="arsInlineCancelBtn" class="btn btn-sm btn-ghost">Cancel</button>' +
+      '</div>';
+      $('arsInlineSaveBtn')?.addEventListener('click', async () => {
+        const name = ($('arsNewRoleName')?.value || '').trim();
+        if (!name) { toast('Enter a role preset name', 'err'); return; }
+        try {
+          const res = await api.saveArsCustomRole({ action: 'add', name, permissions: arsDesignerDraft || {} });
+          if (res && res.rules) arsPayload.rules = res.rules;
+          if (res && res.version) arsPayload.version = res.version;
+          box.hidden = true; arsInlineMode = null;
+          renderArsPanel();
+          toast('Role preset saved: ' + name, 'ok');
+        } catch (err) { toast(err.message || 'Could not save role preset', 'err'); }
+      });
+    } else if (mode === 'control') {
+      box.innerHTML = '<div class="ars-inline-row">' +
+        '<input type="text" id="arsNewCtrlLabel" class="input input-sm" maxlength="40" placeholder="Control label (e.g. Export BOM)">' +
+        '<input type="text" id="arsNewCtrlDesc" class="input input-sm" maxlength="100" placeholder="Short description (optional)">' +
+        '<button type="button" id="arsInlineSaveBtn" class="btn btn-sm btn-primary">Add control</button>' +
+        '<button type="button" id="arsInlineCancelBtn" class="btn btn-sm btn-ghost">Cancel</button>' +
+      '</div>';
+      $('arsInlineSaveBtn')?.addEventListener('click', async () => {
+        const label = ($('arsNewCtrlLabel')?.value || '').trim();
+        const description = ($('arsNewCtrlDesc')?.value || '').trim();
+        if (!label) { toast('Enter a control label', 'err'); return; }
+        try {
+          const res = await api.saveArsControl({ action: 'add', label, description });
+          if (res && res.rules) arsPayload.rules = res.rules;
+          if (res && res.version) arsPayload.version = res.version;
+          arsDesignerDraft = null;
+          box.hidden = true; arsInlineMode = null;
+          renderArsPanel();
+          toast('Access control added: ' + label, 'ok');
+        } catch (err) { toast(err.message || 'Could not add control', 'err'); }
+      });
+    }
+    $('arsInlineCancelBtn')?.addEventListener('click', () => { box.hidden = true; arsInlineMode = null; });
+  }
+
   function renderArsPanel() {
     if (!arsPayload) return;
+    renderArsDesigner();
     const perms = arsPayload.permissions || [];
     const roleDefaults = arsPayload.roleDefaults || {};
     const deptDefaults = arsPayload.deptDefaults || {};
     const rules = arsPayload.rules || { departments: {}, individuals: {} };
     const members = arsPayload.members || [];
-    const depts = [];
-    const seenDept = new Set();
-    const addDept = (d) => {
-      const v = String(d || '').trim();
-      if (!v || seenDept.has(v)) return;
-      seenDept.add(v);
-      depts.push(v);
-    };
-    TEAM_DEPARTMENTS.forEach(addDept);
-    Object.keys(rules.departments || {}).forEach(addDept);
-    members.forEach((m) => addDept(m.department));
+    const depts = allArsDepts();
 
     const deptBody = $('arsDeptBody');
     if (deptBody) {
@@ -5034,17 +5415,21 @@
         const baseDefaults = (arsPayload.deptDefaults && arsPayload.deptDefaults[target]) || (arsPayload.roleDefaults && arsPayload.roleDefaults.sales) || {};
         const nextDept = Object.assign({}, baseDefaults, (rules.departments && rules.departments[target]) || {}, { [perm]: val });
         rules.departments[target] = nextDept;
+        arsDesignerDraft = null;
         renderArsPanel();
-        const res = await api.saveArsDepartment(target, nextDept, false);
+        const res = await api.saveArsDepartment(target, nextDept, false, arsPayload.version);
         if (res && res.rules) arsPayload.rules = res.rules;
+        if (res && res.version) arsPayload.version = res.version;
         await refreshArsPanel();
         toast('Updated ' + target + ' access policy', 'ok');
       } else {
         const nextIndiv = Object.assign({}, (rules.individuals && rules.individuals[target]) || {}, { [perm]: val });
         rules.individuals[target] = nextIndiv;
+        arsDesignerDraft = null;
         renderArsPanel();
-        const res = await api.saveArsIndividual(target, nextIndiv, false);
+        const res = await api.saveArsIndividual(target, nextIndiv, false, arsPayload.version);
         if (res && res.rules) arsPayload.rules = res.rules;
+        if (res && res.version) arsPayload.version = res.version;
         if (target === user.id && res && res.member && res.member.permissions) {
           user.permissions = res.member.permissions;
           showApp();
@@ -5054,7 +5439,9 @@
       }
     } catch (err) {
       arsPayload.rules = prevRules;
+      arsDesignerDraft = null;
       renderArsPanel();
+      if (err && err.status === 409) refreshArsPanel();
       toast(err.message || 'Could not update ARS permission', 'err');
     }
   }
@@ -5067,12 +5454,13 @@
     btn.disabled = true;
     try {
       if (scope === 'dept') {
-        await api.saveArsDepartment(target, null, true);
+        await api.saveArsDepartment(target, null, true, arsPayload.version);
         toast('Reset ' + target + ' to role defaults', 'ok');
       } else {
-        await api.saveArsIndividual(target, null, true);
+        await api.saveArsIndividual(target, null, true, arsPayload.version);
         toast('Cleared individual overrides', 'ok');
       }
+      arsDesignerDraft = null;
       await refreshArsPanel();
     } catch (err) {
       toast(err.message || 'Could not reset ARS rule', 'err');
@@ -5088,6 +5476,532 @@
       btn.addEventListener('click', () => switchTeamTab(btn.getAttribute('data-team-tab')));
     });
     $('btnArsRefresh')?.addEventListener('click', refreshArsPanel);
+    $('arsDesignerDept')?.addEventListener('change', (ev) => {
+      arsSelectedDept = ev.target.value;
+      arsSelectedTarget = '__dept__';
+      arsDesignerDraft = null;
+      renderArsDesigner();
+    });
+    $('arsDesignerTarget')?.addEventListener('change', (ev) => {
+      arsSelectedTarget = ev.target.value || '__dept__';
+      arsDesignerDraft = null;
+      renderArsDesigner();
+    });
+    $('btnArsAddDept')?.addEventListener('click', () => openArsInlineCreator('dept'));
+    $('btnArsAddRole')?.addEventListener('click', () => openArsInlineCreator('role'));
+    $('btnArsAddControl')?.addEventListener('click', () => openArsInlineCreator('control'));
+    $('btnArsDesignerSave')?.addEventListener('click', async () => {
+      if (!arsPayload || !arsDesignerDraft) return;
+      const btn = $('btnArsDesignerSave');
+      btn.disabled = true;
+      try {
+        if (arsSelectedTarget === '__dept__') {
+          await api.saveArsDepartment(arsSelectedDept, arsDesignerDraft, false, arsPayload.version);
+          toast('Saved policy for ' + arsSelectedDept, 'ok');
+        } else {
+          const res = await api.saveArsIndividual(arsSelectedTarget, arsDesignerDraft, false, arsPayload.version);
+          if (arsSelectedTarget === user.id && res && res.member && res.member.permissions) {
+            user.permissions = res.member.permissions;
+            showApp();
+          }
+          toast('Saved member policy override', 'ok');
+        }
+        arsDesignerDraft = null;
+        await refreshArsPanel();
+      } catch (err) {
+        if (err && err.status === 409) refreshArsPanel();
+        toast(err.message || 'Could not save policy', 'err');
+      } finally {
+        btn.disabled = false;
+      }
+    });
+    $('btnArsDesignerReset')?.addEventListener('click', async () => {
+      if (!arsPayload) return;
+      try {
+        if (arsSelectedTarget === '__dept__') {
+          await api.saveArsDepartment(arsSelectedDept, null, true, arsPayload.version);
+          toast('Reset ' + arsSelectedDept + ' to role defaults', 'ok');
+        } else {
+          await api.saveArsIndividual(arsSelectedTarget, null, true, arsPayload.version);
+          toast('Reset member to department/role policy', 'ok');
+        }
+        arsDesignerDraft = null;
+        await refreshArsPanel();
+      } catch (err) {
+        toast(err.message || 'Could not reset rule', 'err');
+      }
+    });
+    $('btnRequestsRefresh')?.addEventListener('click', loadAccessRequests);
+    $('requestsStatusFilter')?.addEventListener('change', loadAccessRequests);
+  }
+
+  /* ---------- Admin Access & Mail Requests Tab ---------- */
+  let reqListBusy = false;
+  async function loadAccessRequests() {
+    const list = $('accessRequestsList');
+    if (!list || !canManage() || reqListBusy) return;
+    reqListBusy = true;
+    list.innerHTML = '<p class="empty">Loading requests…</p>';
+    try {
+      const r = await api.listAccessRequests();
+      const all = (r && r.requests) || [];
+      const pendingCount = all.filter((x) => x.status === 'pending').length;
+      if ($('teamRequestsBadge')) {
+        $('teamRequestsBadge').textContent = String(pendingCount);
+        $('teamRequestsBadge').hidden = pendingCount === 0;
+      }
+      const modeFilter = ($('requestsStatusFilter') && $('requestsStatusFilter').value) || 'pending';
+      const rows = modeFilter === 'pending' ? all.filter((x) => x.status === 'pending') : all;
+      if (!rows.length) {
+        list.innerHTML = '<p class="empty">' + (modeFilter === 'pending' ? 'No pending requests right now.' : 'No access or mail requests recorded.') + '</p>';
+        return;
+      }
+      list.innerHTML = rows.map((req) => {
+        const isMail = req.kind === 'mail';
+        const statusCls = req.status === 'approved' ? 'ready' : req.status === 'denied' ? 'rejected' : 'sent';
+        const what = isMail ? 'Work mail notifications turned off' : ('Access request: ' + (req.permLabel || req.permKey));
+        const actions = req.status === 'pending'
+          ? ('<div class="req-card-actions">' +
+              '<input type="text" class="input input-sm req-note-input" data-req-note="' + escapeHtml(req.id) + '" maxlength="200" placeholder="Optional note to member…">' +
+              (isMail
+                ? '<button type="button" class="btn btn-sm btn-secondary req-decide-btn" data-req-id="' + escapeHtml(req.id) + '" data-decision="approved">Acknowledge off</button>' +
+                  '<button type="button" class="btn btn-sm btn-primary req-decide-btn" data-req-id="' + escapeHtml(req.id) + '" data-decision="denied" data-mail-on="1">Turn mail back on</button>'
+                : '<button type="button" class="btn btn-sm btn-primary req-decide-btn" data-req-id="' + escapeHtml(req.id) + '" data-decision="approved">Approve</button>' +
+                  '<button type="button" class="btn btn-sm btn-danger-soft req-decide-btn" data-req-id="' + escapeHtml(req.id) + '" data-decision="denied">Deny</button>') +
+            '</div>')
+          : (req.decisionNote ? '<p class="micro muted">Note: ' + escapeHtml(req.decisionNote) + '</p>' : '');
+        return '<article class="req-admin-card">' +
+          '<div class="req-card-top">' +
+            '<span class="team-mini-av' + (req.hasPhoto ? ' has-photo' : '') + '">' + avatarInnerHtml({ id: req.userId, name: req.userName, hasPhoto: req.hasPhoto }, '?') + '</span>' +
+            '<div class="req-card-meta">' +
+              '<strong>' + escapeHtml(req.userName || 'Member') + '</strong> <span class="muted micro">(' + escapeHtml(req.userEmail || '') + (req.department ? ' · ' + escapeHtml(req.department) : '') + ')</span>' +
+              '<div class="micro" style="margin-top:2px;">' + escapeHtml(what) + '</div>' +
+              (req.reason ? '<div class="muted micro">Reason: ' + escapeHtml(req.reason) + '</div>' : '') +
+            '</div>' +
+            '<span class="badge ' + statusCls + '">' + escapeHtml(req.status) + '</span>' +
+          '</div>' +
+          actions +
+        '</article>';
+      }).join('');
+
+      list.querySelectorAll('.req-decide-btn').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const id = btn.getAttribute('data-req-id');
+          const decision = btn.getAttribute('data-decision');
+          const mailOn = btn.getAttribute('data-mail-on') === '1';
+          const noteEl = list.querySelector('[data-req-note="' + CSS.escape(id) + '"]');
+          const note = (noteEl && noteEl.value || '').trim();
+          btn.disabled = true;
+          try {
+            await api.decideAccessRequest(id, decision, note, mailOn);
+            toast(decision === 'approved' ? 'Request approved' : (mailOn ? 'Work mail turned back on' : 'Request denied'), 'ok');
+            await loadAccessRequests();
+            if ($('teamTabArs')?.classList.contains('on')) refreshArsPanel();
+          } catch (err) {
+            toast(err.message || 'Could not decide request', 'err');
+            btn.disabled = false;
+          }
+        });
+      });
+    } catch (err) {
+      list.innerHTML = '<p class="empty">' + escapeHtml(err.message || 'Could not load requests') + '</p>';
+    } finally {
+      reqListBusy = false;
+    }
+  }
+
+  /* ---------- Profile Avatar Cropper, Theme Sync, Mail-Off & Self Access Requests ---------- */
+  let cropImg = null;
+  let cropScale = 1;
+  let cropOffX = 0;
+  let cropOffY = 0;
+
+  function drawAvatarCropCanvas() {
+    const canvas = $('avatarCropCanvas');
+    if (!canvas || !cropImg) return;
+    const ctx = canvas.getContext('2d');
+    const S = canvas.width;
+    ctx.clearRect(0, 0, S, S);
+    const baseScale = Math.max(S / cropImg.width, S / cropImg.height);
+    const w = cropImg.width * baseScale * cropScale;
+    const h = cropImg.height * baseScale * cropScale;
+    const maxDx = Math.max(0, (w - S) / 2);
+    const maxDy = Math.max(0, (h - S) / 2);
+    cropOffX = Math.max(-maxDx, Math.min(maxDx, cropOffX));
+    cropOffY = Math.max(-maxDy, Math.min(maxDy, cropOffY));
+    ctx.drawImage(cropImg, (S - w) / 2 + cropOffX, (S - h) / 2 + cropOffY, w, h);
+    ctx.save();
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.48)';
+    ctx.beginPath();
+    ctx.rect(0, 0, S, S);
+    ctx.arc(S / 2, S / 2, S / 2 - 8, 0, Math.PI * 2, true);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(S / 2, S / 2, S / 2 - 8, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function exportCroppedAvatarDataUrl() {
+    if (!cropImg) return '';
+    const viewS = 220;
+    const outS = 176;
+    const c = document.createElement('canvas');
+    c.width = outS;
+    c.height = outS;
+    const ctx = c.getContext('2d');
+    const baseScale = Math.max(viewS / cropImg.width, viewS / cropImg.height);
+    const ratio = outS / viewS;
+    const w = cropImg.width * baseScale * cropScale * ratio;
+    const h = cropImg.height * baseScale * cropScale * ratio;
+    const dx = cropOffX * ratio;
+    const dy = cropOffY * ratio;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, outS, outS);
+    ctx.drawImage(cropImg, (outS - w) / 2 + dx, (outS - h) / 2 + dy, w, h);
+    let url = c.toDataURL('image/jpeg', 0.86);
+    if (url.length > 58000) url = c.toDataURL('image/jpeg', 0.68);
+    return url;
+  }
+
+  function wireAvatarCropper() {
+    if (wireAvatarCropper._wired) return;
+    wireAvatarCropper._wired = true;
+    const input = $('profilePhotoInput');
+    const dlg = $('avatarCropDialog');
+    const canvas = $('avatarCropCanvas');
+    const zoom = $('avatarZoomSlider');
+    if (input && dlg && canvas) {
+      input.addEventListener('change', (ev) => {
+        const file = ev.target.files && ev.target.files[0];
+        ev.target.value = '';
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+          const img = new Image();
+          img.onload = () => {
+            cropImg = img;
+            cropScale = 1;
+            cropOffX = 0;
+            cropOffY = 0;
+            if (zoom) zoom.value = '1';
+            if ($('avatarCropMsg')) $('avatarCropMsg').textContent = '';
+            drawAvatarCropCanvas();
+            if (typeof dlg.showModal === 'function') dlg.showModal();
+            else dlg.setAttribute('open', '');
+          };
+          img.onerror = () => toast('Could not decode that image', 'err');
+          img.src = String(reader.result || '');
+        };
+        reader.readAsDataURL(file);
+      });
+      zoom?.addEventListener('input', () => {
+        cropScale = Number(zoom.value) || 1;
+        drawAvatarCropCanvas();
+      });
+      let dragging = false;
+      let startX = 0;
+      let startY = 0;
+      canvas.addEventListener('pointerdown', (e) => {
+        dragging = true;
+        startX = e.clientX;
+        startY = e.clientY;
+        canvas.setPointerCapture?.(e.pointerId);
+      });
+      canvas.addEventListener('pointermove', (e) => {
+        if (!dragging) return;
+        cropOffX += e.clientX - startX;
+        cropOffY += e.clientY - startY;
+        startX = e.clientX;
+        startY = e.clientY;
+        drawAvatarCropCanvas();
+      });
+      ['pointerup', 'pointercancel'].forEach((evt) => canvas.addEventListener(evt, () => { dragging = false; }));
+    }
+    $('avatarCropClose')?.addEventListener('click', () => closeDialog('avatarCropDialog'));
+    $('avatarCropCancel')?.addEventListener('click', () => closeDialog('avatarCropDialog'));
+    $('avatarCropSave')?.addEventListener('click', async () => {
+      const btn = $('avatarCropSave');
+      if (!cropImg) return;
+      const dataUrl = exportCroppedAvatarDataUrl();
+      if (!dataUrl) { toast('Could not process photo', 'err'); return; }
+      btn.disabled = true;
+      try {
+        const out = await api.updateProfile({ photo: dataUrl });
+        if (out && out.user) user = out.user;
+        closeDialog('avatarCropDialog');
+        showApp();
+        if (canManage()) refreshTeamPanel();
+        toast('Profile photo updated', 'ok');
+      } catch (err) {
+        if ($('avatarCropMsg')) $('avatarCropMsg').textContent = err.message || 'Upload failed';
+        toast(err.message || 'Could not upload photo', 'err');
+      } finally {
+        btn.disabled = false;
+      }
+    });
+    $('btnRemovePhoto')?.addEventListener('click', async () => {
+      const btn = $('btnRemovePhoto');
+      btn.disabled = true;
+      try {
+        const out = await api.updateProfile({ photo: null });
+        if (out && out.user) user = out.user;
+        showApp();
+        if (canManage()) refreshTeamPanel();
+        toast('Profile photo removed', 'ok');
+      } catch (err) {
+        toast(err.message || 'Could not remove photo', 'err');
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  }
+
+  function wireThemeCloudSync() {
+    if (wireThemeCloudSync._wired) return;
+    wireThemeCloudSync._wired = true;
+    const persistTheme = async (val) => {
+      if (!user || !['', 'light', 'dark', 'system'].includes(val)) return;
+      if (String(user.theme || '') === val) return;
+      try {
+        const out = await api.updateProfile({ theme: val });
+        if (out && out.user) user = out.user;
+        if ($('profileThemeSelect')) $('profileThemeSelect').value = user.theme || '';
+      } catch (_) {}
+    };
+    $('dashboardTheme')?.addEventListener('change', (ev) => {
+      persistTheme(ev.target.value);
+    });
+    $('profileThemeSelect')?.addEventListener('change', (ev) => {
+      const val = ev.target.value;
+      if (['light', 'dark', 'system'].includes(val)) applyDashboardTheme(val);
+      persistTheme(val);
+    });
+  }
+
+  function syncProfileMailControls() {
+    if (!user) return;
+    const pill = $('profileMailStatusPill');
+    const btn = $('btnProfileMailToggle');
+    const inp = $('profileMailOffReason');
+    const hint = $('profileMailHint');
+    const off = !!user.mailOff;
+    if (pill) {
+      pill.textContent = off ? 'Paused' : 'Active';
+      pill.classList.toggle('is-off', off);
+    }
+    if (btn) btn.textContent = off ? 'Turn mail on' : 'Turn mail off';
+    if (inp) inp.value = user.mailOffReason || '';
+    if (hint) {
+      hint.textContent = off
+        ? 'Work mail notifications are paused. Your administrator can review or re-enable them.'
+        : 'Account updates, access approvals, and password alerts go to your work email.';
+    }
+  }
+
+  const CORE_CAPABILITY_LABELS = [
+    { key: 'allProposals', label: 'All Quotations View' },
+    { key: 'quotationsWrite', label: 'Edit Quotations' },
+    { key: 'exportShare', label: 'Share & PDF Export' },
+    { key: 'amcSitesWrite', label: 'Manage AMC Sites' },
+    { key: 'amcTasksAssign', label: 'Assign AMC Visits' },
+    { key: 'amcWorkRecord', label: 'Field Work Logs' },
+    { key: 'galleryWrite', label: 'Upload Project Gallery' },
+    { key: 'analytics', label: 'Analytics & Pulse' }
+  ];
+
+  async function renderProfileAccessCard() {
+    if (!user) return;
+    const grid = $('myEffectivePerms');
+    const reqBtn = $('btnToggleAccessReqForm');
+    const sel = $('reqAccessPerm');
+    const myListEl = $('myAccessRequestsList');
+    const map = user.permissions || user.capabilities || {};
+    const customCtrls = Array.isArray(user.customControls) ? user.customControls : [];
+    const items = CORE_CAPABILITY_LABELS.concat(customCtrls.map((c) => ({ key: c.key, label: c.label })));
+    if (grid) {
+      grid.innerHTML = items.map((p) => {
+        const on = !!map[p.key];
+        return '<span class="perm-pill ' + (on ? 'is-on' : 'is-off') + '">' +
+          '<span class="perm-dot" aria-hidden="true"></span>' + escapeHtml(p.label) +
+        '</span>';
+      }).join('');
+    }
+    const missing = items.filter((p) => !map[p.key]);
+    const isTop = !!(user.isAdmin || ['admin', 'owner'].includes(String(user.role || '').toLowerCase()));
+    if (reqBtn) reqBtn.hidden = isTop || missing.length === 0;
+    if (sel) {
+      sel.innerHTML = missing.map((p) => '<option value="' + escapeHtml(p.key) + '">' + escapeHtml(p.label) + '</option>').join('');
+    }
+    if (!isTop && myListEl && api.listAccessRequests) {
+      try {
+        const r = await api.listAccessRequests();
+        const mine = (r && r.requests) || [];
+        if (!mine.length) {
+          myListEl.hidden = true;
+          myListEl.innerHTML = '';
+        } else {
+          myListEl.hidden = false;
+          myListEl.innerHTML = '<h4>Recent requests</h4>' + mine.slice(0, 6).map((req) => {
+            const cls = req.status === 'approved' ? 'ready' : req.status === 'denied' ? 'rejected' : 'sent';
+            const title = req.kind === 'mail' ? 'Work mail pause' : (req.permLabel || req.permKey);
+            return '<div class="my-req-row">' +
+              '<span><strong>' + escapeHtml(title) + '</strong>' + (req.decisionNote ? ' <span class="muted micro">· ' + escapeHtml(req.decisionNote) + '</span>' : '') + '</span>' +
+              '<span class="badge ' + cls + '">' + escapeHtml(req.status) + '</span>' +
+            '</div>';
+          }).join('');
+        }
+      } catch (_) {}
+    } else if (myListEl) {
+      myListEl.hidden = true;
+    }
+  }
+
+  function wireProfileExtras() {
+    if (wireProfileExtras._wired) return;
+    wireProfileExtras._wired = true;
+    $('btnProfileMailToggle')?.addEventListener('click', async () => {
+      if (!user) return;
+      const nextOff = !user.mailOff;
+      const reason = ($('profileMailOffReason')?.value || '').trim();
+      const btn = $('btnProfileMailToggle');
+      btn.disabled = true;
+      try {
+        const out = await api.updateProfile({ mailOff: nextOff, mailOffReason: reason });
+        if (out && out.user) user = out.user;
+        syncProfileMailControls();
+        renderProfileAccessCard();
+        toast(nextOff ? 'Work mail paused — administrator notified' : 'Work mail notifications turned on', 'ok');
+      } catch (err) {
+        toast(err.message || 'Could not update mail preference', 'err');
+      } finally {
+        btn.disabled = false;
+      }
+    });
+    $('btnToggleAccessReqForm')?.addEventListener('click', () => {
+      const wrap = $('accessRequestFormWrap');
+      if (wrap) wrap.hidden = !wrap.hidden;
+    });
+    $('btnCancelAccessReq')?.addEventListener('click', () => {
+      if ($('accessRequestFormWrap')) $('accessRequestFormWrap').hidden = true;
+    });
+    $('btnSubmitAccessReq')?.addEventListener('click', async () => {
+      const permKey = ($('reqAccessPerm')?.value || '').trim();
+      const reason = ($('reqAccessReason')?.value || '').trim();
+      const msg = $('reqAccessMsg');
+      if (!permKey) return;
+      const btn = $('btnSubmitAccessReq');
+      btn.disabled = true;
+      if (msg) msg.textContent = '';
+      try {
+        await api.submitAccessRequest(permKey, reason);
+        if ($('reqAccessReason')) $('reqAccessReason').value = '';
+        if ($('accessRequestFormWrap')) $('accessRequestFormWrap').hidden = true;
+        toast('Access request sent to administrator', 'ok');
+        await renderProfileAccessCard();
+      } catch (err) {
+        if (msg) msg.textContent = err.message || 'Could not submit request';
+        toast(err.message || 'Could not submit request', 'err');
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  }
+
+  /* ---------- Security: Eye toggles, strength rules & Self Active Sessions ---------- */
+  function wireSecurityExtras() {
+    if (wireSecurityExtras._wired) return;
+    wireSecurityExtras._wired = true;
+    document.querySelectorAll('.pw-eye[data-pw-target]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const inp = $(btn.getAttribute('data-pw-target'));
+        if (!inp) return;
+        const show = inp.type === 'password';
+        inp.type = show ? 'text' : 'password';
+        btn.textContent = show ? 'Hide' : 'Show';
+        btn.setAttribute('aria-label', (show ? 'Hide' : 'Show') + ' password');
+      });
+    });
+    const updatePwRules = () => {
+      const v1 = ($('newPassword') && $('newPassword').value) || '';
+      const v2 = ($('newPassword2') && $('newPassword2').value) || '';
+      const checks = {
+        len: v1.length >= 8 && !/\s/.test(v1),
+        up: /[A-Z]/.test(v1),
+        low: /[a-z]/.test(v1),
+        num: /[0-9!@#$%^&*()_+\-=[\]{};':"\\|,.<>/?]/.test(v1),
+        match: v1.length >= 8 && v1 === v2
+      };
+      document.querySelectorAll('#secPwRules li[data-rule]').forEach((li) => {
+        li.classList.toggle('ok', !!checks[li.getAttribute('data-rule')]);
+      });
+    };
+    $('newPassword')?.addEventListener('input', updatePwRules);
+    $('newPassword2')?.addEventListener('input', updatePwRules);
+    $('btnRefreshMySessions')?.addEventListener('click', loadMySessions);
+    $('btnRevokeOtherSessions')?.addEventListener('click', async () => {
+      const btn = $('btnRevokeOtherSessions');
+      btn.disabled = true;
+      try {
+        const res = await api.revokeOtherSessions();
+        toast('Signed out ' + ((res && res.revoked) || 0) + ' other device(s)', 'ok');
+        await loadMySessions();
+      } catch (err) {
+        toast(err.message || 'Could not sign out other devices', 'err');
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  }
+
+  let mySessionsReq = 0;
+  async function loadMySessions() {
+    const box = $('myDevicesList');
+    if (!box || !user || !api.listMySessions) return;
+    const reqId = ++mySessionsReq;
+    box.innerHTML = '<p class="micro muted">Loading your devices…</p>';
+    try {
+      const r = await api.listMySessions();
+      if (reqId !== mySessionsReq) return;
+      const sessions = (r && r.sessions) || [];
+      const others = sessions.filter((s) => !s.isCurrent).length;
+      if ($('btnRevokeOtherSessions')) $('btnRevokeOtherSessions').hidden = others === 0;
+      if (!sessions.length) {
+        box.innerHTML = '<p class="micro muted">No active sessions found.</p>';
+        return;
+      }
+      box.innerHTML = sessions.map((s) => {
+        const seen = fmtSessionTime(s.lastSeen || s.createdAt);
+        const btn = s.isCurrent
+          ? '<span class="badge ready">This device</span>'
+          : '<button type="button" class="btn btn-sm btn-ghost my-sess-revoke" data-prefix="' + escapeHtml(s.tokenPrefix) + '">Sign out</button>';
+        return '<div class="my-device-row">' +
+          '<div class="my-device-info">' +
+            '<strong>' + escapeHtml(s.device || 'Web browser') + '</strong>' +
+            '<div class="muted micro">' + escapeHtml([s.ip || 'IP unknown', 'Active ' + seen].join(' · ')) + '</div>' +
+          '</div>' +
+          btn +
+        '</div>';
+      }).join('');
+      box.querySelectorAll('.my-sess-revoke').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          btn.disabled = true;
+          try {
+            await api.revokeMySession(btn.getAttribute('data-prefix'));
+            toast('Signed out device', 'ok');
+            await loadMySessions();
+          } catch (err) {
+            btn.disabled = false;
+            toast(err.message || 'Could not revoke session', 'err');
+          }
+        });
+      });
+    } catch (err) {
+      if (reqId !== mySessionsReq) return;
+      box.innerHTML = '<p class="micro muted">Could not load signed-in devices.</p>';
+    }
   }
 
   /* ---------- Real-Time Selective Sync Engine ---------- */

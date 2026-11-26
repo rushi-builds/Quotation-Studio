@@ -506,19 +506,54 @@
     getArsRules() {
       return request('GET', '/api/team/ars');
     },
-    saveArsDepartment(department, permissions, reset) {
-      return mutate('team', () => request('PUT', '/api/team/ars/department', {
+    saveArsRules(rules, expectedVersion) {
+      return mutate('team', () => request('PUT', '/api/team/ars', Object.assign({ rules }, expectedVersion != null ? { expectedVersion } : {})));
+    },
+    saveArsDepartment(department, permissions, reset, expectedVersion) {
+      return mutate('team', () => request('PUT', '/api/team/ars/department', Object.assign({
         department,
         permissions: reset ? null : permissions,
         reset: !!reset
-      }));
+      }, expectedVersion != null ? { expectedVersion } : {})));
     },
-    saveArsIndividual(userId, permissions, reset) {
-      return mutate('team', () => request('PUT', '/api/team/ars/individual', {
+    saveArsIndividual(userId, permissions, reset, expectedVersion) {
+      return mutate('team', () => request('PUT', '/api/team/ars/individual', Object.assign({
         userId,
         permissions: reset ? null : permissions,
         reset: !!reset
+      }, expectedVersion != null ? { expectedVersion } : {})));
+    },
+    saveArsControl(payload) {
+      return mutate('team', () => request('POST', '/api/team/ars/controls', payload || {}));
+    },
+    saveArsCustomDept(payload) {
+      return mutate('team', () => request('POST', '/api/team/ars/departments', payload || {}));
+    },
+    saveArsCustomRole(payload) {
+      return mutate('team', () => request('POST', '/api/team/ars/roles', payload || {}));
+    },
+    setMemberDisabled(userId, disabled) {
+      return mutate('team', () => request('POST', '/api/team/disable', { userId, disabled: !!disabled }));
+    },
+    listAccessRequests() {
+      return request('GET', '/api/access-requests');
+    },
+    submitAccessRequest(permKey, reason) {
+      return mutate('team', () => request('POST', '/api/access-requests', { permKey, reason: reason || '' }));
+    },
+    decideAccessRequest(id, decision, note, turnMailOn) {
+      return mutate('team', () => request('POST', '/api/access-requests/' + encodeURIComponent(id) + '/decide', {
+        decision, note: note || '', ...(turnMailOn === true ? { turnMailOn: true } : {})
       }));
+    },
+    listMySessions() {
+      return request('GET', '/api/sessions/mine');
+    },
+    revokeMySession(tokenPrefix) {
+      return request('DELETE', '/api/sessions/mine/' + encodeURIComponent(tokenPrefix));
+    },
+    revokeOtherSessions() {
+      return request('POST', '/api/sessions/mine/revoke-others', {});
     },
     /** role may be a power key (owner/sales/viewer) or 'custom'.
      *  roleCustom carries the typed title; it is sent only when non-empty so
@@ -564,9 +599,18 @@
     setTeamAccess(userId, fullAccess) {
       return mutate('team', () => request('POST', '/api/team/access', { userId, fullAccess: !!fullAccess }));
     },
-    /** Get activity log entries. Admin/owner/manager only. */
-    getActivity(limit) {
-      return request('GET', '/api/activity?limit=' + (limit || 100));
+    /** Get activity log entries. Admin/owner/delegated team manager only. */
+    getActivity(limitOrOpts) {
+      if (limitOrOpts && typeof limitOrOpts === 'object') {
+        const qs = new URLSearchParams();
+        qs.set('limit', String(limitOrOpts.limit || 50));
+        if (limitOrOpts.before) qs.set('before', String(limitOrOpts.before));
+        if (limitOrOpts.q) qs.set('q', String(limitOrOpts.q));
+        if (limitOrOpts.entity && limitOrOpts.entity !== 'all') qs.set('entity', String(limitOrOpts.entity));
+        if (limitOrOpts.offset) qs.set('offset', String(limitOrOpts.offset));
+        return request('GET', '/api/activity?' + qs.toString());
+      }
+      return request('GET', '/api/activity?limit=' + (limitOrOpts || 100));
     },
     /** Get admin dashboard stats. */
     getAdminStats() {

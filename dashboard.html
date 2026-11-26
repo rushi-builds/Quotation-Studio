@@ -1244,11 +1244,15 @@
                   data-settings-section="profile"
                 >
                   <div class="settings-profile">
-                    <span class="profile-symbol" aria-hidden="true">◎</span>
-                    <div>
+                    <span class="profile-symbol" id="profileSymbolAvatar" aria-hidden="true">◎</span>
+                    <div style="min-width:0;flex:1;">
                       <h2 id="settingsName">—</h2>
                       <p id="settingsEmail" class="muted">—</p>
                       <p id="settingsSince" class="micro muted"></p>
+                      <div class="profile-avatar-controls">
+                        <label class="btn btn-secondary btn-sm profile-photo-pick" for="profilePhotoInput">Upload photo<input type="file" id="profilePhotoInput" accept="image/jpeg,image/png,image/webp" hidden></label>
+                        <button type="button" id="btnRemovePhoto" class="btn btn-ghost btn-sm" hidden>Remove</button>
+                      </div>
                     </div>
                     <div class="settings-profile-badges">
                       <span id="settingsDept" class="settings-dept-slot" hidden></span>
@@ -1348,6 +1352,26 @@
                       maxlength="300"
                     />
                   </div>
+                  <div class="field" id="profileThemeField">
+                    <label for="profileThemeSelect">Theme preference</label>
+                    <select id="profileThemeSelect" aria-label="Theme preference">
+                      <option value="">This device default</option>
+                      <option value="system">System</option>
+                      <option value="light">Light</option>
+                      <option value="dark">Dark</option>
+                    </select>
+                  </div>
+                  <div class="field profile-field-full" id="profileMailPrefsField">
+                    <div class="profile-label-row">
+                      <label for="profileMailOffReason">Work email notifications</label>
+                      <span id="profileMailStatusPill" class="count-pill">Active</span>
+                    </div>
+                    <div class="profile-mail-row">
+                      <input type="text" id="profileMailOffReason" placeholder="Optional reason if turning mail notifications off" maxlength="200">
+                      <button type="button" id="btnProfileMailToggle" class="btn btn-secondary btn-sm">Turn mail off</button>
+                    </div>
+                    <p id="profileMailHint" class="micro muted">Account updates, access approvals, and password alerts go to your work email.</p>
+                  </div>
                   <div class="settings-actions">
                     <button
                       type="button"
@@ -1364,6 +1388,34 @@
                     </button>
                   </div>
                   <p id="profileSaveMsg" class="micro" role="status" aria-live="polite"></p>
+                  <div class="profile-access-card" id="profileAccessCard">
+                    <div class="profile-access-head">
+                      <div>
+                        <h3>My Access &amp; Permissions</h3>
+                        <p class="micro muted">Capabilities currently active on your account.</p>
+                      </div>
+                      <button type="button" id="btnToggleAccessReqForm" class="btn btn-secondary btn-sm" hidden>Request access</button>
+                    </div>
+                    <div id="myEffectivePerms" class="perm-pill-grid"></div>
+                    <div id="accessRequestFormWrap" class="access-req-form" hidden>
+                      <div class="form-grid">
+                        <div class="field">
+                          <label for="reqAccessPerm">Permission needed</label>
+                          <select id="reqAccessPerm"></select>
+                        </div>
+                        <div class="field">
+                          <label for="reqAccessReason">Reason (optional)</label>
+                          <input type="text" id="reqAccessReason" maxlength="300" placeholder="e.g. Need access for client handover">
+                        </div>
+                      </div>
+                      <div class="settings-actions" style="margin-top:8px;">
+                        <button type="button" id="btnSubmitAccessReq" class="btn btn-primary btn-sm">Submit request</button>
+                        <button type="button" id="btnCancelAccessReq" class="btn btn-ghost btn-sm">Cancel</button>
+                      </div>
+                      <p id="reqAccessMsg" class="micro" role="status"></p>
+                    </div>
+                    <div id="myAccessRequestsList" class="my-requests-list" hidden></div>
+                  </div>
                   <details class="help-details">
                     <summary>Connection details</summary>
                     <p id="settingsHealth" class="micro muted">Checking…</p>
@@ -1381,36 +1433,52 @@
                     signed out.
                   </p>
                   <div class="field">
-                    <label for="currPassword">Current password</label
-                    ><input
-                      id="currPassword"
-                      type="password"
-                      autocomplete="current-password"
-                      maxlength="128"
-                    />
+                    <label for="currPassword">Current password</label>
+                    <div class="pw-input-wrap">
+                      <input
+                        id="currPassword"
+                        type="password"
+                        autocomplete="current-password"
+                        maxlength="128"
+                      />
+                      <button type="button" class="pw-eye" data-pw-target="currPassword" aria-label="Show password">Show</button>
+                    </div>
                   </div>
                   <div class="form-grid">
                     <div class="field">
-                      <label for="newPassword">New password</label
-                      ><input
-                        id="newPassword"
-                        type="password"
-                        autocomplete="new-password"
-                        minlength="8"
-                        maxlength="128"
-                      />
+                      <label for="newPassword">New password</label>
+                      <div class="pw-input-wrap">
+                        <input
+                          id="newPassword"
+                          type="password"
+                          autocomplete="new-password"
+                          minlength="8"
+                          maxlength="128"
+                        />
+                        <button type="button" class="pw-eye" data-pw-target="newPassword" aria-label="Show password">Show</button>
+                      </div>
                     </div>
                     <div class="field">
-                      <label for="newPassword2">Confirm password</label
-                      ><input
-                        id="newPassword2"
-                        type="password"
-                        autocomplete="new-password"
-                        minlength="8"
-                        maxlength="128"
-                      />
+                      <label for="newPassword2">Confirm password</label>
+                      <div class="pw-input-wrap">
+                        <input
+                          id="newPassword2"
+                          type="password"
+                          autocomplete="new-password"
+                          minlength="8"
+                          maxlength="128"
+                        />
+                        <button type="button" class="pw-eye" data-pw-target="newPassword2" aria-label="Show password">Show</button>
+                      </div>
                     </div>
                   </div>
+                  <ul class="sec-pw-rules" id="secPwRules">
+                    <li data-rule="len">8+ characters</li>
+                    <li data-rule="up">Uppercase</li>
+                    <li data-rule="low">Lowercase</li>
+                    <li data-rule="num">Number or symbol</li>
+                    <li data-rule="match">Passwords match</li>
+                  </ul>
                   <button
                     type="button"
                     id="btnChangePassword"
@@ -1419,6 +1487,21 @@
                     Update password
                   </button>
                   <p id="passwordChangeMsg" class="micro" role="status"></p>
+                  <div class="sec-devices-divider" id="myDevicesSection">
+                    <div class="card-head">
+                      <div>
+                        <h3>Signed-in devices</h3>
+                        <p class="micro muted">Browsers and devices currently signed into your account.</p>
+                      </div>
+                      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                        <button type="button" id="btnRefreshMySessions" class="btn btn-sm btn-secondary">Refresh</button>
+                        <button type="button" id="btnRevokeOtherSessions" class="btn btn-sm btn-danger-soft" hidden>Sign out other devices</button>
+                      </div>
+                    </div>
+                    <div id="myDevicesList" class="my-devices-list">
+                      <p class="micro muted">Loading your devices…</p>
+                    </div>
+                  </div>
                 </section>
                 <section
                   class="card settings-section"
@@ -1437,6 +1520,7 @@
                   <div class="team-subtabs" id="teamSubtabs" role="tablist" aria-label="Team views">
                     <button type="button" class="team-subtab on" data-team-tab="members" role="tab" aria-selected="true">Members</button>
                     <button type="button" class="team-subtab" data-team-tab="ars" id="teamTabArs" role="tab" aria-selected="false" hidden>Access Control (ARS)</button>
+                    <button type="button" class="team-subtab" data-team-tab="requests" id="teamTabRequests" role="tab" aria-selected="false" hidden>Requests <span class="qs-subbadge" id="teamRequestsBadge" hidden>0</span></button>
                   </div>
                   <!-- team-surface-card: unified toolbar + table card -->
                   <div class="team-surface-card" id="teamSurfaceCard">
@@ -1456,6 +1540,12 @@
                         <button type="button" class="btn btn-sm btn-secondary" data-bulk-action="access" disabled>
                           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" aria-hidden="true"><rect x="2" y="6" width="20" height="12" rx="6" fill="currentColor"/><circle cx="16" cy="12" r="3.4" class="toggle-knob" fill="#ffffff"/></svg>
                           <span>Toggle Access</span>
+                        </button>
+                        <button type="button" class="btn btn-sm btn-secondary" data-bulk-action="enable" disabled>
+                          <span>Enable</span>
+                        </button>
+                        <button type="button" class="btn btn-sm btn-secondary" data-bulk-action="disable" disabled>
+                          <span>Disable</span>
                         </button>
                         <button type="button" class="btn btn-sm btn-danger-soft" data-bulk-action="delete" disabled>
                           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg>
@@ -1490,8 +1580,47 @@
                         <strong>Authority Resolution: Individual &gt; Department &gt; Role</strong>
                         <p class="micro muted">Department policies apply automatically to everyone in that EPC department. Individual overrides stay tagged and can be reset to inherit anytime.</p>
                       </div>
-                      <button type="button" id="btnArsRefresh" class="btn btn-sm btn-secondary">Refresh rules</button>
+                      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                        <span id="arsVersionBadge" class="count-pill" hidden>v1</span>
+                        <button type="button" id="btnArsRefresh" class="btn btn-sm btn-secondary">Refresh rules</button>
+                      </div>
                     </div>
+
+                    <!-- Scoped ARS Policy Designer (ARS-CRM parity) -->
+                    <section class="ars-designer-card" id="arsDesignerCard">
+                      <div class="ars-designer-head">
+                        <div class="ars-designer-controls">
+                          <label class="ars-ctrl-label">Department
+                            <select id="arsDesignerDept" class="input input-sm"></select>
+                          </label>
+                          <label class="ars-ctrl-label">Scope target
+                            <select id="arsDesignerTarget" class="input input-sm">
+                              <option value="__dept__">Everyone in department</option>
+                            </select>
+                          </label>
+                          <span id="arsDesignerScopeBadge" class="count-pill">Department policy</span>
+                        </div>
+                        <div class="ars-designer-actions">
+                          <button type="button" id="btnArsAddDept" class="btn btn-sm btn-secondary">+ Department</button>
+                          <button type="button" id="btnArsAddRole" class="btn btn-sm btn-secondary">+ Role preset</button>
+                          <button type="button" id="btnArsAddControl" class="btn btn-sm btn-secondary">+ Add control</button>
+                        </div>
+                      </div>
+
+                      <div id="arsInlineCreator" class="ars-inline-creator" hidden></div>
+
+                      <div id="arsDesignerSwitches" class="ars-switch-grid"></div>
+
+                      <div class="ars-designer-footer">
+                        <p id="arsDesignerHint" class="micro muted">Changes sync directly with the Department &amp; Individual tables below.</p>
+                        <div style="display:flex;gap:8px;align-items:center;">
+                          <button type="button" id="btnArsDesignerReset" class="btn btn-sm btn-ghost">Reset to inherit</button>
+                          <button type="button" id="btnArsDesignerSave" class="btn btn-sm btn-primary">Save scoped policy</button>
+                        </div>
+                      </div>
+                      <p id="arsDesignerMsg" class="micro" role="status"></p>
+                    </section>
+
                     <section class="ars-section">
                       <h3>By Department</h3>
                       <div class="table-wrap">
@@ -1541,6 +1670,24 @@
                       </div>
                     </section>
                   </div>
+                  <div id="requestsCardBody" class="ars-panel" hidden>
+                    <div class="ars-intro">
+                      <div>
+                        <strong>Access &amp; Mail Requests</strong>
+                        <p class="micro muted">Approve or deny member capability requests and review work-email notification changes.</p>
+                      </div>
+                      <div style="display:flex;gap:8px;align-items:center;">
+                        <select id="requestsStatusFilter" class="input input-sm" aria-label="Filter requests">
+                          <option value="pending">Pending only</option>
+                          <option value="all">All requests</option>
+                        </select>
+                        <button type="button" id="btnRequestsRefresh" class="btn btn-sm btn-secondary">Refresh</button>
+                      </div>
+                    </div>
+                    <div id="accessRequestsList" class="requests-admin-list">
+                      <p class="empty">Loading requests…</p>
+                    </div>
+                  </div>
                 </section>
                 <!-- Activity Log Section -->
                 <section class="card settings-section" id="activityCard" data-settings-section="activity" hidden>
@@ -1552,6 +1699,20 @@
                     </div>
                   </div>
                   <p class="sub">Every action in your workspace, recorded. Admin, role changes, access grants — all here.</p>
+                  <div class="activity-filter-bar" id="activityFilterBar">
+                    <input type="search" id="activitySearch" class="input input-sm" placeholder="Search actor, target, action, or IP…" maxlength="100" aria-label="Filter activity log">
+                    <select id="activityEntityFilter" class="input input-sm" aria-label="Filter by category">
+                      <option value="all">All categories</option>
+                      <option value="user">Team &amp; Users</option>
+                      <option value="team">Access Control (ARS)</option>
+                      <option value="access_request">Access Requests</option>
+                      <option value="proposal">Quotations</option>
+                      <option value="amc">AMC &amp; Sites</option>
+                      <option value="session">Sessions</option>
+                      <option value="auth">Sign-in &amp; Auth</option>
+                    </select>
+                    <button type="button" id="btnActivityClear" class="btn btn-sm btn-ghost" hidden>Clear</button>
+                  </div>
                   <div class="table-wrap">
                     <table class="data">
                       <thead>
@@ -1561,6 +1722,9 @@
                         <tr><td colspan="6" class="empty">Loading activity…</td></tr>
                       </tbody>
                     </table>
+                  </div>
+                  <div class="activity-load-more" id="activityLoadMoreWrap" hidden>
+                    <button type="button" id="btnActivityLoadMore" class="btn btn-sm btn-secondary">Load older entries</button>
                   </div>
                 </section>
 
@@ -1755,11 +1919,12 @@
       <div id="miManage" hidden>
         <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:8px;">
           <button type="button" id="miResetPassword" class="btn btn-secondary">Reset Password</button>
+          <button type="button" id="miToggleDisable" class="btn btn-secondary">Disable user</button>
           <button type="button" id="miDelete" class="btn btn-danger">Delete this User</button>
         </div>
         <p class="micro muted">
-          Only admin or manager can manage members. Resetting a password signs out
-          all sessions for that member.
+          Only admin or manager can manage members. Resetting a password or disabling an account signs out
+          all active sessions for that member.
         </p>
       </div>
       <p id="miNote" class="micro" role="status"></p>
@@ -1801,6 +1966,25 @@
         <button type="button" id="cfCancel" class="btn btn-ghost">Cancel</button>
         <button type="button" id="cfOk" class="btn btn-primary">Confirm</button>
       </div>
+    </dialog>
+
+    <!-- Avatar Crop dialog (176x176 circular cropper matching ARS-CRM) -->
+    <dialog id="avatarCropDialog" class="member-dialog" aria-label="Crop profile photo">
+      <button type="button" class="dlg-close" id="avatarCropClose" aria-label="Close">×</button>
+      <h2>Crop profile photo</h2>
+      <p class="sub">Drag to center and zoom to fit your avatar circle.</p>
+      <div class="avatar-crop-stage">
+        <canvas id="avatarCropCanvas" width="220" height="220" aria-label="Avatar crop preview"></canvas>
+      </div>
+      <div class="avatar-crop-zoom">
+        <label for="avatarZoomSlider" class="micro">Zoom</label>
+        <input type="range" id="avatarZoomSlider" min="1" max="3" step="0.05" value="1">
+      </div>
+      <div class="dc-actions">
+        <button type="button" id="avatarCropCancel" class="btn btn-ghost">Cancel</button>
+        <button type="button" id="avatarCropSave" class="btn btn-primary">Save photo</button>
+      </div>
+      <p id="avatarCropMsg" class="micro" role="status"></p>
     </dialog>
     <!-- Add Member dialog -->
     <dialog id="addMemberDialog" class="member-dialog" aria-label="Add team member">
