@@ -110,9 +110,37 @@
      login satisfies both even when its stored role is `viewer`), so the UI
      never re-derives them from a role string. The fallbacks only apply to an
      older backend that does not send the flags yet. */
+  function arsPerm(key) {
+    if (!user) return undefined;
+    const map = user.permissions || user.capabilities;
+    return map && typeof map[key] === 'boolean' ? map[key] : undefined;
+  }
   function canEdit() {
     if (!user) return false;
+    const p = arsPerm('quotationsWrite');
+    if (p !== undefined) return p;
     return user.canWrite != null ? !!user.canWrite : user.role !== 'viewer';
+  }
+  function canExportShare() {
+    if (!user) return false;
+    const p = arsPerm('exportShare');
+    return p !== undefined ? p : canEdit();
+  }
+  function canAmcWrite() {
+    if (!user) return false;
+    const p = arsPerm('amcWrite');
+    return p !== undefined ? p : canEdit();
+  }
+  function canGalleryWrite() {
+    if (!user) return false;
+    const p = arsPerm('galleryWrite');
+    return p !== undefined ? p : canEdit();
+  }
+  function canAnalytics() {
+    if (!user) return false;
+    const p = arsPerm('analytics');
+    if (p !== undefined) return p;
+    return String(user.role || '').toLowerCase() !== 'viewer';
   }
   function canManage() {
     if (!user) return false;
@@ -354,8 +382,8 @@
     else $('authScreen').style.display = 'none';
     $('dash').classList.add('on');
     document.dispatchEvent(new CustomEvent('qs:session'));
-    $('userName').textContent = user.name || 'User';
-    $('userEmail').textContent = user.email || '';
+    if ($('userName')) $('userName').textContent = user.name || 'User';
+    if ($('userEmail')) $('userEmail').textContent = user.email || '';
     if ($('chipName')) {
       const chipFallback = { Editor: 'Sales', Sales: 'Sales', Production: 'Production', 'Site Engineer': 'Site Engineer', Viewer: 'Engineer' };
       const dept = String(user.department || '').trim();
@@ -390,6 +418,8 @@
     wireResetPassword();
     wireBulkActions();
     wireAdminPanels();
+    wireAmcHandlers();
+    wireArsHandlers();
     /* Show/hide the Add Member button based on management permission. */
     if ($('btnAddMember')) $('btnAddMember').hidden = !canManage();
     /* Own pencil stays visible for everyone; only the affordance changes. */
@@ -414,7 +444,14 @@
     const hour = new Date().getHours();
     const greet = hour < 5 ? 'Good night' : hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : hour < 21 ? 'Good evening' : 'Good night';
     $('homeGreeting').textContent = greet + ', ' + (user.name || 'there').split(' ')[0] + '.';
-    ['btnNewFromHome','btnNewProposal','btnNewFollowup','btnTaskAdd','btnPublish','btnSendPrepare','btnGalleryUpload'].forEach(id => { if ($(id)) { $(id).disabled = !canEdit(); $(id).title = canEdit() ? '' : 'Your role is read-only'; } });
+    ['btnNewFromHome','btnNewProposal','btnNewFollowup','btnTaskAdd'].forEach(id => { if ($(id)) { $(id).disabled = !canEdit(); $(id).title = canEdit() ? '' : 'Your role is read-only'; } });
+    ['btnPublish','btnSendPrepare'].forEach(id => { if ($(id)) { $(id).disabled = !canExportShare(); $(id).title = canExportShare() ? '' : 'Export & Share is restricted'; } });
+    if ($('btnGalleryUpload')) { $('btnGalleryUpload').disabled = !canGalleryWrite(); $('btnGalleryUpload').title = canGalleryWrite() ? '' : 'Gallery upload is restricted'; }
+    if ($('btnToggleGalleryUpload')) { $('btnToggleGalleryUpload').hidden = !canGalleryWrite(); }
+    if ($('btnAmcAdd')) { $('btnAmcAdd').hidden = !canAmcWrite(); }
+    if ($('quoteSubtabPulse')) $('quoteSubtabPulse').hidden = !canAnalytics();
+    if ($('quoteSubtabReports')) $('quoteSubtabReports').hidden = !canAnalytics();
+    if ($('quoteSubtabShare')) $('quoteSubtabShare').hidden = !canExportShare();
   }
 
   function showAuth() {
@@ -470,7 +507,22 @@
   /* ---------- navigation ---------- */
   let lastLaunch = null, lastSendId = null, lastSendChannel = null;
 
-  const PAGE_LABELS = {home:'Overview',proposals:'Quotations',tasks:'Follow-ups',activity:'Customer activity',feedback:'Feedback',send:'Sharing',publish:'Sharing',gallery:'Project gallery',reports:'Analytics',sales:'Studio Pulse',settings:'Settings'};
+  const PAGE_LABELS = {home:'Overview',proposals:'Quotations',amc:'AMC & Maintenance',tasks:'Follow-ups',activity:'Customer activity',feedback:'Feedback',send:'Sharing',publish:'Sharing',gallery:'Project gallery',reports:'Analytics',sales:'Studio Pulse',settings:'Settings'};
+  const QUOTATIONS_GROUP_PANELS = new Set(['proposals', 'tasks', 'activity', 'feedback', 'sales', 'send', 'publish', 'reports']);
+  function syncQuotationsSubtabs(activePanel) {
+    const bar = $('quotationsSubtabs');
+    if (!bar) return;
+    const inGroup = QUOTATIONS_GROUP_PANELS.has(activePanel);
+    bar.hidden = !inGroup;
+    if (!inGroup) return;
+    const normalized = activePanel === 'publish' ? 'send' : activePanel;
+    bar.querySelectorAll('[data-quote-subtab]').forEach((btn) => {
+      const target = btn.getAttribute('data-quote-subtab');
+      const on = target === normalized;
+      btn.classList.toggle('on', on);
+      if (btn.getAttribute('role') === 'tab') btn.setAttribute('aria-selected', String(on));
+    });
+  }
   function showPanel(name, preferId) {
     if (!$('panel-' + name)) return;
     banner(null);
@@ -482,15 +534,19 @@
     if (preferId && name === 'send') fillSendSelect(preferId);
     if (preferId && name === 'publish') fillPublishSelect(preferId);
     document.querySelectorAll('.panel').forEach((p) => p.classList.remove('on'));
+    const sideActive = QUOTATIONS_GROUP_PANELS.has(name) ? 'proposals' : name;
     document.querySelectorAll('.nav-item[data-panel]').forEach((n) => {
-      n.classList.toggle('on', n.getAttribute('data-panel') === (name === 'publish' ? 'send' : name));
+      const dp = n.getAttribute('data-panel');
+      n.classList.toggle('on', dp === sideActive || dp === (name === 'publish' ? 'send' : name));
     });
     document.querySelectorAll('.nav-item[data-settings-nav]').forEach((n) => n.classList.remove('on'));
     const panel = $('panel-' + name);
     if (panel) panel.classList.add('on');
+    syncQuotationsSubtabs(name);
     const selected = document.querySelector('.nav-item.on');
     if (selected && selected.closest('details')) selected.closest('details').open = true;
     if (name === 'proposals') { renderPropTable(); renderPropStats(); }
+    if (name === 'amc') refreshAmcPanel();
     if (name === 'home') { renderHome(); if (canManage()) loadAdminStats(); }
     if (name === 'gallery') refreshGalleryPanel();
     if (name === 'publish') refreshPublishPanel();
@@ -522,6 +578,10 @@
     const settingsNav = document.querySelector('.nav-item[data-panel="settings"]');
     if (settingsNav) settingsNav.classList.toggle('on', !navMatch);
     if (navMatch && navMatch.closest('details')) navMatch.closest('details').open = true;
+    if (section === 'team' && canManage()) {
+      refreshTeamPanel();
+      if ($('teamTabArs')?.classList.contains('on')) refreshArsPanel();
+    }
     if (section === 'activity' && canManage()) loadActivityLog();
     if (section === 'sessions' && canManage()) loadSessions();
     if (focus) document.querySelector('[data-settings-section="' + section + '"] h2')?.focus();
@@ -718,6 +778,17 @@
       return;
     }
     if (act === 'task-del' && !confirm('Delete this follow-up task?')) return;
+    const prevTasks = taskRows.slice();
+    const target = taskRows.find((t) => t.id === id);
+    if (act === 'task-done' && target) {
+      renderTasks(taskRows.map((t) => t.id === id ? Object.assign({}, t, { status: 'done', overdue: false }) : t));
+    } else if (act === 'task-cancel' && target) {
+      renderTasks(taskRows.map((t) => t.id === id ? Object.assign({}, t, { status: 'cancelled' }) : t));
+    } else if (act === 'task-reopen' && target) {
+      renderTasks(taskRows.map((t) => t.id === id ? Object.assign({}, t, { status: 'open' }) : t));
+    } else if (act === 'task-del' && target) {
+      renderTasks(taskRows.filter((t) => t.id !== id));
+    }
     btn.disabled = true;
     try {
       if (act === 'task-done') await api.updateTask(id, { status: 'done' });
@@ -728,6 +799,7 @@
       await refreshTasksPanel();
       await refreshAll();
     } catch (err) {
+      renderTasks(prevTasks);
       toast(err.message || 'Task update failed', 'err');
     } finally {
       btn.disabled = false;
@@ -1386,15 +1458,12 @@
   }
 
   const TEAM_DEPARTMENTS = [
-    'Management', 'Sales', 'Estimation', 'Design', 'Procurement',
-    'Production', 'Stores', 'Quality', 'Dispatch', 'Site', 'Accounts', 'HR & Admin',
-    'Project Engineer', 'Site Engineer', 'Electrical Engineer', 'Civil Engineer',
-    'Technical'
+    'Sales', 'Design', 'Procurement', 'Projects',
+    'Engineer', 'Site Engineer', 'Accounts', 'Management'
   ];
 
   const TEAM_ROLES = [
     { value: 'admin', label: 'Admin' },
-    { value: 'owner', label: 'Owner' },
     { value: 'manager', label: 'Manager' },
     { value: 'sales', label: 'Editor' },
     { value: 'viewer', label: 'Viewer' }
@@ -1531,7 +1600,7 @@
       const showCheck = !!manage;
       const showSignIn = !!manage;
       const showEdit = !!manage;
-      const COLS = 4 + (showCheck ? 1 : 0) + (showSignIn ? 1 : 0) + (showEdit ? 1 : 0);
+      const COLS = 3 + (showCheck ? 1 : 0) + (showSignIn ? 1 : 0) + (showEdit ? 1 : 0);
 
       if ($('teamThCheck')) $('teamThCheck').hidden = !showCheck;
       if ($('teamThSignIn')) $('teamThSignIn').hidden = !showSignIn;
@@ -1564,8 +1633,7 @@
               ? '<td class="team-check-cell"><input type="checkbox" class="team-checkbox team-bulk-check-locked" disabled aria-label="' + escapeHtml(m.name) + ' cannot be selected"></td>'
               : '<td class="team-check-cell"><input type="checkbox" class="team-checkbox team-bulk-check" data-bulk-id="' + escapeHtml(m.id) + '" aria-label="Select ' + escapeHtml(m.name) + '"></td>')
           : '';
-        const nameCell = '<td class="team-name-cell"><span class="team-member-name">' + escapeHtml(m.name) + '</span></td>';
-        const contactCell = '<td class="team-contact-cell">' + contact + '</td>';
+        const nameCell = '<td class="team-name-cell"><span class="team-member-name">' + escapeHtml(m.name) + '</span>' + contact + '</td>';
         const roleText = roleLabel(m);
         const deptText = String(m.department || '').trim();
         const showDeptSub = Boolean(deptText && deptText.toLowerCase() !== String(roleText || '').toLowerCase());
@@ -1582,18 +1650,18 @@
 
         if (!manage) {
           return '<tr data-member="' + escapeHtml(m.id) + '" class="team-readonly">' +
-            nameCell + contactCell + roleCell + eyeCell +
+            nameCell + roleCell + eyeCell +
           '</tr>';
         }
         if (isLockedAdmin) {
           return '<tr data-member="' + escapeHtml(m.id) + '">' +
-            checkboxCell + nameCell + contactCell + roleCell + signInCell +
+            checkboxCell + nameCell + roleCell + signInCell +
             '<td class="team-edit-cell"><span class="team-perm-label">' + (isSystemAdmin ? 'Admin (permanent)' : 'Admin (Admin only)') + '</span></td>' +
             eyeCell +
           '</tr>';
         }
         return '<tr data-member="' + escapeHtml(m.id) + '">' +
-          checkboxCell + nameCell + contactCell + roleCell + signInCell +
+          checkboxCell + nameCell + roleCell + signInCell +
           '<td class="team-edit-cell"><div class="team-edit-stack">' +
             '<select class="team-dept-select" data-team-dept="' + escapeHtml(m.id) + '" data-current="' + escapeHtml(m.department || '') + '" aria-label="Department for ' + escapeHtml(m.name) + '">' +
               deptOptionsHtml(m.department, serverDepts) +
@@ -1659,6 +1727,12 @@
 
           if (customInput) customInput.hidden = true;
 
+          const targetMember = teamMembers.find((m) => m.id === id);
+          const prevDept = targetMember ? (targetMember.department || '') : current;
+          if (targetMember) targetMember.department = value;
+          const deptSub = row ? row.querySelector('.team-dept-sub') : null;
+          if (deptSub) deptSub.textContent = value || '';
+
           sel.disabled = true;
           try {
             const out = await api.setTeamDepartment(id, value);
@@ -1673,9 +1747,11 @@
             }
             await refreshTeamPanel();
           } catch (err) {
+            if (targetMember) targetMember.department = prevDept;
             toast(err.message || 'Could not change department', 'err');
             sel.disabled = false;
             sel.value = current;
+            if (deptSub) deptSub.textContent = prevDept || '';
           }
         });
       });
@@ -1815,7 +1891,7 @@
       });
     } catch (err) {
       teamMembers=[];teamCanManage=false;
-      body.innerHTML = '<tr><td colspan="7" class="empty">' + escapeHtml(err.message || 'Could not load team') + (err.data?.code==='MEMBERSHIP_REQUIRED'?' <button type="button" class="text-link" data-workspace-access>Request company access</button>':'') + '</td></tr>';
+      body.innerHTML = '<tr><td colspan="6" class="empty">' + escapeHtml(err.message || 'Could not load team') + (err.data?.code==='MEMBERSHIP_REQUIRED'?' <button type="button" class="text-link" data-workspace-access>Request company access</button>':'') + '</td></tr>';
     }
   }
 
@@ -2389,9 +2465,13 @@
     }
     if (act === 'adv') {
       const found = allProposals.find((x) => x.id === id) || {};
-      const next = NEXT_STATUS[found.status || 'draft'];
+      const prevStatus = found.status || 'draft';
+      const next = NEXT_STATUS[prevStatus];
       if (!next) return;
       if (['sent','viewed','accepted'].includes(next) && !confirm('Mark this quotation ' + STATUS_LABEL[next] + ' manually? This does not verify customer delivery or approval.')) return;
+      found.status = next;
+      renderPropTable();
+      renderPropStats();
       btn.disabled = true;
       try {
         await api.updateProposal(id, { status: next });
@@ -2399,6 +2479,9 @@
         await refreshAll();
         renderPropStats();
       } catch (err) {
+        found.status = prevStatus;
+        renderPropTable();
+        renderPropStats();
         toast(err.message || 'Status update failed', 'err');
       } finally {
         btn.disabled = false;
@@ -2408,7 +2491,12 @@
     if (act === 'dup') {
       btn.disabled = true;
       try {
-        await api.duplicateProposal(id);
+        const res = await api.duplicateProposal(id);
+        if (res && res.proposal) {
+          allProposals = [res.proposal].concat(allProposals);
+          renderPropTable();
+          renderPropStats();
+        }
         toast('Proposal duplicated', 'ok');
         await refreshAll();
         if (canManage()) loadAdminStats();
@@ -2421,6 +2509,10 @@
     }
     if (act === 'del') {
       if (!confirm('Delete this cloud proposal? This cannot be undone from the dashboard.')) return;
+      const prevRows = allProposals.slice();
+      allProposals = allProposals.filter((x) => x.id !== id);
+      renderPropTable();
+      renderPropStats();
       btn.disabled = true;
       try {
         await api.deleteProposal(id);
@@ -2428,6 +2520,9 @@
         await refreshAll();
         if (canManage()) loadAdminStats();
       } catch (err) {
+        allProposals = prevRows;
+        renderPropTable();
+        renderPropStats();
         toast(err.message || 'Delete failed', 'err');
       } finally {
         btn.disabled = false;
@@ -2494,6 +2589,20 @@
   /* ---------- project gallery (staff uploads) ---------- */
   const GALLERY_LABEL = { site: 'Site', industrial: 'Industrial', commercial: 'Commercial', residential: 'Residential' };
 
+  function openGalleryUploadDrawer(focusFile = false) {
+    const drawer = $('galleryUploadDrawer');
+    const toggle = $('btnToggleGalleryUpload');
+    if (drawer) drawer.hidden = false;
+    if (toggle) toggle.setAttribute('aria-expanded', 'true');
+    if (focusFile) $('galleryFile')?.focus();
+  }
+  function closeGalleryUploadDrawer() {
+    const drawer = $('galleryUploadDrawer');
+    const toggle = $('btnToggleGalleryUpload');
+    if (drawer) drawer.hidden = true;
+    if (toggle) toggle.setAttribute('aria-expanded', 'false');
+  }
+
   let galleryLoad = 0;
   async function refreshGalleryPanel() {
     const grid = $('galleryGrid');
@@ -2521,7 +2630,7 @@
           '</button>' +
           '<figcaption><span>' + escapeHtml(g.caption || 'Site photo') + '</span>' +
           '<span class="muted micro">' + escapeHtml(GALLERY_LABEL[g.category] || 'Site') + ' \u00b7 ' + escapeHtml(fmtDate(g.created_at)) + '</span></figcaption>' +
-          (canEdit() ? '<button type="button" class="btn btn-danger-soft btn-sm gdel" data-del="' + escapeHtml(g.id) + '">Remove photo</button>' : '') +
+          (canGalleryWrite() ? '<button type="button" class="btn btn-danger-soft btn-sm gdel" data-del="' + escapeHtml(g.id) + '">Remove photo</button>' : '') +
         '</figure>'
       )).join('');
       grid.querySelectorAll('[data-view]').forEach((b) => b.addEventListener('click', () => {
@@ -2625,6 +2734,7 @@
       if (fileInput) fileInput.value = '';
       if ($('galleryCaption')) $('galleryCaption').value = '';
       if (msg) msg.textContent = 'Uploaded.';
+      closeGalleryUploadDrawer();
       toast('Photo uploaded', 'ok');
       await refreshGalleryPanel();
     } catch (err) {
@@ -2635,7 +2745,27 @@
     }
   }
 
-  window.QSDash = { orderedActivity, proposals: () => allProposals, setProposals: rows => { allProposals = rows; renderPropTable(); renderPropStats(); }, user: () => user, canEdit, canManage, powerLabel, refresh: () => refreshAll(), show: (name, id) => showPanel(name, id), showSettings, open: (id) => openInStudio(id), toast,
+  window.QSDash = {
+    orderedActivity,
+    proposals: () => allProposals,
+    setProposals: rows => { allProposals = rows; renderPropTable(); renderPropStats(); },
+    user: () => user,
+    canEdit,
+    canExportShare,
+    canAmcWrite,
+    canGalleryWrite,
+    canAnalytics,
+    canManage,
+    powerLabel,
+    refresh: () => refreshAll(),
+    refreshAmc: () => refreshAmcPanel(),
+    refreshArs: () => refreshArsPanel(),
+    openGalleryUploadDrawer,
+    closeGalleryUploadDrawer,
+    show: (name, id) => showPanel(name, id),
+    showSettings,
+    open: (id) => openInStudio(id),
+    toast,
     refreshTable: () => renderPropTable(),
     showTasks(filter, id) { focusedTaskId = id || null; if ($('taskFilter')) $('taskFilter').value = filter || 'all'; showPanel('tasks'); },
     filterStatus(status) { if ($('filterStatus')) $('filterStatus').value = status || ''; if ($('filterQ')) $('filterQ').value = ''; showPanel('proposals'); }
@@ -2978,17 +3108,37 @@
     if ($('btnTaskCancelEdit')) $('btnTaskCancelEdit').addEventListener('click', resetTaskEditor);
     if ($('btnReportRefresh')) $('btnReportRefresh').addEventListener('click', refreshReportsPanel);
     if ($('btnGalleryUpload')) $('btnGalleryUpload').addEventListener('click', uploadGalleryPhoto);
+    if ($('btnToggleGalleryUpload')) {
+      $('btnToggleGalleryUpload').addEventListener('click', () => {
+        const drawer = $('galleryUploadDrawer');
+        if (drawer && drawer.hidden) openGalleryUploadDrawer(true);
+        else closeGalleryUploadDrawer();
+      });
+    }
+    if ($('btnCloseGalleryUpload')) $('btnCloseGalleryUpload').addEventListener('click', closeGalleryUploadDrawer);
+    document.querySelectorAll('#quotationsSubtabs [data-quote-subtab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const target = btn.getAttribute('data-quote-subtab');
+        if (target) showPanel(target);
+      });
+    });
     if ($('galleryViewerClose')) $('galleryViewerClose').addEventListener('click', () => { const d = $('galleryViewer'); if (d && d.open) d.close(); });
     if ($('galleryViewer')) $('galleryViewer').addEventListener('click', (e) => { const d = $('galleryViewer'); if (e.target === d && d.open) d.close(); });
 
     const resync = () => {
       if (!user || document.hidden) return;
-      refreshAll();
-      if ($('panel-tasks')?.classList.contains('on')) refreshTasksPanel();
+      pollSyncState();
     };
     document.addEventListener('visibilitychange', resync);
+    window.addEventListener('focus', resync);
     window.addEventListener('pageshow', (e) => { if (e.persisted) resync(); });
-    setInterval(resync, 60000);
+    if (api.sync && typeof api.sync.subscribe === 'function') {
+      api.sync.subscribe((ev) => {
+        if (!user || !ev || !ev.scope) return;
+        applySyncScope(ev.scope);
+      });
+    }
+    setInterval(resync, 15000);
     /* session restore */
     try {
       const avail = await api.isAvailable();
@@ -3000,9 +3150,10 @@
       if (user) {
         showApp();
         await refreshAll();
+        pollSyncState({ initOnly: true });
         const handoff = new URLSearchParams(location.search), panel = handoff.get('panel'), id = handoff.get('proposal');
         if (panel === 'settings') showSettings(handoff.get('section') || 'profile');
-        if (['home','proposals','tasks','activity','feedback','reports','send','publish','gallery','sales'].includes(panel)) {
+        if (['home','proposals','amc','tasks','activity','feedback','reports','send','publish','gallery','sales'].includes(panel)) {
           if (!id || allProposals.some(p=>p.id===id)) showPanel(panel,id);
         }
       } else {
@@ -3028,8 +3179,18 @@
       cb.disabled = isPriv;
       if (isPriv) cb.checked = true;
     };
+    const syncDeptCustom = () => {
+      const val = String(($('amDepartment') || {}).value || '');
+      const customInp = $('amDepartmentCustom');
+      if (!customInp) return;
+      customInp.hidden = val !== '__custom__';
+      if (val === '__custom__') customInp.focus();
+    };
     if ($('amRole')) {
       $('amRole').addEventListener('change', syncFullAccessForRole);
+    }
+    if ($('amDepartment')) {
+      $('amDepartment').addEventListener('change', syncDeptCustom);
     }
     btn.addEventListener('click', () => {
       if ($('amName')) $('amName').value = '';
@@ -3037,6 +3198,10 @@
       if ($('amPassword')) $('amPassword').value = '';
       if ($('amRole')) $('amRole').value = 'sales';
       if ($('amDepartment')) $('amDepartment').value = '';
+      if ($('amDepartmentCustom')) {
+        $('amDepartmentCustom').value = '';
+        $('amDepartmentCustom').hidden = true;
+      }
       if ($('amFullAccess')) {
         $('amFullAccess').disabled = false;
         $('amFullAccess').checked = false;
@@ -3053,7 +3218,17 @@
       const email = ($('amEmail') || {}).value || '';
       const password = ($('amPassword') || {}).value || '';
       const role = ($('amRole') || {}).value || 'sales';
-      const department = ($('amDepartment') || {}).value || '';
+      let department = ($('amDepartment') || {}).value || '';
+      if (department === '__custom__') {
+        department = (($('amDepartmentCustom') || {}).value || '').trim();
+        if (!department) {
+          const msg = 'Enter a custom department name.';
+          if ($('amNote')) $('amNote').textContent = msg;
+          toast(msg, 'err');
+          $('amDepartmentCustom')?.focus();
+          return;
+        }
+      }
       const fullAccess = ($('amFullAccess') || {}).checked || false;
       if (!name.trim() || !email.trim() || !password) {
         const msg = 'All fields are required.';
@@ -3466,11 +3641,14 @@
   /* ---------- Panel navigation for Team, Activity & Sessions (Admin/Owner only) ---------- */
   function wireAdminPanels() {
     const manage = canManage();
+    if ($('navAdminCaption')) $('navAdminCaption').hidden = !manage;
+    if ($('navUsers')) $('navUsers').hidden = !manage;
     if ($('navActivity')) $('navActivity').hidden = !manage;
     if ($('navSessions')) $('navSessions').hidden = !manage;
     if ($('settingsBtnTeam')) $('settingsBtnTeam').hidden = !manage;
     if ($('settingsBtnActivity')) $('settingsBtnActivity').hidden = !manage;
     if ($('settingsBtnSessions')) $('settingsBtnSessions').hidden = !manage;
+    if ($('teamTabArs')) $('teamTabArs').hidden = !manage;
     if (!manage) {
       if ($('teamCard')) $('teamCard').hidden = true;
       if ($('activityCard')) $('activityCard').hidden = true;
@@ -3478,7 +3656,564 @@
       if ($('adminStatsWidget')) $('adminStatsWidget').hidden = true;
       return;
     }
+    if ($('teamCard')) $('teamCard').hidden = false;
     loadAdminStats();
+  }
+
+  /* ---------- AMC & Maintenance Module ---------- */
+  let amcContracts = [];
+  let amcSummary = { total: 0, active: 0, serviceDueThisMonth: 0, overdueVisits: 0, expiringSoon: 0 };
+  let editingAmcId = null;
+  let amcLoadReq = 0;
+
+  const AMC_STATUS_LABELS = {
+    active: 'Active',
+    pending_renewal: 'Pending renewal',
+    paused: 'Paused',
+    expired: 'Expired'
+  };
+
+  function updateAmcNavBadge(summary) {
+    const badgeEl = $('amcNavBadge');
+    if (!badgeEl) return;
+    const attention = Number(summary && (summary.overdueVisits || summary.serviceDueThisMonth)) || 0;
+    if (attention > 0) {
+      badgeEl.hidden = false;
+      badgeEl.textContent = String(attention > 99 ? '99+' : attention);
+      badgeEl.title = (summary.overdueVisits ? summary.overdueVisits + ' overdue visit(s)' : summary.serviceDueThisMonth + ' due this month');
+    } else {
+      badgeEl.hidden = true;
+      badgeEl.textContent = '0';
+    }
+  }
+
+  function renderAmcSummary(summary) {
+    const s = summary || amcSummary || {};
+    if ($('amcStatActive')) $('amcStatActive').textContent = String(s.active || 0);
+    if ($('amcStatDue')) $('amcStatDue').textContent = String(s.serviceDueThisMonth || 0);
+    if ($('amcStatOverdue')) $('amcStatOverdue').textContent = String(s.overdueVisits || 0);
+    if ($('amcStatExpiring')) $('amcStatExpiring').textContent = String(s.expiringSoon || 0);
+    updateAmcNavBadge(s);
+  }
+
+  function renderAmcTable() {
+    const body = $('amcTableBody');
+    if (!body) return;
+    const statusQ = ($('amcFilterStatus') && $('amcFilterStatus').value) || '';
+    const planQ = ($('amcFilterPlan') && $('amcFilterPlan').value) || '';
+    const q = (($('amcSearch') && $('amcSearch').value) || '').trim().toLowerCase();
+    const filtered = amcContracts.filter((c) => {
+      if (statusQ && statusQ !== 'all') {
+        if (statusQ === 'overdue') {
+          const nextMs = c.nextServiceAt ? Date.parse(c.nextServiceAt) : NaN;
+          if (!((c.status === 'active' || c.status === 'pending_renewal') && Number.isFinite(nextMs) && nextMs < Date.now())) return false;
+        } else if (statusQ === 'expiring') {
+          const endMs = c.endDate ? Date.parse(c.endDate) : NaN;
+          const cutoff = Date.now() + 30 * 864e5;
+          if (!((c.status === 'active' || c.status === 'pending_renewal') && Number.isFinite(endMs) && endMs <= cutoff && endMs >= Date.now() - 864e5)) return false;
+        } else if (c.status !== statusQ) {
+          return false;
+        }
+      }
+      if (planQ && planQ !== 'all' && c.planType !== planQ) return false;
+      if (q) {
+        const hay = (c.customerName + ' ' + c.siteName + ' ' + c.capacityKw + ' ' + c.assignedName + ' ' + c.notes).toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+    if (!filtered.length) {
+      const msg = amcContracts.length
+        ? 'No AMC contracts match your filters.'
+        : 'No AMC maintenance contracts yet.' + (canAmcWrite() ? ' Click + Add AMC contract to add your first solar O&M schedule.' : '');
+      body.innerHTML = '<tr><td colspan="8" class="empty">' + escapeHtml(msg) + '</td></tr>';
+      return;
+    }
+    const todayMs = Date.now();
+    const canWrite = canAmcWrite();
+    body.innerHTML = filtered.map((c) => {
+      const nextMs = c.nextServiceAt ? Date.parse(c.nextServiceAt) : NaN;
+      const isOverdue = (c.status === 'active' || c.status === 'pending_renewal') && Number.isFinite(nextMs) && nextMs < todayMs;
+      const term = [c.startDate || '—', c.endDate || 'Ongoing'].join(' → ');
+      const cap = c.capacityKw ? (/kw/i.test(c.capacityKw) ? c.capacityKw : c.capacityKw + ' kWp') : '—';
+      const nextService = c.nextServiceAt
+        ? ('<span class="' + (isOverdue ? 'amc-overdue' : '') + '">' + escapeHtml(c.nextServiceAt) + (isOverdue ? ' · Overdue' : '') + '</span>')
+        : '<span class="muted">Not scheduled</span>';
+      const lastInfo = c.lastServiceAt ? '<div class="muted micro">Last: ' + escapeHtml(c.lastServiceAt) + ' · ' + escapeHtml(String(c.visitCount || 0)) + ' visits</div>' : '<div class="muted micro">' + escapeHtml(String(c.visitCount || 0)) + ' visits</div>';
+      const actions = canWrite
+        ? '<div class="row-actions">' +
+            '<button type="button" class="btn btn-secondary btn-sm" data-amc-act="visit" data-id="' + escapeHtml(c.id) + '" title="Log preventive maintenance visit">Log visit</button>' +
+            '<button type="button" class="btn btn-secondary btn-sm" data-amc-act="edit" data-id="' + escapeHtml(c.id) + '">Edit</button>' +
+            '<button type="button" class="btn btn-danger-soft btn-sm" data-amc-act="delete" data-id="' + escapeHtml(c.id) + '">Delete</button>' +
+          '</div>'
+        : '<span class="muted micro">Read-only</span>';
+      return '<tr data-amc-id="' + escapeHtml(c.id) + '">' +
+        '<td><strong>' + escapeHtml(c.customerName) + '</strong>' + (c.siteName ? '<div class="muted micro">' + escapeHtml(c.siteName) + '</div>' : '') + '</td>' +
+        '<td>' + escapeHtml(cap) + '</td>' +
+        '<td><span class="badge">' + escapeHtml(c.planType || 'Comprehensive') + '</span></td>' +
+        '<td class="micro">' + escapeHtml(term) + '</td>' +
+        '<td>' + nextService + lastInfo + '</td>' +
+        '<td>' + escapeHtml(c.assignedName || 'Unassigned') + '</td>' +
+        '<td><span class="badge ' + escapeHtml(c.status === 'active' ? 'accepted' : c.status === 'expired' ? 'rejected' : 'ready') + '">' + escapeHtml(AMC_STATUS_LABELS[c.status] || c.status) + '</span></td>' +
+        '<td>' + actions + '</td>' +
+      '</tr>';
+    }).join('');
+    body.querySelectorAll('[data-amc-act]').forEach((btn) => {
+      btn.addEventListener('click', onAmcAction);
+    });
+  }
+
+  async function refreshAmcPanel() {
+    const body = $('amcTableBody');
+    const reqId = ++amcLoadReq;
+    try {
+      const r = await api.listAmc();
+      if (reqId !== amcLoadReq) return;
+      amcContracts = Array.isArray(r && r.contracts) ? r.contracts : [];
+      amcSummary = (r && r.summary) || amcSummary;
+      renderAmcSummary(amcSummary);
+      renderAmcTable();
+    } catch (err) {
+      if (reqId !== amcLoadReq) return;
+      if (body) body.innerHTML = '<tr><td colspan="8" class="empty">' + escapeHtml(err.message || 'Could not load AMC contracts') + '</td></tr>';
+    }
+  }
+
+  function fillAmcProposalSelect(selectedId) {
+    const sel = $('amcProposal');
+    if (!sel) return;
+    sel.innerHTML = '<option value="">None — standalone plant</option>' +
+      allProposals.map((p) => (
+        '<option value="' + escapeHtml(p.id) + '"' + (p.id === selectedId ? ' selected' : '') + '>' +
+          escapeHtml((p.customer || 'Untitled') + (p.ref ? ' · ' + p.ref : '') + (p.capacity ? ' (' + p.capacity + ' kWp)' : '')) +
+        '</option>'
+      )).join('');
+  }
+
+  async function fillAmcAssigneeSelect(assignedTo, assignedName) {
+    const sel = $('amcAssigned');
+    if (!sel) return;
+    if (!teamMembers.length) {
+      try {
+        const res = await api.listTeam();
+        if (res && Array.isArray(res.members)) teamMembers = res.members;
+      } catch (_) {}
+    }
+    const opts = ['<option value="">— Unassigned —</option>'];
+    const seen = new Set();
+    teamMembers.forEach((m) => {
+      if (!m || !m.id || seen.has(m.id)) return;
+      seen.add(m.id);
+      const label = (m.name || 'Member') + (m.department ? ' (' + m.department + ')' : '');
+      opts.push('<option value="' + escapeHtml(m.id) + '" data-name="' + escapeHtml(m.name || '') + '"' + (m.id === assignedTo ? ' selected' : '') + '>' + escapeHtml(label) + '</option>');
+    });
+    if (assignedName && (!assignedTo || !seen.has(assignedTo))) {
+      opts.push('<option value="' + escapeHtml(assignedTo || '') + '" data-name="' + escapeHtml(assignedName) + '" selected>' + escapeHtml(assignedName) + '</option>');
+    }
+    sel.innerHTML = opts.join('');
+    if (!assignedTo && assignedName) {
+      const match = teamMembers.find((m) => m.name === assignedName);
+      if (match) sel.value = match.id;
+    }
+  }
+
+  async function openAmcDialog(contract) {
+    const dlg = $('amcDialog');
+    if (!dlg) return;
+    editingAmcId = contract ? contract.id : null;
+    if ($('amcDialogTitle')) $('amcDialogTitle').textContent = contract ? 'Edit AMC Contract' : 'Add AMC Contract';
+    fillAmcProposalSelect(contract ? contract.proposalId : '');
+    if ($('amcCustomer')) $('amcCustomer').value = contract ? (contract.customerName || '') : '';
+    if ($('amcSite')) $('amcSite').value = contract ? (contract.siteName || '') : '';
+    if ($('amcCapacity')) $('amcCapacity').value = contract ? (contract.capacityKw || '') : '';
+    if ($('amcPlan')) $('amcPlan').value = (contract && contract.planType) || 'Comprehensive';
+    if ($('amcStatus')) $('amcStatus').value = (contract && contract.status) || 'active';
+    const today = new Date().toISOString().slice(0, 10);
+    const nextYear = new Date(Date.now() + 365 * 864e5).toISOString().slice(0, 10);
+    const nextQuarter = new Date(Date.now() + 90 * 864e5).toISOString().slice(0, 10);
+    if ($('amcStart')) $('amcStart').value = (contract && contract.startDate) || today;
+    if ($('amcEnd')) $('amcEnd').value = (contract && contract.endDate) || nextYear;
+    if ($('amcNextService')) $('amcNextService').value = (contract && contract.nextServiceAt) || nextQuarter;
+    await fillAmcAssigneeSelect(contract ? contract.assignedTo : '', contract ? contract.assignedName : '');
+    if ($('amcNotes')) $('amcNotes').value = contract ? (contract.notes || '') : '';
+    if ($('amcMsg')) $('amcMsg').textContent = '';
+    if (typeof dlg.showModal === 'function') dlg.showModal();
+    else dlg.setAttribute('open', '');
+  }
+
+  async function saveAmcDialog() {
+    const customerName = ($('amcCustomer') && $('amcCustomer').value || '').trim();
+    if (!customerName) {
+      if ($('amcMsg')) $('amcMsg').textContent = 'Customer name is required.';
+      toast('Customer name is required', 'err');
+      $('amcCustomer')?.focus();
+      return;
+    }
+    const assignEl = $('amcAssigned');
+    const assignedTo = (assignEl && assignEl.value) || null;
+    const assignedOpt = assignEl && assignEl.options && assignEl.selectedIndex >= 0 ? assignEl.options[assignEl.selectedIndex] : null;
+    const assignedName = assignedOpt && assignedOpt.value !== ''
+      ? (assignedOpt.getAttribute('data-name') || assignedOpt.textContent || '').trim()
+      : '';
+    const payload = {
+      proposalId: ($('amcProposal') && $('amcProposal').value) || null,
+      customerName,
+      siteName: ($('amcSite') && $('amcSite').value || '').trim(),
+      capacityKw: ($('amcCapacity') && $('amcCapacity').value || '').trim(),
+      planType: ($('amcPlan') && $('amcPlan').value) || 'Comprehensive',
+      status: ($('amcStatus') && $('amcStatus').value) || 'active',
+      startDate: ($('amcStart') && $('amcStart').value) || null,
+      endDate: ($('amcEnd') && $('amcEnd').value) || null,
+      nextServiceAt: ($('amcNextService') && $('amcNextService').value) || null,
+      assignedTo,
+      assignedName,
+      notes: ($('amcNotes') && $('amcNotes').value || '').trim()
+    };
+    const btn = $('amcSave');
+    if (btn) btn.disabled = true;
+    try {
+      if (editingAmcId) {
+        const res = await api.updateAmc(editingAmcId, payload);
+        if (res && res.summary) amcSummary = res.summary;
+        toast('AMC contract updated', 'ok');
+      } else {
+        const res = await api.createAmc(payload);
+        if (res && res.summary) amcSummary = res.summary;
+        toast('AMC contract created', 'ok');
+      }
+      closeDialog('amcDialog');
+      await refreshAmcPanel();
+    } catch (err) {
+      if ($('amcMsg')) $('amcMsg').textContent = err.message || 'Could not save AMC contract';
+      toast(err.message || 'Could not save AMC contract', 'err');
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  async function onAmcAction(ev) {
+    const btn = ev.currentTarget;
+    const act = btn.getAttribute('data-amc-act');
+    const id = btn.getAttribute('data-id');
+    const target = amcContracts.find((c) => c.id === id);
+    if (!target) return;
+    if (act === 'edit') {
+      openAmcDialog(target);
+      return;
+    }
+    if (act === 'visit') {
+      const snapshot = amcContracts.map((c) => Object.assign({}, c));
+      const today = new Date().toISOString().slice(0, 10);
+      const nextQ = new Date(Date.now() + 90 * 864e5).toISOString().slice(0, 10);
+      amcContracts = amcContracts.map((c) => c.id === id
+        ? Object.assign({}, c, { visitCount: (Number(c.visitCount) || 0) + 1, lastServiceAt: today, nextServiceAt: nextQ })
+        : c);
+      renderAmcTable();
+      btn.disabled = true;
+      try {
+        const res = await api.updateAmc(id, { markVisitDone: true });
+        if (res && res.summary) renderAmcSummary(res.summary);
+        toast('Service visit logged & next schedule set', 'ok');
+        await refreshAmcPanel();
+      } catch (err) {
+        amcContracts = snapshot;
+        renderAmcTable();
+        toast(err.message || 'Could not log visit', 'err');
+      } finally {
+        btn.disabled = false;
+      }
+      return;
+    }
+    if (act === 'delete') {
+      if (!confirm('Delete AMC contract for "' + target.customerName + '"?')) return;
+      const snapshot = amcContracts.slice();
+      amcContracts = amcContracts.filter((c) => c.id !== id);
+      renderAmcTable();
+      btn.disabled = true;
+      try {
+        const res = await api.deleteAmc(id);
+        if (res && res.summary) renderAmcSummary(res.summary);
+        toast('AMC contract deleted', 'ok');
+        await refreshAmcPanel();
+      } catch (err) {
+        amcContracts = snapshot;
+        renderAmcTable();
+        toast(err.message || 'Could not delete AMC contract', 'err');
+      } finally {
+        btn.disabled = false;
+      }
+    }
+  }
+
+  function wireAmcHandlers() {
+    if (wireAmcHandlers._wired) return;
+    wireAmcHandlers._wired = true;
+    $('btnAmcAdd')?.addEventListener('click', () => openAmcDialog(null));
+    $('btnAmcRefresh')?.addEventListener('click', refreshAmcPanel);
+    $('amcClose')?.addEventListener('click', () => closeDialog('amcDialog'));
+    $('amcCancel')?.addEventListener('click', () => closeDialog('amcDialog'));
+    $('amcSave')?.addEventListener('click', saveAmcDialog);
+    $('amcSearch')?.addEventListener('input', renderAmcTable);
+    $('amcFilterPlan')?.addEventListener('change', renderAmcTable);
+    $('amcFilterStatus')?.addEventListener('change', renderAmcTable);
+    $('amcProposal')?.addEventListener('change', () => {
+      const pid = $('amcProposal').value;
+      const prop = allProposals.find((p) => p.id === pid);
+      if (!prop) return;
+      if ($('amcCustomer') && !$('amcCustomer').value.trim()) $('amcCustomer').value = prop.customer || '';
+      if ($('amcCapacity') && !$('amcCapacity').value.trim() && prop.capacity) $('amcCapacity').value = String(prop.capacity);
+    });
+  }
+
+  /* ---------- ARS Access Control Panel ---------- */
+  let arsPayload = null;
+  let arsReq = 0;
+
+  function switchTeamTab(tabName) {
+    const tab = tabName === 'ars' && canManage() ? 'ars' : 'members';
+    const membersWrap = $('teamSurfaceCard');
+    const arsBody = $('arsCardBody');
+    document.querySelectorAll('#teamSubtabs [data-team-tab]').forEach((b) => {
+      const on = b.getAttribute('data-team-tab') === tab;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-selected', String(on));
+    });
+    if (membersWrap) membersWrap.hidden = tab !== 'members';
+    if (arsBody) arsBody.hidden = tab !== 'ars';
+    if (tab === 'ars') refreshArsPanel();
+  }
+
+  async function refreshArsPanel() {
+    if (!canManage()) return;
+    const reqId = ++arsReq;
+    try {
+      const data = await api.getArsRules();
+      if (reqId !== arsReq) return;
+      arsPayload = data;
+      renderArsPanel();
+    } catch (err) {
+      if (reqId !== arsReq) return;
+      if ($('arsDeptBody')) $('arsDeptBody').innerHTML = '<tr><td colspan="8" class="empty">' + escapeHtml(err.message || 'Could not load ARS rules') + '</td></tr>';
+    }
+  }
+
+  function renderArsPanel() {
+    if (!arsPayload) return;
+    const perms = arsPayload.permissions || [];
+    const roleDefaults = arsPayload.roleDefaults || {};
+    const rules = arsPayload.rules || { departments: {}, individuals: {} };
+    const members = arsPayload.members || [];
+    const depts = [];
+    const seenDept = new Set();
+    const addDept = (d) => {
+      const v = String(d || '').trim();
+      if (!v || seenDept.has(v)) return;
+      seenDept.add(v);
+      depts.push(v);
+    };
+    TEAM_DEPARTMENTS.forEach(addDept);
+    Object.keys(rules.departments || {}).forEach(addDept);
+    members.forEach((m) => addDept(m.department));
+
+    const deptBody = $('arsDeptBody');
+    if (deptBody) {
+      const baseDefaults = roleDefaults.sales || { allProposals: false, quotationsWrite: true, exportShare: true, amcWrite: true, galleryWrite: true, analytics: true };
+      deptBody.innerHTML = depts.map((dept) => {
+        const override = (rules.departments && rules.departments[dept]) || null;
+        const effective = Object.assign({}, baseDefaults, override || {});
+        const cells = perms.map((p) => (
+          '<td class="ars-check-cell"><input type="checkbox" class="ars-toggle" data-ars-scope="dept" data-ars-target="' +
+          escapeHtml(dept) + '" data-ars-perm="' + escapeHtml(p.key) + '"' +
+          (effective[p.key] ? ' checked' : '') + ' aria-label="' + escapeHtml(dept + ' — ' + p.label) + '"></td>'
+        )).join('');
+        const resetCell = '<td class="ars-status-cell">' +
+          (override
+            ? '<span class="badge ready">Dept Rule</span> <button type="button" class="text-link ars-reset-btn" data-ars-reset="dept" data-ars-target="' + escapeHtml(dept) + '">Reset</button>'
+            : '<span class="muted micro">Role default</span>') +
+          '</td>';
+        return '<tr><td><strong>' + escapeHtml(dept) + '</strong></td>' + cells + resetCell + '</tr>';
+      }).join('') || '<tr><td colspan="8" class="empty">No departments configured.</td></tr>';
+    }
+
+    const indivBody = $('arsIndivBody');
+    if (indivBody) {
+      indivBody.innerHTML = members.map((m) => {
+        const r = String(m.role || '').toLowerCase();
+        const isPriv = !!(m.isAdmin || r === 'admin' || r === 'owner');
+        const indivRule = (rules.individuals && rules.individuals[m.id]) || null;
+        const deptRule = (m.department && rules.departments && rules.departments[m.department]) || null;
+        const resolved = m.permissions || Object.assign({}, roleDefaults[r] || roleDefaults.sales || {}, deptRule || {}, indivRule || {});
+        const cells = perms.map((p) => {
+          const hasIndiv = indivRule && typeof indivRule[p.key] === 'boolean';
+          const hasDept = !hasIndiv && deptRule && typeof deptRule[p.key] === 'boolean';
+          const src = isPriv ? 'Full' : hasIndiv ? 'Override' : hasDept ? 'Dept' : 'Role';
+          return '<td class="ars-check-cell">' +
+            '<label class="ars-indiv-cell">' +
+              '<input type="checkbox" class="ars-toggle" data-ars-scope="indiv" data-ars-target="' + escapeHtml(m.id) +
+              '" data-ars-perm="' + escapeHtml(p.key) + '"' +
+              (resolved[p.key] ? ' checked' : '') + (isPriv ? ' disabled' : '') + ' aria-label="' + escapeHtml((m.name || '') + ' — ' + p.label) + '">' +
+              '<span class="ars-src-pill' + (hasIndiv ? ' is-override' : hasDept ? ' is-dept' : '') + '">' + escapeHtml(src) + '</span>' +
+            '</label>' +
+          '</td>';
+        }).join('');
+        const statusCell = '<td class="ars-status-cell">' +
+          (isPriv
+            ? '<span class="muted micro">Admin/Owner</span>'
+            : (indivRule
+                ? '<span class="badge sent">Custom</span> <button type="button" class="text-link ars-reset-btn" data-ars-reset="indiv" data-ars-target="' + escapeHtml(m.id) + '">Reset</button>'
+                : '<span class="muted micro">Inherited</span>')) +
+          '</td>';
+        return '<tr><td><strong>' + escapeHtml(m.name || '—') + '</strong><div class="muted micro">' + escapeHtml((m.department || 'No dept') + ' · ' + roleLabel(m)) + '</div></td>' + cells + statusCell + '</tr>';
+      }).join('') || '<tr><td colspan="8" class="empty">No members.</td></tr>';
+    }
+
+    document.querySelectorAll('#arsCardBody .ars-toggle').forEach((cb) => {
+      cb.addEventListener('change', onArsToggle);
+    });
+    document.querySelectorAll('#arsCardBody .ars-reset-btn').forEach((btn) => {
+      btn.addEventListener('click', onArsReset);
+    });
+  }
+
+  async function onArsToggle(ev) {
+    if (!arsPayload) return;
+    const cb = ev.currentTarget;
+    const scope = cb.getAttribute('data-ars-scope');
+    const target = cb.getAttribute('data-ars-target');
+    const perm = cb.getAttribute('data-ars-perm');
+    const val = !!cb.checked;
+    const prevRules = JSON.parse(JSON.stringify(arsPayload.rules || { departments: {}, individuals: {} }));
+    const rules = arsPayload.rules || (arsPayload.rules = { departments: {}, individuals: {} });
+    try {
+      if (scope === 'dept') {
+        const baseDefaults = (arsPayload.roleDefaults && arsPayload.roleDefaults.sales) || {};
+        const nextDept = Object.assign({}, baseDefaults, (rules.departments && rules.departments[target]) || {}, { [perm]: val });
+        rules.departments[target] = nextDept;
+        renderArsPanel();
+        const res = await api.saveArsDepartment(target, nextDept, false);
+        if (res && res.rules) arsPayload.rules = res.rules;
+        await refreshArsPanel();
+        toast('Updated ' + target + ' access policy', 'ok');
+      } else {
+        const nextIndiv = Object.assign({}, (rules.individuals && rules.individuals[target]) || {}, { [perm]: val });
+        rules.individuals[target] = nextIndiv;
+        renderArsPanel();
+        const res = await api.saveArsIndividual(target, nextIndiv, false);
+        if (res && res.rules) arsPayload.rules = res.rules;
+        if (target === user.id && res && res.member && res.member.permissions) {
+          user.permissions = res.member.permissions;
+          showApp();
+        }
+        await refreshArsPanel();
+        toast('Updated member access override', 'ok');
+      }
+    } catch (err) {
+      arsPayload.rules = prevRules;
+      renderArsPanel();
+      toast(err.message || 'Could not update ARS permission', 'err');
+    }
+  }
+
+  async function onArsReset(ev) {
+    if (!arsPayload) return;
+    const btn = ev.currentTarget;
+    const scope = btn.getAttribute('data-ars-reset');
+    const target = btn.getAttribute('data-ars-target');
+    btn.disabled = true;
+    try {
+      if (scope === 'dept') {
+        await api.saveArsDepartment(target, null, true);
+        toast('Reset ' + target + ' to role defaults', 'ok');
+      } else {
+        await api.saveArsIndividual(target, null, true);
+        toast('Cleared individual overrides', 'ok');
+      }
+      await refreshArsPanel();
+    } catch (err) {
+      toast(err.message || 'Could not reset ARS rule', 'err');
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  function wireArsHandlers() {
+    if (wireArsHandlers._wired) return;
+    wireArsHandlers._wired = true;
+    document.querySelectorAll('#teamSubtabs [data-team-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => switchTeamTab(btn.getAttribute('data-team-tab')));
+    });
+    $('btnArsRefresh')?.addEventListener('click', refreshArsPanel);
+  }
+
+  /* ---------- Real-Time Selective Sync Engine ---------- */
+  let lastSyncTokens = null;
+  let syncInFlight = false;
+
+  async function pollSyncState(opts = {}) {
+    if (!user || syncInFlight || document.hidden) return;
+    syncInFlight = true;
+    try {
+      const state = await api.syncState();
+      if (!state) return;
+      const tokens = state.scopes || state;
+      if (state.badges && typeof state.badges.amcAttention === 'number') {
+        updateAmcNavBadge({ overdueVisits: state.badges.amcAttention, serviceDueThisMonth: 0 });
+      }
+      if (!lastSyncTokens || opts.initOnly) {
+        lastSyncTokens = Object.assign({}, tokens);
+        return;
+      }
+      const changed = [];
+      ['proposals', 'tasks', 'amc', 'feedback', 'gallery', 'activity', 'team'].forEach((k) => {
+        if (tokens[k] && tokens[k] !== lastSyncTokens[k]) changed.push(k);
+      });
+      lastSyncTokens = Object.assign({}, tokens);
+      if (!changed.length) return;
+      for (const scope of changed) await applySyncScope(scope, true);
+    } catch (err) {
+      if (err && err.status === 401) {
+        showAuth();
+        setAuthMode('login');
+        showAuthError('Your session expired. Please sign in again.');
+      }
+    } finally {
+      syncInFlight = false;
+    }
+  }
+
+  async function applySyncScope(scope, fromPoll = false) {
+    if (!user) return;
+    if (!fromPoll && !document.hidden) {
+      /* Also bump local cache token on cross-tab broadcast */
+      lastSyncTokens = null;
+    }
+    if (scope === 'proposals' || scope === 'all') {
+      await refreshAll();
+    }
+    if (scope === 'tasks' && $('panel-tasks')?.classList.contains('on')) {
+      await refreshTasksPanel();
+    }
+    if (scope === 'amc') {
+      if ($('panel-amc')?.classList.contains('on')) await refreshAmcPanel();
+      else {
+        try {
+          const r = await api.listAmc();
+          if (r && r.summary) updateAmcNavBadge(r.summary);
+        } catch (_) {}
+      }
+    }
+    if (scope === 'gallery' && $('panel-gallery')?.classList.contains('on')) {
+      await refreshGalleryPanel();
+    }
+    if (scope === 'feedback' && window.QSFeedback && $('panel-feedback')?.classList.contains('on')) {
+      window.QSFeedback.open();
+    }
+    if (scope === 'activity' && $('panel-activity')?.classList.contains('on')) {
+      await refreshActivityPanel();
+    }
+    if (scope === 'team' && canManage() && $('teamCard') && !document.querySelector('[data-settings-section="team"]')?.hidden) {
+      await refreshTeamPanel();
+    }
   }
 
   if (document.readyState === 'loading') {

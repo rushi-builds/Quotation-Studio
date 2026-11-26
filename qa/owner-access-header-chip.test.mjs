@@ -119,16 +119,16 @@ test('Cloudflare Worker enforces strict admin/owner team & role access even with
 
     const health = await callWorker(DB, null, 'GET', 'health');
     assert.equal(health.status, 200);
-    assert.equal(health.json.codeVersion, 'sessions-bulk-fix-r6');
+    assert.equal(health.json.codeVersion, 'master-upgrade-r7');
 
-    // Non-owner sales account with full_access=1 and department="Civil Engineer"
+    // Non-owner sales account with full_access=1 and department="Civil Engineer" (aliased to canonical "Engineer")
     const meSalesFa = await callWorker(DB, 'tok-u-sales-fa', 'GET', 'auth/me');
     assert.equal(meSalesFa.status, 200);
     assert.equal(meSalesFa.json.user.canManageTeam, false);
     assert.equal(meSalesFa.json.user.isAdmin, false);
     assert.equal(meSalesFa.json.user.fullAccess, true);
     assert.equal(meSalesFa.json.user.seesAll, true);
-    assert.equal(meSalesFa.json.user.department, 'Civil Engineer');
+    assert.equal(meSalesFa.json.user.department, 'Engineer');
 
     // Sees team proposals via full_access=1, but plain sales sees only own
     const faProps = await callWorker(DB, 'tok-u-sales-fa', 'GET', 'proposals');
@@ -276,7 +276,7 @@ test('Local Node Server matches Worker owner-only team/role access & health code
 
   try {
     const health = await hit(null, 'GET', 'health');
-    assert.equal(health.json.codeVersion, 'sessions-bulk-fix-r6');
+    assert.equal(health.json.codeVersion, 'master-upgrade-r7');
 
     const salesMe = await hit('tok-u-sales-fa', 'GET', 'auth/me');
     assert.equal(salesMe.json.user.canManageTeam, false);
@@ -513,9 +513,9 @@ test('Owner sees Team & roles, All proposals badge, Engineer dept options, and B
     assert.ok(faBadgeMember && faBadgeMember.textContent.trim() === 'All proposals');
     assert.equal(faBadgePlain, null);
 
-    // Add Member department options include EPC engineer roles
+    // Add Member department options include canonical 8 EPC departments
     const amDepts = [...document.querySelectorAll('#amDepartment option')].map((o) => o.value);
-    for (const dept of ['Project Engineer', 'Site Engineer', 'Electrical Engineer', 'Civil Engineer']) {
+    for (const dept of ['Sales', 'Design', 'Procurement', 'Projects', 'Engineer', 'Site Engineer', 'Accounts', 'Management']) {
       assert.ok(amDepts.includes(dept), 'Missing option ' + dept);
     }
 
@@ -731,7 +731,8 @@ test('Dashboard UI opens #roleAuthDialog on Owner assignment, supports QSRoleAut
   let activeGatePw = 'Secret!123';
   const membersPayload = [
     { id: 'u-owner', name: 'Workspace Owner', email: 'owner@ktm.example', role: 'owner', roleLabel: 'Owner', department: 'Management', isAdmin: false, fullAccess: true, canManageTeam: true },
-    { id: 'm-sales', name: 'Sales Rep', email: 'sales@ktm.example', role: 'sales', roleLabel: 'Editor', department: 'Sales', isAdmin: false, fullAccess: false, canManageTeam: false }
+    { id: 'm-sales', name: 'Sales Rep', email: 'sales@ktm.example', role: 'sales', roleLabel: 'Editor', department: 'Sales', isAdmin: false, fullAccess: false, canManageTeam: false },
+    { id: 'm-viewer', name: 'Field Viewer', email: 'viewer@ktm.example', role: 'viewer', roleLabel: 'Viewer', department: 'Site Engineer', isAdmin: false, fullAccess: false, canManageTeam: false }
   ];
   const roleCalls = [];
   const registerCalls = [];
@@ -833,9 +834,9 @@ test('Dashboard UI opens #roleAuthDialog on Owner assignment, supports QSRoleAut
     assert.equal(rot.ok, true);
     assert.equal(activeGatePw, 'Updated!456');
 
-    // 1. Selecting 'owner' in team row opens #roleAuthDialog; cancelling reverts select back to 'sales'
+    // 1. Selecting 'admin' in team row opens #roleAuthDialog; cancelling reverts select back to 'sales'
     const sel = document.querySelector('select.team-role-select[data-team-user="m-sales"]');
-    sel.value = 'owner';
+    sel.value = 'admin';
     sel.dispatchEvent(new window.Event('change', { bubbles: true }));
     await new Promise((r) => setTimeout(r, 30));
     const dlg = document.getElementById('roleAuthDialog');
@@ -855,9 +856,9 @@ test('Dashboard UI opens #roleAuthDialog on Owner assignment, supports QSRoleAut
     await new Promise((r) => setTimeout(r, 40));
     assert.equal(dlg.hasAttribute('open'), false);
 
-    // 3. Re-select 'owner', 1 wrong password -> "2 attempts left", then new rotated password succeeds!
+    // 3. Re-select 'admin', 1 wrong password -> "2 attempts left", then new rotated password succeeds!
     const sel2 = document.querySelector('select.team-role-select[data-team-user="m-sales"]');
-    sel2.value = 'owner';
+    sel2.value = 'admin';
     sel2.dispatchEvent(new window.Event('change', { bubbles: true }));
     await new Promise((r) => setTimeout(r, 30));
     document.getElementById('raPassword').value = 'wrong-1';
@@ -872,12 +873,12 @@ test('Dashboard UI opens #roleAuthDialog on Owner assignment, supports QSRoleAut
     assert.equal(roleCalls.length, 1);
     assert.equal(roleCalls[0].confirmPassword, 'Updated!456');
 
-    // 4. Add Member with 'owner' opens #roleAuthDialog and passes confirmPassword
+    // 4. Add Member with 'admin' opens #roleAuthDialog and passes confirmPassword
     document.getElementById('btnAddMember').click();
-    document.getElementById('amName').value = 'Second Owner';
-    document.getElementById('amEmail').value = 'owner2@ktm.example';
+    document.getElementById('amName').value = 'Second Admin';
+    document.getElementById('amEmail').value = 'admin2@ktm.example';
     document.getElementById('amPassword').value = 'MemberPass!123';
-    document.getElementById('amRole').value = 'owner';
+    document.getElementById('amRole').value = 'admin';
     document.getElementById('amSave').click();
     await new Promise((r) => setTimeout(r, 30));
     assert.equal(dlg.hasAttribute('open'), true);
@@ -887,13 +888,13 @@ test('Dashboard UI opens #roleAuthDialog on Owner assignment, supports QSRoleAut
     assert.equal(registerCalls.length, 1);
     assert.equal(registerCalls[0].confirmPassword, 'Updated!456');
 
-    // 5. Bulk Role -> 'owner' fails 3 times -> popup enters LOCKED state and hides password input
-    const cb = document.querySelector('input.team-bulk-check[data-bulk-id="m-sales"]');
+    // 5. Bulk Role -> 'admin' fails 3 times -> popup enters LOCKED state and hides password input
+    const cb = document.querySelector('input.team-bulk-check[data-bulk-id="m-viewer"]');
     cb.checked = true;
     cb.dispatchEvent(new window.Event('change', { bubbles: true }));
     document.querySelector('[data-bulk-action="role"]').click();
     await new Promise((r) => setTimeout(r, 20));
-    document.getElementById('bulkRoleSelect').value = 'owner';
+    document.getElementById('bulkRoleSelect').value = 'admin';
     document.getElementById('brApply').click();
     await new Promise((r) => setTimeout(r, 30));
     assert.equal(dlg.hasAttribute('open'), true);
@@ -911,8 +912,8 @@ test('Dashboard UI opens #roleAuthDialog on Owner assignment, supports QSRoleAut
     await new Promise((r) => setTimeout(r, 20));
 
     // 6. Opening again after lock immediately shows locked screen
-    const sel3 = document.querySelector('select.team-role-select[data-team-user="m-sales"]');
-    sel3.value = 'owner';
+    const sel3 = document.querySelector('select.team-role-select[data-team-user="m-viewer"]');
+    sel3.value = 'admin';
     sel3.dispatchEvent(new window.Event('change', { bubbles: true }));
     await new Promise((r) => setTimeout(r, 30));
     assert.equal(dlg.hasAttribute('open'), true);
@@ -1523,10 +1524,10 @@ test('15. Bulk delete cleans up owned records/kudos, Departments list matches fr
     sqlite.prepare("INSERT INTO gallery (id, store_key, file_name, mime, caption, category, size, created_by, created_at) VALUES ('gal-1', 'k1', 'x.jpg', 'image/jpeg', 'Site', 'site', 10, 'u-sales-plain', ?)").run(now);
     sqlite.prepare("INSERT INTO password_resets (id, user_id, code_hash, expires_at, created_at) VALUES ('pr-1', 'u-sales-plain', 'h', '2099-01-01T00:00:00.000Z', ?)").run(now);
 
-    // Departments include EPC engineer roles
+    // Departments include canonical 8 EPC departments
     const teamRes = await callWorker(DB, 'tok-u-owner', 'GET', 'team/members');
     assert.equal(teamRes.status, 200);
-    for (const dept of ['Project Engineer', 'Site Engineer', 'Electrical Engineer', 'Civil Engineer', 'Technical']) {
+    for (const dept of ['Sales', 'Design', 'Procurement', 'Projects', 'Engineer', 'Site Engineer', 'Accounts', 'Management']) {
       assert.ok(teamRes.json.departments.includes(dept), `Worker departments includes ${dept}`);
     }
 
@@ -1612,7 +1613,8 @@ test('15. Bulk delete cleans up owned records/kudos, Departments list matches fr
     const teamJson = await (await fetch(`${origin}/api/team/members`, {
       headers: { Authorization: 'Bearer tok-owner-1234' }
     })).json();
-    assert.ok(teamJson.departments.includes('Electrical Engineer'));
+    assert.ok(teamJson.departments.includes('Site Engineer'));
+    assert.ok(teamJson.departments.includes('Engineer'));
 
     const res = await fetch(`${origin}/api/team/bulk`, {
       method: 'POST',

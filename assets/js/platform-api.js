@@ -94,6 +94,7 @@
     const opts = {
       method,
       credentials: 'same-origin',
+      cache: 'no-store',
       headers: {}
     };
     const token = readToken();
@@ -136,7 +137,7 @@
      by the CSV export, which must not be JSON-parsed. */
   async function requestText(path) {
     assertPreviewBackendSafe();
-    const opts = { method: 'GET', credentials: 'same-origin', headers: {} };
+    const opts = { method: 'GET', credentials: 'same-origin', cache: 'no-store', headers: {} };
     const token = readToken();
     if (token) {
       writeClientCookie(token);
@@ -163,6 +164,7 @@
     const opts = {
       method,
       credentials: 'same-origin',
+      cache: 'no-store',
       headers: Object.assign({}, extraHeaders || {})
     };
     const token = readToken();
@@ -197,7 +199,52 @@
     return data;
   }
 
+  /* Cross-tab & intra-tab sync signal (BroadcastChannel + localStorage fallback). */
+  const SYNC_CHANNEL_NAME = 'qs-studio-sync';
+  const SYNC_LS_KEY = 'qs.sync.pulse';
+  let syncChannel = null;
+  const syncListeners = new Set();
+  try {
+    if (typeof BroadcastChannel === 'function') {
+      syncChannel = new BroadcastChannel(SYNC_CHANNEL_NAME);
+      syncChannel.onmessage = (ev) => {
+        if (ev && ev.data) syncListeners.forEach((fn) => { try { fn(ev.data); } catch (_) {} });
+      };
+    }
+  } catch (_) {}
+  try {
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('storage', (ev) => {
+        if (ev.key !== SYNC_LS_KEY || !ev.newValue) return;
+        try {
+          const msg = JSON.parse(ev.newValue);
+          syncListeners.forEach((fn) => { try { fn(msg); } catch (_) {} });
+        } catch (_) {}
+      });
+    }
+  } catch (_) {}
+  function emitSync(scope) {
+    const msg = { scope: String(scope || 'all'), at: Date.now(), nonce: Math.random().toString(36).slice(2, 8) };
+    try { if (syncChannel) syncChannel.postMessage(msg); } catch (_) {}
+    try { localStorage.setItem(SYNC_LS_KEY, JSON.stringify(msg)); } catch (_) {}
+    syncListeners.forEach((fn) => { try { fn(msg); } catch (_) {} });
+  }
+  async function mutate(scope, fn) {
+    const out = await fn();
+    emitSync(scope);
+    return out;
+  }
+
   const api = {
+    sync: {
+      emit: emitSync,
+      subscribe(fn) {
+        if (typeof fn !== 'function') return () => {};
+        syncListeners.add(fn);
+        return () => syncListeners.delete(fn);
+      }
+    },
+    syncState() { return request('GET', '/api/sync-state'); },
     assistantStatus() { return request('GET', '/api/assistant/status', undefined, 12000); },
     assistantChat(message, proposalId, consent, options = {}) {
       return request('POST', '/api/assistant/chat', { message, proposalId: proposalId || null, consent: consent === true, history: options.history, currentStudio: options.currentStudio, equipmentCatalog: options.equipmentCatalog }, 85000);
@@ -215,7 +262,7 @@
       if (confirmPassword != null && confirmPassword !== '') {
         body.confirmPassword = String(confirmPassword);
       }
-      return request('POST', '/api/auth/register', body);
+      return mutate('team', () => request('POST', '/api/auth/register', body));
     },
     login(email, password, remember) {
       /* remember === true ticks "Remember me": a 30-day cookie and session row.
@@ -245,24 +292,24 @@
       return request('POST', '/api/auth/change-password', { currentPassword, newPassword });
     },
     updateProfile(payload) {
-      return request('POST', '/api/auth/profile', payload || {});
+      return mutate('team', () => request('POST', '/api/auth/profile', payload || {}));
     },
     summary() { return request('GET', '/api/dashboard/summary'); },
     reserveProposalReference() { return request('POST', '/api/proposals/reference', {}); },
     listProposals() { return request('GET', '/api/proposals'); },
     getProposal(id) { return request('GET', '/api/proposals/' + encodeURIComponent(id)); },
-    createProposal(payload) { return request('POST', '/api/proposals', payload); },
+    createProposal(payload) { return mutate('proposals', () => request('POST', '/api/proposals', payload)); },
     updateProposal(id, payload) {
-      return request('PUT', '/api/proposals/' + encodeURIComponent(id), payload);
+      return mutate('proposals', () => request('PUT', '/api/proposals/' + encodeURIComponent(id), payload));
     },
     deleteProposal(id) {
-      return request('DELETE', '/api/proposals/' + encodeURIComponent(id));
+      return mutate('proposals', () => request('DELETE', '/api/proposals/' + encodeURIComponent(id)));
     },
     duplicateProposal(id) {
-      return request('POST', '/api/proposals/' + encodeURIComponent(id) + '/duplicate', {});
+      return mutate('proposals', () => request('POST', '/api/proposals/' + encodeURIComponent(id) + '/duplicate', {}));
     },
     publishProposal(id, payload) {
-      return request('POST', '/api/proposals/' + encodeURIComponent(id) + '/publish', payload || {});
+      return mutate('proposals', () => request('POST', '/api/proposals/' + encodeURIComponent(id) + '/publish', payload || {}));
     },
     listVersions(id) {
       return request('GET', '/api/proposals/' + encodeURIComponent(id) + '/versions');
@@ -271,10 +318,10 @@
       return request('GET', '/api/proposals/' + encodeURIComponent(id) + '/links');
     },
     createLink(id, payload) {
-      return request('POST', '/api/proposals/' + encodeURIComponent(id) + '/links', payload || {});
+      return mutate('proposals', () => request('POST', '/api/proposals/' + encodeURIComponent(id) + '/links', payload || {}));
     },
     revokeLink(linkId) {
-      return request('POST', '/api/links/' + encodeURIComponent(linkId) + '/revoke', {});
+      return mutate('proposals', () => request('POST', '/api/links/' + encodeURIComponent(linkId) + '/revoke', {}));
     },
     listEvents(id) {
       return request('GET', '/api/proposals/' + encodeURIComponent(id) + '/events');
@@ -289,13 +336,13 @@
       return request('GET', '/api/sends');
     },
     createSend(proposalId, payload) {
-      return request('POST', '/api/proposals/' + encodeURIComponent(proposalId) + '/sends', payload || {});
+      return mutate('proposals', () => request('POST', '/api/proposals/' + encodeURIComponent(proposalId) + '/sends', payload || {}));
     },
     updateSendState(sendId, state, note) {
-      return request('POST', '/api/sends/' + encodeURIComponent(sendId) + '/state', {
+      return mutate('proposals', () => request('POST', '/api/sends/' + encodeURIComponent(sendId) + '/state', {
         state: state,
         note: note || undefined
-      });
+      }));
     },
     workspaceAccess() { return request('GET','/api/workspace',undefined,15000); },
     workspaceCommand(command,payload) { return request('POST','/api/workspace/'+encodeURIComponent(command),payload,15000); },
@@ -306,10 +353,10 @@
       return request('GET', '/api/notifications' + (unreadOnly ? '?unread=1' : ''));
     },
     markNotificationRead(id) {
-      return request('POST', '/api/notifications/' + encodeURIComponent(id) + '/read', {});
+      return mutate('notifications', () => request('POST', '/api/notifications/' + encodeURIComponent(id) + '/read', {}));
     },
     markAllNotificationsRead() {
-      return request('POST', '/api/notifications/read-all', {});
+      return mutate('notifications', () => request('POST', '/api/notifications/read-all', {}));
     },
     listActivity() {
       return request('GET', '/api/activity');
@@ -318,13 +365,32 @@
       return request('GET', '/api/tasks' + (status ? ('?status=' + encodeURIComponent(status)) : ''));
     },
     createTask(payload) {
-      return request('POST', '/api/tasks', payload || {});
+      return mutate('tasks', () => request('POST', '/api/tasks', payload || {}));
     },
     updateTask(id, payload) {
-      return request('PUT', '/api/tasks/' + encodeURIComponent(id), payload || {});
+      return mutate('tasks', () => request('PUT', '/api/tasks/' + encodeURIComponent(id), payload || {}));
     },
     deleteTask(id) {
-      return request('DELETE', '/api/tasks/' + encodeURIComponent(id));
+      return mutate('tasks', () => request('DELETE', '/api/tasks/' + encodeURIComponent(id)));
+    },
+    listAmc(params) {
+      const qs = new URLSearchParams();
+      Object.keys(params || {}).forEach((key) => {
+        const value = params[key];
+        if (value === undefined || value === null || value === '' || value === 'all') return;
+        qs.set(key, String(value));
+      });
+      const suffix = qs.toString();
+      return request('GET', '/api/amc' + (suffix ? '?' + suffix : ''));
+    },
+    createAmc(payload) {
+      return mutate('amc', () => request('POST', '/api/amc', payload || {}));
+    },
+    updateAmc(id, payload) {
+      return mutate('amc', () => request('PUT', '/api/amc/' + encodeURIComponent(id), payload || {}));
+    },
+    deleteAmc(id) {
+      return mutate('amc', () => request('DELETE', '/api/amc/' + encodeURIComponent(id)));
     },
     reportSummary() {
       return request('GET', '/api/reports/summary');
@@ -353,10 +419,10 @@
       return requestText('/api/feedback/export' + (suffix ? '?' + suffix : ''));
     },
     markFeedback(key, handled) {
-      return request('PATCH', '/api/feedback/' + encodeURIComponent(key), { handled: !!handled });
+      return mutate('feedback', () => request('PATCH', '/api/feedback/' + encodeURIComponent(key), { handled: !!handled }));
     },
     deleteFeedback(key) {
-      return request('DELETE', '/api/feedback/' + encodeURIComponent(key));
+      return mutate('feedback', () => request('DELETE', '/api/feedback/' + encodeURIComponent(key)));
     },
     galleryInsights() { return request('GET', '/api/gallery/insights'); },
     async uploadGallery(file, meta) {
@@ -367,19 +433,36 @@
       };
       if (meta && meta.caption) headers['X-Caption'] = encodeURIComponent(meta.caption).slice(0, 500);
       if (meta && meta.category) headers['X-Category'] = meta.category;
-      return requestRaw('POST', '/api/gallery', buf, headers);
+      return mutate('gallery', () => requestRaw('POST', '/api/gallery', buf, headers));
     },
     deleteGallery(id) {
-      return request('DELETE', '/api/gallery/' + encodeURIComponent(id));
+      return mutate('gallery', () => request('DELETE', '/api/gallery/' + encodeURIComponent(id)));
     },
     listTeam() {
       return request('GET', '/api/team/members');
+    },
+    getArsRules() {
+      return request('GET', '/api/team/ars');
+    },
+    saveArsDepartment(department, permissions, reset) {
+      return mutate('team', () => request('PUT', '/api/team/ars/department', {
+        department,
+        permissions: reset ? null : permissions,
+        reset: !!reset
+      }));
+    },
+    saveArsIndividual(userId, permissions, reset) {
+      return mutate('team', () => request('PUT', '/api/team/ars/individual', {
+        userId,
+        permissions: reset ? null : permissions,
+        reset: !!reset
+      }));
     },
     /** role may be a power key (owner/sales/viewer) or 'custom'.
      *  roleCustom carries the typed title; it is sent only when non-empty so
      *  an older backend that ignores it keeps working. */
     setTeamDepartment(userId, department) {
-      return request('POST', '/api/team/department', { userId, department: department || '' });
+      return mutate('team', () => request('POST', '/api/team/department', { userId, department: department || '' }));
     },
     setTeamRole(userId, role, roleCustom, confirmPassword) {
       const body = { userId, role };
@@ -387,7 +470,7 @@
       if (confirmPassword != null && confirmPassword !== '') {
         body.confirmPassword = String(confirmPassword);
       }
-      return request('POST', '/api/team/role', body);
+      return mutate('team', () => request('POST', '/api/team/role', body));
     },
     /** 3-attempt lock status before elevating a member to Owner/Admin. */
     roleAuthStatus() {
@@ -409,7 +492,7 @@
      *  refuses your own row, the OWNER_EMAIL row and an elevated row, and
      *  answers with the counts of what it removed. */
     deleteTeamMember(userId) {
-      return request('DELETE', '/api/team/members/' + encodeURIComponent(userId));
+      return mutate('team', () => request('DELETE', '/api/team/members/' + encodeURIComponent(userId)));
     },
     /** Reset a team member's password. Admin/manager only. */
     resetTeamPassword(userId, newPassword) {
@@ -417,7 +500,7 @@
     },
     /** Toggle full_access for a team member. Admin only. */
     setTeamAccess(userId, fullAccess) {
-      return request('POST', '/api/team/access', { userId, fullAccess: !!fullAccess });
+      return mutate('team', () => request('POST', '/api/team/access', { userId, fullAccess: !!fullAccess }));
     },
     /** Get activity log entries. Admin/owner/manager only. */
     getActivity(limit) {
@@ -437,13 +520,13 @@
     },
     /** Bulk team action (role/access/delete on multiple members). */
     bulkTeamAction(userIds, action, opts) {
-      return request('POST', '/api/team/bulk', Object.assign({ userIds, action }, opts || {}));
+      return mutate('team', () => request('POST', '/api/team/bulk', Object.assign({ userIds, action }, opts || {})));
     },
     /** Toggle the heart on the member card. One vote per member per member is
      *  enforced server-side by the unique pair, so the reply is the truth:
      *  the new count and whether this member is now counted. */
     toggleMemberLike(userId) {
-      return request('POST', '/api/team/members/' + encodeURIComponent(userId) + '/like', {});
+      return mutate('team', () => request('POST', '/api/team/members/' + encodeURIComponent(userId) + '/like', {}));
     },
     socialProviders() { return request('GET', '/api/auth/oauth/providers'); },
     catalogueStatus(fresh = false) { return request('GET', '/api/catalogue/status' + (fresh === true ? '?fresh=1' : ''), undefined, 20000); },

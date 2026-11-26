@@ -152,11 +152,14 @@
   }
 
   function paintBadge(stats) {
-    const badge = $('feedbackNavBadge');
-    if (!badge) return;
     const fresh = stats ? Number(stats.fresh) || 0 : (state.stats ? Number(state.stats.fresh) || 0 : 0);
-    badge.textContent = fresh > 99 ? '99+' : String(fresh);
-    badge.hidden = !fresh;
+    const label = fresh > 99 ? '99+' : String(fresh);
+    ['feedbackNavBadge', 'feedbackSubBadge'].forEach((id) => {
+      const badge = $(id);
+      if (!badge) return;
+      badge.textContent = label;
+      badge.hidden = !fresh;
+    });
   }
 
   /* ---------- render ---------- */

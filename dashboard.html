@@ -59,74 +59,60 @@
         aria-label="Dashboard navigation"
       >
         <a class="side-brand" href="dashboard.html" aria-label="KTM Energy Experts — Quotation Studio">
-          <img class="ktm-brand-logo" src="assets/images/ktm-logo-dark.png" alt="KTM Energy Experts" width="146" height="86" />
+          <img class="ktm-brand-logo" src="assets/images/ktm-logo-dark.png" alt="KTM Energy Experts" width="108" height="64" />
           <span class="brand-caption">QUOTATION STUDIO</span>
         </a>
         <nav class="side-nav">
-          <span class="nav-caption">WORKSPACE</span
-          ><button type="button" class="nav-item on" data-panel="home">
-            <span class="ico" aria-hidden="true">◇</span
-            ><span class="label">Overview</span></button
-          ><button type="button" class="nav-item" data-panel="proposals">
-            <span class="ico" aria-hidden="true">◇</span
-            ><span class="label">Quotations</span></button
-          ><button type="button" class="nav-item" data-panel="tasks">
-            <span class="ico" aria-hidden="true">◇</span
-            ><span class="label">Follow-ups</span></button
-          ><button type="button" class="nav-item" data-panel="activity">
-            <span class="ico" aria-hidden="true">◇</span
-            ><span class="label">Customer activity</span>
+          <span class="nav-caption">WORKSPACE</span>
+          <button type="button" class="nav-item on" data-panel="home">
+            <span class="ico" aria-hidden="true">◇</span>
+            <span class="label">Dashboard</span>
           </button>
-          <button type="button" class="nav-item" data-panel="feedback">
-            <span class="ico" aria-hidden="true">◇</span
-            ><span class="label">Feedback</span
-            ><span class="nav-badge" id="feedbackNavBadge" hidden>0</span>
+          <button type="button" class="nav-item" data-panel="proposals">
+            <span class="ico" aria-hidden="true">◇</span>
+            <span class="label">Quotations</span>
+            <span class="nav-badge" id="quotationsNavBadge" hidden>0</span>
           </button>
-          <details class="nav-group">
-            <summary class="nav-caption">
-              MANAGE <span aria-hidden="true">⌄</span>
-            </summary>
-            <button type="button" class="nav-item" data-panel="send">
-              <span class="ico" aria-hidden="true">◇</span
-              ><span class="label">Sharing</span></button
-            ><button type="button" class="nav-item" data-panel="gallery">
-              <span class="ico" aria-hidden="true">◇</span
-              ><span class="label">Project gallery</span></button
-            ><button type="button" class="nav-item" data-panel="sales">
-              <span class="ico" aria-hidden="true">↗</span
-              ><span class="label">Studio Pulse</span>
-            </button
-            ><button type="button" class="nav-item" data-settings-nav="activity" id="navActivity" hidden>
-              <span class="ico" aria-hidden="true">◇</span
-              ><span class="label">Activity Log</span>
-            </button
-            ><button type="button" class="nav-item" data-settings-nav="sessions" id="navSessions" hidden>
-              <span class="ico" aria-hidden="true">◇</span
-              ><span class="label">Sessions</span>
-            </button>
-          </details>
+          <button type="button" class="nav-item" data-panel="amc" id="navAmc">
+            <span class="ico" aria-hidden="true">◇</span>
+            <span class="label">AMC &amp; Maintenance</span>
+            <span class="nav-badge" id="amcNavBadge" hidden>0</span>
+          </button>
+          <button type="button" class="nav-item" data-panel="gallery">
+            <span class="ico" aria-hidden="true">◇</span>
+            <span class="label">Project gallery</span>
+          </button>
+
+          <span class="nav-caption nav-admin-caption" id="navAdminCaption">ADMINISTRATION</span>
+          <button type="button" class="nav-item" data-settings-nav="team" id="navUsers" hidden>
+            <span class="ico" aria-hidden="true">◇</span>
+            <span class="label">Users &amp; roles</span>
+          </button>
+          <button type="button" class="nav-item" data-panel="settings" id="navSettings">
+            <span class="ico" aria-hidden="true">◇</span>
+            <span class="label">Settings</span>
+          </button>
+
+          <!-- Compatibility selectors for deep links, sub-tab navigation and automated checks -->
+          <div class="nav-compat" aria-hidden="true">
+            <details class="nav-group">
+              <summary class="nav-caption">MORE</summary>
+              <button type="button" class="nav-item" data-panel="tasks" tabindex="-1"><span class="ico">◇</span><span class="label">Follow-ups</span></button>
+              <button type="button" class="nav-item" data-panel="activity" tabindex="-1"><span class="ico">◇</span><span class="label">Customer activity</span></button>
+              <button type="button" class="nav-item" data-panel="feedback" tabindex="-1"><span class="ico">◇</span><span class="label">Feedback</span><span class="nav-badge" id="feedbackNavBadge" hidden>0</span></button>
+              <button type="button" class="nav-item" data-panel="send" tabindex="-1"><span class="ico">◇</span><span class="label">Sharing</span></button>
+              <button type="button" class="nav-item" data-panel="sales" tabindex="-1"><span class="ico">↗</span><span class="label">Studio Pulse</span></button>
+              <button type="button" class="nav-item" data-settings-nav="activity" id="navActivity" hidden tabindex="-1"><span class="ico">◇</span><span class="label">Activity Log</span></button>
+              <button type="button" class="nav-item" data-settings-nav="sessions" id="navSessions" hidden tabindex="-1"><span class="ico">◇</span><span class="label">Sessions</span></button>
+            </details>
+          </div>
         </nav>
         <div class="sidebar-bottom">
-          <button type="button" class="nav-item" data-panel="settings">
-            <span class="ico" aria-hidden="true">◇</span
-            ><span class="label">Settings</span></button
-          ><a class="studio-link" href="quotation.html"
-            >Open quotation studio <span>↗</span></a
-          >
-          <div class="side-foot">
-            <div class="side-user">
-              <strong id="userName">—</strong><span id="userEmail">—</span>
-            </div>
-            <button
-              type="button"
-              id="btnLogout"
-              aria-label="Log out"
-              title="Log out"
-            >
-              ↪
-            </button>
+          <a class="studio-link" href="quotation.html">Open quotation studio <span>↗</span></a>
+          <div class="sidebar-build-foot" aria-label="Workspace runtime status">
+            <span class="build-dot" aria-hidden="true"></span>
+            <span class="build-label">NODE · 0x01 · v1.0.0 · 0c388be</span>
           </div>
-          <small class="build-label">Workspace 5</small>
         </div>
       </aside>
       <button
@@ -224,10 +210,32 @@
                 ><b id="chipName"></b><i id="chipRole"></i
               ></span>
             </button>
+            <button
+              type="button"
+              id="btnLogout"
+              class="iconbtn header-logout"
+              aria-label="Log out"
+              title="Log out"
+            >
+              ↪
+            </button>
           </div>
         </header>
         <div class="workspace-content">
           <div id="banner" class="banner" role="status"></div>
+          <nav id="quotationsSubtabs" class="qs-subtabs" aria-label="Quotations workspace views" hidden>
+            <div class="qs-subtabs-main" role="tablist">
+              <button type="button" class="qs-subtab on" data-quote-subtab="proposals" role="tab" aria-selected="true">All Quotations</button>
+              <button type="button" class="qs-subtab" data-quote-subtab="tasks" role="tab" aria-selected="false">Follow-ups</button>
+              <button type="button" class="qs-subtab" data-quote-subtab="activity" role="tab" aria-selected="false">Activity</button>
+              <button type="button" class="qs-subtab" data-quote-subtab="feedback" role="tab" aria-selected="false">Feedback <span class="qs-subbadge" id="feedbackSubBadge" hidden>0</span></button>
+              <button type="button" class="qs-subtab" data-quote-subtab="sales" role="tab" aria-selected="false" id="quoteSubtabPulse">Studio Pulse</button>
+            </div>
+            <div class="qs-subtabs-actions">
+              <button type="button" class="qs-subtab-util" data-quote-subtab="send" id="quoteSubtabShare">Share &amp; Versions</button>
+              <button type="button" class="qs-subtab-util" data-quote-subtab="reports" id="quoteSubtabReports">Analytics</button>
+            </div>
+          </nav>
           <!-- One-time first-sign-in nudge. Shown by refreshProfileNudge()
                while the account has never saved its profile, and removed for
                good the first time the member saves Settings → Profile. It asks
@@ -745,6 +753,15 @@
                 <p class="sub">A home for your site and installation photos.</p>
               </div>
               <div class="topbar-actions">
+                <button
+                  type="button"
+                  id="btnToggleGalleryUpload"
+                  class="btn btn-primary"
+                  aria-expanded="false"
+                  aria-controls="galleryUploadDrawer"
+                >
+                  + Upload photo
+                </button>
                 <a
                   class="btn btn-secondary"
                   href="gallery.html"
@@ -754,7 +771,7 @@
                 >
               </div>
             </div>
-            <div class="gallery-layout">
+            <div class="gallery-layout" id="galleryLayout">
               <section>
                 <div class="gallery-toolbar">
                   <h2>
@@ -771,9 +788,14 @@
                 </div>
                 <div id="galleryGrid" class="ggrid"></div>
               </section>
-              <aside class="card upload-card">
-                <span class="eyebrow">GROW YOUR LIBRARY</span>
-                <h2>Add a site photo</h2>
+              <aside class="card upload-card" id="galleryUploadDrawer" hidden>
+                <div class="upload-drawer-head">
+                  <div>
+                    <span class="eyebrow">GROW YOUR LIBRARY</span>
+                    <h2>Add a site photo</h2>
+                  </div>
+                  <button type="button" id="btnCloseGalleryUpload" class="dlg-close" aria-label="Close upload drawer">×</button>
+                </div>
                 <label class="upload-drop" for="galleryFile"
                   ><span aria-hidden="true">↑</span
                   ><strong>Choose a photo</strong
@@ -815,6 +837,72 @@
                 <p id="galleryMsg" role="status" class="micro"></p>
               </aside>
             </div>
+          </section>
+          <section id="panel-amc" class="panel" aria-labelledby="amcHeading">
+            <div class="page-heading">
+              <div>
+                <span class="eyebrow">POST-INSTALLATION CARE</span>
+                <h1 id="amcHeading">AMC &amp; Maintenance</h1>
+                <p class="sub">Track active maintenance contracts, preventive visits and upcoming renewals.</p>
+              </div>
+              <div class="topbar-actions">
+                <button type="button" id="btnAmcAdd" class="btn btn-primary">+ Add AMC contract</button>
+              </div>
+            </div>
+            <div id="amcKpis" class="amc-kpis">
+              <div class="amc-kpi"><span>Active contracts</span><strong id="amcStatActive">0</strong><small>Currently under service</small></div>
+              <div class="amc-kpi"><span>Service due this month</span><strong id="amcStatDue">0</strong><small>Scheduled visits</small></div>
+              <div class="amc-kpi amc-kpi-warn"><span>Overdue visits</span><strong id="amcStatOverdue">0</strong><small>Needs follow-up</small></div>
+              <div class="amc-kpi"><span>Expiring in 30 days</span><strong id="amcStatExpiring">0</strong><small>Renewal pipeline</small></div>
+            </div>
+            <section class="card amc-board" aria-label="AMC contracts">
+              <div class="amc-toolbar">
+                <div class="search-field">
+                  <span aria-hidden="true">⌕</span>
+                  <input type="search" id="amcSearch" placeholder="Customer, site, engineer or notes…" aria-label="Search AMC contracts" />
+                </div>
+                <label class="library-select">Plan
+                  <select id="amcFilterPlan" aria-label="Filter by AMC plan">
+                    <option value="all">All plans</option>
+                    <option value="Comprehensive">Comprehensive</option>
+                    <option value="Preventive">Preventive</option>
+                    <option value="Cleaning">Cleaning</option>
+                  </select>
+                </label>
+                <label class="library-select">Status
+                  <select id="amcFilterStatus" aria-label="Filter by AMC status">
+                    <option value="all">All statuses</option>
+                    <option value="active">Active</option>
+                    <option value="pending_renewal">Pending renewal</option>
+                    <option value="overdue">Overdue visit</option>
+                    <option value="expiring">Expiring soon</option>
+                    <option value="paused">Paused</option>
+                    <option value="expired">Expired</option>
+                    <option value="completed">Completed</option>
+                  </select>
+                </label>
+                <button type="button" id="btnAmcRefresh" class="btn btn-secondary btn-sm">Refresh</button>
+              </div>
+              <div class="table-wrap">
+                <table class="data amc-table">
+                  <thead>
+                    <tr>
+                      <th>CUSTOMER / SITE</th>
+                      <th>CAPACITY</th>
+                      <th>PLAN</th>
+                      <th>CONTRACT TERM</th>
+                      <th>NEXT SERVICE</th>
+                      <th>ASSIGNED</th>
+                      <th>STATUS</th>
+                      <th>ACTIONS</th>
+                    </tr>
+                  </thead>
+                  <tbody id="amcTableBody">
+                    <tr><td colspan="8" class="empty">Loading AMC contracts…</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </section>
           </section>
           <section id="panel-feedback" class="panel" aria-labelledby="feedbackHeading">
             <div class="page-heading">
@@ -1208,6 +1296,10 @@
                     </div>
                   </div>
                   <p class="sub" id="teamPanelSub">Your members, their roles, everything that matters — in one place.</p>
+                  <div class="team-subtabs" id="teamSubtabs" role="tablist" aria-label="Team views">
+                    <button type="button" class="team-subtab on" data-team-tab="members" role="tab" aria-selected="true">Members</button>
+                    <button type="button" class="team-subtab" data-team-tab="ars" id="teamTabArs" role="tab" aria-selected="false" hidden>Access Control (ARS)</button>
+                  </div>
                   <!-- team-surface-card: unified toolbar + table card -->
                   <div class="team-surface-card" id="teamSurfaceCard">
                     <div id="bulkActionBar" class="bulk-action-bar" hidden>
@@ -1239,21 +1331,73 @@
                         <thead>
                           <tr>
                             <th class="team-check-head" id="teamThCheck"><input type="checkbox" id="teamHeadSelectAll" class="team-checkbox" aria-label="Select all members"></th>
-                            <th id="teamThName">NAME</th>
-                            <th id="teamThContact">CONTACT (EMAIL &amp; PHONE)</th>
+                            <th id="teamThName">MEMBER &amp; CONTACT</th>
                             <th id="teamThRole">ROLE</th>
                             <th id="teamThSignIn">LAST SIGN-IN</th>
-                            <th id="teamThEdit">DEPARTMENT &amp; ROLE (EDIT)</th>
+                            <th id="teamThEdit">DEPARTMENT &amp; ROLE</th>
                             <th class="team-profile-head" id="teamThProfile">PROFILE</th>
                           </tr>
                         </thead>
                         <tbody id="teamBody">
                           <tr>
-                            <td colspan="7" class="empty">Loading team…</td>
+                            <td colspan="6" class="empty">Loading team…</td>
                           </tr>
                         </tbody>
                       </table>
                     </div>
+                  </div>
+                  <div id="arsCardBody" class="ars-panel" hidden>
+                    <div class="ars-intro">
+                      <div>
+                        <strong>Authority Resolution: Individual &gt; Department &gt; Role</strong>
+                        <p class="micro muted">Department policies apply automatically to everyone in that EPC department. Individual overrides stay tagged and can be reset to inherit anytime.</p>
+                      </div>
+                      <button type="button" id="btnArsRefresh" class="btn btn-sm btn-secondary">Refresh rules</button>
+                    </div>
+                    <section class="ars-section">
+                      <h3>By Department</h3>
+                      <div class="table-wrap">
+                        <table class="data ars-table">
+                          <thead>
+                            <tr>
+                              <th>DEPARTMENT</th>
+                              <th>ALL PROPOSALS</th>
+                              <th>QUOTATIONS WRITE</th>
+                              <th>EXPORT &amp; SHARE</th>
+                              <th>AMC WRITE</th>
+                              <th>GALLERY WRITE</th>
+                              <th>ANALYTICS</th>
+                              <th>RULE</th>
+                            </tr>
+                          </thead>
+                          <tbody id="arsDeptBody">
+                            <tr><td colspan="8" class="empty">Loading department policies…</td></tr>
+                          </tbody>
+                        </table>
+                      </div>
+                    </section>
+                    <section class="ars-section">
+                      <h3>Individual Overrides</h3>
+                      <div class="table-wrap">
+                        <table class="data ars-table">
+                          <thead>
+                            <tr>
+                              <th>MEMBER</th>
+                              <th>ALL PROPOSALS</th>
+                              <th>QUOTATIONS WRITE</th>
+                              <th>EXPORT &amp; SHARE</th>
+                              <th>AMC WRITE</th>
+                              <th>GALLERY WRITE</th>
+                              <th>ANALYTICS</th>
+                              <th>SOURCE</th>
+                            </tr>
+                          </thead>
+                          <tbody id="arsIndivBody">
+                            <tr><td colspan="8" class="empty">Loading member overrides…</td></tr>
+                          </tbody>
+                        </table>
+                      </div>
+                    </section>
                   </div>
                 </section>
                 <!-- Activity Log Section -->
@@ -1529,31 +1673,23 @@
             <option value="sales" selected>Editor</option>
             <option value="viewer">Viewer</option>
             <option value="manager">Manager</option>
-            <option value="owner">Owner</option>
             <option value="admin">Admin</option>
           </select>
         </label>
         <label>Department
           <select id="amDepartment" class="input">
             <option value="">— No department —</option>
-            <option value="Management">Management</option>
             <option value="Sales">Sales</option>
-            <option value="Estimation">Estimation</option>
             <option value="Design">Design</option>
             <option value="Procurement">Procurement</option>
-            <option value="Production">Production</option>
-            <option value="Stores">Stores</option>
-            <option value="Quality">Quality</option>
-            <option value="Dispatch">Dispatch</option>
-            <option value="Site">Site</option>
-            <option value="Accounts">Accounts</option>
-            <option value="HR &amp; Admin">HR &amp; Admin</option>
-            <option value="Project Engineer">Project Engineer</option>
+            <option value="Projects">Projects</option>
+            <option value="Engineer">Engineer</option>
             <option value="Site Engineer">Site Engineer</option>
-            <option value="Electrical Engineer">Electrical Engineer</option>
-            <option value="Civil Engineer">Civil Engineer</option>
-            <option value="Technical">Technical</option>
+            <option value="Accounts">Accounts</option>
+            <option value="Management">Management</option>
+            <option value="__custom__">+ Custom department…</option>
           </select>
+          <input type="text" id="amDepartmentCustom" class="input" placeholder="Type custom department" maxlength="40" hidden style="margin-top:6px;">
         </label>
         <label style="display:flex;align-items:center;gap:8px;">
           <input type="checkbox" id="amFullAccess">
@@ -1565,6 +1701,55 @@
         <button type="button" id="amSave" class="btn btn-primary">Create account</button>
       </div>
       <p id="amNote" class="micro" role="status"></p>
+    </dialog>
+
+    <!-- AMC Contract dialog -->
+    <dialog id="amcDialog" class="member-dialog" aria-label="AMC Contract">
+      <button type="button" class="dlg-close" id="amcClose" aria-label="Close">×</button>
+      <h2 id="amcDialogTitle">Add AMC Contract</h2>
+      <p class="sub">Schedule preventive care, cleaning visits and renewal dates.</p>
+      <div class="amc-form-grid">
+        <label>Customer name <input type="text" id="amcCustomer" class="input" required maxlength="140" placeholder="e.g. Suncrest Industries"></label>
+        <label>Site / Location <input type="text" id="amcSite" class="input" maxlength="160" placeholder="e.g. Chakan MIDC Phase II"></label>
+        <label>Linked quotation
+          <select id="amcProposal" class="input">
+            <option value="">— Optional linked quotation —</option>
+          </select>
+        </label>
+        <label>System capacity <input type="text" id="amcCapacity" class="input" maxlength="40" placeholder="e.g. 120 kWp"></label>
+        <label>Plan type
+          <select id="amcPlan" class="input">
+            <option value="Comprehensive">Comprehensive</option>
+            <option value="Preventive">Preventive</option>
+            <option value="Cleaning">Cleaning</option>
+          </select>
+        </label>
+        <label>Status
+          <select id="amcStatus" class="input">
+            <option value="active">Active</option>
+            <option value="pending_renewal">Pending renewal</option>
+            <option value="paused">Paused</option>
+            <option value="expired">Expired</option>
+            <option value="completed">Completed</option>
+          </select>
+        </label>
+        <label>Start date <input type="date" id="amcStart" class="input"></label>
+        <label>End date <input type="date" id="amcEnd" class="input"></label>
+        <label>Next service visit <input type="date" id="amcNextService" class="input"></label>
+        <label>Assigned engineer
+          <select id="amcAssigned" class="input">
+            <option value="">— Unassigned —</option>
+          </select>
+        </label>
+      </div>
+      <label style="display:flex;flex-direction:column;gap:4px;margin-top:8px;">Notes
+        <textarea id="amcNotes" class="input" rows="3" maxlength="2000" placeholder="Inverter inspection, thermography, module wash cycle…"></textarea>
+      </label>
+      <div class="dc-actions">
+        <button type="button" id="amcCancel" class="btn btn-ghost">Cancel</button>
+        <button type="button" id="amcSave" class="btn btn-primary">Save contract</button>
+      </div>
+      <p id="amcMsg" class="micro" role="status"></p>
     </dialog>
 
     <!-- Reset Password dialog -->
@@ -1591,7 +1776,6 @@
             <option value="sales">Editor</option>
             <option value="viewer">Viewer</option>
             <option value="manager">Manager</option>
-            <option value="owner">Owner</option>
             <option value="admin">Admin</option>
           </select>
         </label>

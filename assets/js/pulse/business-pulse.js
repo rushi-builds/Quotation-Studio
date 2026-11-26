@@ -219,7 +219,18 @@
     if(form.id==='biRuleForm'){const current=state.rules.find(r=>r.id===id),rule={...values,id:current?.id||'local-rule-'+state.nextId++,status:'Draft'};if(current)PulseOperations.edited(state,current.id,Date.now());if(current)Object.assign(current,rule);else state.rules.push(rule);}
     close();render();announce('Saved locally in this preview. No external action or sync occurred.', 'ok');
   }
-  function reconcile(){if($('panel-sales').classList.contains('on'))$('currentPage').textContent='Studio Pulse';if($('panel-reports').classList.contains('on')){$('currentPage').textContent='Quotations · Analytics';document.querySelector('.side-nav [data-panel="proposals"]').classList.add('on');}}
+  function reconcile(){
+    const salesOn = $('panel-sales').classList.contains('on');
+    const reportsOn = $('panel-reports').classList.contains('on');
+    if(salesOn){
+      $('currentPage').textContent='Studio Pulse';
+      document.querySelector('.side-nav [data-panel="proposals"]')?.classList.add('on');
+    }
+    if(reportsOn){
+      $('currentPage').textContent='Quotations · Analytics';
+      document.querySelector('.side-nav [data-panel="proposals"]')?.classList.add('on');
+    }
+  }
   async function boot(){
     const data=await PulseData.create(); today=data.today;
     state={...data,historyStart:data.range.start,tab:'overview',mode:'live',period:'month',range:E.period('month',today),grain:'day',source:'all',stage:'all',search:'',view:'list',leadQuick:'all',provider:'Instagram',inbox:'All',ruleRuns:[],series:{leads:true,quotes:true,won:true},nextId:1};

@@ -85,19 +85,301 @@ const SCRYPT = { N: 1 << 15, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
 /* Deployed code marker. /api/health reports it so an operator can prove the
    running Worker is actually the build that contains the role changes,
    instead of inferring it from behaviour. Bump on every behaviour change. */
-const CODE_VERSION = 'sessions-bulk-fix-r6';
+const CODE_VERSION = 'master-upgrade-r7';
 
-/* Departments are organisation labels, not roles: they decide who is the
-   workspace's Super Admin, never what a role may do. A member may carry a
-   department that is not in this list — the list only seeds the dropdown. */
+/* 8 canonical EPC departments (plus legacy alias mapping for older rows). */
 const DEPARTMENTS = [
-  'Super Admin', 'Management', 'Sales', 'Estimation', 'Design', 'Procurement',
-  'Production', 'Stores', 'Quality', 'Dispatch', 'Site', 'Accounts', 'HR & Admin',
-  'Project Engineer', 'Site Engineer', 'Electrical Engineer', 'Civil Engineer',
-  'Technical'
+  'Sales',
+  'Design',
+  'Procurement',
+  'Projects',
+  'Engineer',
+  'Site Engineer',
+  'Accounts',
+  'Management'
 ];
+const DEPARTMENT_ALIASES = {
+  'super admin': 'Management',
+  'hr & admin': 'Management',
+  'hr and admin': 'Management',
+  'hr': 'Management',
+  'admin': 'Management',
+  'management': 'Management',
+  'civil engineer': 'Engineer',
+  'electrical engineer': 'Engineer',
+  'engineer': 'Engineer',
+  'project engineer': 'Projects',
+  'production': 'Projects',
+  'quality': 'Projects',
+  'dispatch': 'Projects',
+  'projects': 'Projects',
+  'site': 'Site Engineer',
+  'site engineer': 'Site Engineer',
+  'technical': 'Design',
+  'design': 'Design',
+  'estimation': 'Sales',
+  'sales': 'Sales',
+  'stores': 'Procurement',
+  'procurement': 'Procurement',
+  'accounts': 'Accounts'
+};
 function departmentValue(raw) {
-  return String(raw == null ? '' : raw).trim().replace(/\s+/g, ' ').slice(0, 40);
+  const cleaned = String(raw == null ? '' : raw).trim().replace(/\s+/g, ' ').slice(0, 40);
+  if (!cleaned) return '';
+  return DEPARTMENT_ALIASES[cleaned.toLowerCase()] || cleaned;
+}
+
+const AMC_PLANS = new Set(['Comprehensive', 'Preventive', 'Cleaning']);
+const AMC_STATUSES = new Set(['active', 'pending_renewal', 'paused', 'expired', 'completed']);
+const AMC_TABLE_DDL = `CREATE TABLE IF NOT EXISTS amc_contracts (
+  id              TEXT PRIMARY KEY,
+  owner_id        TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  proposal_id     TEXT REFERENCES proposals(id) ON DELETE SET NULL,
+  customer_name   TEXT NOT NULL DEFAULT '',
+  site_name       TEXT NOT NULL DEFAULT '',
+  capacity_kw     TEXT NOT NULL DEFAULT '',
+  plan_type       TEXT NOT NULL DEFAULT 'Comprehensive'
+                  CHECK (plan_type IN ('Comprehensive', 'Preventive', 'Cleaning')),
+  start_date      TEXT,
+  end_date        TEXT,
+  next_service_at TEXT,
+  last_service_at TEXT,
+  assigned_to     TEXT,
+  assigned_name   TEXT NOT NULL DEFAULT '',
+  status          TEXT NOT NULL DEFAULT 'active'
+                  CHECK (status IN ('active', 'pending_renewal', 'paused', 'expired', 'completed')),
+  notes           TEXT NOT NULL DEFAULT '',
+  visit_count     INTEGER NOT NULL DEFAULT 0,
+  created_at      TEXT NOT NULL,
+  updated_at      TEXT NOT NULL
+)`;
+const AMC_INDEXES = [
+  'CREATE INDEX IF NOT EXISTS idx_amc_owner ON amc_contracts(owner_id)',
+  'CREATE INDEX IF NOT EXISTS idx_amc_status ON amc_contracts(status)',
+  'CREATE INDEX IF NOT EXISTS idx_amc_next_service ON amc_contracts(next_service_at)'
+];
+const amcSchemas = new WeakMap();
+async function ensureAmcSchema(db) {
+  let pending = amcSchemas.get(db);
+  if (!pending) {
+    pending = (async () => {
+      await run(db, AMC_TABLE_DDL);
+      for (const idx of AMC_INDEXES) await run(db, idx);
+    })().catch((err) => {
+      amcSchemas.delete(db);
+      throw err;
+    });
+    amcSchemas.set(db, pending);
+  }
+  await pending;
+}
+
+const ARS_PERMISSION_KEYS = ['allProposals', 'quotationsWrite', 'exportShare', 'amcWrite', 'galleryWrite', 'analytics'];
+const ARS_PERMISSIONS_META = [
+  { key: 'allProposals', label: 'All Proposals', description: 'View team-wide quotations, tasks, AMC & reports instead of own records only' },
+  { key: 'quotationsWrite', label: 'Quotations Write', description: 'Create, edit, duplicate, update statuses & manage follow-ups' },
+  { key: 'exportShare', label: 'Export & Share', description: 'Publish versions, create customer links, send & export feedback CSV' },
+  { key: 'amcWrite', label: 'AMC Write', description: 'Create, edit, log visits & remove AMC maintenance contracts' },
+  { key: 'galleryWrite', label: 'Gallery Write', description: 'Upload & delete project gallery photos' },
+  { key: 'analytics', label: 'Analytics & Pulse', description: 'View Studio Pulse analytics & quoted revenue totals' }
+];
+const ARS_ROLE_DEFAULTS = {
+  admin:         { allProposals: true,  quotationsWrite: true,  exportShare: true,  amcWrite: true,  galleryWrite: true,  analytics: true  },
+  owner:         { allProposals: true,  quotationsWrite: true,  exportShare: true,  amcWrite: true,  galleryWrite: true,  analytics: true  },
+  manager:       { allProposals: true,  quotationsWrite: true,  exportShare: true,  amcWrite: true,  galleryWrite: true,  analytics: true  },
+  sales:         { allProposals: false, quotationsWrite: true,  exportShare: true,  amcWrite: true,  galleryWrite: true,  analytics: true  },
+  production:    { allProposals: false, quotationsWrite: true,  exportShare: true,  amcWrite: true,  galleryWrite: true,  analytics: false },
+  site_engineer: { allProposals: false, quotationsWrite: true,  exportShare: false, amcWrite: true,  galleryWrite: true,  analytics: false },
+  viewer:        { allProposals: false, quotationsWrite: false, exportShare: false, amcWrite: false, galleryWrite: false, analytics: false }
+};
+function normalizeArsRules(raw) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const departments = {};
+  const srcDepts = src.departments && typeof src.departments === 'object' ? src.departments : {};
+  for (const [k, v] of Object.entries(srcDepts)) {
+    const dept = departmentValue(k);
+    if (!dept || !v || typeof v !== 'object') continue;
+    const clean = {};
+    for (const p of ARS_PERMISSION_KEYS) {
+      if (typeof v[p] === 'boolean') clean[p] = v[p];
+    }
+    if (Object.keys(clean).length) departments[dept] = clean;
+  }
+  const individuals = {};
+  const srcInd = src.individuals && typeof src.individuals === 'object' ? src.individuals : {};
+  for (const [uidKey, v] of Object.entries(srcInd)) {
+    if (!uidKey || !v || typeof v !== 'object') continue;
+    const clean = {};
+    for (const p of ARS_PERMISSION_KEYS) {
+      if (typeof v[p] === 'boolean') clean[p] = v[p];
+    }
+    if (Object.keys(clean).length) individuals[uidKey] = clean;
+  }
+  return { departments, individuals, updatedAt: src.updatedAt || null };
+}
+function resolveArsPermissions(user, rules, env) {
+  const role = permissionRole(user, env);
+  const dept = departmentValue(user && user.department);
+  const norm = normalizeArsRules(rules);
+  const roleDef = ARS_ROLE_DEFAULTS[role] || ARS_ROLE_DEFAULTS.sales;
+  const deptRule = (dept && norm.departments[dept]) || {};
+  const indivRule = (user && user.id && norm.individuals[user.id]) || {};
+  const isBoss = roleRank(role) >= roleRank('owner');
+  const effective = {};
+  const inherited = {};
+  const sources = {};
+  for (const key of ARS_PERMISSION_KEYS) {
+    if (isBoss) {
+      inherited[key] = true;
+      effective[key] = true;
+      sources[key] = 'role';
+      continue;
+    }
+    let inh = Boolean(roleDef[key]);
+    let inhSource = 'role';
+    if (typeof deptRule[key] === 'boolean') {
+      inh = deptRule[key];
+      inhSource = 'department';
+    }
+    inherited[key] = inh;
+    if (typeof indivRule[key] === 'boolean') {
+      effective[key] = indivRule[key];
+      sources[key] = 'individual';
+    } else if (key === 'allProposals' && hasFullAccess(user)) {
+      effective[key] = true;
+      sources[key] = 'individual';
+    } else {
+      effective[key] = inh;
+      sources[key] = inhSource;
+    }
+  }
+  return { effective, inherited, sources, role, department: dept };
+}
+function diffIndividualArsRules(user, requested, rules, env) {
+  const resolved = resolveArsPermissions(user, rules, env);
+  const out = {};
+  const src = requested && typeof requested === 'object' ? requested : {};
+  for (const key of ARS_PERMISSION_KEYS) {
+    if (typeof src[key] === 'boolean' && src[key] !== resolved.inherited[key]) {
+      out[key] = src[key];
+    }
+  }
+  return out;
+}
+function publicAmc(r) {
+  return {
+    id: r.id,
+    ownerId: r.owner_id,
+    proposalId: r.proposal_id || null,
+    customerName: r.customer_name || '',
+    siteName: r.site_name || '',
+    capacityKw: r.capacity_kw || '',
+    planType: r.plan_type || 'Comprehensive',
+    startDate: r.start_date || null,
+    endDate: r.end_date || null,
+    nextServiceAt: r.next_service_at || null,
+    lastServiceAt: r.last_service_at || null,
+    assignedTo: r.assigned_to || null,
+    assignedName: r.assigned_name || '',
+    status: r.status || 'active',
+    notes: r.notes || '',
+    visitCount: Number(r.visit_count) || 0,
+    createdAt: r.created_at,
+    updatedAt: r.updated_at
+  };
+}
+function summarizeAmcList(list) {
+  const now = new Date();
+  const y = now.getUTCFullYear();
+  const m = now.getUTCMonth();
+  const monthStart = Date.UTC(y, m, 1);
+  const monthEnd = Date.UTC(y, m + 1, 1);
+  const soonCutoff = now.getTime() + 30 * 864e5;
+  let active = 0, serviceDueThisMonth = 0, overdueVisits = 0, expiringSoon = 0;
+  for (const c of list) {
+    if (c.status === 'active') active += 1;
+    if (c.status === 'active' || c.status === 'pending_renewal') {
+      const nextMs = c.nextServiceAt ? Date.parse(c.nextServiceAt) : NaN;
+      if (Number.isFinite(nextMs)) {
+        if (nextMs < now.getTime()) overdueVisits += 1;
+        if (nextMs >= monthStart && nextMs < monthEnd) serviceDueThisMonth += 1;
+      }
+      const endMs = c.endDate ? Date.parse(c.endDate) : NaN;
+      if (Number.isFinite(endMs) && endMs <= soonCutoff && endMs >= now.getTime() - 864e5) {
+        expiringSoon += 1;
+      }
+    }
+  }
+  return { total: list.length, active, serviceDueThisMonth, overdueVisits, expiringSoon };
+}
+async function loadArsRules(db) {
+  try {
+    await ensureAppSettings(db);
+    const row = await one(db, 'SELECT value FROM app_settings WHERE key = ?', 'ars_access_rules');
+    if (row && row.value) return normalizeArsRules(JSON.parse(row.value));
+  } catch (_) {}
+  return normalizeArsRules({});
+}
+async function saveArsRules(db, rules) {
+  await ensureAppSettings(db);
+  const clean = normalizeArsRules(rules);
+  clean.updatedAt = nowISO();
+  await run(
+    db,
+    `INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+    'ars_access_rules', JSON.stringify(clean), clean.updatedAt
+  );
+  return clean;
+}
+async function touchSyncState(db, scopeName) {
+  try {
+    await ensureAppSettings(db);
+    const row = await one(db, 'SELECT value FROM app_settings WHERE key = ?', 'workspace_sync_state');
+    let state = { seq: 0, updatedAt: nowISO(), scopes: {} };
+    if (row && row.value) {
+      try {
+        const parsed = JSON.parse(row.value);
+        if (parsed && typeof parsed === 'object') {
+          state = {
+            seq: Number(parsed.seq) || 0,
+            updatedAt: parsed.updatedAt || nowISO(),
+            scopes: parsed.scopes && typeof parsed.scopes === 'object' ? parsed.scopes : {}
+          };
+        }
+      } catch (_) {}
+    }
+    const stamp = nowISO();
+    state.seq += 1;
+    state.updatedAt = stamp;
+    if (scopeName) state.scopes[scopeName] = state.seq + ':' + stamp;
+    const payload = JSON.stringify(state);
+    await run(
+      db,
+      `INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+      'workspace_sync_state', payload, stamp
+    );
+    return state;
+  } catch (_) {
+    return null;
+  }
+}
+async function readSyncState(db) {
+  try {
+    await ensureAppSettings(db);
+    const row = await one(db, 'SELECT value FROM app_settings WHERE key = ?', 'workspace_sync_state');
+    if (row && row.value) {
+      const parsed = JSON.parse(row.value);
+      return {
+        stamp: String(parsed.seq || 0) + ':' + String(parsed.updatedAt || ''),
+        seq: Number(parsed.seq) || 0,
+        updatedAt: parsed.updatedAt || null,
+        scopes: parsed.scopes && typeof parsed.scopes === 'object' ? parsed.scopes : {}
+      };
+    }
+  } catch (_) {}
+  return { stamp: '0:init', seq: 0, updatedAt: null, scopes: {} };
 }
 
 const SEND_CHANNELS = {
@@ -285,6 +567,12 @@ function json(data, status = 200, headers = {}) {
       ...headers
     }
   });
+}
+function withNoStore(res) {
+  if (!res || !res.headers) return res;
+  const h = new Headers(res.headers);
+  if (!h.has('Cache-Control')) h.set('Cache-Control', 'no-store');
+  return new Response(res.body, { status: res.status, statusText: res.statusText, headers: h });
 }
 function text(body, status = 200, headers = {}) {
   return new Response(body, {
@@ -514,9 +802,11 @@ function roleDisplay(u) {
   if (u.role_custom) return String(u.role_custom);
   return u.role || '';
 }
-function publicUser(u, env) {
-  const role = permissionRole(u, env);
-  const full = roleRank(role) >= roleRank('owner') || hasFullAccess(u);
+function publicUser(u, env, arsRules) {
+  const resolved = resolveArsPermissions(u, arsRules || null, env);
+  const role = resolved.role;
+  const sees = roleRank(role) >= roleRank('owner') || !!resolved.effective.allProposals;
+  const explicitFull = roleRank(role) >= roleRank('owner') || Number((u && u.full_access) || 0) === 1 || (!!resolved.effective.allProposals && resolved.sources.allProposals !== 'role');
   return {
     id: u.id,
     email: u.email,
@@ -524,14 +814,16 @@ function publicUser(u, env) {
     role: u.role,
     roleCustom: u.role_custom || null,
     roleLabel: roleDisplay(u),
-    department: u.department || '',
-    /* Capability flags — straightforward, nothing hidden. */
+    department: resolved.department || '',
+    /* Capability flags + ARS effective capabilities. */
     isAdmin: role === 'admin',
     isSystemAdmin: isAdminEmail(u, env),
-    fullAccess: full,
-    canWrite: roleRank(role) >= roleRank('sales'),
+    fullAccess: explicitFull,
+    canWrite: !!resolved.effective.quotationsWrite,
     canManageTeam: roleRank(role) >= roleRank('owner'),
-    seesAll: seesAll(u, env) || full,
+    seesAll: sees,
+    permissions: resolved.effective,
+    capabilities: resolved.effective,
     /* Contact number and the profile-nudge flag. */
     phone: u.phone || '',
     instagram: u.instagram_url || '',
@@ -558,6 +850,8 @@ function memberPayload(u, env, lastLogin, opts) {
   const stored = storedRoleWord(u);
   const login = lastLogin || u.created_at || null;
   const o = opts || {};
+  const resolved = resolveArsPermissions(u, o.arsRules || null, env);
+  const explicitFull = roleRank(stored) >= roleRank('owner') || isAdminEmail(u, env) || Number((u && u.full_access) || 0) === 1 || (!!resolved.effective.allProposals && resolved.sources.allProposals !== 'role');
   return {
     id: u.id,
     name: u.name,
@@ -573,13 +867,17 @@ function memberPayload(u, env, lastLogin, opts) {
     role: u.role,
     roleCustom: u.role_custom || null,
     roleLabel: roleDisplay(u),
-    department: u.department || '',
+    department: resolved.department || '',
     power: stored,
     isAdmin: stored === 'admin' || isAdminEmail(u, env),
     isSystemAdmin: isAdminEmail(u, env),
-    fullAccess: roleRank(stored) >= roleRank('owner') || isAdminEmail(u, env) || Number((u && u.full_access) || 0) === 1,
-    canWrite: roleRank(stored) >= roleRank('sales') || isAdminEmail(u, env),
+    fullAccess: explicitFull,
+    canWrite: !!resolved.effective.quotationsWrite || isAdminEmail(u, env),
     canManageTeam: roleRank(stored) >= roleRank('owner') || isAdminEmail(u, env),
+    permissions: resolved.effective,
+    capabilities: resolved.effective,
+    inheritedCapabilities: resolved.inherited,
+    capabilitySources: resolved.sources,
     /* Sign-in times for admin/owner. */
     ...(o.signin ? { lastLogin: login } : {}),
     ...(o.signin ? { lastLoginLabel: login ? new Date(login).toISOString() : null } : {}),
@@ -618,8 +916,8 @@ function ownerEmail(env) {
 /* Backward compat: some code still calls these. */
 function adminOwnerConflict() { return false; }
 function isAdminRow(user) {
-  return String((user && user.role) || '').toLowerCase() === 'admin'
-    || String((user && user.role) || '').toLowerCase() === 'owner';
+  const r = String((user && user.role) || '').toLowerCase();
+  return Number((user && user.is_admin) || 0) === 1 || r === 'admin' || r === 'owner';
 }
 /* Single source of truth for permission.
    ADMIN_EMAIL → admin (rank 5). 'owner' role → rank 4. 'manager' → rank 3.
@@ -629,7 +927,7 @@ function hasFullAccess(user) {
   return Number((user && user.full_access) || 0) === 1;
 }
 function permissionRole(user, env) {
-  if (isAdminEmail(user, env)) return 'admin';
+  if (isAdminEmail(user, env) || Number((user && user.is_admin) || 0) === 1) return 'admin';
   const r = String((user && user.role) || '').toLowerCase();
   if (r === 'admin') return 'admin';
   if (r === 'owner') return 'owner';
@@ -657,8 +955,10 @@ function canManageTeam(user, env) {
 function canElevate(user, env) {
   return permissionRole(user, env) === 'admin';
 }
-/* Admin + owner + manager + full_access see all proposals; others scoped to own. */
-function seesAll(user, env) {
+/* Admin + owner + manager + full_access + ARS allProposals see all proposals; others scoped to own. */
+function seesAll(user, env, arsRules) {
+  if (requireRole(user, 'owner', env)) return true;
+  if (arsRules) return !!resolveArsPermissions(user, arsRules, env).effective.allProposals;
   return requireRole(user, 'manager', env) || hasFullAccess(user);
 }
 /* Auto-promote ADMIN_EMAIL to 'admin' role on sign-in (one-way, permanent). */
@@ -2144,7 +2444,7 @@ async function handleApi(request, env, url, ctx) {
          browser with a bare 502 carrying no JSON — which is exactly what the
          dashboard renders as "Request failed (502)". Awaited, the rejection
          lands in the catch and the client gets JSON with a real status. */
-      return await handleOAuth(request, env, d1OAuthStore(db), {
+      return withNoStore(await handleOAuth(request, env, d1OAuthStore(db), {
         user: r => requireUser(r, db, env), token: sessionTokenFrom, rateKey: request.headers.get('CF-Connecting-IP') || 'unknown',
         userByToken: token => requireUser(new Request(request.url, {headers:{Authorization:'Bearer '+token}}), db, env),
         canLink: async (user, password, r) => {
@@ -2154,17 +2454,17 @@ async function handleApi(request, env, url, ctx) {
         },
         session: user => createSession(db, user),
         cookie: (token, r) => sessionCookie(token, SESSION_DAYS * 86400, r)
-      });
+      }));
     }
     if (parts[0] === 'auth' && parts[1] === 'phone') {
       /* Same reason as the OAuth call above: without the await a rejection in
          the phone flow bypasses the catch and reaches Cloudflare as a bare
          502. */
-      return await handlePhoneAuth(request, env, d1OAuthStore(db), {
+      return withNoStore(await handlePhoneAuth(request, env, d1OAuthStore(db), {
         rateKey: request.headers.get('CF-Connecting-IP') || 'unknown',
         session: user => createSession(db, user),
         cookie: (token, r) => sessionCookie(token, SESSION_DAYS * 86400, r)
-      });
+      }));
     }
     /* PUBLIC GALLERY LIKES - no session: the public portfolio page is not
        behind a login, and the counts are the same for every reader. */
@@ -2247,9 +2547,11 @@ async function handleApi(request, env, url, ctx) {
       );
       await logActivity(db, request, actor, 'member.created', 'user', user.id, user.name,
         'Role: ' + roleDisplay(user));
+      await touchSyncState(db, 'team');
       /* Send welcome email with temporary password. */
       await sendWelcomeEmail(env, email, user.name, password, roleDisplay(user));
-      return json({ member: memberPayload(user, env, null, { contact: true, signin: true }) }, 201);
+      const arsRules = await loadArsRules(db);
+      return json({ member: memberPayload(user, env, null, { contact: true, signin: true, arsRules }) }, 201);
     }
 
     if (parts[0] === 'auth' && parts[1] === 'login' && method === 'POST') {
@@ -2280,8 +2582,9 @@ async function handleApi(request, env, url, ctx) {
       const ttlMs = remember ? SESSION_DAYS * 864e5 : SESSION_HOURS_SHORT * 3600 * 1000;
       const sess = await createSession(db, user, ttlMs);
       await logActivity(db, request, user, 'auth.login', 'session', '', user.name, remember ? 'Signed in (remember me)' : 'Signed in');
+      const arsRules = await loadArsRules(db);
       return json(
-        { user: publicUser(user, env), token: sess.token, expiresAt: sess.expiresAt },
+        { user: publicUser(user, env, arsRules), token: sess.token, expiresAt: sess.expiresAt },
         200,
         authHeaders(sess.token, request, remember)
       );
@@ -2303,7 +2606,8 @@ async function handleApi(request, env, url, ctx) {
     if (parts[0] === 'auth' && parts[1] === 'me' && method === 'GET') {
       const user = await requireUser(request, db, env);
       if (!user) return json({ error: 'Not signed in' }, 401);
-      return json({ user: publicUser(user, env) });
+      const arsRules = await loadArsRules(db);
+      return json({ user: publicUser(user, env, arsRules) });
     }
 
     // --- Password recovery (owner decision, 2026-10-10) --------------------
@@ -2633,7 +2937,9 @@ async function handleApi(request, env, url, ctx) {
       sessionUser.custom_url = next.custom;
       sessionUser.profile_done = 1;
       await logActivity(db, request, sessionUser, 'auth.profile_updated', 'user', sessionUser.id, next.name, next.department ? 'Dept: ' + next.department : '');
-      return json({ user: publicUser(sessionUser, env) });
+      await touchSyncState(db, 'team');
+      const arsRules = await loadArsRules(db);
+      return json({ user: publicUser(sessionUser, env, arsRules) });
     }
 
     /* Excel-first equipment catalogue: status checks are read-only; data sync
@@ -2761,10 +3067,11 @@ async function handleApi(request, env, url, ctx) {
           notifications: true,
           tasks: true,
           reports: true,
+          amc: true,
+          ars: true,
+          syncState: true,
           roles: ['admin', 'owner', 'manager', 'sales', 'viewer', 'custom'],
-          /* Power levels, exposed as capabilities rather than titles: canWrite
-             is sales-and-above, canManageTeam is owner-and-above. A designated
-             ADMIN_EMAIL login satisfies both, and elevation sits above them. */
+          /* Power levels, exposed as capabilities rather than titles. */
           roleCustomTitles: true,
           ownerSeesAll: true,
           elevation: hasElevationColumn
@@ -2849,16 +3156,20 @@ async function handleApi(request, env, url, ctx) {
       if (new TextEncoder().encode(rawBody).length > 8192) return json({ error: 'Feedback is too large.' }, 413);
       let body; try { body = JSON.parse(rawBody); } catch (_) { return json({ error: 'Invalid JSON.' }, 400); }
       const saved = await submitFeedback(d1FeedbackStore(db), body);
+      await touchSyncState(db, 'feedback');
       return json(saved, saved.feedback.duplicate ? 200 : 201);
     }
 
     if (parts[0] === 'portal' && parts[1] === 'feedback' && parts.length === 4 && parts[3] === 'reply' && method === 'POST') {
       const replyUser = await requireUser(request, db, env);
-      const replyCanWrite = requireRole(replyUser, 'sales', env);
+      if (!replyUser) return json({ error: 'Sign in required' }, 401);
+      const replyPerms = resolveArsPermissions(replyUser, await loadArsRules(db), env).effective;
+      const replyCanWrite = !!(replyPerms.exportShare || replyPerms.quotationsWrite);
       if (!replyCanWrite) return json({ error: 'Your role can read feedback but cannot send replies.' }, 403);
       const rawBody = await request.text();
       let body; try { body = JSON.parse(rawBody); } catch (_) { return json({ error: 'Invalid JSON.' }, 400); }
       const sent = await submitReply(d1FeedbackStore(db), parts[2], body);
+      await touchSyncState(db, 'feedback');
       return json(sent, 200);
     }
 
@@ -2892,13 +3203,20 @@ async function handleApi(request, env, url, ctx) {
     /* Staff session required below */
     const user = await requireUser(request, db, env);
     if (!user) return json({ error: 'Sign in required' }, 401);
-    const canWrite = requireRole(user, 'sales', env);
+    const arsRules = await loadArsRules(db);
+    const userPerms = resolveArsPermissions(user, arsRules, env).effective;
+    const canWrite = !!userPerms.quotationsWrite;
+    const canExportShare = !!userPerms.exportShare;
+    const canWriteAmc = !!userPerms.amcWrite;
+    const canWriteGallery = !!userPerms.galleryWrite;
+    const canViewAnalytics = !!userPerms.analytics;
     const canAdmin = requireRole(user, 'owner', env);
-    /* Owner-sees-all. Bound into every OWN_SCOPE guard below as the FIRST of
-       its two placeholders: null for owner/hidden admin (the `? IS NULL` arm
-       wins, so every row is returned), the user's own id for members (the
-       `owner_id = ?` arm applies, exactly as before this change). */
-    const scope = seesAll(user, env) ? null : user.id;
+    /* Owner-sees-all + ARS allProposals. Bound into every OWN_SCOPE guard below. */
+    const scope = userPerms.allProposals ? null : user.id;
+
+    if (parts[0] === 'sync-state' && parts.length === 1 && method === 'GET') {
+      return json(await readSyncState(db));
+    }
 
     const accessActor=u=>u&&({id:u.id,name:u.name,manager:requireRole(u,'owner',env),writer:requireRole(u,'sales',env)});
     const accessStore=d1AccessStore(db,accessActor,{
@@ -2971,6 +3289,7 @@ async function handleApi(request, env, url, ctx) {
        Stats are always computed from everything; the filter only changes what
        is listed, so "12 notes, 4.3 average" never depends on the open tab. */
     if (parts[0] === 'feedback' && parts[1] === 'export' && method === 'GET') {
+      if (!canExportShare) return json({ error: 'Your role or ARS policy cannot export feedback.' }, 403);
       const inbox = await loadFeedbackInbox(db, scope, user);
       const rows = filterItems(inbox.items, feedbackQuery(url));
       const stamp = nowISO().slice(0, 10);
@@ -3009,6 +3328,7 @@ async function handleApi(request, env, url, ctx) {
       }
       await ensureFeedbackStateSchema(db);
       await run(db, 'DELETE FROM feedback_state WHERE source = ? AND item_id = ?', key.source, key.id);
+      await touchSyncState(db, 'feedback');
       return json({ ok: true, id: key.source + ':' + key.id, deleted: true });
     }
     if (parts[0] === 'feedback' && parts[1] && parts.length === 2 && method === 'PATCH') {
@@ -3024,10 +3344,162 @@ async function handleApi(request, env, url, ctx) {
           `INSERT INTO feedback_state (source, item_id, handled_at, handled_by) VALUES (?, ?, ?, ?)
            ON CONFLICT(source, item_id) DO UPDATE SET handled_at = excluded.handled_at, handled_by = excluded.handled_by`,
           key.source, key.id, at, user.id);
+        await touchSyncState(db, 'feedback');
         return json({ ok: true, id: key.source + ':' + key.id, handled: true, handledAt: at });
       }
       await run(db, 'DELETE FROM feedback_state WHERE source = ? AND item_id = ?', key.source, key.id);
+      await touchSyncState(db, 'feedback');
       return json({ ok: true, id: key.source + ':' + key.id, handled: false, handledAt: null });
+    }
+
+    /* AMC & MAINTENANCE CONTRACTS */
+    if (parts[0] === 'amc' && parts.length === 1 && method === 'GET') {
+      await ensureAmcSchema(db);
+      const allRows = await all(
+        db,
+        `SELECT * FROM amc_contracts WHERE ${OWN_SCOPE}
+         ORDER BY CASE WHEN status IN ('active','pending_renewal') THEN 0 ELSE 1 END,
+           next_service_at IS NULL, next_service_at ASC, updated_at DESC`,
+        scope, user.id
+      );
+      const mappedAll = allRows.map(publicAmc);
+      const summary = summarizeAmcList(mappedAll);
+      const statusQ = String(url.searchParams.get('status') || '').trim();
+      const planQ = String(url.searchParams.get('plan') || '').trim();
+      const searchQ = String(url.searchParams.get('search') || '').trim().toLowerCase();
+      const contracts = mappedAll.filter((c) => {
+        if (statusQ && c.status !== statusQ) return false;
+        if (planQ && c.planType !== planQ) return false;
+        if (searchQ) {
+          const hay = (c.customerName + ' ' + c.siteName + ' ' + c.capacityKw + ' ' + c.assignedName + ' ' + c.notes).toLowerCase();
+          if (!hay.includes(searchQ)) return false;
+        }
+        return true;
+      });
+      return json({ contracts, summary, filteredCount: contracts.length, canWrite: canWriteAmc });
+    }
+    if (parts[0] === 'amc' && parts.length === 1 && method === 'POST') {
+      if (!canWriteAmc) return json({ error: 'Your role or ARS policy cannot create AMC contracts.' }, 403);
+      await ensureAmcSchema(db);
+      const body = await readBody(request);
+      let proposalRow = null;
+      if (body.proposalId) {
+        proposalRow = await one(db, 'SELECT * FROM proposals WHERE id = ? AND ' + OWN_SCOPE, String(body.proposalId), scope, user.id);
+        if (!proposalRow) return json({ error: 'Linked proposal not found.' }, 404);
+      }
+      const customerName = String(body.customerName || (proposalRow && proposalRow.customer_name) || '').trim().slice(0, 140);
+      if (!customerName) return json({ error: 'Customer name is required.' }, 400);
+      const planType = String(body.planType || 'Comprehensive').trim();
+      if (!AMC_PLANS.has(planType)) return json({ error: 'Invalid AMC plan type.' }, 400);
+      const status = String(body.status || 'active').trim();
+      if (!AMC_STATUSES.has(status)) return json({ error: 'Invalid AMC status.' }, 400);
+      const ts = nowISO();
+      const row = {
+        id: uid('amc'),
+        owner_id: user.id,
+        proposal_id: proposalRow ? proposalRow.id : null,
+        customer_name: customerName,
+        site_name: String(body.siteName || '').trim().slice(0, 160),
+        capacity_kw: String(body.capacityKw != null ? body.capacityKw : ((proposalRow && proposalRow.capacity) || '')).trim().slice(0, 40),
+        plan_type: planType,
+        start_date: body.startDate ? String(body.startDate).slice(0, 40) : ts.slice(0, 10),
+        end_date: body.endDate ? String(body.endDate).slice(0, 40) : null,
+        next_service_at: body.nextServiceAt ? String(body.nextServiceAt).slice(0, 40) : null,
+        last_service_at: body.lastServiceAt ? String(body.lastServiceAt).slice(0, 40) : null,
+        assigned_to: body.assignedTo ? String(body.assignedTo).slice(0, 80) : null,
+        assigned_name: String(body.assignedName || '').trim().slice(0, 120),
+        status,
+        notes: String(body.notes || '').trim().slice(0, 1000),
+        visit_count: Math.max(0, Number(body.visitCount) || 0),
+        created_at: ts,
+        updated_at: ts
+      };
+      await run(
+        db,
+        `INSERT INTO amc_contracts (
+          id, owner_id, proposal_id, customer_name, site_name, capacity_kw, plan_type,
+          start_date, end_date, next_service_at, last_service_at, assigned_to, assigned_name,
+          status, notes, visit_count, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        row.id, row.owner_id, row.proposal_id, row.customer_name, row.site_name, row.capacity_kw,
+        row.plan_type, row.start_date, row.end_date, row.next_service_at, row.last_service_at,
+        row.assigned_to, row.assigned_name, row.status, row.notes, row.visit_count,
+        row.created_at, row.updated_at
+      );
+      await logActivity(db, request, user, 'amc.created', 'amc', row.id, row.customer_name, row.plan_type + (row.capacity_kw ? ' · ' + row.capacity_kw + ' kWp' : ''));
+      await touchSyncState(db, 'amc');
+      const allRows = await all(db, 'SELECT * FROM amc_contracts WHERE ' + OWN_SCOPE, scope, user.id);
+      return json({ contract: publicAmc(row), summary: summarizeAmcList(allRows.map(publicAmc)) }, 201);
+    }
+    if (parts[0] === 'amc' && parts[1] && parts.length === 2 && method === 'PUT') {
+      if (!canWriteAmc) return json({ error: 'Your role or ARS policy cannot update AMC contracts.' }, 403);
+      await ensureAmcSchema(db);
+      const row = await one(db, 'SELECT * FROM amc_contracts WHERE id = ? AND ' + OWN_SCOPE, parts[1], scope, user.id);
+      if (!row) return json({ error: 'AMC contract not found.' }, 404);
+      const body = await readBody(request);
+      const ts = nowISO();
+      const planType = body.planType != null ? String(body.planType).trim() : row.plan_type;
+      if (!AMC_PLANS.has(planType)) return json({ error: 'Invalid AMC plan type.' }, 400);
+      const status = body.status != null ? String(body.status).trim() : row.status;
+      if (!AMC_STATUSES.has(status)) return json({ error: 'Invalid AMC status.' }, 400);
+      const customerName = body.customerName != null ? String(body.customerName).trim().slice(0, 140) : row.customer_name;
+      if (!customerName) return json({ error: 'Customer name cannot be empty.' }, 400);
+      let visitCount = body.visitCount != null ? Math.max(0, Number(body.visitCount) || 0) : (Number(row.visit_count) || 0);
+      let lastServiceAt = body.lastServiceAt !== undefined ? (body.lastServiceAt ? String(body.lastServiceAt).slice(0, 40) : null) : row.last_service_at;
+      let nextServiceAt = body.nextServiceAt !== undefined ? (body.nextServiceAt ? String(body.nextServiceAt).slice(0, 40) : null) : row.next_service_at;
+      if (body.markVisitDone) {
+        visitCount += 1;
+        lastServiceAt = body.lastServiceAt ? String(body.lastServiceAt).slice(0, 40) : ts.slice(0, 10);
+        if (body.nextServiceAt === undefined) {
+          nextServiceAt = new Date(Date.now() + 90 * 864e5).toISOString().slice(0, 10);
+        }
+      }
+      const next = {
+        proposal_id: body.proposalId !== undefined ? (body.proposalId ? String(body.proposalId) : null) : row.proposal_id,
+        customer_name: customerName,
+        site_name: body.siteName != null ? String(body.siteName).trim().slice(0, 160) : row.site_name,
+        capacity_kw: body.capacityKw != null ? String(body.capacityKw).trim().slice(0, 40) : row.capacity_kw,
+        plan_type: planType,
+        start_date: body.startDate !== undefined ? (body.startDate ? String(body.startDate).slice(0, 40) : null) : row.start_date,
+        end_date: body.endDate !== undefined ? (body.endDate ? String(body.endDate).slice(0, 40) : null) : row.end_date,
+        next_service_at: nextServiceAt,
+        last_service_at: lastServiceAt,
+        assigned_to: body.assignedTo !== undefined ? (body.assignedTo ? String(body.assignedTo).slice(0, 80) : null) : row.assigned_to,
+        assigned_name: body.assignedName != null ? String(body.assignedName).trim().slice(0, 120) : row.assigned_name,
+        status,
+        notes: body.notes != null ? String(body.notes).trim().slice(0, 1000) : row.notes,
+        visit_count: visitCount,
+        updated_at: ts
+      };
+      await run(
+        db,
+        `UPDATE amc_contracts SET
+          proposal_id=?, customer_name=?, site_name=?, capacity_kw=?, plan_type=?,
+          start_date=?, end_date=?, next_service_at=?, last_service_at=?,
+          assigned_to=?, assigned_name=?, status=?, notes=?, visit_count=?, updated_at=?
+         WHERE id=? AND ` + OWN_SCOPE,
+        next.proposal_id, next.customer_name, next.site_name, next.capacity_kw, next.plan_type,
+        next.start_date, next.end_date, next.next_service_at, next.last_service_at,
+        next.assigned_to, next.assigned_name, next.status, next.notes, next.visit_count, next.updated_at,
+        row.id, scope, user.id
+      );
+      const updatedRow = await one(db, 'SELECT * FROM amc_contracts WHERE id = ?', row.id);
+      await logActivity(db, request, user, body.markVisitDone ? 'amc.visit_logged' : 'amc.updated', 'amc', row.id, next.customer_name,
+        body.markVisitDone ? ('Visit #' + visitCount + (nextServiceAt ? ' · Next ' + nextServiceAt : '')) : next.status);
+      await touchSyncState(db, 'amc');
+      const allRows = await all(db, 'SELECT * FROM amc_contracts WHERE ' + OWN_SCOPE, scope, user.id);
+      return json({ contract: publicAmc(updatedRow), summary: summarizeAmcList(allRows.map(publicAmc)) });
+    }
+    if (parts[0] === 'amc' && parts[1] && parts.length === 2 && method === 'DELETE') {
+      if (!canWriteAmc) return json({ error: 'Your role or ARS policy cannot delete AMC contracts.' }, 403);
+      await ensureAmcSchema(db);
+      const gone = await one(db, 'SELECT id, customer_name FROM amc_contracts WHERE id = ? AND ' + OWN_SCOPE, parts[1], scope, user.id);
+      if (!gone) return json({ error: 'AMC contract not found.' }, 404);
+      await run(db, 'DELETE FROM amc_contracts WHERE id = ? AND ' + OWN_SCOPE, parts[1], scope, user.id);
+      await logActivity(db, request, user, 'amc.deleted', 'amc', gone.id, gone.customer_name, '');
+      await touchSyncState(db, 'amc');
+      const allRows = await all(db, 'SELECT * FROM amc_contracts WHERE ' + OWN_SCOPE, scope, user.id);
+      return json({ ok: true, summary: summarizeAmcList(allRows.map(publicAmc)) });
     }
     /* Likes leaderboard, for the gallery panel and the Pulse cards. */
     if (parts[0] === 'gallery' && parts[1] === 'insights' && method === 'GET') {
@@ -3042,7 +3514,7 @@ async function handleApi(request, env, url, ctx) {
       return json({ gallery: rows.map(publicGallery) });
     }
     if (parts[0] === 'gallery' && parts.length === 1 && method === 'POST') {
-      if (!canWrite) return json({ error: 'Your role can view data but cannot upload photos.' }, 403);
+      if (!canWriteGallery) return json({ error: 'Your role can view data but cannot upload photos.' }, 403);
       const safe = safeGalleryName(request.headers.get('X-Filename'));
       if (!safe) return json({ error: 'Allowed types: png, jpg, webp.' }, 400);
       const declaredUpload = Number(request.headers.get('Content-Length'));
@@ -3069,6 +3541,7 @@ async function handleApi(request, env, url, ctx) {
       );
       await run(db, 'INSERT INTO gallery_blobs (id, data) VALUES (?, ?)', id, buf);
       await logActivity(db, request, user, 'gallery.uploaded', 'gallery', id, caption || safe.name, 'Category: ' + category);
+      await touchSyncState(db, 'gallery');
       return json({ gallery: publicGallery({ id, caption, category, size: buf.byteLength, created_at: now }) }, 201);
     }
     if (parts[0] === 'gallery' && parts[1] === 'file' && parts[2] && method === 'GET') {
@@ -3087,12 +3560,13 @@ async function handleApi(request, env, url, ctx) {
       });
     }
     if (parts[0] === 'gallery' && parts[1] && parts.length === 2 && method === 'DELETE') {
-      if (!canWrite) return json({ error: 'Your role can view data but cannot delete photos.' }, 403);
+      if (!canWriteGallery) return json({ error: 'Your role can view data but cannot delete photos.' }, 403);
       const row = await one(db, 'SELECT id, caption, file_name FROM gallery WHERE id = ?', parts[1]);
       if (!row) return json({ error: 'Photo not found.' }, 404);
       await run(db, 'DELETE FROM gallery_blobs WHERE id = ?', parts[1]);
       await run(db, 'DELETE FROM gallery WHERE id = ?', parts[1]);
       await logActivity(db, request, user, 'gallery.deleted', 'gallery', parts[1], row.caption || row.file_name || parts[1], '');
+      await touchSyncState(db, 'gallery');
       return json({ ok: true });
     }
 
@@ -3189,6 +3663,7 @@ async function handleApi(request, env, url, ctx) {
         row.sent_at, row.accepted_at, row.revision, row.created_at, row.updated_at
       );
       await logActivity(db, request, user, 'proposal.created', 'proposal', row.id, row.title || row.ref, row.ref || '');
+      await touchSyncState(db, 'proposals');
       return json({ proposal: proposalFull(row) }, 201);
     }
 
@@ -3257,6 +3732,7 @@ async function handleApi(request, env, url, ctx) {
       if (status !== row.status) {
         await logActivity(db, request, user, 'proposal.status_changed', 'proposal', row.id, meta.title || row.title || row.ref, (row.status || 'draft') + ' -> ' + status);
       }
+      await touchSyncState(db, 'proposals');
       return json({ proposal: proposalFull(next) });
     }
 
@@ -3267,6 +3743,7 @@ async function handleApi(request, env, url, ctx) {
       const r = await run(db, 'DELETE FROM proposals WHERE id = ? AND ' + OWN_SCOPE, parts[1], scope, user.id);
       if (!r.meta || r.meta.changes === 0) return json({ error: 'Proposal not found' }, 404);
       await logActivity(db, request, user, 'proposal.deleted', 'proposal', gone.id, gone.title || gone.ref || gone.id, gone.ref || '');
+      await touchSyncState(db, 'proposals');
       return json({ ok: true });
     }
 
@@ -3316,11 +3793,12 @@ async function handleApi(request, env, url, ctx) {
         copy.local_id, copy.sent_at, copy.accepted_at, copy.revision, copy.created_at, copy.updated_at
       );
       await logActivity(db, request, user, 'proposal.duplicated', 'proposal', copy.id, copy.title || copy.ref, 'From ' + (row.ref || row.id));
+      await touchSyncState(db, 'proposals');
       return json({ proposal: proposalFull(copy) }, 201);
     }
 
     if (parts[0] === 'proposals' && parts[1] && parts[2] === 'publish' && method === 'POST') {
-      if (!canWrite) return json({ error: 'Your role can view data but cannot publish proposals.' }, 403);
+      if (!canExportShare) return json({ error: 'Your role can view data but cannot publish proposals.' }, 403);
       const row = await one(db, 'SELECT * FROM proposals WHERE id = ? AND ' + OWN_SCOPE, parts[1], scope, user.id);
       if (!row) return json({ error: 'Proposal not found' }, 404);
       const body = await readBody(request);
@@ -3363,6 +3841,7 @@ async function handleApi(request, env, url, ctx) {
         meta: { version: version.version_label }
       });
       await logActivity(db, request, user, 'proposal.published', 'proposal', row.id, row.title || row.ref, 'v' + version.version_label);
+      await touchSyncState(db, 'proposals');
       return json({ version: publicVersion(version) }, 201);
     }
 
@@ -3389,7 +3868,7 @@ async function handleApi(request, env, url, ctx) {
     }
 
     if (parts[0] === 'proposals' && parts[1] && parts[2] === 'links' && method === 'POST') {
-      if (!canWrite) return json({ error: 'Your role can view data but cannot create customer links.' }, 403);
+      if (!canExportShare) return json({ error: 'Your role can view data but cannot create customer links.' }, 403);
       const row = await one(db, 'SELECT * FROM proposals WHERE id = ? AND ' + OWN_SCOPE, parts[1], scope, user.id);
       if (!row) return json({ error: 'Proposal not found' }, 404);
       const body = await readBody(request);
@@ -3435,15 +3914,17 @@ async function handleApi(request, env, url, ctx) {
       const origin = publicAppOrigin(env, url);
       const portalUrl = origin + '/portal.html?t=' + encodeURIComponent(raw);
       await logActivity(db, request, user, 'link.created', 'proposal', row.id, row.title || row.ref, tok.label || 'Customer link');
+      await touchSyncState(db, 'proposals');
       return json({ link: publicToken(tok, raw), portalUrl, rawToken: raw }, 201);
     }
 
     if (parts[0] === 'links' && parts[1] && parts[2] === 'revoke' && method === 'POST') {
-      if (!canWrite) return json({ error: 'Your role can view data but cannot revoke links.' }, 403);
+      if (!canExportShare) return json({ error: 'Your role can view data but cannot revoke links.' }, 403);
       const tok = await one(db, 'SELECT * FROM access_tokens WHERE id = ? AND ' + OWN_SCOPE, parts[1], scope, user.id);
       if (!tok) return json({ error: 'Link not found' }, 404);
       await run(db, 'UPDATE access_tokens SET revoked_at = ? WHERE id = ?', nowISO(), tok.id);
       await logActivity(db, request, user, 'link.revoked', 'link', tok.id, tok.label || tok.proposal_id, '');
+      await touchSyncState(db, 'proposals');
       return json({ ok: true });
     }
 
@@ -3523,7 +4004,7 @@ async function handleApi(request, env, url, ctx) {
     }
 
     if (parts[0] === 'proposals' && parts[1] && parts[2] === 'sends' && method === 'POST') {
-      if (!canWrite) return json({ error: 'Your role can view data but cannot prepare sends.' }, 403);
+      if (!canExportShare) return json({ error: 'Your role can view data but cannot prepare sends.' }, 403);
       const row = await one(db, 'SELECT * FROM proposals WHERE id = ? AND ' + OWN_SCOPE, parts[1], scope, user.id);
       if (!row) return json({ error: 'Proposal not found' }, 404);
       const body = await readBody(request);
@@ -3657,6 +4138,7 @@ async function handleApi(request, env, url, ctx) {
         meta: { channel, sendId: sendRow.id }
       });
       await logActivity(db, request, user, 'send.prepared', 'proposal', row.id, row.title || row.ref, channel);
+      await touchSyncState(db, 'proposals');
       const wa = channel === 'whatsapp_manual'
         ? 'https://wa.me/' + waDigits + '?text=' + encodeURIComponent(messageBody)
         : null;
@@ -3683,7 +4165,7 @@ async function handleApi(request, env, url, ctx) {
     }
 
     if (parts[0] === 'sends' && parts[1] && parts[2] === 'state' && method === 'POST') {
-      if (!canWrite) return json({ error: 'Your role can view data but cannot update sends.' }, 403);
+      if (!canExportShare) return json({ error: 'Your role can view data but cannot update sends.' }, 403);
       const sendRow = await one(db, 'SELECT * FROM sends WHERE id = ? AND ' + OWN_SCOPE, parts[1], scope, user.id);
       if (!sendRow) return json({ error: 'Send record not found' }, 404);
       const body = await readBody(request);
@@ -3741,6 +4223,7 @@ async function handleApi(request, env, url, ctx) {
       });
       const next = await one(db, 'SELECT * FROM sends WHERE id = ?', sendRow.id);
       await logActivity(db, request, user, 'send.updated', 'send', sendRow.id, sendRow.recipient_name || sendRow.channel, sendRow.channel + ': ' + state);
+      await touchSyncState(db, 'proposals');
       return json({ send: publicSend(next) });
     }
 
@@ -3778,6 +4261,7 @@ async function handleApi(request, env, url, ctx) {
         'UPDATE notifications SET read_at = ? WHERE ' + OWN_SCOPE + ' AND read_at IS NULL',
         nowISO(), scope, user.id
       );
+      await touchSyncState(db, 'notifications');
       return json({ ok: true });
     }
 
@@ -3787,6 +4271,7 @@ async function handleApi(request, env, url, ctx) {
         'UPDATE notifications SET read_at = ? WHERE id = ? AND ' + OWN_SCOPE,
         nowISO(), parts[1], scope, user.id
       );
+      await touchSyncState(db, 'notifications');
       return json({ ok: true });
     }
 
@@ -3871,6 +4356,7 @@ async function handleApi(request, env, url, ctx) {
         task.status, task.created_at, task.updated_at
       );
       await logActivity(db, request, user, 'task.created', 'task', task.id, task.title, dueAt ? 'Due ' + dueAt.slice(0, 10) : '');
+      await touchSyncState(db, 'tasks');
       return json({ task: publicTask(task) }, 201);
     }
 
@@ -3926,6 +4412,7 @@ async function handleApi(request, env, url, ctx) {
       if (status !== task.status) {
         await logActivity(db, request, user, 'task.updated', 'task', task.id, title, (task.status || 'open') + ' -> ' + status);
       }
+      await touchSyncState(db, 'tasks');
       return json({ task: publicTask(next) });
     }
 
@@ -3936,6 +4423,7 @@ async function handleApi(request, env, url, ctx) {
       const r = await run(db, 'DELETE FROM tasks WHERE id = ? AND ' + OWN_SCOPE, parts[1], scope, user.id);
       if (!r.meta || r.meta.changes === 0) return json({ error: 'Task not found' }, 404);
       await logActivity(db, request, user, 'task.deleted', 'task', gone.id, gone.title || gone.id, '');
+      await touchSyncState(db, 'tasks');
       return json({ ok: true });
     }
 
@@ -3970,7 +4458,7 @@ async function handleApi(request, env, url, ctx) {
         scope, user.id
       );
       const overdueTasks = openTasks.filter((t) => t.due_at && Date.parse(t.due_at) < Date.now()).length;
-      const pricingAllowed=await accessService.pricingAccess(accessStore,accessActor(user));
+      const pricingAllowed = canViewAnalytics && await accessService.pricingAccess(accessStore, accessActor(user));
       return json({
         generatedAt: nowISO(),
         role: user.role,
@@ -4041,22 +4529,95 @@ async function handleApi(request, env, url, ctx) {
            the caller's own row keeps them unconditionally — an account may
            always read when it itself last signed in. */
         members: members.map((u) => (u.id === user.id
-          ? selfMemberPayload(u, env, u.last_login, kudos(u))
-          : memberPayload(u, env, u.last_login, Object.assign({ contact: true, signin: canAdmin }, kudos(u))))),
+          ? selfMemberPayload(u, env, u.last_login, Object.assign({ arsRules }, kudos(u)))
+          : memberPayload(u, env, u.last_login, Object.assign({ contact: true, signin: canAdmin, arsRules }, kudos(u))))),
         canManageTeam: canAdmin,
         departments: DEPARTMENTS,
         roles: [
           { id: 'admin', label: 'Admin', canWrite: true, canManageTeam: true },
-          { id: 'owner', label: 'Owner', canWrite: true, canManageTeam: true },
           { id: 'manager', label: 'Manager', canWrite: true, canManageTeam: false },
           { id: 'sales', label: 'Editor', canWrite: true, canManageTeam: false },
           { id: 'viewer', label: 'Viewer', canWrite: false, canManageTeam: false },
           /* A custom entry is editor-level write access plus whatever title the
              member typed. Titles are unrestricted — the power badge above is
              the truth, so no blocklist is needed or wanted. */
-          { id: 'custom', label: 'Custom title', canWrite: true, canManageTeam: false, acceptsTitle: true },
-        ]
+          { id: 'custom', label: 'Custom title', canWrite: true, canManageTeam: false, acceptsTitle: true }
+        ],
+        ars: {
+          permissions: ARS_PERMISSIONS_META,
+          roleDefaults: ARS_ROLE_DEFAULTS,
+          rules: arsRules
+        }
       });
+    }
+
+    if (parts[0] === 'team' && parts[1] === 'ars' && parts.length === 2 && method === 'GET') {
+      if (!canManageTeam(user, env)) return json({ error: 'Only admin or owner can view ARS access rules.' }, 403);
+      const members = await all(db, 'SELECT * FROM users ORDER BY created_at ASC');
+      return json({
+        departments: DEPARTMENTS,
+        permissions: ARS_PERMISSIONS_META,
+        roleDefaults: ARS_ROLE_DEFAULTS,
+        rules: arsRules,
+        members: members.map((u) => memberPayload(u, env, u.created_at, { contact: true, signin: false, arsRules }))
+      });
+    }
+
+    if (parts[0] === 'team' && parts[1] === 'ars' && parts[2] === 'department' && method === 'PUT') {
+      if (!canManageTeam(user, env)) return json({ error: 'Only admin or owner can update department ARS rules.' }, 403);
+      const body = await readBody(request);
+      const dept = departmentValue(body.department);
+      if (!dept) return json({ error: 'Department is required.' }, 400);
+      const nextRules = normalizeArsRules(arsRules);
+      if (body.reset === true || body.permissions === null) {
+        delete nextRules.departments[dept];
+      } else {
+        const incoming = body.permissions && typeof body.permissions === 'object' ? body.permissions : {};
+        const clean = {};
+        for (const p of ARS_PERMISSION_KEYS) {
+          if (typeof incoming[p] === 'boolean') clean[p] = incoming[p];
+        }
+        if (Object.keys(clean).length) nextRules.departments[dept] = clean;
+        else delete nextRules.departments[dept];
+      }
+      const savedRules = await saveArsRules(db, nextRules);
+      await logActivity(db, request, user, 'ars.department_updated', 'department', dept, dept, JSON.stringify(savedRules.departments[dept] || {}));
+      await touchSyncState(db, 'team');
+      return json({ ok: true, department: dept, rules: savedRules });
+    }
+
+    if (parts[0] === 'team' && parts[1] === 'ars' && parts[2] === 'individual' && method === 'PUT') {
+      if (!canManageTeam(user, env)) return json({ error: 'Only admin or owner can update individual ARS rules.' }, 403);
+      const body = await readBody(request);
+      const targetId = String(body.userId || '');
+      const target = await one(db, 'SELECT * FROM users WHERE id = ?', targetId);
+      if (!target) return json({ error: 'User not found' }, 404);
+      if (isAdminEmail(target, env) || ['admin', 'owner'].includes(String(target.role || '').toLowerCase())) {
+        return json({ error: 'Admin and Owner accounts always retain full ARS access.' }, 400);
+      }
+      const nextRules = normalizeArsRules(arsRules);
+      const targetClean = Object.assign({}, target, { full_access: 0 });
+      if (body.reset === true || body.permissions === null) {
+        delete nextRules.individuals[target.id];
+      } else {
+        const diff = diffIndividualArsRules(targetClean, body.permissions, nextRules, env);
+        if (Object.keys(diff).length) nextRules.individuals[target.id] = diff;
+        else delete nextRules.individuals[target.id];
+      }
+      const savedRules = await saveArsRules(db, nextRules);
+      const resolvedAfter = resolveArsPermissions(targetClean, savedRules, env);
+      const nextFullAccess = resolvedAfter.effective.allProposals ? 1 : 0;
+      if (Number(target.full_access || 0) !== nextFullAccess) {
+        await run(db, 'UPDATE users SET full_access = ?, updated_at = ? WHERE id = ?', nextFullAccess, nowISO(), target.id);
+        target.full_access = nextFullAccess;
+      }
+      await logActivity(db, request, user, 'ars.individual_updated', 'user', target.id, target.name,
+        body.reset ? 'Reset to inherited' : JSON.stringify(savedRules.individuals[target.id] || {}));
+      await touchSyncState(db, 'team');
+      const outMember = (target.id === user.id)
+        ? selfMemberPayload(target, env, undefined, { arsRules: savedRules })
+        : memberPayload(target, env, undefined, { contact: true, signin: true, arsRules: savedRules });
+      return json({ ok: true, member: outMember, rules: savedRules });
     }
 
     if (parts[0] === 'team' && parts[1] === 'role-auth-status' && method === 'GET') {
@@ -4158,7 +4719,8 @@ async function handleApi(request, env, url, ctx) {
         target.full_access = 1;
         await logActivity(db, request, user, 'member.role_changed', 'user', target.id, target.name,
           adminTitle ? 'Display title set to ' + adminTitle : 'Display title cleared');
-        return json({ member: selfMemberPayload(target, env) });
+        await touchSyncState(db, 'team');
+        return json({ member: selfMemberPayload(target, env, undefined, { arsRules }) });
       }
 
       /* Non-system Admin rows can only be modified by an Admin (not a lower Owner). */
@@ -4212,10 +4774,19 @@ async function handleApi(request, env, url, ctx) {
       target.role = newRole;
       target.role_custom = roleCustom;
       target.full_access = nextFullAccess;
+      let latestRules = arsRules;
+      if (latestRules && latestRules.individuals && latestRules.individuals[target.id] && typeof latestRules.individuals[target.id].allProposals === 'boolean') {
+        const cleanedRules = normalizeArsRules(latestRules);
+        delete cleanedRules.individuals[target.id].allProposals;
+        if (!Object.keys(cleanedRules.individuals[target.id]).length) delete cleanedRules.individuals[target.id];
+        latestRules = await saveArsRules(db, cleanedRules);
+      }
       await logActivity(db, request, user, 'member.role_changed', 'user', target.id, target.name,
         'Role changed to ' + roleDisplay(target));
-
-      const outMember = (target.id === user.id) ? selfMemberPayload(target, env) : memberPayload(target, env, undefined, { signin: true });
+      await touchSyncState(db, 'team');
+      const outMember = (target.id === user.id)
+        ? selfMemberPayload(target, env, undefined, { arsRules: latestRules })
+        : memberPayload(target, env, undefined, { signin: true, arsRules: latestRules });
       return json({ member: outMember });
     }
 
@@ -4235,9 +4806,11 @@ async function handleApi(request, env, url, ctx) {
       target.department = department;
       await logActivity(db, request, user, 'member.department_changed', 'user', target.id, target.name,
         department ? 'Department set to ' + department : 'Department cleared');
+      await touchSyncState(db, 'team');
+      const latestRules = await loadArsRules(db);
       const outMember = (target.id === user.id)
-        ? selfMemberPayload(target, env)
-        : memberPayload(target, env, undefined, { signin: true });
+        ? selfMemberPayload(target, env, undefined, { arsRules: latestRules })
+        : memberPayload(target, env, undefined, { signin: true, arsRules: latestRules });
       return json({ member: outMember });
     }
 
@@ -4262,9 +4835,22 @@ async function handleApi(request, env, url, ctx) {
       await run(db, 'UPDATE users SET full_access = ?, updated_at = ? WHERE id = ?',
         newVal, nowISO(), target.id);
       target.full_access = newVal;
+      const nextRules = normalizeArsRules(arsRules);
+      const targetClean = Object.assign({}, target, { full_access: 0 });
+      const inheritedAll = resolveArsPermissions(targetClean, nextRules, env).inherited.allProposals;
+      if ((newVal === 1) !== inheritedAll) {
+        nextRules.individuals[target.id] = Object.assign({}, nextRules.individuals[target.id] || {}, { allProposals: newVal === 1 });
+      } else if (nextRules.individuals[target.id]) {
+        delete nextRules.individuals[target.id].allProposals;
+        if (!Object.keys(nextRules.individuals[target.id]).length) delete nextRules.individuals[target.id];
+      }
+      const savedRules = await saveArsRules(db, nextRules);
       await logActivity(db, request, user, newVal ? 'access.granted' : 'access.revoked',
         'user', target.id, target.name, newVal ? 'Full access granted' : 'Full access revoked');
-      const outMember = (target.id === user.id) ? selfMemberPayload(target, env) : memberPayload(target, env, undefined, { signin: true });
+      await touchSyncState(db, 'team');
+      const outMember = (target.id === user.id)
+        ? selfMemberPayload(target, env, undefined, { arsRules: savedRules })
+        : memberPayload(target, env, undefined, { signin: true, arsRules: savedRules });
       return json({ member: outMember, fullAccess: newVal === 1 });
     }
 
@@ -4382,6 +4968,16 @@ async function handleApi(request, env, url, ctx) {
       try {
         await run(db, 'DELETE FROM password_resets WHERE user_id = ?', target.id);
       } catch (e) { /* Table not present */ }
+      try {
+        await run(db, 'DELETE FROM amc_contracts WHERE owner_id = ?', target.id);
+      } catch (e) { /* amc_contracts not present yet */ }
+      try {
+        const curRules = await loadArsRules(db);
+        if (curRules.individuals && curRules.individuals[target.id]) {
+          delete curRules.individuals[target.id];
+          await saveArsRules(db, curRules);
+        }
+      } catch (e) { /* non-fatal */ }
       const removed = await run(db, 'DELETE FROM users WHERE id = ?', target.id);
       if (!removed.meta || removed.meta.changes === 0) return null;
       await logActivity(db, request, user, 'member.deleted', 'user', target.id, target.name,
@@ -4404,6 +5000,8 @@ async function handleApi(request, env, url, ctx) {
           if (!auth.ok) return json(auth.body, auth.status);
         }
       }
+      const bulkRules = normalizeArsRules(arsRules);
+      let bulkRulesChanged = false;
       const results = [];
       for (const uid of userIds) {
         const target = await one(db, 'SELECT * FROM users WHERE id = ?', uid);
@@ -4419,6 +5017,11 @@ async function handleApi(request, env, url, ctx) {
           if (['admin','owner','manager','sales','production','site_engineer','viewer'].includes(newRole)) {
             const nextFullAccess = (newRole === 'admin' || newRole === 'owner') ? 1 : 0;
             await run(db, 'UPDATE users SET role = ?, role_custom = NULL, full_access = ?, updated_at = ? WHERE id = ?', newRole, nextFullAccess, nowISO(), target.id);
+            if (!nextFullAccess && bulkRules.individuals[target.id] && typeof bulkRules.individuals[target.id].allProposals === 'boolean') {
+              delete bulkRules.individuals[target.id].allProposals;
+              if (!Object.keys(bulkRules.individuals[target.id]).length) delete bulkRules.individuals[target.id];
+              bulkRulesChanged = true;
+            }
             results.push({ id: uid, ok: true, role: newRole });
           } else {
             results.push({ id: uid, error: 'Invalid role' });
@@ -4430,6 +5033,16 @@ async function handleApi(request, env, url, ctx) {
           }
           const val = body.fullAccess ? 1 : 0;
           await run(db, 'UPDATE users SET full_access = ?, updated_at = ? WHERE id = ?', val, nowISO(), target.id);
+          const cleanTarget = Object.assign({}, target, { full_access: 0 });
+          const inhAll = resolveArsPermissions(cleanTarget, bulkRules, env).inherited.allProposals;
+          if ((val === 1) !== inhAll) {
+            bulkRules.individuals[target.id] = Object.assign({}, bulkRules.individuals[target.id] || {}, { allProposals: val === 1 });
+            bulkRulesChanged = true;
+          } else if (bulkRules.individuals[target.id] && typeof bulkRules.individuals[target.id].allProposals === 'boolean') {
+            delete bulkRules.individuals[target.id].allProposals;
+            if (!Object.keys(bulkRules.individuals[target.id]).length) delete bulkRules.individuals[target.id];
+            bulkRulesChanged = true;
+          }
           results.push({ id: uid, ok: true, fullAccess: val === 1 });
         } else if (action === 'delete') {
           if (target.id === user.id) { results.push({ id: uid, error: 'Cannot delete yourself' }); continue; }
@@ -4444,11 +5057,13 @@ async function handleApi(request, env, url, ctx) {
           results.push({ id: uid, error: 'Unknown action' });
         }
       }
+      if (bulkRulesChanged) await saveArsRules(db, bulkRules);
       const okCount = results.filter((r) => r.ok).length;
       const failCount = results.length - okCount;
       if (okCount > 0) {
         await logActivity(db, request, user, 'team.bulk_' + action, 'team', '', '',
           action + ': ' + okCount + ' succeeded' + (failCount ? ', ' + failCount + ' skipped' : ''));
+        await touchSyncState(db, 'team');
       }
       return json({ results });
     }
@@ -4519,6 +5134,7 @@ async function handleApi(request, env, url, ctx) {
       }
       const owned = await purgeAndDeleteMember(target);
       if (!owned) return json({ error: 'User not found' }, 404);
+      await touchSyncState(db, 'team');
       return json({ ok: true, removed: Object.assign({ email: target.email, name: target.name }, owned) });
     }
 

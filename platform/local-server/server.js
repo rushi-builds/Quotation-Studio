@@ -77,10 +77,8 @@ const LOGO_CID = 'ktm-logo';
 const RECOVERY_429 = 'Too many requests. Please try again in a few minutes.';
 
 /* Deployed code marker — kept identical to platform/cloudflare/src/worker.js
-   so /api/health reports the same version whichever backend serves it.
-   Both backends carry the customer-feedback route, so both report the same
-   marker; qa/roles-parity.test.js fails the build if they ever diverge. */
-const CODE_VERSION = 'sessions-bulk-fix-r6';
+   so /api/health reports the same version whichever backend serves it. */
+const CODE_VERSION = 'master-upgrade-r7';
 
 /* ---------- tiny helpers ---------- */
 function nowISO() { return new Date().toISOString(); }
@@ -1107,6 +1105,9 @@ function loadDb() {
   if (!Array.isArray(db.sessions)) db.sessions = [];
   if (!Array.isArray(db.customers)) db.customers = [];
   if (!Array.isArray(db.proposals)) db.proposals = [];
+  if (!Array.isArray(db.amc_contracts)) db.amc_contracts = [];
+  if (!db.ars_access || typeof db.ars_access !== 'object') db.ars_access = { departments: {}, individuals: {}, updatedAt: null };
+  if (!db.sync_state || typeof db.sync_state !== 'object') db.sync_state = { seq: 0, updatedAt: null, scopes: {} };
   return db;
 }
 function passwordPolicyError(password) {
@@ -1378,16 +1379,218 @@ function rolesIssues() {
   else if (!EMAIL_SHAPE.test(a)) issues.push('ADMIN_EMAIL is set but is not a valid email address');
   return issues;
 }
-/* Departments are organisation labels, not roles. Kept in parity with the
-   Worker so local development shows the same team panel. */
+/* 8 canonical EPC departments (plus legacy alias mapping for older rows). */
 const DEPARTMENTS = [
-  'Super Admin', 'Management', 'Sales', 'Estimation', 'Design', 'Procurement',
-  'Production', 'Stores', 'Quality', 'Dispatch', 'Site', 'Accounts', 'HR & Admin',
-  'Project Engineer', 'Site Engineer', 'Electrical Engineer', 'Civil Engineer',
-  'Technical'
+  'Sales',
+  'Design',
+  'Procurement',
+  'Projects',
+  'Engineer',
+  'Site Engineer',
+  'Accounts',
+  'Management'
 ];
+const DEPARTMENT_ALIASES = {
+  'super admin': 'Management',
+  'hr & admin': 'Management',
+  'hr and admin': 'Management',
+  'hr': 'Management',
+  'admin': 'Management',
+  'management': 'Management',
+  'civil engineer': 'Engineer',
+  'electrical engineer': 'Engineer',
+  'engineer': 'Engineer',
+  'project engineer': 'Projects',
+  'production': 'Projects',
+  'quality': 'Projects',
+  'dispatch': 'Projects',
+  'projects': 'Projects',
+  'site': 'Site Engineer',
+  'site engineer': 'Site Engineer',
+  'technical': 'Design',
+  'design': 'Design',
+  'estimation': 'Sales',
+  'sales': 'Sales',
+  'stores': 'Procurement',
+  'procurement': 'Procurement',
+  'accounts': 'Accounts'
+};
 function departmentValue(raw) {
-  return String(raw == null ? '' : raw).trim().replace(/\s+/g, ' ').slice(0, 40);
+  const cleaned = String(raw == null ? '' : raw).trim().replace(/\s+/g, ' ').slice(0, 40);
+  if (!cleaned) return '';
+  return DEPARTMENT_ALIASES[cleaned.toLowerCase()] || cleaned;
+}
+
+const AMC_PLANS = new Set(['Comprehensive', 'Preventive', 'Cleaning']);
+const AMC_STATUSES = new Set(['active', 'pending_renewal', 'paused', 'expired', 'completed']);
+function publicAmc(r) {
+  return {
+    id: r.id,
+    ownerId: r.owner_id,
+    proposalId: r.proposal_id || null,
+    customerName: r.customer_name || '',
+    siteName: r.site_name || '',
+    capacityKw: r.capacity_kw || '',
+    planType: r.plan_type || 'Comprehensive',
+    startDate: r.start_date || null,
+    endDate: r.end_date || null,
+    nextServiceAt: r.next_service_at || null,
+    lastServiceAt: r.last_service_at || null,
+    assignedTo: r.assigned_to || null,
+    assignedName: r.assigned_name || '',
+    status: r.status || 'active',
+    notes: r.notes || '',
+    visitCount: Number(r.visit_count) || 0,
+    createdAt: r.created_at,
+    updatedAt: r.updated_at
+  };
+}
+function summarizeAmcList(list) {
+  const now = new Date();
+  const y = now.getUTCFullYear();
+  const m = now.getUTCMonth();
+  const monthStart = Date.UTC(y, m, 1);
+  const monthEnd = Date.UTC(y, m + 1, 1);
+  const soonCutoff = now.getTime() + 30 * 864e5;
+  let active = 0, serviceDueThisMonth = 0, overdueVisits = 0, expiringSoon = 0;
+  for (const c of list) {
+    if (c.status === 'active') active += 1;
+    if (c.status === 'active' || c.status === 'pending_renewal') {
+      const nextMs = c.nextServiceAt ? Date.parse(c.nextServiceAt) : NaN;
+      if (Number.isFinite(nextMs)) {
+        if (nextMs < now.getTime()) overdueVisits += 1;
+        if (nextMs >= monthStart && nextMs < monthEnd) serviceDueThisMonth += 1;
+      }
+      const endMs = c.endDate ? Date.parse(c.endDate) : NaN;
+      if (Number.isFinite(endMs) && endMs <= soonCutoff && endMs >= now.getTime() - 864e5) {
+        expiringSoon += 1;
+      }
+    }
+  }
+  return { total: list.length, active, serviceDueThisMonth, overdueVisits, expiringSoon };
+}
+
+const ARS_PERMISSION_KEYS = ['allProposals', 'quotationsWrite', 'exportShare', 'amcWrite', 'galleryWrite', 'analytics'];
+const ARS_PERMISSIONS_META = [
+  { key: 'allProposals', label: 'All Proposals', description: 'View team-wide quotations, tasks, AMC & reports instead of own records only' },
+  { key: 'quotationsWrite', label: 'Quotations Write', description: 'Create, edit, duplicate, update statuses & manage follow-ups' },
+  { key: 'exportShare', label: 'Export & Share', description: 'Publish versions, create customer links, send & export feedback CSV' },
+  { key: 'amcWrite', label: 'AMC Write', description: 'Create, edit, log visits & remove AMC maintenance contracts' },
+  { key: 'galleryWrite', label: 'Gallery Write', description: 'Upload & delete project gallery photos' },
+  { key: 'analytics', label: 'Analytics & Pulse', description: 'View Studio Pulse analytics & quoted revenue totals' }
+];
+const ARS_ROLE_DEFAULTS = {
+  admin:         { allProposals: true,  quotationsWrite: true,  exportShare: true,  amcWrite: true,  galleryWrite: true,  analytics: true  },
+  owner:         { allProposals: true,  quotationsWrite: true,  exportShare: true,  amcWrite: true,  galleryWrite: true,  analytics: true  },
+  manager:       { allProposals: true,  quotationsWrite: true,  exportShare: true,  amcWrite: true,  galleryWrite: true,  analytics: true  },
+  sales:         { allProposals: false, quotationsWrite: true,  exportShare: true,  amcWrite: true,  galleryWrite: true,  analytics: true  },
+  production:    { allProposals: false, quotationsWrite: true,  exportShare: true,  amcWrite: true,  galleryWrite: true,  analytics: false },
+  site_engineer: { allProposals: false, quotationsWrite: true,  exportShare: false, amcWrite: true,  galleryWrite: true,  analytics: false },
+  viewer:        { allProposals: false, quotationsWrite: false, exportShare: false, amcWrite: false, galleryWrite: false, analytics: false }
+};
+function normalizeArsRules(raw) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const departments = {};
+  const srcDepts = src.departments && typeof src.departments === 'object' ? src.departments : {};
+  for (const [k, v] of Object.entries(srcDepts)) {
+    const dept = departmentValue(k);
+    if (!dept || !v || typeof v !== 'object') continue;
+    const clean = {};
+    for (const p of ARS_PERMISSION_KEYS) {
+      if (typeof v[p] === 'boolean') clean[p] = v[p];
+    }
+    if (Object.keys(clean).length) departments[dept] = clean;
+  }
+  const individuals = {};
+  const srcInd = src.individuals && typeof src.individuals === 'object' ? src.individuals : {};
+  for (const [uidKey, v] of Object.entries(srcInd)) {
+    if (!uidKey || !v || typeof v !== 'object') continue;
+    const clean = {};
+    for (const p of ARS_PERMISSION_KEYS) {
+      if (typeof v[p] === 'boolean') clean[p] = v[p];
+    }
+    if (Object.keys(clean).length) individuals[uidKey] = clean;
+  }
+  return { departments, individuals, updatedAt: src.updatedAt || null };
+}
+function loadArsRules(db) {
+  return normalizeArsRules(db && db.ars_access);
+}
+function saveArsRules(db, rules) {
+  const clean = normalizeArsRules(rules);
+  clean.updatedAt = nowISO();
+  db.ars_access = clean;
+  return clean;
+}
+function resolveArsPermissions(user, rules) {
+  const role = permissionRole(user);
+  const dept = departmentValue(user && user.department);
+  const norm = normalizeArsRules(rules);
+  const roleDef = ARS_ROLE_DEFAULTS[role] || ARS_ROLE_DEFAULTS.sales;
+  const deptRule = (dept && norm.departments[dept]) || {};
+  const indivRule = (user && user.id && norm.individuals[user.id]) || {};
+  const isBoss = roleRank(role) >= roleRank('owner');
+  const effective = {};
+  const inherited = {};
+  const sources = {};
+  for (const key of ARS_PERMISSION_KEYS) {
+    if (isBoss) {
+      inherited[key] = true;
+      effective[key] = true;
+      sources[key] = 'role';
+      continue;
+    }
+    let inh = Boolean(roleDef[key]);
+    let inhSource = 'role';
+    if (typeof deptRule[key] === 'boolean') {
+      inh = deptRule[key];
+      inhSource = 'department';
+    }
+    inherited[key] = inh;
+    if (typeof indivRule[key] === 'boolean') {
+      effective[key] = indivRule[key];
+      sources[key] = 'individual';
+    } else if (key === 'allProposals' && hasFullAccess(user)) {
+      effective[key] = true;
+      sources[key] = 'individual';
+    } else {
+      effective[key] = inh;
+      sources[key] = inhSource;
+    }
+  }
+  return { effective, inherited, sources, role, department: dept };
+}
+function diffIndividualArsRules(user, requested, rules) {
+  const resolved = resolveArsPermissions(user, rules);
+  const out = {};
+  const src = requested && typeof requested === 'object' ? requested : {};
+  for (const key of ARS_PERMISSION_KEYS) {
+    if (typeof src[key] === 'boolean' && src[key] !== resolved.inherited[key]) {
+      out[key] = src[key];
+    }
+  }
+  return out;
+}
+function touchSyncState(db, scopeName) {
+  if (!db) return null;
+  if (!db.sync_state || typeof db.sync_state !== 'object') {
+    db.sync_state = { seq: 0, updatedAt: null, scopes: {} };
+  }
+  const stamp = nowISO();
+  db.sync_state.seq = (Number(db.sync_state.seq) || 0) + 1;
+  db.sync_state.updatedAt = stamp;
+  if (!db.sync_state.scopes || typeof db.sync_state.scopes !== 'object') db.sync_state.scopes = {};
+  if (scopeName) db.sync_state.scopes[scopeName] = db.sync_state.seq + ':' + stamp;
+  return db.sync_state;
+}
+function readSyncState(db) {
+  const st = (db && db.sync_state) || {};
+  return {
+    stamp: String(st.seq || 0) + ':' + String(st.updatedAt || ''),
+    seq: Number(st.seq) || 0,
+    updatedAt: st.updatedAt || null,
+    scopes: st.scopes && typeof st.scopes === 'object' ? st.scopes : {}
+  };
 }
 function parseRoleTitle(raw) {
   const typed = String(raw || '').trim().replace(/\s+/g, ' ');
@@ -1406,20 +1609,24 @@ function roleDisplay(u) {
   if (u.role_custom) return String(u.role_custom);
   return u.role || '';
 }
-function publicUser(u) {
-  const role = permissionRole(u);
-  const full = roleRank(role) >= roleRank('owner') || hasFullAccess(u);
+function publicUser(u, arsRules) {
+  const resolved = resolveArsPermissions(u, arsRules || null);
+  const role = resolved.role;
+  const sees = roleRank(role) >= roleRank('owner') || !!resolved.effective.allProposals;
+  const explicitFull = roleRank(role) >= roleRank('owner') || Number((u && u.full_access) || 0) === 1 || (!!resolved.effective.allProposals && resolved.sources.allProposals !== 'role');
   return {
     id: u.id, email: u.email, name: u.name,
     role: u.role,
     roleCustom: u.role_custom || null, roleLabel: roleDisplay(u),
-    department: u.department || '',
+    department: resolved.department || '',
     isAdmin: role === 'admin',
     isSystemAdmin: isAdminEmail(u),
-    fullAccess: full,
-    canWrite: roleRank(role) >= roleRank('sales'),
+    fullAccess: explicitFull,
+    canWrite: !!resolved.effective.quotationsWrite,
     canManageTeam: roleRank(role) >= roleRank('owner'),
-    seesAll: seesAll(u) || full,
+    seesAll: sees,
+    permissions: resolved.effective,
+    capabilities: resolved.effective,
     phone: u.phone || '', instagram: u.instagram_url || '',
     linkedin: u.linkedin_url || '', custom: u.custom_url || '',
     profileDone: Number(u.profile_done || 0) === 1,
@@ -1440,6 +1647,8 @@ function memberPayload(u, lastLogin, opts) {
   const stored = storedRoleWord(u);
   const login = lastLogin || u.created_at || null;
   const o = opts || {};
+  const resolved = resolveArsPermissions(u, o.arsRules || null);
+  const explicitFull = roleRank(stored) >= roleRank('owner') || isAdminEmail(u) || Number((u && u.full_access) || 0) === 1 || (!!resolved.effective.allProposals && resolved.sources.allProposals !== 'role');
   return {
     id: u.id, name: u.name,
     ...(o.contact ? { email: u.email } : {}),
@@ -1449,12 +1658,16 @@ function memberPayload(u, lastLogin, opts) {
     likes: Number(o.likes || 0), likedByMe: !!o.likedByMe,
     role: u.role,
     roleCustom: u.role_custom || null, roleLabel: roleDisplay(u),
-    department: u.department || '',
+    department: resolved.department || '',
     power: stored, isAdmin: stored === 'admin' || isAdminEmail(u),
     isSystemAdmin: isAdminEmail(u),
-    fullAccess: roleRank(stored) >= roleRank('owner') || isAdminEmail(u) || Number((u && u.full_access) || 0) === 1,
-    canWrite: roleRank(stored) >= roleRank('sales') || isAdminEmail(u),
+    fullAccess: explicitFull,
+    canWrite: !!resolved.effective.quotationsWrite || isAdminEmail(u),
     canManageTeam: roleRank(stored) >= roleRank('owner') || isAdminEmail(u),
+    permissions: resolved.effective,
+    capabilities: resolved.effective,
+    inheritedCapabilities: resolved.inherited,
+    capabilitySources: resolved.sources,
     ...(o.signin ? { lastLogin: login } : {}),
     ...(o.signin ? { lastLoginLabel: login ? new Date(login).toISOString() : null } : {}),
     ...(o.signin ? { createdAt: u.created_at } : {})
@@ -1466,7 +1679,7 @@ function selfMemberPayload(u, lastLogin, opts) {
 /* ---------- Admin & Permission System (simplified) ---------- */
 function isAdminRow(user) {
   const r = String((user && user.role) || '').toLowerCase();
-  return r === 'admin' || r === 'owner';
+  return Number((user && user.is_admin) || 0) === 1 || r === 'admin' || r === 'owner';
 }
 function normalizeEmail(v) { return String(v == null ? '' : v).trim().toLowerCase(); }
 function adminEmail() { return normalizeEmail(process.env.ADMIN_EMAIL); }
@@ -1481,7 +1694,7 @@ function hasFullAccess(user) {
   return Number((user && user.full_access) || 0) === 1;
 }
 function permissionRole(user) {
-  if (isAdminEmail(user)) return 'admin';
+  if (isAdminEmail(user) || Number((user && user.is_admin) || 0) === 1) return 'admin';
   const r = String((user && user.role) || '').toLowerCase();
   if (r === 'admin') return 'admin';
   if (r === 'owner') return 'owner';
@@ -1493,11 +1706,15 @@ function permissionRole(user) {
 }
 function canManageTeam(user) { return requireRole(user, 'owner'); }
 function canElevate(user) { return permissionRole(user) === 'admin'; }
-function seesAll(user) { return requireRole(user, 'manager') || hasFullAccess(user); }
+function seesAll(user, arsRules) {
+  if (requireRole(user, 'owner')) return true;
+  if (arsRules) return !!resolveArsPermissions(user, arsRules).effective.allProposals;
+  return requireRole(user, 'manager') || hasFullAccess(user);
+}
 /* In-memory parity with the worker's OWN_SCOPE SQL guard: true when the row is
    visible to this caller. `scope === null` lifts the owner_id filter. */
-function scopeOf(user) {
-  return seesAll(user) ? null : String((user && user.id) || '');
+function scopeOf(user, arsRules) {
+  return seesAll(user, arsRules) ? null : String((user && user.id) || '');
 }
 function inScope(scope, row) {
   return scope === null || (row && row.owner_id === scope);
@@ -1781,6 +1998,7 @@ async function handleApi(req, res, url) {
         cookie: token => sessionCookie(token, SESSION_DAYS * 86400, req)
       });
       result.headers.forEach((value,key) => {if(key!=='set-cookie')res.setHeader(key,value);});
+      if(!result.headers.has('cache-control'))res.setHeader('Cache-Control','no-store');
       const cookies=result.headers.getSetCookie();if(cookies.length)res.setHeader('Set-Cookie',cookies);
       res.writeHead(result.status);return res.end(await result.text());
     }
@@ -1797,6 +2015,7 @@ async function handleApi(req, res, url) {
         cookie: token => sessionCookie(token, SESSION_DAYS * 86400, req)
       });
       result.headers.forEach((value,key) => {if(key!=='set-cookie')res.setHeader(key,value);});
+      if(!result.headers.has('cache-control'))res.setHeader('Cache-Control','no-store');
       const cookies=result.headers.getSetCookie();if(cookies.length)res.setHeader('Set-Cookie',cookies);
       res.writeHead(result.status);return res.end(await result.text());
     }
@@ -1854,8 +2073,10 @@ async function handleApi(req, res, url) {
       };
       db.users.push(user);
       logActivity(db, req, actor, 'member.created', 'user', user.id, user.name, 'Role: ' + roleDisplay(user));
+      touchSyncState(db, 'team');
       saveDb(db);
-      return sendJson(res, 201, { member: memberPayload(user, null, { contact: true, signin: true }) });
+      const arsRules = loadArsRules(db);
+      return sendJson(res, 201, { member: memberPayload(user, null, { contact: true, signin: true, arsRules }) });
     }
 
     if (parts[0] === 'auth' && parts[1] === 'login' && method === 'POST') {
@@ -1888,7 +2109,8 @@ async function handleApi(req, res, url) {
       const sess = createSession(db, user, ttlMs);
       logActivity(db, req, user, 'auth.login', 'session', '', user.name, remember ? 'Signed in (remember me)' : 'Signed in');
       saveDb(db);
-      return sendJson(res, 200, { user: publicUser(user), token: sess.token, expiresAt: sess.expiresAt }, authSuccessHeaders(sess.token, req, remember));
+      const arsRules = loadArsRules(db);
+      return sendJson(res, 200, { user: publicUser(user, arsRules), token: sess.token, expiresAt: sess.expiresAt }, authSuccessHeaders(sess.token, req, remember));
     }
 
     if (parts[0] === 'auth' && parts[1] === 'logout' && method === 'POST') {
@@ -1908,7 +2130,8 @@ async function handleApi(req, res, url) {
     if (parts[0] === 'auth' && parts[1] === 'me' && method === 'GET') {
       const user = requireUser(req, db);
       if (!user) return sendJson(res, 401, { error: 'Not signed in' });
-      return sendJson(res, 200, { user: publicUser(user) });
+      const arsRules = loadArsRules(db);
+      return sendJson(res, 200, { user: publicUser(user, arsRules) });
     }
 
     // --- Password recovery (owner decision, 2026-10-10) --------------------
@@ -2230,8 +2453,10 @@ async function handleApi(req, res, url) {
       user.profile_done = 1;
       user.updated_at = nowISO();
       logActivity(db, req, user, 'auth.profile_updated', 'user', user.id, next.name, next.department ? 'Dept: ' + next.department : '');
+      touchSyncState(db, 'team');
       saveDb(db);
-      return sendJson(res, 200, { user: publicUser(user) });
+      const arsRules = loadArsRules(db);
+      return sendJson(res, 200, { user: publicUser(user, arsRules) });
     }
 
     if (parts[0] === 'health' && method === 'GET') {
@@ -2267,6 +2492,9 @@ async function handleApi(req, res, url) {
           notifications: true,
           tasks: true,
           reports: true,
+          amc: true,
+          ars: true,
+          syncState: true,
           roles: ['admin', 'owner', 'manager', 'sales', 'viewer', 'custom'],
           roleCustomTitles: true,
           ownerSeesAll: true,
@@ -2350,15 +2578,23 @@ async function handleApi(req, res, url) {
       const body = await readBody(req, 8192);
       const { submitFeedback, localFeedbackStore } = await feedbackModule;
       const saved = await submitFeedback(localFeedbackStore(loadDb, saveDb), body);
+      const latestDb = loadDb();
+      touchSyncState(latestDb, 'feedback');
+      saveDb(latestDb);
       return sendJson(res, saved.feedback.duplicate ? 200 : 201, saved);
     }
     if (parts[0] === 'portal' && parts[1] === 'feedback' && parts.length === 4 && parts[3] === 'reply' && method === 'POST') {
       const replyUser = requireUser(req, db);
-      const replyCanWrite = requireRole(replyUser, 'sales');
+      if (!replyUser) return sendJson(res, 401, { error: 'Sign in required' });
+      const replyPerms = resolveArsPermissions(replyUser, loadArsRules(db)).effective;
+      const replyCanWrite = !!(replyPerms.exportShare || replyPerms.quotationsWrite);
       if (!replyCanWrite) return sendJson(res, 403, { error: 'Your role can read feedback but cannot send replies.' });
       const body = await readBody(req, 4096);
       const { submitReply, localFeedbackStore } = await feedbackModule;
       const sent = await submitReply(localFeedbackStore(loadDb, saveDb), parts[2], body);
+      const latestDb = loadDb();
+      touchSyncState(latestDb, 'feedback');
+      saveDb(latestDb);
       return sendJson(res, 200, sent);
     }
 
@@ -2471,12 +2707,20 @@ async function handleApi(req, res, url) {
     const user = requireUser(req, db);
     if (!user) return sendJson(res, 401, { error: 'Sign in required' });
 
-    const canWrite = requireRole(user, 'sales'); /* owner + sales */
+    const arsRules = loadArsRules(db);
+    const userPerms = resolveArsPermissions(user, arsRules).effective;
+    const canWrite = !!userPerms.quotationsWrite;
+    const canExportShare = !!userPerms.exportShare;
+    const canWriteAmc = !!userPerms.amcWrite;
+    const canWriteGallery = !!userPerms.galleryWrite;
+    const canViewAnalytics = !!userPerms.analytics;
     const canAdmin = requireRole(user, 'owner');
-    /* Owner-sees-all — parity with the worker's OWN_SCOPE SQL guard.
-       null for owner/hidden admin (every row is in scope), the user's own id
-       for members, whose reads stay exactly as narrowly scoped as before. */
-    const scope = scopeOf(user);
+    /* Owner-sees-all + ARS allProposals — parity with the worker's OWN_SCOPE SQL guard. */
+    const scope = userPerms.allProposals ? null : String((user && user.id) || '');
+
+    if (parts[0] === 'sync-state' && parts.length === 1 && method === 'GET') {
+      return sendJson(res, 200, readSyncState(db));
+    }
 
     /* FEEDBACK INBOX - parity with platform/cloudflare/src/worker.js.
        Project notes and quotation notes in one list, one handled marker. */
@@ -2521,6 +2765,7 @@ async function handleApi(req, res, url) {
       };
       const matchedItems = inbox.filterItems(built.items, opts);
       if (parts[1] === 'export') {
+        if (!canExportShare) return sendJson(res, 403, { error: 'Your role or ARS policy cannot export feedback.' });
         const stamp = nowISO().slice(0, 10);
         res.writeHead(200, {
           'Content-Type': 'text/csv; charset=utf-8',
@@ -2558,6 +2803,7 @@ async function handleApi(req, res, url) {
       } else if (existing) {
         db.feedbackState = db.feedbackState.filter(r => r !== existing);
       }
+      touchSyncState(db, 'feedback');
       saveDb(db);
       return sendJson(res, 200, {
         ok: true, id: key.source + ':' + key.id,
@@ -2565,9 +2811,7 @@ async function handleApi(req, res, url) {
       });
     }
     if (parts[0] === 'feedback' && parts[1] && parts.length === 2 && method === 'DELETE') {
-      /* Deleting a note removes the source row and its handled marker. This is
-         an owner-level capability: the UI disables the same action for every
-         other role, and the wording states a rule, never a hidden role name. */
+      /* Deleting a note removes the source row and its handled marker. */
       if (!canAdmin) return sendJson(res, 403, { error: 'Only the owner can delete feedback.' });
       const inbox = await inboxModule;
       const key = inbox.parseKey(decodeURIComponent(parts[1]));
@@ -2578,8 +2822,138 @@ async function handleApi(req, res, url) {
         db.events = db.events.filter(e => !(e.id === key.id && e.event_type === 'proposal_feedback'));
       }
       if (Array.isArray(db.feedbackState)) db.feedbackState = db.feedbackState.filter(r => !(r.source === key.source && r.item_id === key.id));
+      touchSyncState(db, 'feedback');
       saveDb(db);
       return sendJson(res, 200, { ok: true, id: key.source + ':' + key.id, deleted: true });
+    }
+
+    /* AMC & MAINTENANCE CONTRACTS */
+    if (parts[0] === 'amc' && parts.length === 1 && method === 'GET') {
+      const rankStatus = (s) => (s === 'active' || s === 'pending_renewal') ? 0 : 1;
+      const allScoped = (db.amc_contracts || [])
+        .filter((r) => inScope(scope, r))
+        .slice()
+        .sort((a, b) => {
+          const rs = rankStatus(a.status) - rankStatus(b.status);
+          if (rs !== 0) return rs;
+          const na = a.next_service_at || '9999';
+          const nb = b.next_service_at || '9999';
+          if (na !== nb) return String(na).localeCompare(String(nb));
+          return String(b.updated_at || '').localeCompare(String(a.updated_at || ''));
+        });
+      const mappedAll = allScoped.map(publicAmc);
+      const summary = summarizeAmcList(mappedAll);
+      const statusQ = String(url.searchParams.get('status') || '').trim();
+      const planQ = String(url.searchParams.get('plan') || '').trim();
+      const searchQ = String(url.searchParams.get('search') || '').trim().toLowerCase();
+      const contracts = mappedAll.filter((c) => {
+        if (statusQ && c.status !== statusQ) return false;
+        if (planQ && c.planType !== planQ) return false;
+        if (searchQ) {
+          const hay = (c.customerName + ' ' + c.siteName + ' ' + c.capacityKw + ' ' + c.assignedName + ' ' + c.notes).toLowerCase();
+          if (!hay.includes(searchQ)) return false;
+        }
+        return true;
+      });
+      return sendJson(res, 200, { contracts, summary, filteredCount: contracts.length, canWrite: canWriteAmc });
+    }
+    if (parts[0] === 'amc' && parts.length === 1 && method === 'POST') {
+      if (!canWriteAmc) return sendJson(res, 403, { error: 'Your role or ARS policy cannot create AMC contracts.' });
+      const body = await readBody(req);
+      let proposalRow = null;
+      if (body.proposalId) {
+        proposalRow = (db.proposals || []).find((p) => p.id === String(body.proposalId) && inScope(scope, p));
+        if (!proposalRow) return sendJson(res, 404, { error: 'Linked proposal not found.' });
+      }
+      const customerName = String(body.customerName || (proposalRow && proposalRow.customer_name) || '').trim().slice(0, 140);
+      if (!customerName) return sendJson(res, 400, { error: 'Customer name is required.' });
+      const planType = String(body.planType || 'Comprehensive').trim();
+      if (!AMC_PLANS.has(planType)) return sendJson(res, 400, { error: 'Invalid AMC plan type.' });
+      const status = String(body.status || 'active').trim();
+      if (!AMC_STATUSES.has(status)) return sendJson(res, 400, { error: 'Invalid AMC status.' });
+      const ts = nowISO();
+      const row = {
+        id: uid('amc'),
+        owner_id: user.id,
+        proposal_id: proposalRow ? proposalRow.id : null,
+        customer_name: customerName,
+        site_name: String(body.siteName || '').trim().slice(0, 160),
+        capacity_kw: String(body.capacityKw != null ? body.capacityKw : ((proposalRow && proposalRow.capacity) || '')).trim().slice(0, 40),
+        plan_type: planType,
+        start_date: body.startDate ? String(body.startDate).slice(0, 40) : ts.slice(0, 10),
+        end_date: body.endDate ? String(body.endDate).slice(0, 40) : null,
+        next_service_at: body.nextServiceAt ? String(body.nextServiceAt).slice(0, 40) : null,
+        last_service_at: body.lastServiceAt ? String(body.lastServiceAt).slice(0, 40) : null,
+        assigned_to: body.assignedTo ? String(body.assignedTo).slice(0, 80) : null,
+        assigned_name: String(body.assignedName || '').trim().slice(0, 120),
+        status,
+        notes: String(body.notes || '').trim().slice(0, 1000),
+        visit_count: Math.max(0, Number(body.visitCount) || 0),
+        created_at: ts,
+        updated_at: ts
+      };
+      db.amc_contracts.push(row);
+      logActivity(db, req, user, 'amc.created', 'amc', row.id, row.customer_name, row.plan_type + (row.capacity_kw ? ' · ' + row.capacity_kw + ' kWp' : ''));
+      touchSyncState(db, 'amc');
+      saveDb(db);
+      const summary = summarizeAmcList((db.amc_contracts || []).filter((r) => inScope(scope, r)).map(publicAmc));
+      return sendJson(res, 201, { contract: publicAmc(row), summary });
+    }
+    if (parts[0] === 'amc' && parts[1] && parts.length === 2 && method === 'PUT') {
+      if (!canWriteAmc) return sendJson(res, 403, { error: 'Your role or ARS policy cannot update AMC contracts.' });
+      const row = (db.amc_contracts || []).find((r) => r.id === parts[1] && inScope(scope, r));
+      if (!row) return sendJson(res, 404, { error: 'AMC contract not found.' });
+      const body = await readBody(req);
+      const ts = nowISO();
+      const planType = body.planType != null ? String(body.planType).trim() : row.plan_type;
+      if (!AMC_PLANS.has(planType)) return sendJson(res, 400, { error: 'Invalid AMC plan type.' });
+      const status = body.status != null ? String(body.status).trim() : row.status;
+      if (!AMC_STATUSES.has(status)) return sendJson(res, 400, { error: 'Invalid AMC status.' });
+      const customerName = body.customerName != null ? String(body.customerName).trim().slice(0, 140) : row.customer_name;
+      if (!customerName) return sendJson(res, 400, { error: 'Customer name cannot be empty.' });
+      let visitCount = body.visitCount != null ? Math.max(0, Number(body.visitCount) || 0) : (Number(row.visit_count) || 0);
+      let lastServiceAt = body.lastServiceAt !== undefined ? (body.lastServiceAt ? String(body.lastServiceAt).slice(0, 40) : null) : row.last_service_at;
+      let nextServiceAt = body.nextServiceAt !== undefined ? (body.nextServiceAt ? String(body.nextServiceAt).slice(0, 40) : null) : row.next_service_at;
+      if (body.markVisitDone) {
+        visitCount += 1;
+        lastServiceAt = body.lastServiceAt ? String(body.lastServiceAt).slice(0, 40) : ts.slice(0, 10);
+        if (body.nextServiceAt === undefined) {
+          nextServiceAt = new Date(Date.now() + 90 * 864e5).toISOString().slice(0, 10);
+        }
+      }
+      if (body.proposalId !== undefined) row.proposal_id = body.proposalId ? String(body.proposalId) : null;
+      row.customer_name = customerName;
+      if (body.siteName != null) row.site_name = String(body.siteName).trim().slice(0, 160);
+      if (body.capacityKw != null) row.capacity_kw = String(body.capacityKw).trim().slice(0, 40);
+      row.plan_type = planType;
+      if (body.startDate !== undefined) row.start_date = body.startDate ? String(body.startDate).slice(0, 40) : null;
+      if (body.endDate !== undefined) row.end_date = body.endDate ? String(body.endDate).slice(0, 40) : null;
+      row.next_service_at = nextServiceAt;
+      row.last_service_at = lastServiceAt;
+      if (body.assignedTo !== undefined) row.assigned_to = body.assignedTo ? String(body.assignedTo).slice(0, 80) : null;
+      if (body.assignedName != null) row.assigned_name = String(body.assignedName).trim().slice(0, 120);
+      row.status = status;
+      if (body.notes != null) row.notes = String(body.notes).trim().slice(0, 1000);
+      row.visit_count = visitCount;
+      row.updated_at = ts;
+      logActivity(db, req, user, body.markVisitDone ? 'amc.visit_logged' : 'amc.updated', 'amc', row.id, row.customer_name,
+        body.markVisitDone ? ('Visit #' + visitCount + (nextServiceAt ? ' · Next ' + nextServiceAt : '')) : row.status);
+      touchSyncState(db, 'amc');
+      saveDb(db);
+      const summary = summarizeAmcList((db.amc_contracts || []).filter((r) => inScope(scope, r)).map(publicAmc));
+      return sendJson(res, 200, { contract: publicAmc(row), summary });
+    }
+    if (parts[0] === 'amc' && parts[1] && parts.length === 2 && method === 'DELETE') {
+      if (!canWriteAmc) return sendJson(res, 403, { error: 'Your role or ARS policy cannot delete AMC contracts.' });
+      const idx = (db.amc_contracts || []).findIndex((r) => r.id === parts[1] && inScope(scope, r));
+      if (idx < 0) return sendJson(res, 404, { error: 'AMC contract not found.' });
+      const gone = db.amc_contracts[idx];
+      db.amc_contracts.splice(idx, 1);
+      logActivity(db, req, user, 'amc.deleted', 'amc', gone.id, gone.customer_name, '');
+      touchSyncState(db, 'amc');
+      saveDb(db);
+      const summary = summarizeAmcList((db.amc_contracts || []).filter((r) => inScope(scope, r)).map(publicAmc));
+      return sendJson(res, 200, { ok: true, summary });
     }
     if (parts[0] === 'gallery' && parts[1] === 'insights' && method === 'GET') {
       const inbox = await inboxModule;
@@ -2671,7 +3045,7 @@ async function handleApi(req, res, url) {
       return sendJson(res, 200, { gallery: items.map(g=>({...g,url:'/api/gallery/file/'+encodeURIComponent(g.id)})) });
     }
     if (parts[0] === 'gallery' && parts.length === 1 && method === 'POST') {
-      if (!canWrite) return sendJson(res, 403, { error: 'Your role can view data but cannot upload photos.' });
+      if (!canWriteGallery) return sendJson(res, 403, { error: 'Your role can view data but cannot upload photos.' });
       ensureGalleryDir();
       const safe = safeGalleryName(req.headers['x-filename']);
       if (!safe) return sendJson(res, 400, { error: 'Allowed types: png, jpg, webp (max 8 MB).' });
@@ -2702,17 +3076,19 @@ async function handleApi(req, res, url) {
       item.url='/api/gallery/file/'+encodeURIComponent(item.id);
       db.gallery.push(item);
       logActivity(db, req, user, 'gallery.uploaded', 'gallery', item.id, item.caption || finalName, 'Category: ' + item.category);
+      touchSyncState(db, 'gallery');
       saveDb(db);
       return sendJson(res, 201, { gallery: item });
     }
     if (parts[0] === 'gallery' && parts[1] && parts.length === 2 && method === 'DELETE') {
-      if (!canWrite) return sendJson(res, 403, { error: 'Your role can view data but cannot delete photos.' });
+      if (!canWriteGallery) return sendJson(res, 403, { error: 'Your role can view data but cannot delete photos.' });
       const ix = (db.gallery || []).findIndex((g) => g.id === parts[1]);
       if (ix < 0) return sendJson(res, 404, { error: 'Photo not found.' });
       const gone = db.gallery[ix];
       db.gallery.splice(ix, 1);
       try { fs.unlinkSync(path.join(GALLERY_DIR, path.basename(gone.file || ''))); } catch (_) {}
       logActivity(db, req, user, 'gallery.deleted', 'gallery', gone.id, gone.caption || gone.file || gone.id, '');
+      touchSyncState(db, 'gallery');
       saveDb(db);
       return sendJson(res, 200, { ok: true });
     }
@@ -2803,6 +3179,7 @@ async function handleApi(req, res, url) {
       };
       db.proposals.push(row);
       logActivity(db, req, user, 'proposal.created', 'proposal', row.id, row.title || row.ref, row.ref || '');
+      touchSyncState(db, 'proposals');
       saveDb(db);
       return sendJson(res, 201, { proposal: proposalFull(row) });
     }
@@ -2864,6 +3241,7 @@ async function handleApi(req, res, url) {
       if (body.status && body.status !== prevStatus) {
         logActivity(db, req, user, 'proposal.status_changed', 'proposal', row.id, row.title || row.ref, (prevStatus || 'draft') + ' -> ' + row.status);
       }
+      touchSyncState(db, 'proposals');
       saveDb(db);
       return sendJson(res, 200, { proposal: proposalFull(row) });
     }
@@ -2878,6 +3256,7 @@ async function handleApi(req, res, url) {
         (p) => !(p.id === parts[1] && inScope(scope, p))
       );
       logActivity(db, req, user, 'proposal.deleted', 'proposal', gone.id, gone.title || gone.ref || gone.id, gone.ref || '');
+      touchSyncState(db, 'proposals');
       saveDb(db);
       return sendJson(res, 200, { ok: true });
     }
@@ -2916,13 +3295,14 @@ async function handleApi(req, res, url) {
       };
       db.proposals.push(copy);
       logActivity(db, req, user, 'proposal.duplicated', 'proposal', copy.id, copy.title || copy.ref, 'From ' + (row.ref || row.id));
+      touchSyncState(db, 'proposals');
       saveDb(db);
       return sendJson(res, 201, { proposal: proposalFull(copy) });
     }
 
     /* ---------- Phase B: publish frozen version + secure customer link ---------- */
     if (parts[0] === 'proposals' && parts[1] && parts[2] === 'publish' && method === 'POST') {
-      if (!canWrite) return sendJson(res, 403, { error: 'Your role can view data but cannot publish proposals.' });
+      if (!canExportShare) return sendJson(res, 403, { error: 'Your role can view data but cannot publish proposals.' });
       const row = (db.proposals || []).find((p) => p.id === parts[1] && inScope(scope, p));
       if (!row) return sendJson(res, 404, { error: 'Proposal not found' });
       const body = await readBody(req);
@@ -2974,6 +3354,7 @@ async function handleApi(req, res, url) {
         meta: { snapshotSha256: version.snapshot_sha256 }
       });
       logActivity(db, req, user, 'proposal.published', 'proposal', row.id, row.title || row.ref, 'v' + version.version_label);
+      touchSyncState(db, 'proposals');
       saveDb(db);
       return sendJson(res, 201, {
         version: publicVersion(version),
@@ -3005,7 +3386,7 @@ async function handleApi(req, res, url) {
     }
 
     if (parts[0] === 'proposals' && parts[1] && parts[2] === 'links' && method === 'POST') {
-      if (!canWrite) return sendJson(res, 403, { error: 'Your role can view data but cannot create customer links.' });
+      if (!canExportShare) return sendJson(res, 403, { error: 'Your role can view data but cannot create customer links.' });
       const row = (db.proposals || []).find((p) => p.id === parts[1] && inScope(scope, p));
       if (!row) return sendJson(res, 404, { error: 'Proposal not found' });
       const body = await readBody(req);
@@ -3042,6 +3423,7 @@ async function handleApi(req, res, url) {
       };
       db.tokens.push(tokenRow);
       logActivity(db, req, user, 'link.created', 'proposal', row.id, row.title || row.ref, tokenRow.label || 'Customer link');
+      touchSyncState(db, 'proposals');
       saveDb(db);
       return sendJson(res, 201, {
         version: publicVersion(version),
@@ -3050,7 +3432,7 @@ async function handleApi(req, res, url) {
     }
 
     if (parts[0] === 'links' && parts[1] && parts[2] === 'revoke' && method === 'POST') {
-      if (!canWrite) return sendJson(res, 403, { error: 'Your role can view data but cannot revoke links.' });
+      if (!canExportShare) return sendJson(res, 403, { error: 'Your role can view data but cannot revoke links.' });
       const tok = (db.tokens || []).find((t) => t.id === parts[1] && inScope(scope, t));
       if (!tok) return sendJson(res, 404, { error: 'Link not found' });
       if (!tok.revoked_at) tok.revoked_at = nowISO();
@@ -3063,6 +3445,7 @@ async function handleApi(req, res, url) {
         meta: {}
       });
       logActivity(db, req, user, 'link.revoked', 'link', tok.id, tok.label || tok.proposal_id, '');
+      touchSyncState(db, 'proposals');
       saveDb(db);
       return sendJson(res, 200, { access: publicToken(tok, null) });
     }
@@ -3144,7 +3527,7 @@ async function handleApi(req, res, url) {
     }
 
     if (parts[0] === 'proposals' && parts[1] && parts[2] === 'sends' && method === 'POST') {
-      if (!canWrite) return sendJson(res, 403, { error: 'Your role can view data but cannot prepare sends.' });
+      if (!canExportShare) return sendJson(res, 403, { error: 'Your role can view data but cannot prepare sends.' });
       const row = (db.proposals || []).find((p) => p.id === parts[1] && inScope(scope, p));
       if (!row) return sendJson(res, 404, { error: 'Proposal not found' });
       const body = await readBody(req);
@@ -3256,6 +3639,7 @@ async function handleApi(req, res, url) {
         meta: { channel, sendId: sendRow.id }
       });
       logActivity(db, req, user, 'send.prepared', 'proposal', row.id, row.title || row.ref, channel);
+      touchSyncState(db, 'proposals');
       saveDb(db);
 
       const launch = {
@@ -3284,7 +3668,7 @@ async function handleApi(req, res, url) {
     }
 
     if (parts[0] === 'sends' && parts[1] && parts[2] === 'state' && method === 'POST') {
-      if (!canWrite) return sendJson(res, 403, { error: 'Your role can view data but cannot update sends.' });
+      if (!canExportShare) return sendJson(res, 403, { error: 'Your role can view data but cannot update sends.' });
       const sendRow = (db.sends || []).find((s) => s.id === parts[1] && inScope(scope, s));
       if (!sendRow) return sendJson(res, 404, { error: 'Send record not found' });
       const body = await readBody(req);
@@ -3333,6 +3717,7 @@ async function handleApi(req, res, url) {
         meta: { sendId: sendRow.id, channel: sendRow.channel }
       });
       logActivity(db, req, user, 'send.updated', 'send', sendRow.id, sendRow.recipient_name || sendRow.channel, sendRow.channel + ': ' + next);
+      touchSyncState(db, 'proposals');
       saveDb(db);
       return sendJson(res, 200, { send: publicSend(sendRow) });
     }
@@ -3356,6 +3741,7 @@ async function handleApi(req, res, url) {
       (db.notifications || []).forEach((n) => {
         if (inScope(scope, n) && !n.read_at) n.read_at = now;
       });
+      touchSyncState(db, 'notifications');
       saveDb(db);
       return sendJson(res, 200, { ok: true });
     }
@@ -3364,6 +3750,7 @@ async function handleApi(req, res, url) {
       const n = (db.notifications || []).find((x) => x.id === parts[1] && inScope(scope, x));
       if (!n) return sendJson(res, 404, { error: 'Notification not found' });
       if (!n.read_at) n.read_at = nowISO();
+      touchSyncState(db, 'notifications');
       saveDb(db);
       return sendJson(res, 200, { notification: publicNotification(n) });
     }
@@ -3436,6 +3823,7 @@ async function handleApi(req, res, url) {
       };
       db.tasks.push(task);
       logActivity(db, req, user, 'task.created', 'task', task.id, task.title, dueAt ? 'Due ' + dueAt.slice(0, 10) : '');
+      touchSyncState(db, 'tasks');
       saveDb(db);
       return sendJson(res, 201, { task: publicTask(task) });
     }
@@ -3483,6 +3871,7 @@ async function handleApi(req, res, url) {
       if (body.status && body.status !== prevTaskStatus) {
         logActivity(db, req, user, 'task.updated', 'task', task.id, task.title, (prevTaskStatus || 'open') + ' -> ' + task.status);
       }
+      touchSyncState(db, 'tasks');
       saveDb(db);
       return sendJson(res, 200, { task: publicTask(task) });
     }
@@ -3493,6 +3882,7 @@ async function handleApi(req, res, url) {
       if (!gone) return sendJson(res, 404, { error: 'Task not found' });
       db.tasks = (db.tasks || []).filter((t) => !(t.id === parts[1] && inScope(scope, t)));
       logActivity(db, req, user, 'task.deleted', 'task', gone.id, gone.title || gone.id, '');
+      touchSyncState(db, 'tasks');
       saveDb(db);
       return sendJson(res, 200, { ok: true });
     }
@@ -3524,7 +3914,7 @@ async function handleApi(req, res, url) {
       const overdueTasks = openTasks.filter((t) => t.due_at && Date.parse(t.due_at) < Date.now()).length;
 
       // Own-scope report; company aggregates have a separate explicit ACL.
-      const pricingAllowed=await accessService.pricingAccess(accessStore,accessActor(user));
+      const pricingAllowed = canViewAnalytics && await accessService.pricingAccess(accessStore, accessActor(user));
       return sendJson(res, 200, {
         generatedAt: nowISO(),
         role: user.role,
@@ -3597,8 +3987,8 @@ async function handleApi(req, res, url) {
            row; the caller's own row keeps them, because an account may always
            read when it itself last signed in. */
         return u.id === user.id
-          ? selfMemberPayload(u, login, kudos(u))
-          : memberPayload(u, login, Object.assign({ contact: true, signin: canAdmin }, kudos(u)));
+          ? selfMemberPayload(u, login, Object.assign({ arsRules }, kudos(u)))
+          : memberPayload(u, login, Object.assign({ contact: true, signin: canAdmin, arsRules }, kudos(u)));
       });
       return sendJson(res, 200, {
         members,
@@ -3606,13 +3996,88 @@ async function handleApi(req, res, url) {
         departments: DEPARTMENTS,
         roles: [
           { id: 'admin', label: 'Admin', canWrite: true, canManageTeam: true },
-          { id: 'owner', label: 'Owner', canWrite: true, canManageTeam: true },
           { id: 'manager', label: 'Manager', canWrite: true, canManageTeam: false },
           { id: 'sales', label: 'Editor', canWrite: true, canManageTeam: false },
           { id: 'viewer', label: 'Viewer', canWrite: false, canManageTeam: false },
           { id: 'custom', label: 'Custom title', canWrite: true, canManageTeam: false, acceptsTitle: true }
-        ]
+        ],
+        ars: {
+          permissions: ARS_PERMISSIONS_META,
+          roleDefaults: ARS_ROLE_DEFAULTS,
+          rules: arsRules
+        }
       });
+    }
+
+    if (parts[0] === 'team' && parts[1] === 'ars' && parts.length === 2 && method === 'GET') {
+      if (!canManageTeam(user)) return sendJson(res, 403, { error: 'Only admin or owner can view ARS access rules.' });
+      const members = (db.users || []).map((u) => memberPayload(u, u.created_at, { contact: true, signin: false, arsRules }));
+      return sendJson(res, 200, {
+        departments: DEPARTMENTS,
+        permissions: ARS_PERMISSIONS_META,
+        roleDefaults: ARS_ROLE_DEFAULTS,
+        rules: arsRules,
+        members
+      });
+    }
+
+    if (parts[0] === 'team' && parts[1] === 'ars' && parts[2] === 'department' && method === 'PUT') {
+      if (!canManageTeam(user)) return sendJson(res, 403, { error: 'Only admin or owner can update department ARS rules.' });
+      const body = await readBody(req);
+      const dept = departmentValue(body.department);
+      if (!dept) return sendJson(res, 400, { error: 'Department is required.' });
+      const nextRules = normalizeArsRules(arsRules);
+      if (body.reset === true || body.permissions === null) {
+        delete nextRules.departments[dept];
+      } else {
+        const incoming = body.permissions && typeof body.permissions === 'object' ? body.permissions : {};
+        const clean = {};
+        for (const p of ARS_PERMISSION_KEYS) {
+          if (typeof incoming[p] === 'boolean') clean[p] = incoming[p];
+        }
+        if (Object.keys(clean).length) nextRules.departments[dept] = clean;
+        else delete nextRules.departments[dept];
+      }
+      const savedRules = saveArsRules(db, nextRules);
+      logActivity(db, req, user, 'ars.department_updated', 'department', dept, dept, JSON.stringify(savedRules.departments[dept] || {}));
+      touchSyncState(db, 'team');
+      saveDb(db);
+      return sendJson(res, 200, { ok: true, department: dept, rules: savedRules });
+    }
+
+    if (parts[0] === 'team' && parts[1] === 'ars' && parts[2] === 'individual' && method === 'PUT') {
+      if (!canManageTeam(user)) return sendJson(res, 403, { error: 'Only admin or owner can update individual ARS rules.' });
+      const body = await readBody(req);
+      const targetId = String(body.userId || '');
+      const target = (db.users || []).find((u) => u.id === targetId);
+      if (!target) return sendJson(res, 404, { error: 'User not found' });
+      if (isAdminEmail(target) || ['admin', 'owner'].includes(String(target.role || '').toLowerCase())) {
+        return sendJson(res, 400, { error: 'Admin and Owner accounts always retain full ARS access.' });
+      }
+      const nextRules = normalizeArsRules(arsRules);
+      const targetClean = Object.assign({}, target, { full_access: 0 });
+      if (body.reset === true || body.permissions === null) {
+        delete nextRules.individuals[target.id];
+      } else {
+        const diff = diffIndividualArsRules(targetClean, body.permissions, nextRules);
+        if (Object.keys(diff).length) nextRules.individuals[target.id] = diff;
+        else delete nextRules.individuals[target.id];
+      }
+      const savedRules = saveArsRules(db, nextRules);
+      const resolvedAfter = resolveArsPermissions(targetClean, savedRules);
+      const nextFullAccess = resolvedAfter.effective.allProposals ? 1 : 0;
+      if (Number(target.full_access || 0) !== nextFullAccess) {
+        target.full_access = nextFullAccess;
+        target.updated_at = nowISO();
+      }
+      logActivity(db, req, user, 'ars.individual_updated', 'user', target.id, target.name,
+        body.reset ? 'Reset to inherited' : JSON.stringify(savedRules.individuals[target.id] || {}));
+      touchSyncState(db, 'team');
+      saveDb(db);
+      const outMember = (target.id === user.id)
+        ? selfMemberPayload(target, undefined, { arsRules: savedRules })
+        : memberPayload(target, undefined, { contact: true, signin: true, arsRules: savedRules });
+      return sendJson(res, 200, { ok: true, member: outMember, rules: savedRules });
     }
 
     if (parts[0] === 'team' && parts[1] === 'role-auth-status' && method === 'GET') {
@@ -3695,8 +4160,9 @@ async function handleApi(req, res, url) {
         target.updated_at = nowISO();
         logActivity(db, req, user, 'member.role_changed', 'user', target.id, target.name,
           adminTitle ? 'Display title set to ' + adminTitle : 'Display title cleared');
+        touchSyncState(db, 'team');
         saveDb(db);
-        return sendJson(res, 200, { member: selfMemberPayload(target) });
+        return sendJson(res, 200, { member: selfMemberPayload(target, undefined, { arsRules }) });
       }
 
       if (String(target.role || '').toLowerCase() === 'admin' && permissionRole(user) !== 'admin') {
@@ -3737,10 +4203,20 @@ async function handleApi(req, res, url) {
       target.role_custom = roleCustom;
       target.full_access = (newRole === 'admin' || newRole === 'owner') ? 1 : 0;
       target.updated_at = nowISO();
+      let latestRules = arsRules;
+      if (latestRules && latestRules.individuals && latestRules.individuals[target.id] && typeof latestRules.individuals[target.id].allProposals === 'boolean') {
+        const cleanedRules = normalizeArsRules(latestRules);
+        delete cleanedRules.individuals[target.id].allProposals;
+        if (!Object.keys(cleanedRules.individuals[target.id]).length) delete cleanedRules.individuals[target.id];
+        latestRules = saveArsRules(db, cleanedRules);
+      }
       logActivity(db, req, user, 'member.role_changed', 'user', target.id, target.name, 'Role changed to ' + roleDisplay(target));
+      touchSyncState(db, 'team');
       saveDb(db);
 
-      const outMember = (target.id === user.id) ? selfMemberPayload(target) : memberPayload(target, undefined, { signin: true });
+      const outMember = (target.id === user.id)
+        ? selfMemberPayload(target, undefined, { arsRules: latestRules })
+        : memberPayload(target, undefined, { signin: true, arsRules: latestRules });
       return sendJson(res, 200, { member: outMember });
     }
 
@@ -3755,8 +4231,12 @@ async function handleApi(req, res, url) {
       target.updated_at = nowISO();
       logActivity(db, req, user, 'member.department_changed', 'user', target.id, target.name,
         target.department ? 'Department set to ' + target.department : 'Department cleared');
+      touchSyncState(db, 'team');
       saveDb(db);
-      const outMember = (target.id === user.id) ? selfMemberPayload(target) : memberPayload(target, undefined, { signin: true });
+      const latestRules = loadArsRules(db);
+      const outMember = (target.id === user.id)
+        ? selfMemberPayload(target, undefined, { arsRules: latestRules })
+        : memberPayload(target, undefined, { signin: true, arsRules: latestRules });
       return sendJson(res, 200, { member: outMember });
     }
 
@@ -3778,11 +4258,23 @@ async function handleApi(req, res, url) {
       const newVal = body.fullAccess ? 1 : 0;
       target.full_access = newVal;
       target.updated_at = nowISO();
-      saveDb(db);
+      const nextRules = normalizeArsRules(arsRules);
+      const targetClean = Object.assign({}, target, { full_access: 0 });
+      const inheritedAll = resolveArsPermissions(targetClean, nextRules).inherited.allProposals;
+      if ((newVal === 1) !== inheritedAll) {
+        nextRules.individuals[target.id] = Object.assign({}, nextRules.individuals[target.id] || {}, { allProposals: newVal === 1 });
+      } else if (nextRules.individuals[target.id]) {
+        delete nextRules.individuals[target.id].allProposals;
+        if (!Object.keys(nextRules.individuals[target.id]).length) delete nextRules.individuals[target.id];
+      }
+      const savedRules = saveArsRules(db, nextRules);
       logActivity(db, req, user, newVal ? 'access.granted' : 'access.revoked',
         'user', target.id, target.name, newVal ? 'Full access granted' : 'Full access revoked');
+      touchSyncState(db, 'team');
       saveDb(db);
-      const outMember = (target.id === user.id) ? selfMemberPayload(target) : memberPayload(target, undefined, { signin: true });
+      const outMember = (target.id === user.id)
+        ? selfMemberPayload(target, undefined, { arsRules: savedRules })
+        : memberPayload(target, undefined, { signin: true, arsRules: savedRules });
       return sendJson(res, 200, { member: outMember, fullAccess: newVal === 1 });
     }
 
@@ -3882,6 +4374,10 @@ async function handleApi(req, res, url) {
       db.customers = (db.customers || []).filter((c) => !mine(c));
       db.tasks = (db.tasks || []).filter((t) => !mine(t));
       db.notifications = (db.notifications || []).filter((n) => !mine(n));
+      db.amc_contracts = (db.amc_contracts || []).filter((c) => !mine(c));
+      if (db.ars_access && db.ars_access.individuals && db.ars_access.individuals[target.id]) {
+        delete db.ars_access.individuals[target.id];
+      }
       db.gallery = (db.gallery || []).filter((g) => !(g && g.created_by === target.id));
       db.sessions = (db.sessions || []).filter((s) => !(s && s.user_id === target.id));
       db.password_resets = (db.password_resets || []).filter((r) => !(r && r.user_id === target.id));
@@ -3907,6 +4403,8 @@ async function handleApi(req, res, url) {
           if (!auth.ok) return sendJson(res, auth.status, auth.body);
         }
       }
+      const bulkRules = normalizeArsRules(arsRules);
+      let bulkRulesChanged = false;
       const results = [];
       for (const uid of userIds) {
         const target = (db.users || []).find((u) => u.id === uid);
@@ -3923,6 +4421,11 @@ async function handleApi(req, res, url) {
             target.role = newRole; target.role_custom = null;
             target.full_access = (newRole === 'admin' || newRole === 'owner') ? 1 : 0;
             target.updated_at = nowISO();
+            if (!target.full_access && bulkRules.individuals[target.id] && typeof bulkRules.individuals[target.id].allProposals === 'boolean') {
+              delete bulkRules.individuals[target.id].allProposals;
+              if (!Object.keys(bulkRules.individuals[target.id]).length) delete bulkRules.individuals[target.id];
+              bulkRulesChanged = true;
+            }
             results.push({ id: uid, ok: true, role: newRole });
           } else { results.push({ id: uid, error: 'Invalid role' }); }
         } else if (action === 'access') {
@@ -3931,6 +4434,16 @@ async function handleApi(req, res, url) {
             continue;
           }
           target.full_access = body.fullAccess ? 1 : 0; target.updated_at = nowISO();
+          const cleanTarget = Object.assign({}, target, { full_access: 0 });
+          const inhAll = resolveArsPermissions(cleanTarget, bulkRules).inherited.allProposals;
+          if ((!!body.fullAccess) !== inhAll) {
+            bulkRules.individuals[target.id] = Object.assign({}, bulkRules.individuals[target.id] || {}, { allProposals: !!body.fullAccess });
+            bulkRulesChanged = true;
+          } else if (bulkRules.individuals[target.id] && typeof bulkRules.individuals[target.id].allProposals === 'boolean') {
+            delete bulkRules.individuals[target.id].allProposals;
+            if (!Object.keys(bulkRules.individuals[target.id]).length) delete bulkRules.individuals[target.id];
+            bulkRulesChanged = true;
+          }
           results.push({ id: uid, ok: true, fullAccess: !!body.fullAccess });
         } else if (action === 'delete') {
           if (target.id === user.id) { results.push({ id: uid, error: 'Cannot delete yourself' }); continue; }
@@ -3942,11 +4455,13 @@ async function handleApi(req, res, url) {
           results.push({ id: uid, ok: true, deleted: true });
         } else { results.push({ id: uid, error: 'Unknown action' }); }
       }
+      if (bulkRulesChanged) saveArsRules(db, bulkRules);
       const okCount = results.filter((r) => r.ok).length;
       const failCount = results.length - okCount;
       if (okCount > 0) {
         logActivity(db, req, user, 'team.bulk_' + action, 'team', '', '',
           action + ': ' + okCount + ' succeeded' + (failCount ? ', ' + failCount + ' skipped' : ''));
+        touchSyncState(db, 'team');
       }
       saveDb(db);
       return sendJson(res, 200, { results });
@@ -4000,6 +4515,7 @@ async function handleApi(req, res, url) {
         return sendJson(res, 403, { error: 'Only an Admin can remove another Admin account.' });
       }
       const owned = purgeAndDeleteMember(target);
+      touchSyncState(db, 'team');
       saveDb(db);
       return sendJson(res, 200, {
         ok: true,

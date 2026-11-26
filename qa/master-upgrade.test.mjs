@@ -1,0 +1,466 @@
+/* ==========================================================================
+   Quotation Studio Master Upgrade (P1–P4) — Full-Stack Verification
+   Covers:
+     1) SQLite-backed Cloudflare Worker (AMC CRUD, ARS rules & enforcement,
+        canonical 8 EPC departments + aliases, sync-state, delete cleanup)
+     2) Local Node Server parity + Cache-Control no-store headers on API & assets
+     3) Real Playwright Chromium UI across Desktop (1440x900), Laptop (1568x710)
+        and Mobile (390x844): 4+2 sidebar, top-right Logout, Quotations sub-tabs,
+        collapsible Gallery Upload drawer, AMC full UI CRUD + Log Visit, Team 6-col
+        compact table + ARS Dept/Individual matrix + cross-tab real-time sync.
+   ========================================================================== */
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import net from 'node:net';
+import { createRequire } from 'node:module';
+import { spawn } from 'node:child_process';
+import { DatabaseSync } from 'node:sqlite';
+import worker from '../platform/cloudflare/src/worker.js';
+
+const require = createRequire(import.meta.url);
+const { chromium } = require('playwright');
+const bundled = require('@sparticuz/chromium');
+const c = bundled.default || bundled;
+
+const ROOT = path.resolve(import.meta.dirname, '..');
+const now = new Date().toISOString();
+const expires = new Date(Date.now() + 86400000).toISOString();
+const CANONICAL_DEPTS = ['Sales', 'Design', 'Procurement', 'Projects', 'Engineer', 'Site Engineer', 'Accounts', 'Management'];
+
+let passed = 0;
+function check(name, cond, detail = '') {
+  assert.ok(cond, `${name}${detail ? ' :: ' + detail : ''}`);
+  passed += 1;
+  console.log('  ok - ' + name);
+}
+
+function makeD1(sqlite) {
+  return {
+    prepare(sql) {
+      const bound = (params = []) => ({
+        bind: (...v) => bound(v),
+        async first() { return sqlite.prepare(sql).get(...params) || null; },
+        async all() { return { results: sqlite.prepare(sql).all(...params) }; },
+        async run() {
+          const r = sqlite.prepare(sql).run(...params);
+          return { success: true, meta: { changes: Number(r.changes) } };
+        }
+      });
+      return bound();
+    },
+    async batch(stmts) {
+      sqlite.exec('BEGIN');
+      try {
+        const out = [];
+        for (const s of stmts) out.push(await s.run());
+        sqlite.exec('COMMIT');
+        return out;
+      } catch (e) {
+        sqlite.exec('ROLLBACK');
+        throw e;
+      }
+    }
+  };
+}
+
+function insertRow(sqlite, table, row) {
+  const keys = Object.keys(row);
+  sqlite.prepare(`INSERT INTO ${table} (${keys.join(',')}) VALUES (${keys.map(() => '?').join(',')})`).run(...Object.values(row));
+}
+
+async function callWorker(DB, token, method, route, body) {
+  const headers = { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) };
+  const req = new Request('https://master-upgrade.example.test/api/' + route, {
+    method,
+    headers,
+    ...(body === undefined || method === 'GET' ? {} : { body: JSON.stringify(body) })
+  });
+  const res = await worker.fetch(req, { DB });
+  const text = await res.text();
+  let data = null;
+  try { data = JSON.parse(text); } catch { data = { raw: text }; }
+  return { status: res.status, data, headers: res.headers };
+}
+
+async function runWorkerSuite() {
+  console.log('\n[1/3] Cloudflare Worker (SQLite) P1–P4 contract');
+  const sqlite = new DatabaseSync(':memory:');
+  sqlite.exec(fs.readFileSync(path.join(ROOT, 'platform/schema.sql'), 'utf8'));
+  const users = [
+    { id: 'u-admin', email: 'admin@ktm.test', name: 'Aarav Admin', password_hash: 'x', role: 'admin', is_admin: 1, department: 'Management', full_access: 1, profile_done: 1, created_at: now, updated_at: now },
+    { id: 'u-eng', email: 'eng@ktm.test', name: 'Neha Engineer', password_hash: 'x', role: 'sales', is_admin: 0, department: 'Civil Engineer', full_access: 0, profile_done: 1, created_at: now, updated_at: now },
+    { id: 'u-sales', email: 'sales@ktm.test', name: 'Kabir Sales', password_hash: 'x', role: 'sales', is_admin: 0, department: 'Sales', full_access: 0, profile_done: 1, created_at: now, updated_at: now },
+    { id: 'u-view', email: 'view@ktm.test', name: 'Riya Viewer', password_hash: 'x', role: 'viewer', is_admin: 0, department: 'Accounts', full_access: 0, profile_done: 1, created_at: now, updated_at: now }
+  ];
+  for (const u of users) insertRow(sqlite, 'users', u);
+  for (const u of users) insertRow(sqlite, 'sessions', { token: 'tok-' + u.id, user_id: u.id, expires_at: expires, created_at: now });
+  insertRow(sqlite, 'proposals', {
+    id: 'prop-eng-1', owner_id: 'u-eng', customer_name: 'SunGrid Textiles', ref: 'KTM-2026-01', capacity: '120',
+    title: 'SunGrid Textiles — 120 kWp', status: 'ready', form_json: JSON.stringify({ custName: 'SunGrid Textiles', capacity: '120', totalInvestment: 4800000 }),
+    created_at: now, updated_at: now
+  });
+  const DB = makeD1(sqlite);
+
+  const h = await callWorker(DB, null, 'GET', 'health');
+  check('worker health exposes master-upgrade-r7 + features', h.status === 200 && h.data.codeVersion === 'master-upgrade-r7' && h.data.features?.amc && h.data.features?.ars);
+
+  const teamRes = await callWorker(DB, 'tok-u-admin', 'GET', 'team/members');
+  check('worker canonical 8 EPC departments and no owner role option', teamRes.status === 200 && JSON.stringify(teamRes.data.departments) === JSON.stringify(CANONICAL_DEPTS) && !teamRes.data.roles.some((r) => r.value === 'owner'));
+
+  const engRow = teamRes.data.members.find((m) => m.id === 'u-eng');
+  check('worker aliases Civil Engineer -> Engineer', engRow && engRow.department === 'Engineer');
+
+  // Sync state baseline
+  const sync0 = await callWorker(DB, 'tok-u-admin', 'GET', 'sync-state');
+  check('sync-state returns no-store & scopes', sync0.status === 200 && (sync0.headers.get('cache-control') || '').includes('no-store') && !!sync0.data.scopes);
+
+  // AMC CRUD
+  const amcCreate = await callWorker(DB, 'tok-u-admin', 'POST', 'amc', {
+    proposalId: 'prop-eng-1',
+    customerName: 'SunGrid Textiles',
+    siteName: 'Pune MIDC Phase II',
+    capacityKw: '120',
+    planType: 'Comprehensive',
+    status: 'active',
+    startDate: '2026-01-01',
+    endDate: '2026-12-01',
+    nextServiceAt: '2026-10-01',
+    assignedTo: 'u-eng',
+    assignedName: 'Neha Engineer',
+    notes: 'Quarterly thermal check'
+  });
+  check('worker creates AMC contract', amcCreate.status === 201 && amcCreate.data.contract?.customerName === 'SunGrid Textiles');
+  const amcId = amcCreate.data.contract.id;
+
+  const amcList = await callWorker(DB, 'tok-u-admin', 'GET', 'amc');
+  check('worker lists AMC with overdue summary', amcList.status === 200 && amcList.data.contracts.length === 1 && amcList.data.summary.overdueVisits === 1);
+
+  const amcVisit = await callWorker(DB, 'tok-u-admin', 'PUT', 'amc/' + amcId, { markVisitDone: true });
+  check('worker logs AMC service visit cleanly', amcVisit.status === 200 && amcVisit.data.contract.visitCount === 1 && amcVisit.data.contract.lastServiceAt);
+
+  const sync1 = await callWorker(DB, 'tok-u-admin', 'GET', 'sync-state');
+  check('sync-state amc token advances after AMC write', sync1.data.scopes.amc !== sync0.data.scopes.amc);
+
+  const viewerAmc = await callWorker(DB, 'tok-u-view', 'POST', 'amc', { customerName: 'Blocked' });
+  check('viewer cannot create AMC contract (403)', viewerAmc.status === 403);
+
+  // ARS Rules: Department override -> cascade -> Individual override -> enforcement
+  const deptArs = await callWorker(DB, 'tok-u-admin', 'PUT', 'team/ars/department', {
+    department: 'Engineer',
+    permissions: { exportShare: false, amcWrite: true, allProposals: true }
+  });
+  check('worker saves Engineer department ARS policy', deptArs.status === 200 && deptArs.data.rules.departments.Engineer.exportShare === false);
+
+  const engMeAfterDept = await callWorker(DB, 'tok-u-eng', 'GET', 'auth/me');
+  check('Engineer inherits department exportShare=false & allProposals=true', engMeAfterDept.data.user.permissions.exportShare === false && engMeAfterDept.data.user.permissions.allProposals === true);
+
+  const blockedPub = await callWorker(DB, 'tok-u-eng', 'POST', 'proposals/prop-eng-1/publish', { label: 'Blocked' });
+  check('ARS server gate blocks publish when exportShare=false (403)', blockedPub.status === 403);
+
+  const indivArs = await callWorker(DB, 'tok-u-admin', 'PUT', 'team/ars/individual', {
+    userId: 'u-eng',
+    permissions: { amcWrite: false }
+  });
+  check('worker saves individual override amcWrite=false', indivArs.status === 200);
+  check('ARS server gate blocks AMC write when individual override sets amcWrite=false', (await callWorker(DB, 'tok-u-eng', 'POST', 'amc', { customerName: 'Blocked by override' })).status === 403);
+
+  // Delete member cleanup removes AMC + individual ARS
+  const delMember = await callWorker(DB, 'tok-u-admin', 'POST', 'team/bulk', { userIds: ['u-eng'], action: 'delete' });
+  check('deleting member succeeds and cleans up individual ARS override', delMember.status === 200 && delMember.data.results[0].deleted === true);
+  const arsAfterDel = await callWorker(DB, 'tok-u-admin', 'GET', 'team/ars');
+  check('individual ARS override cleaned on delete', !arsAfterDel.data.rules.individuals['u-eng']);
+
+  const delAmc = await callWorker(DB, 'tok-u-admin', 'DELETE', 'amc/' + amcId);
+  check('worker deletes AMC contract', delAmc.status === 200 && (await callWorker(DB, 'tok-u-admin', 'GET', 'amc')).data.contracts.length === 0);
+  sqlite.close();
+}
+
+async function startLocalServer() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qs-master-upgrade-'));
+  const dbPath = path.join(dir, 'db.json');
+  fs.writeFileSync(dbPath, JSON.stringify({
+    users: [
+      { id: 'u-admin', email: 'admin@ktm.test', name: 'Aarav Admin', password_hash: 'x', role: 'admin', is_admin: 1, department: 'Management', full_access: 1, profile_done: 1, created_at: now, updated_at: now },
+      { id: 'u-eng', email: 'eng@ktm.test', name: 'Neha Engineer', password_hash: 'x', role: 'sales', is_admin: 0, department: 'Civil Engineer', full_access: 0, profile_done: 1, created_at: now, updated_at: now },
+      { id: 'u-view', email: 'view@ktm.test', name: 'Riya Viewer', password_hash: 'x', role: 'viewer', is_admin: 0, department: 'Accounts', full_access: 0, profile_done: 1, created_at: now, updated_at: now }
+    ],
+    sessions: [
+      { token: 'tok-u-admin', user_id: 'u-admin', expires_at: expires, created_at: now },
+      { token: 'tok-u-eng', user_id: 'u-eng', expires_at: expires, created_at: now },
+      { token: 'tok-u-view', user_id: 'u-view', expires_at: expires, created_at: now }
+    ],
+    proposals: [
+      {
+        id: 'prop-local-1', owner_id: 'u-eng', customer_name: 'Helios Agro Cold Chain', ref: 'KTM-2026-88', capacity: '150',
+        title: 'Helios Agro Cold Chain — 150 kWp', status: 'ready',
+        form: { custName: 'Helios Agro Cold Chain', capacity: '150', propRef: 'KTM-2026-88', totalInvestment: 5900000 },
+        created_at: now, updated_at: now
+      }
+    ],
+    tasks: [], notifications: [], activity_logs: [], versions: [], tokens: [], events: [], sends: [], gallery: [],
+    amc_contracts: [], app_settings: {}
+  }));
+  const reserve = net.createServer();
+  await new Promise((r) => reserve.listen(0, '127.0.0.1', r));
+  const port = reserve.address().port;
+  await new Promise((r) => reserve.close(r));
+  const child = spawn(process.execPath, ['platform/local-server/server.js'], {
+    cwd: ROOT,
+    env: { ...process.env, PORT: String(port), HOST: '127.0.0.1', QS_DATA_DIR: dir, GEMINI_ENABLED: 'false', OWNER_EMAIL: '', ADMIN_EMAIL: '' },
+    stdio: ['ignore', 'pipe', 'pipe']
+  });
+  await new Promise((resolve, reject) => {
+    const t = setTimeout(() => reject(Error('Local server timeout')), 15000);
+    child.stdout.on('data', (b) => { if (String(b).includes('platform')) { clearTimeout(t); resolve(); } });
+    child.once('error', reject);
+  });
+  return { origin: `http://127.0.0.1:${port}`, child, dir };
+}
+
+async function runLocalApiSuite(origin) {
+  console.log('\n[2/3] Local Node Server parity & anti-cache headers');
+  const assetRes = await fetch(origin + '/dashboard.html');
+  check('HTML served with no-store no-cache headers', /no-store/.test(assetRes.headers.get('cache-control') || '') && /must-revalidate/.test(assetRes.headers.get('cache-control') || ''));
+
+  const jsRes = await fetch(origin + '/assets/js/dashboard.js');
+  check('JS served with no-store headers', /no-store/.test(jsRes.headers.get('cache-control') || ''));
+
+  const hit = async (tok, method, p, body) => {
+    const r = await fetch(origin + '/api/' + p, {
+      method,
+      headers: { 'Content-Type': 'application/json', ...(tok ? { Authorization: 'Bearer ' + tok } : {}) },
+      ...(body === undefined || method === 'GET' ? {} : { body: JSON.stringify(body) })
+    });
+    return { status: r.status, data: await r.json(), headers: r.headers };
+  };
+
+  const health = await hit(null, 'GET', 'health');
+  check('local server health codeVersion is master-upgrade-r7 + no-store', health.data.codeVersion === 'master-upgrade-r7' && (health.headers.get('cache-control') || '').includes('no-store'));
+
+  const arsPut = await hit('tok-u-admin', 'PUT', 'team/ars/department', {
+    department: 'Engineer',
+    permissions: { exportShare: false }
+  });
+  check('local server saves Engineer department ARS override', arsPut.status === 200);
+  check('local server enforces ARS exportShare=false on publish', (await hit('tok-u-eng', 'POST', 'proposals/prop-local-1/publish', {})).status === 403);
+  await hit('tok-u-admin', 'PUT', 'team/ars/department', { department: 'Engineer', reset: true });
+
+  const c1 = await hit('tok-u-admin', 'POST', 'amc', { customerName: 'Apex Spinning Mills', siteName: 'Chakan', capacityKw: '250', planType: 'Comprehensive', status: 'active' });
+  check('local server creates AMC contract', c1.status === 201);
+  const v1 = await hit('tok-u-admin', 'PUT', 'amc/' + c1.data.contract.id, { markVisitDone: true });
+  check('local server logs AMC service visit', v1.status === 200 && v1.data.contract.visitCount === 1);
+  await hit('tok-u-admin', 'DELETE', 'amc/' + c1.data.contract.id);
+}
+
+async function runBrowserSuite(origin) {
+  console.log('\n[3/3] Chromium Playwright UI & cross-tab sync verification');
+  const launchOpts = {
+    headless: true,
+    executablePath: await c.executablePath(),
+    args: c.args.filter((a) => a !== '--single-process')
+  };
+  const browser = await chromium.launch(launchOpts);
+  try {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    await ctx.addInitScript(() => {
+      localStorage.setItem('qs.sessionToken', 'tok-u-admin');
+      localStorage.setItem('qs.dashboard.theme', 'light');
+    });
+    const page = await ctx.newPage();
+    const pageErrors = [];
+    const consoleErrors = [];
+    page.on('pageerror', (e) => pageErrors.push(e.message));
+    page.on('console', (m) => { if (m.type() === 'error') consoleErrors.push(m.text()); });
+    page.on('dialog', (d) => d.accept());
+
+    const shotDir = '/tmp/qs-master-shots';
+    fs.mkdirSync(shotDir, { recursive: true });
+
+    await page.goto(origin + '/dashboard.html');
+    await page.waitForSelector('.kpi2');
+    await page.screenshot({ path: path.join(shotDir, 'overview-1440.png') });
+
+    // P1: Compact 4+2 sidebar, top-right Logout, compact 108x64 logo, no overflow
+    const overflowDesktop = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
+    check('Desktop 1440x900 zero horizontal overflow', !overflowDesktop);
+
+    const visiblePrimaryCount = await page.locator('.side-nav > .nav-item[data-panel]:not(#navSettings)').count();
+    const visibleSecondaryCount = await page.locator('.side-nav > .nav-item[data-settings-nav], .side-nav > #navSettings').count();
+    check('Sidebar has compact 4 primary + 2 secondary items', visiblePrimaryCount === 4 && visibleSecondaryCount === 2, `${visiblePrimaryCount}+${visibleSecondaryCount}`);
+
+    const logoBox = await page.locator('.sidebar .ktm-brand-logo').boundingBox();
+    check('Compact brand logo ~108x64', Math.round(logoBox.width) === 108 && Math.round(logoBox.height) === 64, `${logoBox.width}x${logoBox.height}`);
+    check('Top-right #btnLogout is visible inside .gright', await page.locator('.gright #btnLogout').isVisible());
+
+    // Quotations sub-tabs behavior
+    check('#quotationsSubtabs hidden on Overview', await page.locator('#quotationsSubtabs').isHidden());
+    await page.click('.side-nav > .nav-item[data-panel="proposals"]');
+    await page.waitForSelector('#panel-proposals.on');
+    check('#quotationsSubtabs visible on Quotations', await page.locator('#quotationsSubtabs').isVisible());
+    for (const sub of ['tasks', 'activity', 'feedback', 'sales', 'send', 'reports']) {
+      await page.click(`#quotationsSubtabs [data-quote-subtab="${sub}"]`);
+      await page.waitForSelector(`#panel-${sub}.on`);
+      check(`Quotations sub-tab "${sub}" activates #panel-${sub} & keeps sidebar Quotations on`, await page.locator('.side-nav > .nav-item[data-panel="proposals"]').evaluate((el) => el.classList.contains('on')));
+    }
+
+    // Collapsible Gallery Upload Drawer
+    await page.click('.side-nav > .nav-item[data-panel="gallery"]');
+    await page.waitForSelector('#panel-gallery.on');
+    check('Gallery upload drawer is collapsed by default', await page.locator('#galleryUploadDrawer').isHidden());
+    await page.click('#btnToggleGalleryUpload');
+    check('Gallery upload drawer opens on toggle click', await page.locator('#galleryUploadDrawer').isVisible());
+    await page.click('#btnCloseGalleryUpload');
+    check('Gallery upload drawer closes cleanly', await page.locator('#galleryUploadDrawer').isHidden());
+
+    // Global Search -> "Upload photo" opens drawer and focuses #galleryFile
+    await page.fill('#gSearch', 'upload photo');
+    await page.locator('#gResults button').filter({ hasText: 'Upload photo' }).click();
+    await page.waitForSelector('#galleryUploadDrawer:not([hidden])');
+    check('Global Search "Upload photo" opens upload drawer & focuses #galleryFile', await page.evaluate(() => document.activeElement?.id === 'galleryFile'));
+
+    // P2: AMC & Maintenance Panel full UI lifecycle
+    await page.click('.side-nav > .nav-item[data-panel="amc"]');
+    await page.waitForSelector('#panel-amc.on');
+    check('AMC panel displays 4 KPI stat cards', (await page.locator('#panel-amc .amc-kpi').count()) === 4);
+    await page.click('#btnAmcAdd');
+    await page.waitForSelector('#amcDialog[open]');
+    await page.fill('#amcCustomer', 'Orion Cold Storage');
+    await page.fill('#amcSite', 'Nashik Ambad');
+    await page.fill('#amcCapacity', '180');
+    await page.selectOption('#amcPlan', 'Comprehensive');
+    await page.selectOption('#amcAssigned', 'u-eng');
+    await page.click('#amcSave');
+    await page.waitForSelector('#amcTableBody tr[data-amc-id]');
+    check('AMC contract appears in table after creation', (await page.locator('#amcTableBody').textContent()).includes('Orion Cold Storage'));
+
+    await page.click('#amcTableBody button[data-amc-act="visit"]');
+    await page.waitForFunction(() => (document.getElementById('amcTableBody')?.textContent || '').includes('1 visits'));
+    check('Logging AMC visit increments visitCount in table', true);
+
+    await page.click('#amcTableBody button[data-amc-act="edit"]');
+    await page.waitForSelector('#amcDialog[open]');
+    await page.fill('#amcSite', 'Nashik Satpur Unit 2');
+    await page.click('#amcSave');
+    await page.waitForFunction(() => (document.getElementById('amcTableBody')?.textContent || '').includes('Nashik Satpur Unit 2'));
+    check('Editing AMC contract updates site in table', true);
+    await page.screenshot({ path: path.join(shotDir, 'amc-1440.png') });
+
+    await page.reload();
+    await page.waitForSelector('.kpi2');
+    await page.click('.side-nav > .nav-item[data-panel="amc"]');
+    await page.waitForSelector('#amcTableBody tr[data-amc-id]');
+    check('AMC contract, site edit & visit persist across reload', (await page.locator('#amcTableBody').textContent()).includes('Nashik Satpur Unit 2'));
+
+    // Laptop viewport & sidebar vertical fit check (1568x710)
+    await page.setViewportSize({ width: 1568, height: 710 });
+    check('Laptop 1568x710 zero horizontal overflow', !(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)));
+    const sidebarFitsLaptop = await page.evaluate(() => {
+      const items = Array.from(document.querySelectorAll('.side-nav > .nav-item')).filter((el) => !el.hidden);
+      return items.length === 6 && items.every((el) => el.getBoundingClientRect().bottom <= window.innerHeight);
+    });
+    check('Laptop 1568x710 all 6 sidebar nav items fit inside viewport height', sidebarFitsLaptop);
+    await page.screenshot({ path: path.join(shotDir, 'laptop-1568x710.png') });
+
+    // P3: Users & Access -> 6-col table + 4 roles + 8 EPC depts + ARS tab
+    await page.click('#navUsers');
+    await page.waitForSelector('#teamCard:not([hidden])');
+    await page.waitForSelector('#teamBody tr[data-member]');
+    const thTexts = await page.locator('#teamSurfaceCard thead th').allTextContents();
+    check('Team table thead has 6 columns', thTexts.length === 6, `${thTexts.length}: ${JSON.stringify(thTexts)}`);
+    const amRoles = await page.locator('#amRole option').evaluateAll((els) => els.map((e) => e.value));
+    check('Add Member role dropdown has 4 clean roles without owner', !amRoles.includes('owner') && ['admin', 'manager', 'sales', 'viewer'].every((r) => amRoles.includes(r)) && amRoles.length === 4, amRoles.join(','));
+    const amDepts = await page.locator('#amDepartment option').evaluateAll((els) => els.map((e) => e.value));
+    check('Add Member dept dropdown includes all 8 EPC departments', CANONICAL_DEPTS.every((d) => amDepts.includes(d)));
+
+    await page.click('#teamTabArs');
+    await page.waitForSelector('#arsCardBody:not([hidden])');
+    await page.waitForSelector('#arsDeptBody tr');
+    const engShareCb = page.locator('#arsDeptBody input[data-ars-target="Engineer"][data-ars-perm="exportShare"]');
+    const beforeChecked = await engShareCb.isChecked();
+    await engShareCb.click();
+    await page.waitForFunction(() => (document.getElementById('arsDeptBody')?.textContent || '').includes('Dept Rule'));
+    check('ARS Department toggle saves rule and displays Dept Rule badge', (await engShareCb.isChecked()) !== beforeChecked);
+
+    // Individual override toggle + reset
+    const indivAmcCb = page.locator('#arsIndivBody input[data-ars-target="u-eng"][data-ars-perm="amcWrite"]');
+    await indivAmcCb.click();
+    await page.waitForFunction(() => (document.getElementById('arsIndivBody')?.textContent || '').includes('Custom'));
+    check('ARS Individual toggle creates Custom override', true);
+    await page.locator('#arsIndivBody button[data-ars-reset="indiv"][data-ars-target="u-eng"]').click();
+    await page.waitForFunction(() => !(document.getElementById('arsIndivBody')?.textContent || '').includes('Custom'));
+    check('ARS Reset restores individual inheritance', true);
+    await page.screenshot({ path: path.join(shotDir, 'ars-1440.png') });
+
+    // P4: Cross-tab Real-Time Sync between Tab A and Tab B
+    const page2 = await ctx.newPage();
+    page2.on('pageerror', (e) => pageErrors.push(e.message));
+    page2.on('console', (m) => { if (m.type() === 'error') consoleErrors.push(m.text()); });
+    await page2.goto(origin + '/dashboard.html?panel=amc');
+    await page2.waitForSelector('#amcTableBody tr[data-amc-id]');
+    await page.click('.side-nav > .nav-item[data-panel="amc"]');
+    await page.waitForSelector('#amcTableBody tr[data-amc-id]');
+    await page.click('#amcTableBody button[data-amc-act="delete"]');
+    await page2.waitForFunction(() => (document.getElementById('amcTableBody')?.textContent || '').includes('No AMC maintenance contracts yet'));
+    check('Cross-tab real-time sync updates Tab B when Tab A deletes AMC contract', true);
+
+    // Dark theme visual verification
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.click('#themeTrigger');
+    await page.click('.theme-option[data-theme="dark"]');
+    await page.waitForFunction(() => document.documentElement.getAttribute('data-theme') === 'dark');
+    check('Dark theme switches cleanly', true);
+    await page.screenshot({ path: path.join(shotDir, 'dark-1440.png') });
+    await page.click('#themeTrigger');
+    await page.click('.theme-option[data-theme="light"]');
+
+    // Mobile 390x844 overflow check
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.click('.side-nav > .nav-item[data-panel="home"]').catch(() => {});
+    check('Mobile 390x844 zero horizontal overflow', !(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)));
+    await page.screenshot({ path: path.join(shotDir, 'mobile-390.png') });
+
+    // Top-right Logout
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.click('.gright #btnLogout');
+    await page.waitForURL('**/index.html');
+    check('Top-right #btnLogout signs out and redirects to index.html', page.url().includes('index.html'));
+
+    // Viewer session read-only gating in real Chromium UI
+    const vCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    await vCtx.addInitScript(() => {
+      localStorage.setItem('qs.sessionToken', 'tok-u-view');
+      localStorage.setItem('qs.dashboard.theme', 'light');
+    });
+    const vPage = await vCtx.newPage();
+    vPage.on('pageerror', (e) => pageErrors.push(e.message));
+    vPage.on('console', (m) => { if (m.type() === 'error') consoleErrors.push(m.text()); });
+    await vPage.goto(origin + '/dashboard.html?panel=amc');
+    await vPage.waitForSelector('#panel-amc.on');
+    check('Viewer session hides #navUsers admin item', await vPage.locator('#navUsers').isHidden());
+    check('Viewer session hides #btnAmcAdd create button', await vPage.locator('#btnAmcAdd').isHidden());
+    await vCtx.close();
+
+    check('Zero uncaught browser pageerrors', pageErrors.length === 0, pageErrors.join('; '));
+    check('Zero browser console.error logs', consoleErrors.length === 0, consoleErrors.join('; '));
+  } finally {
+    await browser.close();
+  }
+}
+
+(async () => {
+  let srv;
+  try {
+    await runWorkerSuite();
+    srv = await startLocalServer();
+    await runLocalApiSuite(srv.origin);
+    await runBrowserSuite(srv.origin);
+    console.log(`\nRESULT: ALL PASS (${passed} checks across Worker, Local Server & Chromium UI)`);
+  } finally {
+    if (srv && srv.child) srv.child.kill('SIGKILL');
+    if (srv && srv.dir) fs.rmSync(srv.dir, { recursive: true, force: true });
+    fs.rmSync('/tmp/qs-master-shots', { recursive: true, force: true });
+  }
+  process.exit(0);
+})();
