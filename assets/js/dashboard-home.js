@@ -136,7 +136,11 @@
   const gs = $('gSearch'), searchBox = $('gResults');
   let results = [], activeResult = -1;
   const pages = [['home','Overview'],['proposals','Quotations'],['amc','AMC & Maintenance'],['tasks','Follow-ups'],['activity','Customer activity'],['feedback','Feedback'],['send','Sharing'],['gallery','Project gallery'],['reports','Analytics'],['sales','Studio Pulse'],['settings','Settings']];
-  function settings(tab) { D.show('settings'); document.querySelector('[data-settings="'+tab+'"]').click(); }
+  function settings(tab) {
+    if (D.showSettings) { D.showSettings(tab); return; }
+    D.show('settings');
+    document.querySelector('[data-settings="' + tab + '"]')?.click();
+  }
   function closeSearch() { searchBox.classList.remove('on'); gs.setAttribute('aria-expanded','false'); gs.removeAttribute('aria-activedescendant'); activeResult=-1; }
   function commands() {
     const writable = !!(D.user() && D.canEdit && D.canEdit());
@@ -165,8 +169,9 @@
     );
     if(D.canManage && D.canManage()){
       rows.push(
-        {label:'Manage team',detail:'Settings · Team',keywords:'team roles permission members users',run:()=>settings('team')},
-        {label:'Activity Log',detail:'Settings · Audit trail',keywords:'activity log audit trail history events admin',run:()=>settings('activity')},
+        {label:'Users & roles',detail:'Administration',keywords:'users roles team ars access permissions admin manage',run:()=>settings('team')},
+        {label:'Manage team',detail:'Users & roles · Team & ARS',keywords:'team roles permission members users',run:()=>settings('team')},
+        {label:'Activity Log',detail:'Users & roles · Audit trail',keywords:'activity log audit trail history events admin',run:()=>settings('activity')},
         {label:'Active Sessions',detail:'Settings · Live logins',keywords:'sessions active logins force logout admin',run:()=>settings('sessions')}
       );
     }

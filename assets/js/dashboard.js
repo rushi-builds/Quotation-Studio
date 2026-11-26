@@ -523,7 +523,11 @@
       if (btn.getAttribute('role') === 'tab') btn.setAttribute('aria-selected', String(on));
     });
   }
+  let _inShowSettings = false;
   function showPanel(name, preferId) {
+    if (name === 'settings' && !_inShowSettings) {
+      return showSettings('profile');
+    }
     if (!$('panel-' + name)) return;
     banner(null);
     if ($('currentPage')) $('currentPage').textContent = PAGE_LABELS[name] || name;
@@ -565,7 +569,27 @@
   function showSettings(section = 'profile', focus = false) {
     const buttons = [...document.querySelectorAll('[data-settings]')];
     if (!buttons.some(b => b.dataset.settings === section && !b.hidden)) section = 'profile';
-    showPanel('settings');
+    const adminMode = section === 'team' || section === 'activity' || section === 'sessions';
+    const sp = $('panel-settings');
+    if (sp) sp.setAttribute('data-mode', adminMode ? 'admin' : 'settings');
+    if ($('settingsEyebrow')) $('settingsEyebrow').textContent = adminMode ? 'ADMINISTRATION' : 'MAKE YOURSELF AT HOME';
+    if ($('settingsHeading')) $('settingsHeading').textContent = adminMode ? 'Users & roles' : 'Settings';
+    if ($('settingsSub')) {
+      $('settingsSub').textContent = adminMode
+        ? 'Manage team members, roles, EPC departments, ARS permissions, audit log and active sessions.'
+        : 'Your profile, security and connected workspace tools.';
+    }
+    _inShowSettings = true;
+    try {
+      showPanel('settings');
+    } finally {
+      _inShowSettings = false;
+    }
+    if ($('currentPage')) {
+      $('currentPage').textContent = adminMode
+        ? (section === 'activity' ? 'Activity Log' : section === 'sessions' ? 'Active Sessions' : 'Users & roles')
+        : 'Settings';
+    }
     buttons.forEach(b => {
       const selected = b.dataset.settings === section;
       b.classList.toggle('selected', selected);
@@ -576,7 +600,7 @@
     const navMatch = [...document.querySelectorAll('.nav-item[data-settings-nav]')].find((n) => !n.hidden && n.getAttribute('data-settings-nav') === section);
     document.querySelectorAll('.nav-item[data-settings-nav]').forEach((n) => n.classList.toggle('on', n === navMatch));
     const settingsNav = document.querySelector('.nav-item[data-panel="settings"]');
-    if (settingsNav) settingsNav.classList.toggle('on', !navMatch);
+    if (settingsNav) settingsNav.classList.toggle('on', !adminMode);
     if (navMatch && navMatch.closest('details')) navMatch.closest('details').open = true;
     if (section === 'team' && canManage()) {
       refreshTeamPanel();
