@@ -436,20 +436,21 @@ function decodePem(pem) {
     return Uint8Array.from(binary, character => character.charCodeAt(0));
   } catch (_) { throw catalogError('EXCEL_DRIVE_CONFIG_INVALID'); }
 }
-async function serviceAccountToken(serviceAccount, fetchImpl) {
+async function serviceAccountToken(serviceAccount, fetchImpl, scope = DRIVE_SCOPE) {
   const email = String(serviceAccount.client_email || '').trim();
   const privateKeyPem = String(serviceAccount.private_key || '');
   if (!/^[^\s@]+@[^\s@]+\.iam\.gserviceaccount\.com$/.test(email) || !privateKeyPem) {
     throw catalogError('EXCEL_DRIVE_CONFIG_INVALID');
   }
-  const cached = tokenCache.get(email);
+  const cacheKey = email + '::' + scope;
+  const cached = tokenCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now() + 60000) return cached.accessToken;
 
   const now = Math.floor(Date.now() / 1000);
   const header = base64urlText(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
   const claims = base64urlText(JSON.stringify({
     iss: email,
-    scope: DRIVE_SCOPE,
+    scope,
     aud: DRIVE_TOKEN_URL,
     iat: now,
     exp: now + 3600
@@ -481,7 +482,7 @@ async function serviceAccountToken(serviceAccount, fetchImpl) {
     throw catalogError('EXCEL_DRIVE_AUTH_FAILED');
   }
   const expiresAt = Date.now() + Math.max(60, Number(payload.expires_in) || 3600) * 1000;
-  tokenCache.set(email, { accessToken: payload.access_token, expiresAt });
+  tokenCache.set(cacheKey, { accessToken: payload.access_token, expiresAt });
   return payload.access_token;
 }
 async function boundedArrayBuffer(response, maxBytes) {
@@ -550,4 +551,529 @@ export async function syncModuleCatalogFromDrive(env, options = {}) {
     syncedAt: checkedAt,
     ...parsed
   };
+}
+
+/* ============================================================================
+   KTM AMC & Maintenance — Separate Two-Way Excel / Google Sheet Sync Engine
+   ============================================================================ */
+export const AMC_SYNC_MAX_BYTES = 10 * 1024 * 1024;
+const DRIVE_RW_SCOPE = "https://www.googleapis.com/auth/drive https://www.googleapis.com/auth/spreadsheets";
+const SHEETS_API_ORIGIN = "https://sheets.googleapis.com";
+
+export const KTM_SEED_SITES = Object.freeze([
+  {"id":"s001","name":"Agarwal Technoplast & Packaging","customer":"","phone":"","location":"Chakan","kw":"","subsidy":"Non-subsidy","amc":"No AMC","amcStart":"","amcEnd":"","scope":"Not confirmed","freq":"Not set","remarks":"","src":"Sites List row 1","code":"S-001"},
+  {"id":"s002","name":"Amstead Clothing - 54KWp","customer":"","phone":"","location":"Kondhwa","kw":"54","subsidy":"Non-subsidy","amc":"No AMC","amcStart":"","amcEnd":"","scope":"Not confirmed","freq":"Not set","remarks":"","src":"Sites List row 2","code":"S-002"},
+  {"id":"s003","name":"Belsare Hospital - 20 KW","customer":"","phone":"","location":"Vishrantwadi","kw":"20","subsidy":"Non-subsidy","amc":"Active","amcStart":"","amcEnd":"","scope":"Not confirmed","freq":"Not set","remarks":"","src":"Sites List row 3, AMC List row 6","code":"S-003"},
+  {"id":"s004","name":"Citypride Multiplex Satara Road","customer":"","phone":"","location":"Satara Road","kw":"","subsidy":"Non-subsidy","amc":"No AMC","amcStart":"","amcEnd":"","scope":"Not confirmed","freq":"Not set","remarks":"","src":"Sites List row 4","code":"S-004"},
+  {"id":"s005","name":"Citypride Multiplex Ratnagiri","customer":"","phone":"","location":"Ratnagiri","kw":"","subsidy":"Non-subsidy","amc":"No AMC","amcStart":"","amcEnd":"","scope":"Not confirmed","freq":"Not set","remarks":"","src":"Sites List row 5","code":"S-005"},
+  {"id":"s006","name":"Citypride Multiplex Kothrud","customer":"","phone":"","location":"Kothrud","kw":"","subsidy":"Non-subsidy","amc":"No AMC","amcStart":"","amcEnd":"","scope":"Not confirmed","freq":"Not set","remarks":"","src":"Sites List row 6","code":"S-006"},
+  {"id":"s007","name":"GRP Ltd","customer":"","phone":"","location":"Solapur","kw":"","subsidy":"Non-subsidy","amc":"No AMC","amcStart":"","amcEnd":"","scope":"Not confirmed","freq":"Not set","remarks":"","src":"Sites List row 7","code":"S-007"},
+  {"id":"s008","name":"Jay Research & Biotech India Pvt ltd - 100Kwp","customer":"","phone":"","location":"Rahu","kw":"100","subsidy":"Non-subsidy","amc":"No AMC","amcStart":"","amcEnd":"","scope":"Not confirmed","freq":"Not set","remarks":"","src":"Sites List row 8","code":"S-008"},
+  {"id":"s009","name":"Kamalraj Dattavihar Society - 82 KW","customer":"","phone":"","location":"Moshi","kw":"82","subsidy":"Non-subsidy","amc":"No AMC","amcStart":"","amcEnd":"","scope":"Not confirmed","freq":"Not set","remarks":"","src":"Sites List row 9","code":"S-009"},
+  {"id":"s010","name":"Lalwani Hospital - 30 KW","customer":"","phone":"","location":"Satara Road","kw":"30","subsidy":"Non-subsidy","amc":"No AMC","amcStart":"","amcEnd":"","scope":"Not confirmed","freq":"Not set","remarks":"","src":"Sites List row 10","code":"S-010"},
+  {"id":"s011","name":"P P Bafna - 158 KW","customer":"","phone":"","location":"Rahu","kw":"158","subsidy":"Non-subsidy","amc":"Active","amcStart":"","amcEnd":"","scope":"Not confirmed","freq":"Not set","remarks":"","src":"Sites List row 11, AMC List row 1","code":"S-011"},
+  {"id":"s012","name":"Premier Seals Chinchwad","customer":"","phone":"","location":"Chinchwad","kw":"","subsidy":"Non-subsidy","amc":"No AMC","amcStart":"","amcEnd":"","scope":"Not confirmed","freq":"Not set","remarks":"","src":"Sites List row 12","code":"S-012"},
+  {"id":"s013","name":"Premier Seals Mahalunge","customer":"","phone":"","location":"Mahalunge","kw":"","subsidy":"Non-subsidy","amc":"No AMC","amcStart":"","amcEnd":"","scope":"Not confirmed","freq":"Not set","remarks":"","src":"Sites List row 13","code":"S-013"},
+  {"id":"s014","name":"Pritam Medical Foundation & Research Centre","customer":"","phone":"","location":"Spine city rd","kw":"","subsidy":"Non-subsidy","amc":"No AMC","amcStart":"","amcEnd":"","scope":"Not confirmed","freq":"Not set","remarks":"Site not online","src":"Sites List row 14","code":"S-014"},
+  {"id":"s015","name":"Sabarwal Farmhouse - 85 KWp","customer":"","phone":"","location":"Khopoli","kw":"85","subsidy":"Non-subsidy","amc":"No AMC","amcStart":"","amcEnd":"","scope":"Not confirmed","freq":"Not set","remarks":"","src":"Sites List row 15","code":"S-015"},
+  {"id":"s016","name":"Serum India Pvt ltd - 40 KW","customer":"","phone":"","location":"Pune station","kw":"40","subsidy":"Non-subsidy","amc":"No AMC","amcStart":"","amcEnd":"","scope":"Not confirmed","freq":"Not set","remarks":"","src":"Sites List row 16","code":"S-016"},
+  {"id":"s017","name":"Serum India Pvt ltd","customer":"","phone":"","location":"Hadapsar","kw":"","subsidy":"Non-subsidy","amc":"No AMC","amcStart":"","amcEnd":"","scope":"Not confirmed","freq":"Not set","remarks":"Site online details not available with us","src":"Sites List row 17","code":"S-017"},
+  {"id":"s018","name":"Sharp Designer & Engineers Pvt Ltd","customer":"","phone":"","location":"Chakan","kw":"","subsidy":"Non-subsidy","amc":"No AMC","amcStart":"","amcEnd":"","scope":"Not confirmed","freq":"Not set","remarks":"Site not online","src":"Sites List row 18","code":"S-018"},
+  {"id":"s019","name":"Usha Hospital","customer":"","phone":"","location":"Nashik","kw":"","subsidy":"Non-subsidy","amc":"No AMC","amcStart":"","amcEnd":"","scope":"Not confirmed","freq":"Not set","remarks":"","src":"Sites List row 19","code":"S-019"},
+  {"id":"s020","name":"Varsha Forgings pvt ltd","customer":"","phone":"","location":"Alandi Markdal rd","kw":"","subsidy":"Non-subsidy","amc":"No AMC","amcStart":"","amcEnd":"","scope":"Not confirmed","freq":"Not set","remarks":"","src":"Sites List row 20","code":"S-020"},
+  {"id":"s021","name":"Woodland Apartment Unit II & III - 20 & 15 KW","customer":"","phone":"","location":"Kothrud","kw":"","subsidy":"Non-subsidy","amc":"Active","amcStart":"","amcEnd":"","scope":"Not confirmed","freq":"Not set","remarks":"","src":"Sites List row 21, AMC List row 3","code":"S-021"},
+  {"id":"s022","name":"Padmohan Bunglow","customer":"","phone":"","location":"Marketyard","kw":"","subsidy":"Non-subsidy","amc":"Active","amcStart":"","amcEnd":"","scope":"Only visit – No cleaning","freq":"Not set","remarks":"","src":"Sites List row 22, AMC List row 10","code":"S-022"},
+  {"id":"s023","name":"Sanjay Bafna Bunglow","customer":"","phone":"","location":"Marketyard","kw":"","subsidy":"Non-subsidy","amc":"Active","amcStart":"","amcEnd":"","scope":"Only visit – No cleaning","freq":"Not set","remarks":"","src":"Sites List row 23, AMC List row 11","code":"S-023"},
+  {"id":"s024","name":"Sunil Bunglow","customer":"","phone":"","location":"Vimannagar","kw":"","subsidy":"Non-subsidy","amc":"Needs verification","amcStart":"","amcEnd":"","scope":"Not confirmed","freq":"Not set","remarks":"AMC List row 9 says Sunil Bunglow, Marketyard (Only visit, No cleaning); Sites List says Vimannagar. Please verify match.","src":"Sites List row 24","code":"S-024"},
+  {"id":"s025","name":"Sansui Office","customer":"","phone":"","location":"Marketyard","kw":"","subsidy":"Non-subsidy","amc":"Active","amcStart":"","amcEnd":"","scope":"Only visit – No cleaning","freq":"Not set","remarks":"","src":"Sites List row 25, AMC List row 12","code":"S-025"},
+  {"id":"s026","name":"Dastur Bunglow","customer":"","phone":"","location":"Vimannagar","kw":"","subsidy":"Non-subsidy","amc":"Active","amcStart":"","amcEnd":"","scope":"Not confirmed","freq":"Not set","remarks":"","src":"Sites List row 26, AMC List row 7","code":"S-026"},
+  {"id":"s027","name":"Dastur Bunglow","customer":"","phone":"","location":"Awhalwadi","kw":"","subsidy":"Non-subsidy","amc":"No AMC","amcStart":"","amcEnd":"","scope":"Not confirmed","freq":"Not set","remarks":"Site not online","src":"Sites List row 27","code":"S-027"},
+  {"id":"s028","name":"Brahma Emeral County","customer":"","phone":"","location":"Kondhwa","kw":"","subsidy":"Non-subsidy","amc":"No AMC","amcStart":"","amcEnd":"","scope":"Not confirmed","freq":"Not set","remarks":"","src":"Sites List row 28","code":"S-028"},
+  {"id":"s029","name":"Yashwantnagar Plus Society","customer":"","phone":"","location":"Talegaon","kw":"","subsidy":"Non-subsidy","amc":"No AMC","amcStart":"","amcEnd":"","scope":"Not confirmed","freq":"Not set","remarks":"","src":"Sites List row 29","code":"S-029"},
+  {"id":"s030","name":"Sun Radiant","customer":"","phone":"","location":"Yewalewadi","kw":"","subsidy":"Non-subsidy","amc":"No AMC","amcStart":"","amcEnd":"","scope":"Not confirmed","freq":"Not set","remarks":"","src":"Sites List row 30","code":"S-030"},
+  {"id":"s031","name":"Pius Memorial School","customer":"","phone":"","location":"Waki","kw":"","subsidy":"Non-subsidy","amc":"No AMC","amcStart":"","amcEnd":"","scope":"Not confirmed","freq":"Not set","remarks":"","src":"Sites List row 31","code":"S-031"},
+  {"id":"s032","name":"Pushpa Pearl Society","customer":"","phone":"","location":"Kondhwa","kw":"","subsidy":"Non-subsidy","amc":"No AMC","amcStart":"","amcEnd":"","scope":"Not confirmed","freq":"Not set","remarks":"","src":"Sites List row 32","code":"S-032"},
+  {"id":"s033","name":"Gerosa Nivas","customer":"","phone":"","location":"Waki","kw":"","subsidy":"Non-subsidy","amc":"No AMC","amcStart":"","amcEnd":"","scope":"Not confirmed","freq":"Not set","remarks":"","src":"Sites List row 33","code":"S-033"},
+  {"id":"s034","name":"Pranam Towers","customer":"","phone":"","location":"Charholi","kw":"","subsidy":"Subsidy","amc":"No AMC","amcStart":"","amcEnd":"","scope":"Not confirmed","freq":"Not set","remarks":"","src":"Sites List row 34","code":"S-034"},
+  {"id":"s035","name":"Sumati Heights","customer":"","phone":"","location":"Bavdhan","kw":"","subsidy":"Subsidy","amc":"No AMC","amcStart":"","amcEnd":"","scope":"Not confirmed","freq":"Not set","remarks":"","src":"Sites List row 35","code":"S-035"},
+  {"id":"s036","name":"Vijay Lalwani site","customer":"","phone":"","location":"Bibwewadi","kw":"","subsidy":"Non-subsidy","amc":"No AMC","amcStart":"","amcEnd":"","scope":"Not confirmed","freq":"Not set","remarks":"","src":"Sites List row 36","code":"S-036"},
+  {"id":"s037","name":"River Residency","customer":"","phone":"","location":"Moshi","kw":"","subsidy":"Non-subsidy","amc":"No AMC","amcStart":"","amcEnd":"","scope":"Not confirmed","freq":"Not set","remarks":"","src":"Sites List row 37","code":"S-037"},
+  {"id":"s038","name":"Jethmalani","customer":"","phone":"","location":"Lohegaon","kw":"","subsidy":"Non-subsidy","amc":"No AMC","amcStart":"","amcEnd":"","scope":"Not confirmed","freq":"Not set","remarks":"","src":"Sites List row 38","code":"S-038"},
+  {"id":"s039","name":"Waghmode site","customer":"","phone":"","location":"Phursungi","kw":"","subsidy":"Subsidy","amc":"No AMC","amcStart":"","amcEnd":"","scope":"Not confirmed","freq":"Not set","remarks":"","src":"Sites List row 39","code":"S-039"},
+  {"id":"s040","name":"Paliya Site","customer":"","phone":"","location":"Chakan","kw":"","subsidy":"Subsidy","amc":"No AMC","amcStart":"","amcEnd":"","scope":"Not confirmed","freq":"Not set","remarks":"","src":"Sites List row 40","code":"S-040"},
+  {"id":"s041","name":"Dexter Machado","customer":"","phone":"","location":"Spine rd","kw":"","subsidy":"Subsidy","amc":"No AMC","amcStart":"","amcEnd":"","scope":"Not confirmed","freq":"Not set","remarks":"","src":"Sites List row 41","code":"S-041"},
+  {"id":"s042","name":"Deepak Sonawane","customer":"","phone":"","location":"Lohegaon","kw":"","subsidy":"Subsidy","amc":"No AMC","amcStart":"","amcEnd":"","scope":"Not confirmed","freq":"Not set","remarks":"","src":"Sites List row 42","code":"S-042"},
+  {"id":"s043","name":"Shubham Kolte","customer":"","phone":"","location":"Wagholi","kw":"","subsidy":"Subsidy","amc":"No AMC","amcStart":"","amcEnd":"","scope":"Not confirmed","freq":"Not set","remarks":"","src":"Sites List row 43","code":"S-043"},
+  {"id":"s044","name":"Ritesh Mahajan","customer":"","phone":"","location":"Dhayari","kw":"","subsidy":"Subsidy","amc":"No AMC","amcStart":"","amcEnd":"","scope":"Not confirmed","freq":"Not set","remarks":"","src":"Sites List row 44","code":"S-044"},
+  {"id":"s045","name":"Purushottam Adep","customer":"","phone":"","location":"Kondhwa","kw":"","subsidy":"Subsidy","amc":"No AMC","amcStart":"","amcEnd":"","scope":"Not confirmed","freq":"Not set","remarks":"","src":"Sites List row 45","code":"S-045"},
+  {"id":"s046","name":"RidhiSidhi","customer":"","phone":"","location":"Nalstop","kw":"","subsidy":"Non-subsidy","amc":"No AMC","amcStart":"","amcEnd":"","scope":"Not confirmed","freq":"Not set","remarks":"Site not online","src":"Sites List row 46","code":"S-046"},
+  {"id":"s047","name":"Sanjay Mansukhani","customer":"","phone":"","location":"Kalyaninagar","kw":"","subsidy":"Non-subsidy","amc":"No AMC","amcStart":"","amcEnd":"","scope":"Not confirmed","freq":"Not set","remarks":"Site not online","src":"Sites List row 47","code":"S-047"},
+  {"id":"s048","name":"Gupta Bunglow","customer":"","phone":"","location":"Kalyaninagar","kw":"","subsidy":"Non-subsidy","amc":"No AMC","amcStart":"","amcEnd":"","scope":"Not confirmed","freq":"Not set","remarks":"Site not online","src":"Sites List row 48","code":"S-048"},
+  {"id":"s049","name":"Alhat site","customer":"","phone":"","location":"Shivajinagar","kw":"","subsidy":"Subsidy","amc":"No AMC","amcStart":"","amcEnd":"","scope":"Not confirmed","freq":"Not set","remarks":"","src":"Sites List row 49","code":"S-049"},
+  {"id":"s050","name":"Jawalkar site","customer":"","phone":"","location":"Alandi Mhatobachi","kw":"","subsidy":"Subsidy","amc":"No AMC","amcStart":"","amcEnd":"","scope":"Not confirmed","freq":"Not set","remarks":"Site not online","src":"Sites List row 50","code":"S-050"},
+  {"id":"s051","name":"Jalaram site","customer":"","phone":"","location":"Chimbali fata,Chakan","kw":"","subsidy":"Non-subsidy","amc":"No AMC","amcStart":"","amcEnd":"","scope":"Not confirmed","freq":"Not set","remarks":"Site not online","src":"Sites List row 51","code":"S-051"},
+  {"id":"s052","name":"Jalindar & Rajendra Tambe","customer":"","phone":"","location":"Wagholi","kw":"","subsidy":"Subsidy","amc":"No AMC","amcStart":"","amcEnd":"","scope":"Not confirmed","freq":"Not set","remarks":"Site not online","src":"Sites List row 52","code":"S-052"},
+  {"id":"s053","name":"Amod Deo site","customer":"","phone":"","location":"Sun City,Wadgaon","kw":"","subsidy":"Subsidy","amc":"No AMC","amcStart":"","amcEnd":"","scope":"Not confirmed","freq":"Not set","remarks":"","src":"Sites List row 53","code":"S-053"},
+  {"id":"s054","name":"Anand Gilda","customer":"","phone":"","location":"Sun orbit, Wadgaon","kw":"","subsidy":"Subsidy","amc":"No AMC","amcStart":"","amcEnd":"","scope":"Not confirmed","freq":"Not set","remarks":"Site not online","src":"Sites List row 54","code":"S-054"},
+  {"id":"s055","name":"Jawadekar site","customer":"","phone":"","location":"Sun City,Wadgaon","kw":"","subsidy":"Subsidy","amc":"No AMC","amcStart":"","amcEnd":"","scope":"Not confirmed","freq":"Not set","remarks":"Site not online","src":"Sites List row 55","code":"S-055"},
+  {"id":"s056","name":"Sandeep Sonawane","customer":"","phone":"","location":"Sun City,Wadgaon","kw":"","subsidy":"Subsidy","amc":"No AMC","amcStart":"","amcEnd":"","scope":"Not confirmed","freq":"Not set","remarks":"Site not online","src":"Sites List row 56","code":"S-056"},
+  {"id":"s057","name":"Reach Global India Pvt Ltd","customer":"","phone":"","location":"Shirwal","kw":"","subsidy":"Non-subsidy","amc":"No AMC","amcStart":"","amcEnd":"","scope":"Not confirmed","freq":"Not set","remarks":"","src":"Sites List row 57","code":"S-057"},
+  {"id":"s058","name":"Don Bosco","customer":"","phone":"","location":"Waki","kw":"","subsidy":"Non-subsidy","amc":"No AMC","amcStart":"","amcEnd":"","scope":"Not confirmed","freq":"Not set","remarks":"","src":"Sites List row 58","code":"S-058"},
+  {"id":"s059","name":"Sun Orbit","customer":"","phone":"","location":"Wadgaon","kw":"","subsidy":"Non-subsidy","amc":"Needs verification","amcStart":"","amcEnd":"","scope":"Not confirmed","freq":"Not set","remarks":"AMC List row 4 says Sun Orbit, Anandnagar; Sites List says Wadgaon. Please verify match.","src":"Sites List row 59","code":"S-059"},
+  {"id":"s060","name":"Viva hallmark","customer":"","phone":"","location":"Bavdhan","kw":"","subsidy":"Non-subsidy","amc":"Active","amcStart":"","amcEnd":"","scope":"Not confirmed","freq":"Not set","remarks":"","src":"Sites List row 60, AMC List row 5","code":"S-060"},
+  {"id":"s061","name":"Dr Nadkarni site","customer":"","phone":"","location":"Shivajinagar","kw":"","subsidy":"Subsidy","amc":"No AMC","amcStart":"","amcEnd":"","scope":"Not confirmed","freq":"Not set","remarks":"","src":"Sites List row 61","code":"S-061"},
+  {"id":"s062","name":"A R Phadke site","customer":"","phone":"","location":"Karvenagar","kw":"","subsidy":"Subsidy","amc":"No AMC","amcStart":"","amcEnd":"","scope":"Not confirmed","freq":"Not set","remarks":"Site not online","src":"Sites List row 62","code":"S-062"},
+  {"id":"s063","name":"Demech House","customer":"","phone":"","location":"Shivajinagar","kw":"","subsidy":"Non-subsidy","amc":"No AMC","amcStart":"","amcEnd":"","scope":"Not confirmed","freq":"Not set","remarks":"","src":"Sites List row 63","code":"S-063"},
+  {"id":"s064","name":"Pravin Mahajan","customer":"","phone":"","location":"Dhayari","kw":"","subsidy":"Subsidy","amc":"No AMC","amcStart":"","amcEnd":"","scope":"Not confirmed","freq":"Not set","remarks":"","src":"Sites List row 64","code":"S-064"},
+  {"id":"s065","name":"Jamadar bunglow","customer":"","phone":"","location":"Lonikalbhor","kw":"","subsidy":"Subsidy","amc":"No AMC","amcStart":"","amcEnd":"","scope":"Not confirmed","freq":"Not set","remarks":"","src":"Sites List row 65","code":"S-065"},
+  {"id":"s066","name":"Torna Rajgad Parisar","customer":"","phone":"","location":"Velhe","kw":"","subsidy":"Non-subsidy","amc":"No AMC","amcStart":"","amcEnd":"","scope":"Not confirmed","freq":"Not set","remarks":"","src":"Sites List row 66","code":"S-066"},
+  {"id":"s067","name":"Shaligram farmhouse","customer":"","phone":"","location":"Velhe","kw":"","subsidy":"Non-subsidy","amc":"No AMC","amcStart":"","amcEnd":"","scope":"Not confirmed","freq":"Not set","remarks":"","src":"Sites List row 67","code":"S-067"},
+  {"id":"s068","name":"Shri Salpai Mandir","customer":"","phone":"","location":"Tambhad, Nasrapur","kw":"","subsidy":"Subsidy","amc":"No AMC","amcStart":"","amcEnd":"","scope":"Not confirmed","freq":"Not set","remarks":"Site not online","src":"Sites List row 68","code":"S-068"},
+  {"id":"s069","name":"Sunil Gairola","customer":"","phone":"","location":"Hadapsar","kw":"","subsidy":"Subsidy","amc":"No AMC","amcStart":"","amcEnd":"","scope":"Not confirmed","freq":"Not set","remarks":"Site not online","src":"Sites List row 69","code":"S-069"},
+  {"id":"s070","name":"Ghadge site","customer":"","phone":"","location":"Dighi","kw":"","subsidy":"Subsidy","amc":"No AMC","amcStart":"","amcEnd":"","scope":"Not confirmed","freq":"Not set","remarks":"Site not online","src":"Sites List row 70","code":"S-070"},
+  {"id":"s071","name":"Jai Ambay Gujarati Bandhu Samaj","customer":"","phone":"","location":"Pimpri","kw":"","subsidy":"Non-subsidy","amc":"No AMC","amcStart":"","amcEnd":"","scope":"Not confirmed","freq":"Not set","remarks":"Site not online","src":"Sites List row 71","code":"S-071"},
+  {"id":"s072","name":"Rohit Damare","customer":"","phone":"","location":"Chinchwad","kw":"","subsidy":"Subsidy","amc":"No AMC","amcStart":"","amcEnd":"","scope":"Not confirmed","freq":"Not set","remarks":"","src":"Sites List row 72","code":"S-072"},
+  {"id":"s073","name":"Hubtown society","customer":"","phone":"","location":"Yewalewadi","kw":"","subsidy":"Non-subsidy","amc":"No AMC","amcStart":"","amcEnd":"","scope":"Not confirmed","freq":"Not set","remarks":"Site not online","src":"Sites List row 73","code":"S-073"},
+  {"id":"s074","name":"Nilesh Bhokre","customer":"","phone":"","location":"Wakad","kw":"","subsidy":"Subsidy","amc":"No AMC","amcStart":"","amcEnd":"","scope":"Not confirmed","freq":"Not set","remarks":"","src":"Sites List row 74","code":"S-074"},
+  {"id":"s075","name":"Hemant Vispute","customer":"","phone":"","location":"Bavdhan","kw":"","subsidy":"Subsidy","amc":"No AMC","amcStart":"","amcEnd":"","scope":"Not confirmed","freq":"Not set","remarks":"","src":"Sites List row 75","code":"S-075"},
+  {"id":"s076","name":"Jaysing Patil","customer":"","phone":"","location":"Dighi","kw":"","subsidy":"Subsidy","amc":"No AMC","amcStart":"","amcEnd":"","scope":"Not confirmed","freq":"Not set","remarks":"Site not online","src":"Sites List row 76","code":"S-076"},
+  {"id":"s077","name":"Sonawane Shankar","customer":"","phone":"","location":"Dighi","kw":"","subsidy":"Subsidy","amc":"No AMC","amcStart":"","amcEnd":"","scope":"Not confirmed","freq":"Not set","remarks":"Site not online","src":"Sites List row 77","code":"S-077"},
+  {"id":"s078","name":"Chelton Farm","customer":"","phone":"","location":"Wadgaon Maval","kw":"","subsidy":"Subsidy","amc":"No AMC","amcStart":"","amcEnd":"","scope":"Not confirmed","freq":"Not set","remarks":"","src":"Sites List row 78","code":"S-078"},
+  {"id":"s079","name":"Kamalraj Dattavihar A wing","customer":"","phone":"","location":"Moshi","kw":"","subsidy":"Non-subsidy","amc":"No AMC","amcStart":"","amcEnd":"","scope":"Not confirmed","freq":"Not set","remarks":"","src":"Sites List row 79","code":"S-079"},
+  {"id":"s080","name":"Serum Sarosh Bhavan","customer":"","phone":"","location":"Pune","kw":"","subsidy":"Unknown","amc":"Needs verification","amcStart":"","amcEnd":"","scope":"Not confirmed","freq":"Not set","remarks":"In AMC List (row 2) but not matched to any Sites List entry. Please verify.","src":"AMC List row 2","code":"S-080"},
+  {"id":"s081","name":"Bafna bunglow","customer":"","phone":"","location":"Kharadi","kw":"","subsidy":"Unknown","amc":"Needs verification","amcStart":"","amcEnd":"","scope":"Only visit – No cleaning","freq":"Not set","remarks":"Only visit, No cleaning. In AMC List (row 8) but not matched to any Sites List entry. Please verify.","src":"AMC List row 8","code":"S-081"}
+]);
+
+function cleanDateCell(v) {
+  if (v == null || v === "") return "";
+  if (v instanceof Date && !Number.isNaN(v.getTime())) return v.toISOString().slice(0, 10);
+  if (typeof v === "number" && Number.isFinite(v) && v > 20000 && v < 80000) {
+    const d = new Date(Math.round((v - 25569) * 86400 * 1000));
+    if (!Number.isNaN(d.getTime())) return d.toISOString().slice(0, 10);
+  }
+  const s = String(v).trim();
+  const iso = s.match(/^(\d{4}-\d{2}-\d{2})/);
+  if (iso) return iso[1];
+  const dmy = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+  if (dmy) return dmy[3] + "-" + dmy[2].padStart(2, "0") + "-" + dmy[1].padStart(2, "0");
+  return s.slice(0, 40);
+}
+
+export function normalizeAmcStatusLabel(v) {
+  const s = String(v || "").trim().toLowerCase();
+  if (!s || s === "no amc" || s === "none") return "No AMC";
+  if (s === "active" || s === "yes" || s === "amc active") return "Active";
+  if (s.includes("verif") || s === "pending_renewal" || s === "pending") return "Needs verification";
+  if (s.includes("expir")) return "Expired";
+  if (s.includes("paus") || s.includes("hold")) return "Paused";
+  return "No AMC";
+}
+
+export function normalizeAmcSubsidy(v) {
+  const s = String(v || "").trim().toLowerCase();
+  if (s === "subsidy" || s === "yes") return "Subsidy";
+  if (s === "unknown") return "Unknown";
+  return "Non-subsidy";
+}
+
+export function normalizeAmcScope(v) {
+  const s = String(v || "").trim().toLowerCase();
+  if (!s || s === "not confirmed") return "Not confirmed";
+  if (s.includes("only visit") || s.includes("no cleaning") || s === "visit only") return "Only visit – No cleaning";
+  if (s.includes("clean") || s === "comprehensive" || s === "preventive") return "Cleaning + Visit";
+  return "Not confirmed";
+}
+
+export function normalizeAmcFreq(v) {
+  const s = String(v || "").trim().toLowerCase();
+  if (s === "monthly") return "Monthly";
+  if (s === "quarterly") return "Quarterly";
+  if (s.includes("half")) return "Half-yearly";
+  if (s === "yearly" || s === "annual") return "Yearly";
+  return "Not set";
+}
+
+export function normalizeGoogleAmcSource(rawInput, preferredType) {
+  const raw = String(rawInput || "").trim();
+  if (!raw) return { fileId: "", sourceType: "none", sourceUrl: "" };
+  const sheetMatch = raw.match(/^https:\/\/docs\.google\.com\/spreadsheets\/d\/([A-Za-z0-9_-]{12,200})/);
+  if (sheetMatch) {
+    return {
+      fileId: sheetMatch[1],
+      sourceType: "gsheet",
+      sourceUrl: "https://docs.google.com/spreadsheets/d/" + sheetMatch[1]
+    };
+  }
+  const driveFileMatch = raw.match(/^https:\/\/drive\.google\.com\/(?:file\/d\/|open\?id=|uc\?id=)([A-Za-z0-9_-]{12,200})/);
+  if (driveFileMatch) {
+    return {
+      fileId: driveFileMatch[1],
+      sourceType: "gdrive",
+      sourceUrl: "https://drive.google.com/file/d/" + driveFileMatch[1]
+    };
+  }
+  if (/^[A-Za-z0-9_-]{12,200}$/.test(raw)) {
+    const t = preferredType === "gdrive" ? "gdrive" : "gsheet";
+    return {
+      fileId: raw,
+      sourceType: t,
+      sourceUrl: t === "gdrive"
+        ? "https://drive.google.com/file/d/" + raw
+        : "https://docs.google.com/spreadsheets/d/" + raw
+    };
+  }
+  throw catalogError("AMC_EXCEL_SOURCE_INVALID");
+}
+
+export function computeAmcFingerprint(payload) {
+  const sites = (Array.isArray(payload && payload.sites) ? payload.sites : [])
+    .map((s) => ({
+      code: String(s.siteCode || s.code || "").trim().toUpperCase(),
+      name: String(s.siteName || s.name || "").trim(),
+      customer: String(s.customerName || s.customer || "").trim(),
+      phone: String(s.phone || "").trim(),
+      location: String(s.location || "").trim(),
+      kw: String(s.capacityKw || s.kw || "").trim(),
+      subsidy: normalizeAmcSubsidy(s.subsidy),
+      amc: normalizeAmcStatusLabel(s.amcStatus || s.amc),
+      start: cleanDateCell(s.startDate || s.amcStart),
+      end: cleanDateCell(s.endDate || s.amcEnd),
+      scope: normalizeAmcScope(s.serviceScope || s.scope),
+      freq: normalizeAmcFreq(s.visitFreq || s.freq),
+      remarks: String(s.remarks || s.notes || "").trim()
+    }))
+    .sort((a, b) => (a.code + "::" + a.name).localeCompare(b.code + "::" + b.name));
+  const tasksCount = Array.isArray(payload && payload.tasks) ? payload.tasks.length : 0;
+  const tasksDigest = (Array.isArray(payload && payload.tasks) ? payload.tasks : [])
+    .map((t) => [t.id, t.siteId, t.type, t.scheduledDate, t.status, t.assignedTo, t.completedAt].join("|"))
+    .sort()
+    .join(";");
+  return createHash("sha256")
+    .update(JSON.stringify({ sites, tasksCount, tasksDigest }))
+    .digest("hex");
+}
+
+function findAmcSiteSheet(workbook) {
+  const names = workbook.SheetNames || [];
+  const preferred = ["SITES MASTER", "SITES", "AMC SITES", "SITES LIST", "AMC"];
+  for (const target of preferred) {
+    const hit = names.find((n) => normalizeKey(n) === target);
+    if (hit) return hit;
+  }
+  return names[0] || "";
+}
+
+export function parseAmcWorkbook(input) {
+  const bytes = typeof input === "string" ? new TextEncoder().encode(input) : bytesOf(input);
+  if (!bytes.byteLength || bytes.byteLength > AMC_SYNC_MAX_BYTES) {
+    throw catalogError("EXCEL_WORKBOOK_SIZE_INVALID");
+  }
+  let workbook;
+  try {
+    workbook = XLSX.read(bytes, { type: "array", bookVBA: false, cellDates: true });
+  } catch (_) {
+    throw catalogError("EXCEL_WORKBOOK_INVALID");
+  }
+  const sheetName = findAmcSiteSheet(workbook);
+  if (!sheetName || !workbook.Sheets[sheetName]) throw catalogError("EXCEL_WORKBOOK_INVALID");
+  const rows = XLSX.utils.sheet_to_json(workbook.Sheets[sheetName], { header: 1, raw: true, defval: "" });
+  const headerIdx = rows.findIndex((r) => {
+    const h = headerMap(r);
+    return column(h, "SITE NAME", ["SITE", "NAME", "CUSTOMER", "CUSTOMER NAME", "PLANT NAME"]) >= 0;
+  });
+  if (headerIdx < 0) throw catalogError("AMC_EXCEL_HEADERS_INVALID");
+
+  const h = headerMap(rows[headerIdx]);
+  const cols = {
+    code: column(h, "SITE CODE", ["CODE", "SITE ID", "SR", "SR NO"]),
+    name: column(h, "SITE NAME", ["SITE", "NAME", "PLANT NAME", "PROJECT"]),
+    customer: column(h, "CUSTOMER", ["CUSTOMER NAME", "CLIENT", "CLIENT NAME", "CONTACT PERSON"]),
+    phone: column(h, "PHONE", ["MOBILE", "CONTACT", "PHONE NO", "MOBILE NO"]),
+    location: column(h, "LOCATION", ["CITY", "ADDRESS", "AREA"]),
+    kw: column(h, "CAPACITY (KWP)", ["CAPACITY KW", "CAPACITY", "KW", "KWP", "SYSTEM KW"]),
+    subsidy: column(h, "SUBSIDY", ["SUBSIDY TYPE"]),
+    amc: column(h, "AMC STATUS", ["AMC", "CONTRACT STATUS", "STATUS"]),
+    start: column(h, "AMC START", ["START DATE", "AMC START DATE"]),
+    end: column(h, "AMC END", ["END DATE", "AMC END DATE"]),
+    scope: column(h, "SERVICE SCOPE", ["SCOPE", "PLAN", "PLAN TYPE"]),
+    freq: column(h, "VISIT FREQUENCY", ["FREQUENCY", "FREQ"]),
+    nextVisit: column(h, "NEXT VISIT", ["NEXT SERVICE", "NEXT SERVICE DATE"]),
+    assignedName: column(h, "ASSIGNED TO", ["ENGINEER", "TECHNICIAN", "ASSIGNED NAME"]),
+    remarks: column(h, "REMARKS", ["NOTES", "COMMENT", "OBSERVATIONS"]),
+    src: column(h, "SOURCE", ["SRC"]),
+    id: column(h, "ID", ["RECORD ID"])
+  };
+  const sites = [];
+  for (let i = headerIdx + 1; i < rows.length && sites.length < 2000; i += 1) {
+    const r = rows[i];
+    if (!Array.isArray(r) || r.every((c) => textCell(c) === "")) continue;
+    const siteName = cols.name >= 0 ? textCell(r[cols.name]) : "";
+    const customerName = cols.customer >= 0 ? textCell(r[cols.customer]) : "";
+    if (!siteName && !customerName) continue;
+    sites.push({
+      id: cols.id >= 0 ? textCell(r[cols.id]) : "",
+      siteCode: cols.code >= 0 ? textCell(r[cols.code]).toUpperCase() : "",
+      siteName: (siteName || customerName).slice(0, 160),
+      customerName: customerName.slice(0, 140),
+      phone: cols.phone >= 0 ? textCell(r[cols.phone]).slice(0, 40) : "",
+      location: cols.location >= 0 ? textCell(r[cols.location]).slice(0, 120) : "",
+      capacityKw: cols.kw >= 0 ? textCell(r[cols.kw]).slice(0, 40) : "",
+      subsidy: cols.subsidy >= 0 ? normalizeAmcSubsidy(r[cols.subsidy]) : "Non-subsidy",
+      amcStatus: cols.amc >= 0 ? normalizeAmcStatusLabel(r[cols.amc]) : "No AMC",
+      startDate: cols.start >= 0 ? cleanDateCell(r[cols.start]) : "",
+      endDate: cols.end >= 0 ? cleanDateCell(r[cols.end]) : "",
+      serviceScope: cols.scope >= 0 ? normalizeAmcScope(r[cols.scope]) : "Not confirmed",
+      visitFreq: cols.freq >= 0 ? normalizeAmcFreq(r[cols.freq]) : "Not set",
+      nextServiceAt: cols.nextVisit >= 0 ? cleanDateCell(r[cols.nextVisit]) : "",
+      assignedName: cols.assignedName >= 0 ? textCell(r[cols.assignedName]).slice(0, 120) : "",
+      remarks: cols.remarks >= 0 ? textCell(r[cols.remarks]).slice(0, 1000) : "",
+      sourceLabel: cols.src >= 0 && textCell(r[cols.src]) ? textCell(r[cols.src]).slice(0, 120) : "Excel import"
+    });
+  }
+  const sheetHash = createHash("sha256").update(bytes).digest("hex");
+  return {
+    sheetName,
+    sites,
+    workbookHash: sheetHash,
+    sitesFingerprint: computeAmcFingerprint({ sites, tasks: [] })
+  };
+}
+
+export function buildAmcWorkbookRows({ sites = [], tasks = [], workEntries = [], auditLogs = [] }) {
+  const siteRows = [
+    ["Site Code", "Site Name", "Customer", "Phone", "Location", "Capacity (kWp)", "Subsidy", "AMC Status", "AMC Start", "AMC End", "Service Scope", "Visit Frequency", "Last Visit", "Next Visit", "Visits Count", "Assigned To", "Remarks", "Source", "Updated At", "Updated By", "ID"]
+  ];
+  for (const s of sites) {
+    siteRows.push([
+      s.siteCode || "",
+      s.siteName || "",
+      s.customerName || "",
+      s.phone || "",
+      s.location || "",
+      s.capacityKw || "",
+      s.subsidy || "Non-subsidy",
+      s.amcStatus || "No AMC",
+      s.startDate || "",
+      s.endDate || "",
+      s.serviceScope || "Not confirmed",
+      s.visitFreq || "Not set",
+      s.lastServiceAt || "",
+      s.nextServiceAt || "",
+      Number(s.visitCount || 0),
+      s.assignedName || "",
+      s.remarks || s.notes || "",
+      s.sourceLabel || "",
+      s.updatedAt || "",
+      s.updatedBy || "",
+      s.id || ""
+    ]);
+  }
+  const taskRows = [
+    ["Task ID", "Site Code", "Site Name", "Location", "Customer", "Type", "Scheduled Date", "Assigned Engineer", "Status", "Hold Reason", "Started At", "Completed At", "Updated At", "Updated By", "Notes"]
+  ];
+  for (const t of tasks) {
+    taskRows.push([
+      t.id || "", t.siteCode || "", t.siteName || "", t.location || "", t.customerName || "",
+      t.type || "Cleaning", t.scheduledDate || "", t.assignedName || "", t.status || "Scheduled",
+      t.holdReason || "", t.startedAt || "", t.completedAt || "", t.updatedAt || "",
+      t.lastByName || "", t.notes || ""
+    ]);
+  }
+  const workRows = [
+    ["Entry ID", "Task ID", "Site Code", "Site Name", "Action", "Summary", "Hold Reason", "Module Cleaning", "Inverter & String", "ACDB / DCDB", "Earthing & Structure", "Photos Count", "Recorded By", "Timestamp"]
+  ];
+  for (const w of workEntries) {
+    const chk = w.checklist && typeof w.checklist === "object" ? w.checklist : {};
+    const photos = Array.isArray(w.photos) ? w.photos : [];
+    workRows.push([
+      w.id || "", w.taskId || "", w.siteCode || "", w.siteName || "", w.action || "",
+      w.summary || "", w.holdReason || "", chk.modules || "", chk.inverter || "",
+      chk.acdb || "", chk.earthing || "", photos.length, w.byName || "", w.at || ""
+    ]);
+  }
+  const auditRows = [
+    ["Timestamp", "User", "Role", "Entity", "Summary", "Details"]
+  ];
+  for (const a of auditLogs) {
+    auditRows.push([a.at || "", a.byName || "", a.byRole || "", a.entity || "", a.summary || "", a.details || ""]);
+  }
+  return { siteRows, taskRows, workRows, auditRows };
+}
+
+export function buildAmcWorkbookBytes(data) {
+  const { siteRows, taskRows, workRows, auditRows } = buildAmcWorkbookRows(data || {});
+  const wb = XLSX.utils.book_new();
+  const makeSheet = (rows, widths) => {
+    const ws = XLSX.utils.aoa_to_sheet(rows);
+    if (Array.isArray(widths)) ws["!cols"] = widths.map((wch) => ({ wch }));
+    return ws;
+  };
+  XLSX.utils.book_append_sheet(wb, makeSheet(siteRows, [10, 34, 22, 15, 18, 14, 14, 18, 12, 12, 22, 15, 12, 12, 12, 18, 34, 20, 22, 18, 16]), "Sites Master");
+  XLSX.utils.book_append_sheet(wb, makeSheet(taskRows, [16, 10, 30, 16, 20, 12, 14, 20, 14, 24, 22, 22, 22, 18, 30]), "Visits & Cleaning");
+  XLSX.utils.book_append_sheet(wb, makeSheet(workRows, [16, 16, 10, 28, 12, 34, 22, 18, 18, 18, 20, 12, 18, 22]), "Work & Photo Log");
+  XLSX.utils.book_append_sheet(wb, makeSheet(auditRows, [22, 18, 14, 24, 34, 38]), "Audit Trail");
+  const out = XLSX.write(wb, { type: "array", bookType: "xlsx" });
+  return new Uint8Array(out);
+}
+
+function isAllowedGoogleDownloadUrl(urlStr) {
+  try {
+    const u = new URL(urlStr);
+    return u.protocol === "https:" && (
+      u.hostname === "docs.google.com" ||
+      u.hostname === "www.googleapis.com" ||
+      u.hostname.endsWith(".googleusercontent.com")
+    );
+  } catch (_) {
+    return false;
+  }
+}
+
+export async function fetchAmcRemoteWorkbook(config, env = {}, options = {}) {
+  const fileId = String((config && config.fileId) || "").trim();
+  if (!/^[A-Za-z0-9_-]{12,200}$/.test(fileId)) throw catalogError("AMC_EXCEL_SOURCE_INVALID");
+  const fetchImpl = options.fetch || fetch;
+  let sa = null;
+  if (env && env.GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON) {
+    try { sa = JSON.parse(String(env.GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON)); } catch (_) { sa = null; }
+  }
+  if (sa) {
+    const token = await serviceAccountToken(sa, fetchImpl, DRIVE_SCOPE);
+    const headers = { Authorization: "Bearer " + token };
+    const metaUrl = new URL("/drive/v3/files/" + encodeURIComponent(fileId), GOOGLE_API_ORIGIN);
+    metaUrl.searchParams.set("supportsAllDrives", "true");
+    metaUrl.searchParams.set("fields", "id,name,mimeType,modifiedTime,md5Checksum,size");
+    let metaRes;
+    try { metaRes = await fetchImpl(metaUrl.toString(), { headers, signal: abortAfter(10000), redirect: "manual" }); }
+    catch (_) { throw catalogError("EXCEL_DRIVE_UNAVAILABLE"); }
+    if (metaRes.status === 404 || metaRes.status === 403) throw catalogError("EXCEL_DRIVE_FILE_UNAVAILABLE");
+    if (!metaRes.ok) throw catalogError("EXCEL_DRIVE_UNAVAILABLE");
+    const meta = await metaRes.json();
+    const isGoogleSheet = meta.mimeType === "application/vnd.google-apps.spreadsheet";
+    if (options.metaOnly) {
+      return {
+        metaOnly: true,
+        fileId,
+        fileName: meta.name || "",
+        mimeType: meta.mimeType || "",
+        modifiedTime: meta.modifiedTime || "",
+        remoteChecksum: meta.md5Checksum || meta.modifiedTime || "",
+        usedServiceAccount: true
+      };
+    }
+    const dlUrl = isGoogleSheet
+      ? new URL("/drive/v3/files/" + encodeURIComponent(fileId) + "/export?mimeType=" + encodeURIComponent("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"), GOOGLE_API_ORIGIN)
+      : new URL("/drive/v3/files/" + encodeURIComponent(fileId) + "?alt=media&supportsAllDrives=true", GOOGLE_API_ORIGIN);
+    const fileRes = await fetchImpl(dlUrl.toString(), { headers, signal: abortAfter(20000), redirect: "manual" });
+    if (!fileRes.ok) throw catalogError("EXCEL_DRIVE_FILE_UNAVAILABLE");
+    const bytes = await boundedArrayBuffer(fileRes, AMC_SYNC_MAX_BYTES);
+    const parsed = parseAmcWorkbook(bytes);
+    const sha = createHash("sha256").update(bytes).digest("hex");
+    return {
+      fileId,
+      fileName: meta.name || (isGoogleSheet ? "KTM AMC Master (Google Sheet)" : "KTM AMC Master.xlsx"),
+      mimeType: meta.mimeType || "",
+      modifiedTime: meta.modifiedTime || "",
+      remoteChecksum: meta.md5Checksum || sha,
+      bytes,
+      parsed,
+      usedServiceAccount: true
+    };
+  }
+  const exportUrl = "https://docs.google.com/spreadsheets/d/" + encodeURIComponent(fileId) + "/export?format=xlsx";
+  let res = await fetchImpl(exportUrl, { signal: abortAfter(15000), redirect: "manual" });
+  let hops = 0;
+  while (res && res.status >= 300 && res.status < 400 && hops < 4) {
+    const loc = res.headers.get("location");
+    if (!loc || !isAllowedGoogleDownloadUrl(loc)) throw catalogError("EXCEL_DRIVE_FILE_UNAVAILABLE");
+    res = await fetchImpl(loc, { signal: abortAfter(15000), redirect: "manual" });
+    hops += 1;
+  }
+  if (!res || !res.ok) throw catalogError("EXCEL_DRIVE_FILE_UNAVAILABLE");
+  const bytes = await boundedArrayBuffer(res, AMC_SYNC_MAX_BYTES);
+  const parsed = parseAmcWorkbook(bytes);
+  const sha = createHash("sha256").update(bytes).digest("hex");
+  return {
+    fileId,
+    fileName: "KTM AMC Google Sheet",
+    mimeType: "application/vnd.google-apps.spreadsheet",
+    modifiedTime: res.headers.get("last-modified") || "",
+    remoteChecksum: sha,
+    bytes,
+    parsed,
+    usedServiceAccount: false
+  };
+}
+
+export async function pushAmcWorkbookToGoogle(config, data, env = {}, options = {}) {
+  const fileId = String((config && config.fileId) || "").trim();
+  if (!/^[A-Za-z0-9_-]{12,200}$/.test(fileId)) return { pushed: false, reason: "NO_FILE_ID" };
+  let sa = null;
+  if (env && env.GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON) {
+    try { sa = JSON.parse(String(env.GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON)); } catch (_) { sa = null; }
+  }
+  if (!sa) return { pushed: false, reason: "NO_SERVICE_ACCOUNT" };
+  const fetchImpl = options.fetch || fetch;
+  let token;
+  try {
+    token = await serviceAccountToken(sa, fetchImpl, DRIVE_RW_SCOPE);
+  } catch (_) {
+    return { pushed: false, reason: "WRITE_SCOPE_UNAVAILABLE" };
+  }
+  const headers = { Authorization: "Bearer " + token };
+  const metaUrl = new URL("/drive/v3/files/" + encodeURIComponent(fileId), GOOGLE_API_ORIGIN);
+  metaUrl.searchParams.set("supportsAllDrives", "true");
+  metaUrl.searchParams.set("fields", "id,name,mimeType,modifiedTime,md5Checksum");
+  const metaRes = await fetchImpl(metaUrl.toString(), { headers, signal: abortAfter(10000), redirect: "manual" });
+  if (!metaRes.ok) return { pushed: false, reason: "DRIVE_META_FAILED" };
+  const meta = await metaRes.json();
+  if (meta.mimeType === "application/vnd.google-apps.spreadsheet") {
+    const { siteRows, taskRows, workRows, auditRows } = buildAmcWorkbookRows(data);
+    const valueRanges = [
+      { range: "Sites Master!A1", values: siteRows },
+      { range: "Visits & Cleaning!A1", values: taskRows },
+      { range: "Work & Photo Log!A1", values: workRows },
+      { range: "Audit Trail!A1", values: auditRows }
+    ];
+    const sheetInfoRes = await fetchImpl(SHEETS_API_ORIGIN + "/v4/spreadsheets/" + encodeURIComponent(fileId) + "?fields=sheets.properties.title", { headers, signal: abortAfter(10000), redirect: "manual" });
+    if (!sheetInfoRes.ok) return { pushed: false, reason: "SHEETS_WRITE_FORBIDDEN" };
+    const sheetInfo = await sheetInfoRes.json();
+    const existingTitles = new Set((sheetInfo.sheets || []).map((s) => s.properties && s.properties.title));
+    const addRequests = ["Sites Master", "Visits & Cleaning", "Work & Photo Log", "Audit Trail"]
+      .filter((t) => !existingTitles.has(t))
+      .map((title) => ({ addSheet: { properties: { title } } }));
+    if (addRequests.length) {
+      await fetchImpl(SHEETS_API_ORIGIN + "/v4/spreadsheets/" + encodeURIComponent(fileId) + ":batchUpdate", {
+        method: "POST",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ requests: addRequests }),
+        signal: abortAfter(10000),
+        redirect: "manual"
+      });
+    }
+    const batchRes = await fetchImpl(SHEETS_API_ORIGIN + "/v4/spreadsheets/" + encodeURIComponent(fileId) + "/values:batchUpdate", {
+      method: "POST",
+      headers: { ...headers, "Content-Type": "application/json" },
+      body: JSON.stringify({ valueInputOption: "USER_ENTERED", data: valueRanges }),
+      signal: abortAfter(15000),
+      redirect: "manual"
+    });
+    if (!batchRes.ok) return { pushed: false, reason: "SHEETS_BATCH_WRITE_FAILED" };
+    return { pushed: true, mode: "google_sheets_api", modifiedTime: new Date().toISOString() };
+  }
+  const bytes = buildAmcWorkbookBytes(data);
+  const uploadUrl = GOOGLE_API_ORIGIN + "/upload/drive/v3/files/" + encodeURIComponent(fileId) + "?uploadType=media&supportsAllDrives=true";
+  const upRes = await fetchImpl(uploadUrl, {
+    method: "PATCH",
+    headers: {
+      ...headers,
+      "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    },
+    body: bytes,
+    signal: abortAfter(20000),
+    redirect: "manual"
+  });
+  if (!upRes.ok) return { pushed: false, reason: "DRIVE_UPLOAD_FORBIDDEN" };
+  const upMeta = await upRes.json().catch(() => ({}));
+  return { pushed: true, mode: "drive_media", modifiedTime: upMeta.modifiedTime || new Date().toISOString(), remoteChecksum: upMeta.md5Checksum || "" };
 }

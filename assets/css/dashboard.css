@@ -4943,13 +4943,191 @@ html[data-theme="dark"] .team-subtab.on {
 @media (max-width: 1000px) {
   .amc-stats,
   .amc-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .amc-overview-grid,
+  .amc-task-cards { grid-template-columns: 1fr; }
 }
 @media (max-width: 640px) {
   .amc-stats,
   .amc-kpis { grid-template-columns: 1fr; }
   .amc-dialog-grid,
-  .amc-form-grid { grid-template-columns: 1fr; }
+  .amc-form-grid,
+  .amc-pdf-grid { grid-template-columns: 1fr; }
   .top-logout,
   .header-logout { padding: 0 9px; font-size: 11px; }
+  .amc-excel-banner,
+  .amc-report-bar { flex-direction: column; align-items: stretch; }
 }
+
+/* AMC 4-Tab Field Operations, Excel Sync & PDF Customer Service Report */
+.amc-table th,
+.amc-table td {
+  padding: 11px 10px;
+  font-size: 11.5px;
+}
+.amc-table .row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 120px;
+  max-width: 156px;
+}
+.amc-table .row-actions .btn-sm {
+  padding: 4px 8px;
+  font-size: 11px;
+}
+.amc-top-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.amc-sync-dot {
+  display: inline-block; width: 8px; height: 8px; border-radius: 50%;
+  background: var(--muted); margin-right: 4px; vertical-align: middle;
+}
+.amc-sync-dot.is-ok { background: #16a34a; }
+.amc-sync-dot.is-info { background: #2563eb; }
+.amc-sync-dot.is-warn { background: #d97706; box-shadow: 0 0 0 3px #d9770626; }
+.amc-excel-banner {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  padding: 10px 14px; margin-bottom: 14px; border-radius: 12px;
+  border: 1px solid var(--line); background: var(--surface-soft);
+}
+.amc-excel-banner.is-warn { border-color: #d9770666; background: #fef3c718; }
+.amc-excel-banner.is-info { border-color: #2563eb55; background: #eff6ff18; }
+.amc-excel-banner-copy { display: flex; flex-direction: column; gap: 2px; min-width: 220px; }
+.amc-excel-banner-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.amc-subtabs {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+  padding: 5px; margin: 0 0 14px; border-radius: 12px;
+  border: 1px solid var(--line); background: var(--surface-soft); width: fit-content; max-width: 100%;
+}
+.amc-subtab {
+  display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border-radius: 9px;
+  border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer;
+}
+.amc-subtab.active {
+  background: var(--surface); color: var(--text); box-shadow: 0 1px 2px rgba(0,0,0,0.08);
+}
+.amc-code-chip {
+  display: inline-block; padding: 1px 6px; border-radius: 6px; font-size: 10px; font-weight: 700;
+  background: var(--surface-soft); border: 1px solid var(--line); color: var(--text); letter-spacing: 0.02em;
+}
+.amc-missing-pill {
+  display: inline-block; padding: 1px 6px; border-radius: 999px; font-size: 10px; font-weight: 600;
+  background: #f59e0b22; color: #b45309; margin-left: 4px;
+}
+.amc-scope-pill {
+  display: inline-block; margin-top: 3px; padding: 2px 7px; border-radius: 999px;
+  font-size: 10px; font-weight: 600; background: #2563eb1a; color: var(--blue);
+}
+.amc-overdue-pill {
+  display: inline-block; padding: 2px 7px; border-radius: 999px; font-size: 10px; font-weight: 700;
+  background: #dc26261f; color: #dc2626;
+}
+.amc-check-pill {
+  display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 10px;
+  border: 1px solid var(--line); background: var(--surface-soft); font-size: 12px; cursor: pointer;
+}
+.amc-task-cards {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px;
+}
+.amc-task-card {
+  border: 1px solid var(--line); border-radius: 14px; padding: 14px; background: var(--surface);
+  display: flex; flex-direction: column; gap: 8px;
+}
+.amc-task-card.is-overdue { border-color: #dc262655; }
+.amc-task-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; flex-wrap: wrap; }
+.amc-task-badges { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.amc-task-meta { display: flex; flex-wrap: wrap; gap: 12px; font-size: 12px; color: var(--muted); }
+.amc-task-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.amc-hold-banner {
+  padding: 7px 10px; border-radius: 8px; background: #fef3c722; border: 1px solid #d9770644;
+  font-size: 12px; color: var(--text);
+}
+.amc-overview-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.amc-overview-list,
+.amc-coverage-list,
+.amc-work-log-list { display: grid; gap: 8px; }
+.amc-overview-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 9px 11px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-soft);
+}
+.amc-work-entry {
+  padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-soft);
+}
+.amc-work-entry-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.amc-log-photos { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.amc-log-photos img {
+  width: 64px; height: 64px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line);
+}
+.amc-report-bar { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
+.amc-report-controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.amc-report-controls select { max-width: 280px; }
+.amc-wide-dialog { max-width: min(760px, 95vw); width: 100%; }
+.amc-checklist-box {
+  margin-top: 10px; padding: 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface-soft);
+}
+.amc-checklist-box h3 { margin: 0 0 8px; font-size: 13px; }
+.amc-photo-box {
+  padding: 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface-soft);
+}
+.amc-photo-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12px; font-weight: 600; margin-bottom: 8px; }
+.amc-photo-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+.amc-photo-card {
+  display: flex; flex-direction: column; gap: 5px; padding: 6px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface);
+}
+.amc-photo-card img { width: 100%; height: 96px; object-fit: cover; border-radius: 6px; }
+.amc-quick-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip-btn {
+  padding: 4px 9px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface-soft);
+  color: var(--text); font: inherit; font-size: 11px; cursor: pointer;
+}
+.amc-work-timeline {
+  display: grid; gap: 8px; max-height: 220px; overflow: auto; margin-bottom: 10px;
+  padding: 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface-soft);
+}
+.amc-timeline-item { padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+.amc-timeline-item:last-child { border-bottom: 0; padding-bottom: 0; }
+.amc-excel-status-box {
+  padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface-soft);
+}
+
+/* Printable Customer Service Report (A4 white card) */
+.amc-report-dialog { max-width: min(860px, 96vw); width: 100%; padding: 0; overflow: hidden; }
+.amc-report-modal-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  padding: 12px 18px; border-bottom: 1px solid var(--line); background: var(--surface-soft);
+}
+.amc-printable-sheet {
+  background: #ffffff; color: #0f172a; padding: 26px 28px; max-height: 78vh; overflow: auto; font-size: 13px; line-height: 1.45;
+}
+.amc-printable-sheet h3 { margin: 18px 0 8px; font-size: 13px; text-transform: uppercase; letter-spacing: 0.04em; color: #334155; }
+.amc-pdf-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; padding-bottom: 14px; border-bottom: 2px solid #0f172a; flex-wrap: wrap; }
+.amc-pdf-brand { display: flex; align-items: center; gap: 12px; }
+.amc-pdf-brand img { height: 42px; width: auto; object-fit: contain; }
+.amc-pdf-brand h2 { margin: 0; font-size: 18px; color: #0f172a; }
+.amc-pdf-brand p { margin: 2px 0 0; font-size: 12px; color: #475569; }
+.amc-pdf-meta { text-align: right; font-size: 12px; color: #334155; }
+.amc-pdf-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 18px; margin-top: 14px; }
+.amc-pdf-grid > div { padding: 6px 10px; border: 1px solid #e2e8f0; border-radius: 6px; }
+.amc-pdf-grid .lbl { display: block; font-size: 10px; text-transform: uppercase; color: #64748b; }
+.amc-pdf-table { width: 100%; border-collapse: collapse; margin-top: 6px; }
+.amc-pdf-table th, .amc-pdf-table td { border: 1px solid #cbd5e1; padding: 7px 10px; text-align: left; font-size: 12px; }
+.amc-pdf-table th { background: #f1f5f9; }
+.amc-pdf-remarks { margin-top: 12px; padding: 10px 12px; border: 1px solid #cbd5e1; border-radius: 6px; background: #f8fafc; }
+.amc-pdf-photos { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.amc-pdf-photos figure { margin: 0; border: 1px solid #cbd5e1; border-radius: 6px; padding: 6px; }
+.amc-pdf-photos img { width: 100%; height: 120px; object-fit: cover; border-radius: 4px; display: block; }
+.amc-pdf-photos figcaption { font-size: 10px; color: #475569; margin-top: 4px; }
+.amc-pdf-hist { margin: 6px 0 0; padding-left: 18px; font-size: 12px; color: #334155; }
+.amc-pdf-sign { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; margin-top: 26px; padding-top: 14px; border-top: 1px dashed #94a3b8; }
+.amc-pdf-sign span { display: block; font-size: 11px; color: #64748b; margin-bottom: 24px; }
+
+@media print {
+  body * { visibility: hidden !important; }
+  #amcReportDialog, #amcPrintableReport, #amcPrintableReport * { visibility: visible !important; }
+  #amcReportDialog {
+    position: fixed !important; inset: 0 !important; width: 100% !important; max-width: 100% !important;
+    margin: 0 !important; border: 0 !important; box-shadow: none !important; background: #ffffff !important;
+  }
+  .amc-report-modal-bar.no-print { display: none !important; }
+  #amcPrintableReport { max-height: none !important; overflow: visible !important; padding: 12mm !important; }
+}
+
 
