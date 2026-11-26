@@ -4844,6 +4844,18 @@ html[data-theme="dark"] .team-subtab.on {
   margin-top: 18px;
 }
 
+/* Separate Settings (Profile/Security/Connections) vs Users & roles (Team/Activity/Sessions) */
+#panel-settings[data-mode="settings"] .settings-nav [data-settings="team"],
+#panel-settings[data-mode="settings"] .settings-nav [data-settings="activity"],
+#panel-settings[data-mode="settings"] .settings-nav [data-settings="sessions"] {
+  display: none;
+}
+#panel-settings[data-mode="admin"] .settings-nav [data-settings="profile"],
+#panel-settings[data-mode="admin"] .settings-nav [data-settings="security"],
+#panel-settings[data-mode="admin"] .settings-nav [data-settings="connections"] {
+  display: none;
+}
+
 /* Compact Team 6-col layout + ARS Access Control Matrix */
 .team-name-cell .contact-stack {
   margin-top: 5px;

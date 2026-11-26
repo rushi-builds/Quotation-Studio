@@ -363,10 +363,26 @@ async function runBrowserSuite(origin) {
     check('Laptop 1568x710 all 6 sidebar nav items fit inside viewport height', sidebarFitsLaptop);
     await page.screenshot({ path: path.join(shotDir, 'laptop-1568x710.png') });
 
-    // P3: Users & Access -> 6-col table + 4 roles + 8 EPC depts + ARS tab
+    // P3: Users & Access -> dedicated Users & roles view vs separate Settings view
     await page.click('#navUsers');
     await page.waitForSelector('#teamCard:not([hidden])');
     await page.waitForSelector('#teamBody tr[data-member]');
+    check('Users & roles view has distinct heading and breadcrumb', (await page.locator('#settingsHeading').textContent()).trim() === 'Users & roles' && (await page.locator('#currentPage').textContent()).trim() === 'Users & roles');
+    const adminVisibleTabs = await page.locator('.settings-nav [data-settings]').evaluateAll((els) => els.filter((e) => getComputedStyle(e).display !== 'none' && !e.hidden).map((e) => e.getAttribute('data-settings')));
+    check('Users & roles shows ONLY admin sub-tabs (team/activity/sessions)', adminVisibleTabs.join(',') === 'team,activity,sessions', adminVisibleTabs.join(','));
+    await page.screenshot({ path: path.join(shotDir, 'users-roles-1440.png') });
+
+    // Switching from Users & roles -> Settings opens Profile (Settings mode) cleanly!
+    await page.click('#navSettings');
+    await page.waitForSelector('[data-settings-section="profile"]:not([hidden])');
+    check('Settings view switches cleanly to Settings heading & Profile card', (await page.locator('#settingsHeading').textContent()).trim() === 'Settings' && (await page.locator('#currentPage').textContent()).trim() === 'Settings' && (await page.locator('#teamCard').isHidden()));
+    const settingsVisibleTabs = await page.locator('.settings-nav [data-settings]').evaluateAll((els) => els.filter((e) => getComputedStyle(e).display !== 'none' && !e.hidden).map((e) => e.getAttribute('data-settings')));
+    check('Settings shows ONLY personal/app sub-tabs (profile/security/connections)', settingsVisibleTabs.join(',') === 'profile,security,connections', settingsVisibleTabs.join(','));
+    await page.screenshot({ path: path.join(shotDir, 'settings-1440.png') });
+
+    // Switch back to Users & roles for 6-col + ARS checks
+    await page.click('#navUsers');
+    await page.waitForSelector('#teamCard:not([hidden])');
     const thTexts = await page.locator('#teamSurfaceCard thead th').allTextContents();
     check('Team table thead has 6 columns', thTexts.length === 6, `${thTexts.length}: ${JSON.stringify(thTexts)}`);
     const amRoles = await page.locator('#amRole option').evaluateAll((els) => els.map((e) => e.value));
@@ -460,7 +476,7 @@ async function runBrowserSuite(origin) {
   } finally {
     if (srv && srv.child) srv.child.kill('SIGKILL');
     if (srv && srv.dir) fs.rmSync(srv.dir, { recursive: true, force: true });
-    fs.rmSync('/tmp/qs-master-shots', { recursive: true, force: true });
+    if (!process.env.QS_KEEP_SHOTS) fs.rmSync('/tmp/qs-master-shots', { recursive: true, force: true });
   }
   process.exit(0);
 })();
