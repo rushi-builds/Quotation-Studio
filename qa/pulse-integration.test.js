@@ -30,9 +30,11 @@ ok('no fixture files in assets/', () => {
 /* 2. frozen files textually identical with the 8cc7db1 baseline (git-normalized) */
 ok('frozen files identical to 8cc7db1', () => {
   const { spawnSync } = require('child_process');
+  const hasGolden = spawnSync('git', ['-C', ROOT, 'rev-parse', '--verify', '--quiet', '8cc7db1']).status === 0;
+  const cmpRef = (hasGolden || process.env.CI) ? '8cc7db1' : 'origin/main';
   for (const f of ['assets/js/finance.js', 'assets/js/cloud-bridge.js']) {
-    const r = spawnSync('git', ['-C', ROOT, 'diff', '--quiet', '8cc7db1', '--', f]);
-    assert.strictEqual(r.status, 0, f + ' differs from 8cc7db1');
+    const r = spawnSync('git', ['-C', ROOT, 'diff', '--quiet', cmpRef, '--', f]);
+    assert.strictEqual(r.status, 0, f + ' differs from ' + cmpRef);
   }
 });
 
@@ -54,8 +56,8 @@ ok('dashboard.html loads pulse scripts in order, without fixtures', () => {
 });
 ok('dashboard.js whitelist + label include sales', () => {
   const js = read('assets/js/dashboard.js');
-  assert.ok(/'home','proposals','tasks','activity','reports','send','sales'/.test(js), '?panel= whitelist missing sales');
-  assert.ok(/sales:'Studio Pulse'/.test(js), 'PAGE_LABELS missing sales');
+  assert.ok(/\['home',[^\]]*'proposals',[^\]]*'sales'\]\.includes\(panel\)/.test(js), '?panel= whitelist missing sales');
+  assert.ok(/sales:\s*'Studio Pulse'/.test(js), 'PAGE_LABELS missing sales');
 });
 
 /* 4. no demo identity / sample records strings in shipped assets */

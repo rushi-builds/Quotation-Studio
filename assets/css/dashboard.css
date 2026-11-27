@@ -5448,5 +5448,54 @@ html[data-theme="dark"] .sec-pw-rules li.ok::before { border-color: #4ade80; bac
   margin-top: 12px;
 }
 
+/* ---------- Verified UI & Responsive Polish Fixes ---------- */
+.nowrap { white-space: nowrap; }
+#galleryLayout:has(> #galleryUploadDrawer[hidden]) {
+  grid-template-columns: minmax(0, 1fr);
+}
+.settings-profile-meta {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+#profileMailPrefsField .profile-label-row {
+  justify-content: flex-start;
+  gap: 10px;
+}
+.ars-intro > div:first-child {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+.ars-intro > div:first-child p {
+  margin: 4px 0 0;
+}
+#arsDesignerScopeBadge {
+  margin-bottom: 5px;
+}
+.workspace-content {
+  padding-bottom: 124px;
+}
+.main .gbar {
+  top: 0;
+}
+@media (max-width: 760px) {
+  .workspace-content {
+    padding-bottom: 124px;
+  }
+  .settings-profile-badges {
+    margin-left: 0;
+    flex-basis: 100%;
+  }
+  .assistant-launcher {
+    bottom: 14px;
+    right: 14px;
+    padding: 9px 13px;
+  }
+}
+@media (max-width: 640px) {
+  .quote-library .library-select {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+}
 
 

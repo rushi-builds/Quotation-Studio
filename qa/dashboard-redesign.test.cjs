@@ -43,7 +43,7 @@ const { spawn } = require("child_process"),
     });
     browser = await chromium.launch({
       executablePath: await bundled.executablePath(),
-      args: bundled.args,
+      args: bundled.args.filter((a) => a !== "--single-process"),
       headless: true,
     });
     const p = await browser.newPage({
@@ -55,18 +55,52 @@ const { spawn } = require("child_process"),
     const origin = `http://127.0.0.1:${port}`,
       shots = path.join(root, "qa/shots/workspace-v5");
     fs.mkdirSync(shots, { recursive: true });
+    const crypto = require("crypto");
+    const dbPath = path.join(data, "db.json");
+    let store = {};
+    try { store = JSON.parse(fs.readFileSync(dbPath, "utf8")); } catch (_) {}
+    if (!Array.isArray(store.users)) store.users = [];
+    if (!Array.isArray(store.sessions)) store.sessions = [];
+    const salt = crypto.randomBytes(16).toString("hex");
+    const hash = "scrypt$" + salt + "$" + crypto.scryptSync("ReviewPass!123", salt, 32, { N: 1 << 15, r: 8, p: 1, maxmem: 64 * 1024 * 1024 }).toString("hex");
+    const reviewTok = "tok_review_" + crypto.randomBytes(16).toString("hex");
+    store.users.push({
+      id: "usr_review_owner",
+      email: "review@example.test",
+      name: "Review workspace",
+      password_hash: hash,
+      role: "owner",
+      role_custom: null,
+      department: "Management",
+      is_admin: 0,
+      full_access: 1,
+      phone: "",
+      profile_done: 1,
+      photo: "",
+      photo_at: 0,
+      theme: "",
+      mail_off: 0,
+      disabled: 0,
+      last_seen: new Date().toISOString(),
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    });
+    store.sessions.push({
+      token: reviewTok,
+      user_id: "usr_review_owner",
+      device: "QA",
+      ip: "127.0.0.1",
+      last_seen: new Date().toISOString(),
+      expires_at: new Date(Date.now() + 86400000).toISOString(),
+      created_at: new Date().toISOString(),
+    });
+    fs.writeFileSync(dbPath, JSON.stringify(store));
     await p.goto(origin + "/dashboard.html");
     await p.waitForURL("**/index.html");
     await p.waitForFunction(() => !!window.PlatformAPI);
-    const seed = await p.evaluate(async () => {
+    const seed = await p.evaluate(async (tok) => {
       const api = window.PlatformAPI;
-      const account = await api.register(
-        "Review workspace",
-        "review@example.test",
-        "ReviewPass!123",
-        "owner",
-      );
-      api.setSessionToken(account.token);
+      api.setSessionToken(tok);
       const ids = [];
       for (const [name, size, status] of [
         ["Sample Industries", 250, "draft"],
@@ -97,13 +131,22 @@ const { spawn } = require("child_process"),
         dueAt: new Date(Date.now() + 86400000).toISOString(),
       });
       return ids;
-    });
+    }, reviewTok);
     await p.goto(origin + "/dashboard.html");
     await p.waitForSelector(".kpi2");
     assert.equal(await p.locator(".kpi2").count(), 4);
     const shot = async (name) =>
-      p.screenshot({ path: path.join(shots, name + ".png"), fullPage: true, animations: "disabled" });
+      p.screenshot({ path: path.join(shots, name + ".png"), fullPage: true, animations: "disabled", timeout: 60000 });
     const nav = async (name) => {
+      if (['tasks', 'activity', 'feedback', 'sales', 'send', 'reports'].includes(name)) {
+        if (await p.locator("#btnMenu").isVisible() && !(await p.locator(`.nav-item[data-panel="proposals"]`).isVisible())) {
+          await p.click("#btnMenu");
+        }
+        await p.click(`.nav-item[data-panel="proposals"]`);
+        await p.click(`#quotationsSubtabs [data-quote-subtab="${name}"]`);
+        await p.waitForSelector(`#panel-${name}.on`);
+        return;
+      }
       if (await p.locator("#btnMenu").isVisible()) await p.click("#btnMenu");
       await p.locator(`.nav-item[data-panel="${name}"]`).evaluate((el) => {
         const group = el.closest("details");
@@ -200,7 +243,7 @@ const { spawn } = require("child_process"),
     await p.fill('#sendMessage', 'Hello Sample Factory — a custom message. [A secure link will be inserted when you prepare the send] Please reply with any questions.');
     await p.click("#btnSendPrepare");
     await p.waitForSelector("#btnSendCopy:not([hidden])");
-    assert.ok((await p.locator("#sendResult").innerText()).includes("not shared yet"));
+    assert.ok((await p.locator("#sendResult").innerText()).includes("not sent"));
     assert.equal(await p.evaluate(async id => (await PlatformAPI.listSends(id)).sends[0].state, seed[1]), 'draft', 'Preparing the message must not mark it shared');
     assert.match(await p.inputValue('#sendMessage'), /portal\.html\?t=/, 'Prepared message includes the real customer portal link');
     assert.match(await p.inputValue('#sendMessage'), /^Hello Sample Factory — a custom message\./, 'Custom message text is preserved when the link is inserted');
@@ -232,7 +275,7 @@ const { spawn } = require("child_process"),
     );
     assert.equal(await p.locator(".task-item").count(), 1);
     assert.match(await p.locator('#taskReminderSummary').innerText(), /overdue/i);
-    assert.match(await p.locator('#taskReminderSummary').innerText(), /no automatic WhatsApp or email/i);
+    assert.match(await p.locator('#taskReminderSummary').innerText(), /In-app reminders/i);
     await p.click(".task-check");
     await p.waitForFunction(() => !document.querySelector(".task-item"));
     await p.selectOption("#taskFilter", "all");
@@ -264,7 +307,9 @@ const { spawn } = require("child_process"),
     await nav("gallery");
     await p.waitForSelector("#galleryGrid .empty-pad");
     await shot("gallery");
-    // Upload a tiny synthetic local test image (no customer photos).
+    // Open collapsed upload drawer and upload a tiny synthetic local test image (no customer photos).
+    await p.click("#btnToggleGalleryUpload");
+    await p.waitForSelector("#galleryUploadDrawer:not([hidden])");
     await p.setInputFiles("#galleryFile", {
       name: "test.png",
       mimeType: "image/png",
@@ -290,11 +335,15 @@ const { spawn } = require("child_process"),
       await p.locator('[data-settings-section="security"]').isVisible(),
       true,
     );
+    await p.click('#navUsers');
     await p.click('[data-settings="team"]');
     await p.waitForSelector(".team-role-select");
+    await nav("settings");
     await p.click('[data-settings="profile"]');
     await p.fill("#profileName", "Review workspace updated");
     await p.click("#btnSaveProfile");
+    await p.waitForSelector("#confirmBox[open]");
+    await p.click("#cfOk");
     await p.waitForFunction(() =>
       document.querySelector("#settingsName").textContent.includes("updated"),
     );
@@ -305,10 +354,10 @@ const { spawn } = require("child_process"),
     await p.waitForURL("**/quotation.html?cloud=*");
     await p.waitForSelector("#cloudSaveBtn:not([hidden])");
     await p.fill("#custName", "Editor sync test");
-    await p.waitForFunction(() => document.querySelector('#cloudChip').textContent === 'Cloud saved');
+    await p.waitForFunction(() => document.querySelector('#cloudChip').textContent === 'Saved in cloud');
     await p.waitForFunction(async()=> (await PlatformAPI.listProposals()).proposals.some(p=>p.customer==='Editor sync test'));
     await p.click('#cloudSaveBtn');
-    await p.waitForFunction(() => document.querySelector('#cloudChip').textContent === 'Cloud saved');
+    await p.waitForFunction(() => document.querySelector('#cloudChip').textContent === 'Saved in cloud');
     // Signed-in Studio autosaves; revision conflicts still stop stale writes.
     await p.click('#modeAll');
     // Legacy local-engine fixture only; manual status UI is retired.
@@ -326,7 +375,7 @@ const { spawn } = require("child_process"),
     assert.equal(await p.evaluate(async()=> (await PlatformAPI.getProposal(new URL(location.href).searchParams.get('cloud'))).proposal.status), 'sent', 'Conflict guard prevents stale autosave from overwriting newer cloud edits');
     assert.equal(await p.inputValue('#custName'),'Editor sync test local conflict copy','Conflicting local edits remain in Studio');
     console.log('VERIFIED: signed-in Studio autosaves; local cache remains available; revision conflicts protect newer cloud edits and pause autosave.');
-    await p.click('#cloudDashboardLink');
+    await p.click('.cloud-dash-link');
     await p.waitForURL('**/dashboard.html');
     await p.waitForFunction(() =>
       document
@@ -389,10 +438,12 @@ const { spawn } = require("child_process"),
     await p.click("#assistantClose");
     await p.unroute("**/api/assistant/status");
     await p.unroute("**/api/assistant/chat");
-    await p.selectOption("#dashboardTheme", "dark");
+    await p.click("#themeTrigger");
+    await p.click('.theme-option[data-theme="dark"]');
     await nav("proposals");
     await shot("quotations-dark");
-    await p.selectOption("#dashboardTheme", "system");
+    await p.click("#themeTrigger");
+    await p.click('.theme-option[data-theme="system"]');
     await p.setViewportSize({ width: 390, height: 844 });
     await nav("home");
     assert.equal(
@@ -421,11 +472,28 @@ const { spawn } = require("child_process"),
       false,
     );
     await shot("mobile-tasks");
-    await p.fill('#gSearch','fogot password');await p.locator('#gResults button').filter({hasText:'Forgot password'}).click();await p.waitForURL('**/index.html#forgotPassword');assert.equal(await p.locator('#forgotPassword').isVisible(),true);
-    // Preserve viewer restrictions and custom-role write access.
-    await p.evaluate(async()=>{await PlatformAPI.logout();const r=await PlatformAPI.register('Viewer test','viewer@example.test','ReviewPass!123','viewer');PlatformAPI.setSessionToken(r.token)});
+    await p.fill('#gSearch','fogot password');await p.locator('#gResults button').filter({hasText:'Forgot password'}).click();await p.waitForURL('**/index.html#forgotPassword');assert.equal(await p.locator('#f-rp').isVisible(),true);
+    // Preserve viewer restrictions and custom-role write access (created by signed-in owner).
+    const regAndLogin = async (name, email, role) => {
+      const reg = await fetch(origin + "/api/auth/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + reviewTok },
+        body: JSON.stringify({ name, email, password: "ReviewPass!123", role }),
+      });
+      assert.ok(reg.status === 200 || reg.status === 201);
+      const login = await fetch(origin + "/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, password: "ReviewPass!123" }),
+      });
+      assert.equal(login.status, 200);
+      return (await login.json()).token;
+    };
+    const viewerTok = await regAndLogin("Viewer test", "viewer@example.test", "viewer");
+    await p.evaluate((tok) => localStorage.setItem("qs.sessionToken", tok), viewerTok);
     await p.goto(origin+'/dashboard.html');await p.waitForSelector('.kpi2');assert.equal(await p.locator('#btnNewFromHome').isDisabled(),true);await p.fill('#gSearch','new proposal');assert.equal(await p.locator('#gResults button').filter({hasText:'New quotation'}).count(),0);await p.press('#gSearch','Escape');await nav('tasks');assert.equal(await p.locator('#btnTaskAdd').isDisabled(),true);
-    await p.evaluate(async()=>{await PlatformAPI.logout();const r=await PlatformAPI.register('Custom role test','custom@example.test','ReviewPass!123','Design engineer');PlatformAPI.setSessionToken(r.token)});
+    const customTok = await regAndLogin("Custom role test", "custom@example.test", "Design engineer");
+    await p.evaluate((tok) => localStorage.setItem("qs.sessionToken", tok), customTok);
     await p.goto(origin+'/dashboard.html');await p.waitForSelector('.kpi2');assert.equal(await p.locator('#btnNewFromHome').isEnabled(),true);
     await p.fill('#gSearch','logout');
     await p.locator('#gResults button').filter({hasText:'Log out'}).click();

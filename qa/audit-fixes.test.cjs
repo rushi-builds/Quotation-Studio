@@ -71,15 +71,37 @@ const api = (base, token, extraHeaders = {}) => async (method, url, body) => {
   return { status: res.status, json: jsonBody, headers: res.headers };
 };
 
-async function signup(base, email) {
+async function signup(base, dir, email, role = 'Viewer') {
+  const crypto = require('node:crypto');
+  const dbPath = path.join(dir, 'db.json');
+  let store = {};
+  try { store = JSON.parse(fs.readFileSync(dbPath, 'utf8')); } catch (_) {}
+  if (!Array.isArray(store.users)) store.users = [];
+  if (!Array.isArray(store.sessions)) store.sessions = [];
+  let adminTok = store.sessions.find((s) => s.user_id === 'usr_seed_audit')?.token;
+  if (!adminTok) {
+    const salt = crypto.randomBytes(16).toString('hex');
+    const hash = 'scrypt$' + salt + '$' + crypto.scryptSync('SeedAdmin-9!', salt, 32, { N: 1 << 15, r: 8, p: 1, maxmem: 64 * 1024 * 1024 }).toString('hex');
+    adminTok = 'tok_seed_' + crypto.randomBytes(16).toString('hex');
+    store.users.push({ id: 'usr_seed_audit', email: 'seed-audit@example.test', name: 'Seed Admin', password_hash: hash, role: 'owner', role_custom: null, department: 'Management', is_admin: 0, full_access: 1, phone: '', profile_done: 1, photo: '', photo_at: 0, theme: '', mail_off: 0, disabled: 0, last_seen: new Date().toISOString(), created_at: new Date().toISOString(), updated_at: new Date().toISOString() });
+    store.sessions.push({ token: adminTok, user_id: 'usr_seed_audit', device: 'QA', ip: '127.0.0.1', last_seen: new Date().toISOString(), expires_at: new Date(Date.now() + 86400000).toISOString(), created_at: new Date().toISOString() });
+    fs.writeFileSync(dbPath, JSON.stringify(store));
+  }
   const res = await fetch(`${base}/api/auth/register`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email, name: 'Audit', password: 'Audit-pass-9', role: 'Viewer' })
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminTok}` },
+    body: JSON.stringify({ email, name: 'Audit', password: 'Audit-pass-9', role })
   });
   const text = await res.text();
   assert.equal(res.status, 201, `signup for ${email} failed with ${res.status}: ${text.slice(0, 300)}`);
-  return JSON.parse(text);
+  const login = await fetch(`${base}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, password: 'Audit-pass-9' })
+  });
+  const ljson = await login.json();
+  assert.equal(login.status, 200, `login for ${email} failed: ${login.status}`);
+  return ljson;
 }
 
 (async () => {
@@ -122,7 +144,7 @@ async function signup(base, email) {
     });
     t('foreign-Origin register → 403 ORIGIN_BLOCKED',
       cross.status === 403 && cross.json && cross.json.code === 'ORIGIN_BLOCKED', cross.status);
-    const me = await signup(base, 'owner@example.com');
+    const me = await signup(base, srv.dir, 'owner@example.com');
     /* Fresh signups are viewers (least privilege); promote the seeded user to
        owner in the temp store so the write-path assertions can run. */
     {

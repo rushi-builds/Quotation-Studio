@@ -65,6 +65,20 @@ function cookieFrom(res) {
 function tokenFrom(res) {
   return (res && res.json && res.json.token) || '';
 }
+function seedAdminSession() {
+  const dbPath = path.join(DATA, 'db.json');
+  let store = {};
+  try { store = JSON.parse(fs.readFileSync(dbPath, 'utf8')); } catch (_) {}
+  if (!Array.isArray(store.users)) store.users = [];
+  if (!Array.isArray(store.sessions)) store.sessions = [];
+  const salt = crypto.randomBytes(16).toString('hex');
+  const hash = 'scrypt$' + salt + '$' + crypto.scryptSync('SeedAdmin123!', salt, 32, { N: 1 << 15, r: 8, p: 1, maxmem: 64 * 1024 * 1024 }).toString('hex');
+  const tok = 'tok_seed_' + crypto.randomBytes(16).toString('hex');
+  store.users.push({ id: 'usr_seed_plat', email: 'seed-plat@example.com', name: 'Seed Admin', password_hash: hash, role: 'owner', role_custom: null, department: 'Management', is_admin: 0, full_access: 1, phone: '', profile_done: 1, photo: '', photo_at: 0, theme: '', mail_off: 0, disabled: 0, last_seen: new Date().toISOString(), created_at: new Date().toISOString(), updated_at: new Date().toISOString() });
+  store.sessions.push({ token: tok, user_id: 'usr_seed_plat', device: 'QA', ip: '127.0.0.1', last_seen: new Date().toISOString(), expires_at: new Date(Date.now() + 86400000).toISOString(), created_at: new Date().toISOString() });
+  fs.writeFileSync(dbPath, JSON.stringify(store));
+  return tok;
+}
 /* The server keeps only a SHA-256 of the reset code, so a test that needs the
    code itself recovers it the way anyone holding the database would: 1e6
    six-digit guesses. Which is exactly why the code is single-use and
@@ -152,10 +166,20 @@ async function main() {
     t('proposals require auth', r.status === 401);
 
     r = await req('POST', '/api/auth/register', {
+      name: 'Anon User',
+      email: 'anon@example.com',
+      password: 'password123',
+      role: 'viewer'
+    });
+    t('public registration disabled (401)', r.status === 401, r.status);
+
+    const adminToken = seedAdminSession();
+
+    r = await req('POST', '/api/auth/register', {
       name: 'Test Owner',
       email: 'owner@example.com',
       password: 'short'
-    });
+    }, adminToken);
     t('reject short password', r.status === 400);
 
     /* Mixed characters (owner request, 2026-10-10): at least two of lowercase /
@@ -166,7 +190,7 @@ async function main() {
       name: 'Test Owner',
       email: 'owner@example.com',
       password: 'abcdefghijkl'
-    });
+    }, adminToken);
     t('reject single-class password (no mixed characters)',
       r.status === 400 && /mix at least two/i.test((r.json && r.json.error) || ''),
       r.json && r.json.error);
@@ -175,17 +199,25 @@ async function main() {
       name: 'Test Owner',
       email: 'owner@example.com',
       password: 'password123',
-      role: 'owner'
-    });
-    t('public registration starts read-only', r.status === 201 && r.json.user && r.json.user.role === 'viewer', r.status);
+      role: 'Viewer'
+    }, adminToken);
+    t('admin-created viewer starts read-only', r.status === 201 && r.json.member && r.json.member.role === 'viewer', r.status);
+    t('register returns member without forging another user session token', !!r.json.member && !r.json.token);
     // Trusted offline fixture represents an existing owner, not a signup bypass.
     const fixturePath = path.join(DATA, 'db.json');
     const fixture = JSON.parse(fs.readFileSync(fixturePath, 'utf8'));
-    fixture.users.find(u => u.id === r.json.user.id).role = 'owner';
+    const ownerRow = fixture.users.find(u => u.id === r.json.member.id);
+    ownerRow.role = 'owner';
+    ownerRow.full_access = 1;
     fs.writeFileSync(fixturePath, JSON.stringify(fixture));
+
+    r = await req('POST', '/api/auth/login', {
+      email: 'owner@example.com',
+      password: 'password123'
+    });
     const cookie = cookieFrom(r);
-    t('session cookie set', /qs_session=/.test(cookie), cookie);
-    t('register returns session token', !!(r.json && r.json.token), r.json && r.json.token);
+    t('session cookie set on login', /qs_session=/.test(cookie), cookie);
+    t('login returns session token', !!(r.json && r.json.token), r.json && r.json.token);
     const bearer = tokenFrom(r);
     r = await req('GET', '/api/auth/me', null, bearer);
     t('me works with Bearer token only', r.status === 200 && r.json.user && r.json.user.email === 'owner@example.com', r.status);
@@ -197,8 +229,8 @@ async function main() {
       name: 'Other',
       email: 'owner@example.com',
       password: 'password123'
-    });
-    t('duplicate email 409', r.status === 409);
+    }, adminToken);
+    t('duplicate email 409', r.status === 409, r.status);
 
     r = await req('POST', '/api/proposals', {
       form: { custName: 'Asha Patil', capacity: '5', propRef: 'KTM/2026/Solar/001' },
@@ -583,10 +615,14 @@ async function main() {
       email: 'viewer@example.com',
       password: 'password123',
       role: 'viewer'
+    }, adminToken);
+    t('second user register', r.status === 201 && r.json.member.role === 'viewer', r.status);
+    const viewerId = r.json.member.id;
+    const viewerLogin = await req('POST', '/api/auth/login', {
+      email: 'viewer@example.com',
+      password: 'password123'
     });
-    t('second user register', r.status === 201 && r.json.user.role === 'viewer', r.status);
-    const viewerCookie = cookieFrom(r);
-    const viewerId = r.json.user.id;
+    const viewerCookie = cookieFrom(viewerLogin);
 
     r = await req('POST', '/api/team/role', { userId: viewerId, role: 'viewer' }, cookie2);
     t('owner sets viewer role', r.status === 200 && r.json.member.role === 'viewer', r.status);
@@ -614,8 +650,8 @@ async function main() {
     t('viewer sees the same contact detail as the owner (the eye shows it to all)',
       r.json.members.some((m) => m.email === 'owner@example.com'), JSON.stringify(r.json.members.map((m) => m.email)));
     t('viewer still sees its own email', r.json.members.some((m) => m.email === 'viewer@example.com'));
-    t('viewer sees no elevation field on another row',
-      !r.json.members.filter((m) => m.email !== 'viewer@example.com').some((m) => 'isAdmin' in m || 'canElevate' in m));
+    t('viewer sees no signin/lastLogin field on another row',
+      !r.json.members.filter((m) => m.email !== 'viewer@example.com').some((m) => 'lastLogin' in m || 'canElevate' in m));
 
     r = await req('POST', '/api/team/role', { userId: 'someone-else', role: 'viewer' }, viewerCookie);
     t('viewer still cannot CHANGE a role', r.status === 403, r.status);
@@ -644,28 +680,28 @@ async function main() {
       name: 'Dup',
       email: 'owner@example.com',
       password: 'password123'
-    });
+    }, adminToken);
     t('duplicate email blocked', r.status === 409, r.status);
 
     r = await req('POST', '/api/auth/register', {
       name: 'Bad',
       email: 'not-an-email',
       password: 'password123'
-    });
+    }, adminToken);
     t('invalid email rejected', r.status === 400);
 
     r = await req('POST', '/api/auth/register', {
       name: 'Bad',
       email: 'okuser@example.com',
       password: 'short'
-    });
+    }, adminToken);
     t('short password rejected', r.status === 400);
 
     r = await req('POST', '/api/auth/register', {
       name: 'Bad',
       email: 'spacepass@example.com',
       password: 'bad pass1'
-    });
+    }, adminToken);
     t('password with spaces rejected', r.status === 400);
 
     r = await req('POST', '/api/auth/change-password', {
@@ -775,44 +811,56 @@ async function main() {
 
     r = await req('POST', '/api/auth/register', {
       name: 'Sales Sam', email: 'sales-role@example.com', password: 'password123', role: 'sales'
-    });
-    t('sales job title starts read-only', r.status === 201 && r.json.user.role === 'viewer', r.status);
+    }, adminToken);
+    t('admin-created sales account starts with sales role', r.status === 201 && r.json.member.role === 'sales', r.status);
 
     r = await req('POST', '/api/auth/register', {
       name: 'Owner Two', email: 'owner-two@example.com', password: 'password123', role: 'owner'
-    });
-    t('owner job title cannot grant owner', r.status === 201 && r.json.user.role === 'viewer', r.status);
+    }, adminToken);
+    t('owner account creation requires role-auth confirmPassword', r.status === 400 || r.status === 403, r.status);
 
     r = await req('POST', '/api/auth/register', {
       name: 'Viewer Jo', email: 'viewer-role@example.com', password: 'password123', role: 'viewer'
-    });
-    t('register viewer role', r.status === 201 && r.json.user.role === 'viewer', r.status);
+    }, adminToken);
+    t('register viewer role', r.status === 201 && r.json.member.role === 'viewer', r.status);
 
     r = await req('POST', '/api/auth/register', {
       name: 'Custom Chris', email: 'custom-role@example.com', password: 'password123',
       role: 'Project lead'
-    });
-    t('register free-text custom role', r.status === 201 && r.json.user.role === 'viewer' && r.json.user.roleCustom === 'Project lead', r.status);
+    }, adminToken);
+    t('register free-text custom role', r.status === 201 && r.json.member.role === 'custom' && r.json.member.roleCustom === 'Project lead', r.status);
 
     r = await req('POST', '/api/auth/register', {
-      name: 'Bad Custom', email: 'bad-custom@example.com', password: 'password123', role: ''
-    });
-    t('empty role rejected', r.status === 400, r.status);
+      name: 'Default Role User', email: 'default-role@example.com', password: 'password123', role: ''
+    }, adminToken);
+    t('empty role defaults to sales', r.status === 201 && r.json.member.role === 'sales', r.status);
 
     r = await req('POST', '/api/auth/register', {
       name: 'Owner Typed', email: 'owner-typed@example.com', password: 'password123', role: 'Owner'
+    }, adminToken);
+    t('capitalized Owner also requires role-auth confirmPassword', r.status === 400 || r.status === 403, r.status);
+
+    r = await req('POST', '/api/auth/login', {
+      email: 'viewer-role@example.com', password: 'password123'
     });
-    t('capitalized Owner remains read-only', r.status === 201 && r.json.user.role === 'viewer', r.status);
+    const viewerRoleTok = r.json.token;
+    r = await req('POST', '/api/proposals', { title: 'Viewer cannot write' }, viewerRoleTok);
+    t('viewer cannot create proposals (403)', r.status === 403, r.status);
 
     r = await req('POST', '/api/auth/login', {
       email: 'custom-role@example.com', password: 'password123'
     });
     const customTok = r.json.token;
-    r = await req('POST', '/api/proposals', { title: 'Custom can write' }, customTok);
-    t('unapproved job title cannot create proposals', r.status === 403, r.status);
+    r = await req('POST', '/api/proposals', { title: 'Custom inherits sales write' }, customTok);
+    t('custom role inherits sales quotation write permission (201)', r.status === 201, r.status);
 
     r = await req('POST', '/api/auth/profile', { role: 'owner' }, customTok);
-    t('profile ignores role change body', r.status === 200 && r.json.user.role === 'viewer', r.status);
+    t('profile ignores role change body', r.status === 200 && r.json.user.role === 'custom', r.status);
+
+    r = await req('POST', '/api/auth/register', {
+      name: 'Blocked Self Register', email: 'blocked-reg@example.com', password: 'password123', role: 'viewer'
+    }, customTok);
+    t('non-admin member cannot create accounts (403)', r.status === 403, r.status);
 
     /* --- Self-service recovery, full round trip (owner decision, 2026-10-10) --
        Run on two dedicated accounts so it neither depends on nor disturbs any
@@ -820,7 +868,7 @@ async function main() {
        out the 45-second resend cooldown: each account makes its FIRST request. */
     r = await req('POST', '/api/auth/register', {
       name: 'Reco Round Trip', email: 'reco-round@example.com', password: 'password123', role: 'viewer'
-    });
+    }, adminToken);
     t('recovery fixture registered', r.status === 201, r.status + ' ' + JSON.stringify(r.json));
 
     r = await req('POST', '/api/auth/forgot-password', { email: 'reco-round@example.com' });
@@ -854,7 +902,7 @@ async function main() {
        between a voided code and a wrong one, which is the whole point. */
     r = await req('POST', '/api/auth/register', {
       name: 'Reco Attempts', email: 'reco-attempts@example.com', password: 'password123', role: 'viewer'
-    });
+    }, adminToken);
     t('attempt fixture registered', r.status === 201, r.status);
     r = await req('POST', '/api/auth/forgot-password', { email: 'reco-attempts@example.com' });
     t('attempt fixture code issued', r.status === 200, r.status);

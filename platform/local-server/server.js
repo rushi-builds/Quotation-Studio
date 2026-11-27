@@ -764,6 +764,7 @@ function logActivity(db, req, actor, action, targetType, targetId, targetName, d
   });
   /* Keep last 500 entries to bound file size. */
   if (db.activity_logs.length > 500) db.activity_logs.length = 500;
+  touchSyncState(db, 'activity');
 }
 
 function newAccessTokenRaw() {
@@ -4314,6 +4315,7 @@ async function handleApi(req, res, url) {
       const payload=method==='POST'?await readBody(req):{};
       const current=requireUser(req,loadDb());
       const result=await accessService.handleWorkspace({store:accessStore,actor:accessActor(current),route:parts.slice(1),method,body:payload});
+      if(method==='POST'&&result.status<400){const sdb=loadDb();touchSyncState(sdb,'team');touchSyncState(sdb,'notifications');saveDb(sdb);}
       return sendJson(res,result.status,result.body);
     }
     if(accessService.companyRoute(parts)&&!await accessService.membershipAccess(accessStore,accessActor(user))){
@@ -6000,6 +6002,7 @@ async function handleApi(req, res, url) {
       if (!currentToken) return sendJson(res, 401, { error: 'Not signed in' });
       const revoked = revokeUserSessions(db, user.id, currentToken);
       logActivity(db, req, user, 'session.revoke_others', 'user', user.id, user.name, 'Signed out all other devices');
+      touchSyncState(db, 'team');
       saveDb(db);
       return sendJson(res, 200, { ok: true, revoked });
     }
@@ -6017,6 +6020,7 @@ async function handleApi(req, res, url) {
       const match = matches[0];
       db.sessions = (db.sessions || []).filter((s) => s.token !== match.token);
       logActivity(db, req, user, 'session.self_logout', 'session', match.token.slice(0, 8), user.name, 'Signed out device');
+      touchSyncState(db, 'team');
       saveDb(db);
       return sendJson(res, 200, { ok: true, self: Boolean(currentToken && match.token === currentToken) });
     }
@@ -6058,6 +6062,7 @@ async function handleApi(req, res, url) {
       const match = matches[0];
       db.sessions = (db.sessions || []).filter((s) => s.token !== match.token);
       logActivity(db, req, user, 'session.force_logout', 'session', match.token.slice(0, 8), '', 'Forced logout');
+      touchSyncState(db, 'team');
       saveDb(db);
       return sendJson(res, 200, { ok: true, self: Boolean(currentToken && match.token === currentToken) });
     }

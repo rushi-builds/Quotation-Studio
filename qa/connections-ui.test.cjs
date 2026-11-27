@@ -40,14 +40,34 @@ function check(name, condition, detail = '') {
       child.once('error', error => { clearTimeout(timeout); reject(error); });
       child.once('exit', code => { clearTimeout(timeout); reject(Error('Local platform exited: ' + code)); });
     });
+    const reserve2 = net.createServer();
+    const adminToken = (() => {
+      const crypto = require('node:crypto');
+      const dbPath = path.join(data, 'db.json');
+      let store = {};
+      try { store = JSON.parse(fs.readFileSync(dbPath, 'utf8')); } catch (_) {}
+      if (!Array.isArray(store.users)) store.users = [];
+      if (!Array.isArray(store.sessions)) store.sessions = [];
+      const salt = crypto.randomBytes(16).toString('hex');
+      const hash = 'scrypt$' + salt + '$' + crypto.scryptSync('SeedConnAdmin!123', salt, 32, { N: 1 << 15, r: 8, p: 1, maxmem: 64 * 1024 * 1024 }).toString('hex');
+      const tok = 'tok_conn_' + crypto.randomBytes(16).toString('hex');
+      store.users.push({ id: 'usr_seed_conn', email: 'seed-conn@example.test', name: 'Seed Admin', password_hash: hash, role: 'owner', role_custom: null, department: 'Management', is_admin: 0, full_access: 1, phone: '', profile_done: 1, photo: '', photo_at: 0, theme: '', mail_off: 0, disabled: 0, last_seen: new Date().toISOString(), created_at: new Date().toISOString(), updated_at: new Date().toISOString() });
+      store.sessions.push({ token: tok, user_id: 'usr_seed_conn', device: 'QA', ip: '127.0.0.1', last_seen: new Date().toISOString(), expires_at: new Date(Date.now() + 86400000).toISOString(), created_at: new Date().toISOString() });
+      fs.writeFileSync(dbPath, JSON.stringify(store));
+      return tok;
+    })();
     const sessions = {};
     for (const role of ['owner', 'sales', 'viewer']) {
       const email = `connections-${role}@example.test`;
       const password = 'Disposable-Review!123';
-      const reg = await api('POST', '/api/auth/register', { name: 'Connections review ' + role, email, password, role: 'Sales' });
+      const regRes = await fetch(origin + '/api/auth/register', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + adminToken }, body: JSON.stringify({ name: 'Connections review ' + role, email, password, role: 'Sales' }) });
+      assert.ok(regRes.ok, `fixture API /api/auth/register: ${regRes.status}`);
+      const reg = await regRes.json();
       const dbPath = path.join(data, 'db.json');
       const store = JSON.parse(fs.readFileSync(dbPath, 'utf8'));
-      store.users.find(user => user.id === reg.user.id).role = role;
+      const row = store.users.find(user => user.id === reg.member.id);
+      row.role = role;
+      if (role === 'owner') row.full_access = 1;
       fs.writeFileSync(dbPath, JSON.stringify(store));
       sessions[role] = (await api('POST', '/api/auth/login', { email, password })).token;
     }
@@ -74,8 +94,8 @@ function check(name, condition, detail = '') {
     await p.waitForSelector('#panel-settings.on #settingsConnections:not([hidden])');
     await p.waitForFunction(() => window.__businessPulseReady === true);
     record = true;
-    const nav = await p.locator('.settings-nav [data-settings]').allTextContents();
-    check('Connections is directly below Team & roles', nav.map(text => text.replace('→', '').trim()).join('|') === 'Profile|Security|Team & roles|Connections');
+    const nav = await p.locator('.settings-nav [data-settings]:visible').allTextContents();
+    check('Connections is in Settings navigation', nav.map(text => text.replace('→', '').trim()).join('|') === 'Profile|Security|Connections');
     check('one and only one Connections section exists', await p.locator('[data-settings-section="connections"]').count() === 1);
     check('deep link selects accessible Settings navigation state', await p.locator('[data-settings="connections"]').getAttribute('aria-current') === 'page');
     check('eight service cards, not fabricated account records', await p.locator('.sc-service').count() === 8);
@@ -125,12 +145,12 @@ function check(name, condition, detail = '') {
     await p.locator('.sc-access summary').click();
     check('privacy rules labelled future requirements, not granted permissions', /requirements for future connections/.test(await p.locator('.sc-access-body').textContent()));
 
-    for (const name of ['profile', 'security', 'team', 'connections']) {
+    for (const name of ['profile', 'security', 'connections']) {
       await p.click(`[data-settings="${name}"]`);
       check(`${name} navigation shows only one Settings section`, await p.locator('[data-settings-section]:visible').count() === 1 && await p.locator(`[data-settings-section="${name}"]`).isVisible());
     }
-    await p.click('.side-nav .nav-group > summary');
-    await p.click('.side-nav [data-panel="sales"]');
+    await p.click('.side-nav button[data-panel="proposals"]');
+    await p.click('#quoteSubtabPulse');
     await p.click('#ghTabs [data-bi-tab="connections"]');
     check('Pulse exposes read-only channel status', await p.locator('.sc-pulse-status').isVisible());
     check('Pulse has no duplicate management cards, storage form or setup controls', await p.locator('#panel-sales .bi-connections,#panel-sales .pg-add-card,#panel-sales .pulse-storage-card,#biConnectionForm').count() === 0);
@@ -151,7 +171,8 @@ function check(name, condition, detail = '') {
       await p.setViewportSize({ width, height });
       await p.goto(origin + '/dashboard.html?panel=settings&section=connections');
       await p.waitForSelector('#settingsConnections .sc-service');
-      await p.selectOption('#dashboardTheme', appearance);
+      await p.click('#themeTrigger');
+      await p.click(`.theme-option[data-theme="${appearance}"]`);
       check(`${appearance} appearance is respected`, await p.locator('html').getAttribute('data-appearance') === appearance);
       const overflow = await p.evaluate(() => ({ width: innerWidth, scroll: document.documentElement.scrollWidth, offenders: [...document.querySelectorAll('#panel-settings *')].filter(element => element.getBoundingClientRect().right > innerWidth + 1 && element.getBoundingClientRect().width > 0).slice(0, 8).map(element => ({ tag: element.tagName, class: element.className, right: element.getBoundingClientRect().right })) }));
       check(`${appearance} layout has no horizontal overflow`, overflow.scroll <= overflow.width, JSON.stringify(overflow));

@@ -116,10 +116,25 @@ async function loadPage(base, pagePath, { cookie = '', preset = null } = {}) {
   try {
     const { base } = srv;
 
-    /* Seed one account for the sign-in round-trip. */
+    /* Seed an admin and register one account for the sign-in round-trip. */
+    const seedTok = (() => {
+      const crypto = require('node:crypto');
+      const dbPath = path.join(srv.dir, 'db.json');
+      let store = {};
+      try { store = JSON.parse(fs.readFileSync(dbPath, 'utf8')); } catch (_) {}
+      if (!Array.isArray(store.users)) store.users = [];
+      if (!Array.isArray(store.sessions)) store.sessions = [];
+      const salt = crypto.randomBytes(16).toString('hex');
+      const hash = 'scrypt$' + salt + '$' + crypto.scryptSync('SeedAdmin-9!', salt, 32, { N: 1 << 15, r: 8, p: 1, maxmem: 64 * 1024 * 1024 }).toString('hex');
+      const tok = 'tok_dom_' + crypto.randomBytes(16).toString('hex');
+      store.users.push({ id: 'usr_seed_dom', email: 'seed-dom@example.test', name: 'Seed Admin', password_hash: hash, role: 'owner', role_custom: null, department: 'Management', is_admin: 0, full_access: 1, phone: '', profile_done: 1, photo: '', photo_at: 0, theme: '', mail_off: 0, disabled: 0, last_seen: new Date().toISOString(), created_at: new Date().toISOString(), updated_at: new Date().toISOString() });
+      store.sessions.push({ token: tok, user_id: 'usr_seed_dom', device: 'QA', ip: '127.0.0.1', last_seen: new Date().toISOString(), expires_at: new Date(Date.now() + 86400000).toISOString(), created_at: new Date().toISOString() });
+      fs.writeFileSync(dbPath, JSON.stringify(store));
+      return tok;
+    })();
     const seeded = await fetch(`${base}/api/auth/register`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${seedTok}` },
       body: JSON.stringify({
         email: 'dom@example.test', name: 'Dom User',
         password: 'Dom-pass-9', role: 'Viewer'

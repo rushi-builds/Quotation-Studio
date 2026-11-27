@@ -595,6 +595,8 @@
     $('dash').classList.remove('nav-open');
     if ($('btnMenu')) $('btnMenu').setAttribute('aria-expanded','false');
     if ($('sidebarBackdrop')) $('sidebarBackdrop').hidden = true;
+    if (typeof window.scrollTo === 'function' && !/jsdom/i.test(navigator.userAgent || '')) window.scrollTo(0, 0);
+    document.querySelector('.main')?.scrollTo?.(0, 0);
     if (preferId && name === 'send') fillSendSelect(preferId);
     if (preferId && name === 'publish') fillPublishSelect(preferId);
     document.querySelectorAll('.panel').forEach((p) => p.classList.remove('on'));
@@ -671,7 +673,7 @@
     if (section === 'team' && canManage()) {
       refreshTeamPanel();
       if ($('teamTabArs')?.classList.contains('on')) refreshArsPanel();
-      if ($('teamTabRequests')?.classList.contains('on')) loadAccessRequests();
+      loadAccessRequests();
     }
     if (section === 'activity' && canManage()) loadActivityLog();
     if (section === 'sessions' && canManage()) loadSessions();
@@ -3491,6 +3493,9 @@
     'auth.avatar_removed': 'Profile photo removed',
     'auth.theme_changed': 'Theme updated',
     'auth.mail_off_changed': 'Mail notifications updated',
+    'mail.paused': 'Work mail paused',
+    'mail.enabled': 'Work mail enabled',
+    'mail.restored': 'Work mail restored',
     'auth.password_changed': 'Password changed',
     'member.created': 'Account created',
     'member.deleted': 'Account deleted',
@@ -3502,24 +3507,41 @@
     'access.granted': 'Full access granted',
     'access.revoked': 'Full access revoked',
     'ars.saved': 'Access policy saved',
+    'ars.rules_saved': 'Access policy saved',
     'ars.department_updated': 'Department access saved',
     'ars.individual_updated': 'Member access override',
     'ars.control_added': 'Custom control added',
     'ars.control_removed': 'Custom control removed',
     'ars.dept_added': 'Custom department added',
+    'ars.dept_removed': 'Custom department removed',
     'ars.role_added': 'Custom role added',
+    'ars.role_removed': 'Custom role removed',
     'access_request.created': 'Access requested',
     'access_request.approved': 'Access approved',
     'access_request.denied': 'Access denied',
+    'access_request.mail_restored': 'Work mail restored',
     'session.force_logout': 'Force logout',
+    'session.self_logout': 'Signed out device',
     'session.self_revoked': 'Signed out device',
+    'session.revoke_others': 'Signed out other devices',
     'sessions.self_revoked_others': 'Signed out other devices',
     'team.bulk_role': 'Bulk role change',
     'team.bulk_access': 'Bulk access change',
+    'team.bulk_enable': 'Bulk enable accounts',
+    'team.bulk_disable': 'Bulk disable accounts',
     'team.bulk_delete': 'Bulk delete',
     'role.auth_password_changed': 'Role password changed',
     'role.auth_failed': 'Role unlock failed',
     'role.auth_locked': 'Role unlock locked',
+    'amc.created': 'AMC site added',
+    'amc.updated': 'AMC site updated',
+    'amc.visit_logged': 'AMC visit logged',
+    'amc.deleted': 'AMC site deleted',
+    'amc.task_assigned': 'AMC visit assigned',
+    'amc.work_visit': 'AMC visit work logged',
+    'amc.work_cleaning': 'AMC cleaning logged',
+    'amc.excel_imported': 'AMC Excel imported',
+    'amc.excel_synced': 'AMC Sheet synced',
     'proposal.created': 'Quotation created',
     'proposal.status_changed': 'Quotation status updated',
     'proposal.duplicated': 'Quotation duplicated',
@@ -3534,6 +3556,18 @@
     'task.created': 'Follow-up created',
     'task.updated': 'Follow-up updated',
     'task.deleted': 'Follow-up deleted'
+  };
+  const ACTIVITY_TARGET_LABEL = {
+    allProposals: 'All Quotations View',
+    quotationsWrite: 'Edit Quotations',
+    exportShare: 'Share & PDF Export',
+    amcSitesWrite: 'Manage AMC Sites',
+    amcTasksAssign: 'Assign AMC Visits',
+    amcWorkRecord: 'Field Work Logs',
+    galleryWrite: 'Upload Project Gallery',
+    analytics: 'Analytics & Pulse',
+    teamAccess: 'Team Delegate',
+    login: 'Portal Access'
   };
 
   function wireActivityFilters() {
@@ -3609,11 +3643,12 @@
           ? t.toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
           : '—';
         const action = ACTIVITY_ACTION_LABEL[e.action] || e.action || '—';
+        const target = ACTIVITY_TARGET_LABEL[e.targetName] || e.targetName || '—';
         return '<tr>' +
-          '<td class="muted micro">' + escapeHtml(time) + '</td>' +
+          '<td class="muted micro nowrap">' + escapeHtml(time) + '</td>' +
           '<td><strong>' + escapeHtml(e.actorName || '—') + '</strong><br><span class="muted micro">' + escapeHtml(e.actorEmail || '') + '</span></td>' +
           '<td>' + escapeHtml(action) + '</td>' +
-          '<td>' + escapeHtml(e.targetName || '—') + '</td>' +
+          '<td>' + escapeHtml(target) + '</td>' +
           '<td class="muted micro">' + escapeHtml(e.detail || '') + '</td>' +
           '<td class="muted micro">' + escapeHtml(e.ip || '') + '</td>' +
         '</tr>';
@@ -5223,7 +5258,7 @@
         return '<label class="ars-switch-card' + (checked ? ' is-on' : '') + (locked ? ' is-locked' : '') + '">' +
           '<div class="ars-switch-meta">' +
             '<strong>' + escapeHtml(ctrl.label) + '</strong>' +
-            '<span class="muted micro">' + escapeHtml(ctrl.desc || '') + '</span>' +
+            '<span class="muted micro">' + escapeHtml(ctrl.description || ctrl.desc || '') + '</span>' +
           '</div>' +
           '<div class="ars-switch-right">' +
             (ctrl.isCustomControl ? '<button type="button" class="ars-ctrl-del" data-del-ctrl="' + escapeHtml(ctrl.key) + '" title="Delete control" aria-label="Delete control">×</button>' : '') +
@@ -5891,7 +5926,7 @@
         return;
       }
       const changed = [];
-      ['proposals', 'tasks', 'amc', 'feedback', 'gallery', 'activity', 'team'].forEach((k) => {
+      ['proposals', 'tasks', 'amc', 'feedback', 'gallery', 'activity', 'team', 'notifications'].forEach((k) => {
         if (tokens[k] && tokens[k] !== lastSyncTokens[k]) changed.push(k);
       });
       lastSyncTokens = Object.assign({}, tokens);
@@ -5899,9 +5934,9 @@
       for (const scope of changed) await applySyncScope(scope, true);
     } catch (err) {
       if (err && err.status === 401) {
-        showAuth();
         setAuthMode('login');
         showAuthError('Your session expired. Please sign in again.');
+        showAuth();
       }
     } finally {
       syncInFlight = false;
@@ -5935,11 +5970,46 @@
     if (scope === 'feedback' && window.QSFeedback && $('panel-feedback')?.classList.contains('on')) {
       window.QSFeedback.open();
     }
-    if (scope === 'activity' && $('panel-activity')?.classList.contains('on')) {
-      await refreshActivityPanel();
+    if (scope === 'notifications') {
+      if ($('panel-activity')?.classList.contains('on')) await refreshActivityPanel();
+      else await refreshAll();
     }
-    if (scope === 'team' && canManage() && $('teamCard') && !document.querySelector('[data-settings-section="team"]')?.hidden) {
-      await refreshTeamPanel();
+    if (scope === 'activity') {
+      if ($('panel-activity')?.classList.contains('on')) await refreshActivityPanel();
+      if (canManage() && $('activityCard') && !document.querySelector('[data-settings-section="activity"]')?.hidden) {
+        await loadActivityLog();
+      }
+    }
+    if (scope === 'team') {
+      try {
+        const freshUser = await api.currentUser();
+        if (freshUser) {
+          user = freshUser;
+          showApp();
+          syncProfileMailControls();
+          if (!document.querySelector('[data-settings-section="profile"]')?.hidden) {
+            renderProfileAccessCard();
+          }
+        }
+      } catch (err) {
+        if (err && err.status === 401) { showAuth(); return; }
+      }
+      if (canManage()) {
+        if ($('teamCard') && !document.querySelector('[data-settings-section="team"]')?.hidden) {
+          await refreshTeamPanel();
+          if ($('teamTabArs')?.classList.contains('on')) await refreshArsPanel();
+          await loadAccessRequests();
+        }
+        if ($('activityCard') && !document.querySelector('[data-settings-section="activity"]')?.hidden) {
+          await loadActivityLog();
+        }
+        if ($('sessionsCard') && !document.querySelector('[data-settings-section="sessions"]')?.hidden) {
+          await loadSessions();
+        }
+      }
+      if ($('settingsConnections') && !document.querySelector('[data-settings-section="connections"]')?.hidden) {
+        document.dispatchEvent(new CustomEvent('qs:workspace-sync'));
+      }
     }
   }
 

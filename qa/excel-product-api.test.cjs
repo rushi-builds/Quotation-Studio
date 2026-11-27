@@ -6,7 +6,23 @@ const os = require('node:os');
 const path = require('node:path');
 const net = require('node:net');
 const { spawn } = require('node:child_process');
-const { randomUUID } = require('node:crypto');
+const { randomUUID, scryptSync, randomBytes } = require('node:crypto');
+
+function seedOwnerSession(dataDir) {
+  const dbPath = path.join(dataDir, 'db.json');
+  let store = {};
+  try { store = JSON.parse(fs.readFileSync(dbPath, 'utf8')); } catch (_) {}
+  if (!Array.isArray(store.users)) store.users = [];
+  if (!Array.isArray(store.sessions)) store.sessions = [];
+  const salt = randomBytes(16).toString('hex');
+  const hash = 'scrypt$' + salt + '$' + scryptSync('SeedAdmin-123!', salt, 32, { N: 1 << 15, r: 8, p: 1, maxmem: 64 * 1024 * 1024 }).toString('hex');
+  const adminId = 'usr_seed_admin';
+  const adminToken = 'tok_seed_' + randomBytes(16).toString('hex');
+  store.users.push({ id: adminId, email: 'seed-admin@example.test', name: 'Seed Admin', password_hash: hash, role: 'admin', role_custom: null, department: 'Management', is_admin: 1, full_access: 1, phone: '', profile_done: 1, photo: '', photo_at: 0, theme: '', mail_off: 0, disabled: 0, last_seen: new Date().toISOString(), created_at: new Date().toISOString(), updated_at: new Date().toISOString() });
+  store.sessions.push({ token: adminToken, user_id: adminId, device: 'QA', ip: '127.0.0.1', last_seen: new Date().toISOString(), expires_at: new Date(Date.now() + 86400000).toISOString(), created_at: new Date().toISOString() });
+  fs.writeFileSync(dbPath, JSON.stringify(store));
+  return adminToken;
+}
 
 const ROOT = path.join(__dirname, '..');
 (async () => {
@@ -45,15 +61,20 @@ const ROOT = path.join(__dirname, '..');
       return { status: response.status, json: await response.json() };
     };
     const email = 'catalog-owner-' + randomUUID() + '@example.test';
+    const adminToken = seedOwnerSession(data);
+    assert.equal((await request('POST', '/api/auth/register', { email, name: 'Anon', password: 'ValidPassword-123!', role: 'Viewer' })).status, 401, 'unauthenticated registration blocked');
     const signup = await request('POST', '/api/auth/register', {
       email, name: 'Catalogue QA', password: 'ValidPassword-123!', role: 'Viewer'
-    });
+    }, adminToken);
     assert.equal(signup.status, 201, JSON.stringify(signup.json));
-    assert.equal(signup.json.user.role, 'viewer');
+    assert.equal(signup.json.member.role, 'viewer');
+    const viewerLogin = await request('POST', '/api/auth/login', { email, password: 'ValidPassword-123!' });
+    assert.equal(viewerLogin.status, 200, JSON.stringify(viewerLogin.json));
+    const viewerToken = viewerLogin.json.token;
 
     const fixturePath = path.join(data, 'db.json');
     const fixture = JSON.parse(fs.readFileSync(fixturePath, 'utf8'));
-    const user = fixture.users.find(row => row.id === signup.json.user.id);
+    const user = fixture.users.find(row => row.id === signup.json.member.id);
     user.role = 'viewer';
     fixture.excelProductCatalog = {
       fileId: 'private-test-file-id', fileName: 'Solar_EPC_Software_FINAL_v0.2.xlsm',
@@ -69,21 +90,21 @@ const ROOT = path.join(__dirname, '..');
     fs.writeFileSync(fixturePath, JSON.stringify(fixture));
 
     assert.equal((await request('GET', '/api/catalog/products')).status, 401, 'catalogue requires staff sign-in');
-    const response = await request('GET', '/api/catalog/products', undefined, signup.json.token);
+    const response = await request('GET', '/api/catalog/products', undefined, viewerToken);
     assert.equal(response.status, 200);
     assert.deepEqual(response.json.rowCounts, { modules: 1, inverters: 1, cables: 1, protection: 1 });
     assert.equal(response.json.inverters[0].model, 'SUN-5K');
     assert.equal(response.json.modules[0].verified, false);
     assert.equal(JSON.stringify(response.json).includes('COST_DB'), false);
     assert.equal(JSON.stringify(response.json).includes('RESOURCE_DB'), false);
-    assert.equal((await request('GET', '/api/catalog/modules', undefined, signup.json.token)).status, 200,
+    assert.equal((await request('GET', '/api/catalog/modules', undefined, viewerToken)).status, 200,
       'legacy module route remains a compatible alias to the product payload');
-    assert.equal((await request('POST', '/api/catalog/products/sync', {}, signup.json.token)).status, 403,
+    assert.equal((await request('POST', '/api/catalog/products/sync', {}, viewerToken)).status, 403,
       'a viewer cannot force a Drive sync');
 
     user.role = 'owner'; // trusted offline fixture, not a public registration option
     fs.writeFileSync(fixturePath, JSON.stringify(fixture));
-    const ownerSync = await request('POST', '/api/catalog/products/sync', {}, signup.json.token);
+    const ownerSync = await request('POST', '/api/catalog/products/sync', {}, viewerToken);
     assert.equal(ownerSync.status, 200, 'owner may request sync; without private Drive config the saved snapshot stays available');
     assert.equal(ownerSync.json.stale, true);
     assert.equal(ownerSync.json.inverters[0].make, 'Deye');

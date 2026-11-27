@@ -8,6 +8,22 @@ const os = require('node:os');
 const path = require('node:path');
 const net = require('node:net');
 const { spawn } = require('node:child_process');
+const { randomBytes, scryptSync } = require('node:crypto');
+
+function seedAdminToken(dataDir) {
+  const dbPath = path.join(dataDir, 'db.json');
+  let seed = {};
+  try { seed = JSON.parse(fs.readFileSync(dbPath, 'utf8')); } catch (_) {}
+  if (!Array.isArray(seed.users)) seed.users = [];
+  if (!Array.isArray(seed.sessions)) seed.sessions = [];
+  const salt = randomBytes(16).toString('hex');
+  const hash = 'scrypt$' + salt + '$' + scryptSync('SeedAdmin123!', salt, 32, { N: 1 << 15, r: 8, p: 1, maxmem: 64 * 1024 * 1024 }).toString('hex');
+  const tok = 'tok_seed_' + randomBytes(16).toString('hex');
+  seed.users.push({ id: 'usr_seed_inbox', email: 'seed-inbox@local.invalid', name: 'Seed Admin', password_hash: hash, role: 'admin', role_custom: null, department: 'Management', is_admin: 1, full_access: 1, phone: '+919000000000', profile_done: 1, photo: '', photo_at: 0, theme: '', mail_off: 0, disabled: 0, last_seen: new Date().toISOString(), created_at: new Date().toISOString(), updated_at: new Date().toISOString() });
+  seed.sessions.push({ token: tok, user_id: 'usr_seed_inbox', device: 'QA', ip: '127.0.0.1', last_seen: new Date().toISOString(), expires_at: new Date(Date.now() + 86400000).toISOString(), created_at: new Date().toISOString() });
+  fs.writeFileSync(dbPath, JSON.stringify(seed));
+  return tok;
+}
 
 (async () => {
   const root = path.resolve(__dirname, '..');
@@ -53,20 +69,23 @@ const { spawn } = require('node:child_process');
     };
 
     /* ---- fixture: one owner, one member who must not see the owner's notes ---- */
-    const owner = await req('POST', '/api/auth/register', { name: 'Inbox Owner', email: 'inbox-owner@local.invalid', password: 'LocalFixture123!', role: 'owner' });
-    const member = await req('POST', '/api/auth/register', { name: 'Inbox Member', email: 'inbox-member@local.invalid', password: 'LocalFixture123!', role: 'sales' });
+    const adminToken = seedAdminToken(data);
+    assert.equal((await req('POST', '/api/auth/register', { name: 'Anon', email: 'anon-inbox@local.invalid', password: 'LocalFixture123!', role: 'viewer' })).status, 401);
+    const owner = await req('POST', '/api/auth/register', { name: 'Inbox Owner', email: 'inbox-owner@local.invalid', password: 'LocalFixture123!', role: 'sales' }, adminToken);
+    const member = await req('POST', '/api/auth/register', { name: 'Inbox Member', email: 'inbox-member@local.invalid', password: 'LocalFixture123!', role: 'viewer' }, adminToken);
     assert.equal(owner.status, 201);
-    assert.equal(owner.json.user.role, 'viewer', 'public signup never grants a role');
+    assert.equal(member.status, 201);
     const dbPath = path.join(data, 'db.json');
     const seed = JSON.parse(fs.readFileSync(dbPath));
     seed.users.forEach((user) => {
-      user.role = user.id === owner.json.user.id ? 'owner' : 'viewer';
+      if (user.id === owner.json.member.id) user.role = 'owner';
+      else if (user.id === member.json.member.id) user.role = 'viewer';
       user.profile_done = 1;
       user.phone = '+919000000000';
     });
     fs.writeFileSync(dbPath, JSON.stringify(seed));
-    const ownerToken = owner.json.token;
-    const memberToken = member.json.token;
+    const ownerToken = (await req('POST', '/api/auth/login', { email: 'inbox-owner@local.invalid', password: 'LocalFixture123!' })).json.token;
+    const memberToken = (await req('POST', '/api/auth/login', { email: 'inbox-member@local.invalid', password: 'LocalFixture123!' })).json.token;
 
     /* ---- a quotation with two customer notes ---- */
     const created = await req('POST', '/api/proposals', {
