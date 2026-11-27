@@ -1933,7 +1933,7 @@ const ARS_PERMISSIONS_META = [
   { key: 'amcTasksAssign', label: 'Assign Visits', description: 'Assign, edit & schedule cleaning/visit tasks for field engineers' },
   { key: 'amcWorkRecord', label: 'Field Work', description: 'Start, hold, resume & complete assigned visits/cleanings & upload site photos' },
   { key: 'galleryWrite', label: 'Gallery Write', description: 'Upload & delete project gallery photos' },
-  { key: 'analytics', label: 'Analytics', description: 'View Studio Pulse analytics & quoted revenue totals' }
+  { key: 'analytics', label: 'Analytics', description: 'View Sales & CRM analytics & quoted revenue totals' }
 ];
 const ARS_ROLE_DEFAULTS = {
   admin:         { allProposals: true,  quotationsWrite: true,  exportShare: true,  amcSitesWrite: true,  amcTasksAssign: true,  amcWorkRecord: true,  galleryWrite: true,  analytics: true,  login: true, teamAccess: true  },

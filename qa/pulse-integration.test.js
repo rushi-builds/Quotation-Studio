@@ -57,7 +57,7 @@ ok('dashboard.html loads pulse scripts in order, without fixtures', () => {
 ok('dashboard.js whitelist + label include sales', () => {
   const js = read('assets/js/dashboard.js');
   assert.ok(/\['home',[^\]]*'proposals',[^\]]*'sales'\]\.includes\(panel\)/.test(js), '?panel= whitelist missing sales');
-  assert.ok(/sales:\s*'Studio Pulse'/.test(js), 'PAGE_LABELS missing sales');
+  assert.ok(/sales:\s*'Sales & CRM'/.test(js), 'PAGE_LABELS missing sales');
 });
 
 /* 4. no demo identity / sample records strings in shipped assets */

@@ -223,8 +223,7 @@
     const salesOn = $('panel-sales').classList.contains('on');
     const reportsOn = $('panel-reports').classList.contains('on');
     if(salesOn){
-      $('currentPage').textContent='Studio Pulse';
-      document.querySelector('.side-nav [data-panel="proposals"]')?.classList.add('on');
+      $('currentPage').textContent='Sales & CRM';
     }
     if(reportsOn){
       $('currentPage').textContent='Quotations · Analytics';
@@ -250,7 +249,8 @@
     state.degraded=data.degraded||[];
     state.feeds=data.feeds||{};
     try{const user=await window.PlatformAPI.currentUser();window.PulseAccess?.trustActor(window.PulseData.mapUser(user));}catch(_){}
-    document.querySelector('.side-nav [data-panel="sales"] .label').textContent='Studio Pulse';
+    const navSalesLabel = document.querySelector('.side-nav [data-panel="sales"] .label');
+    if (navSalesLabel) navSalesLabel.textContent = 'Sales & CRM';
     $('ghTabs').innerHTML=tabs.map(([id,label])=>'<button type="button" role="tab" id="biTab-'+id+'" aria-controls="biBody" data-bi-tab="'+id+'" aria-selected="'+(id==='overview')+'" tabindex="'+(id==='overview'?0:-1)+'">'+visualIcon(({overview:'layers',desk:'list',leads:'person',performance:'chart',communications:'chat',automations:'shield',connections:'globe'})[id])+label+'</button>').join('');
     $('ghTabs').addEventListener('click',e=>{const node=e.target.closest('[data-bi-tab]');if(node)show(node.dataset.biTab);});
     $('ghTabs').addEventListener('keydown',e=>{if(!['ArrowRight','ArrowLeft','Home','End'].includes(e.key))return;e.preventDefault();const index=tabs.findIndex(([id])=>id===state.tab),next=e.key==='Home'?0:e.key==='End'?tabs.length-1:(index+(e.key==='ArrowRight'?1:-1)+tabs.length)%tabs.length;show(tabs[next][0],true);});
