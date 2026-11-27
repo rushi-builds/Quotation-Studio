@@ -47,3 +47,6 @@ sol-now.png
 band-page*.png
 full-page*.png
 marks.png
+
+# Local Google service-account key (AMC sheet write access)
+platform/local-server/secrets/

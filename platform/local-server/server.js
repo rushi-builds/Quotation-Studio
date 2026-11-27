@@ -27,6 +27,27 @@ const DATA_DIR = process.env.QS_DATA_DIR
 const DB_PATH = path.join(DATA_DIR, 'db.json');
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || '0.0.0.0';
+/* Google write access is set up once by dropping a service-account JSON into
+   platform/local-server/secrets/ (gitignored). Reading it at boot keeps the
+   sheet push working after a restart without exporting env vars by hand. */
+(function loadServiceAccountFile() {
+  if (process.env.GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON) return;
+  const candidates = [
+    process.env.GOOGLE_DRIVE_SERVICE_ACCOUNT_FILE,
+    path.join(__dirname, 'secrets', 'google-service-account.json')
+  ].filter(Boolean);
+  for (const file of candidates) {
+    try {
+      const raw = fs.readFileSync(file, 'utf8');
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.client_email && parsed.private_key) {
+        process.env.GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON = raw;
+        return;
+      }
+    } catch (_) { /* no file, or not a service-account key yet */ }
+  }
+})();
+
 const assistantModule = import('../gemini.mjs');
 const workspaceModule = import('../workspace-access.mjs');
 const feedbackModule = import('../proposal-feedback.mjs');
@@ -1598,13 +1619,21 @@ function recordLocalAmcAudit(db, user, action, entity, summary, details, siteId 
   });
   if (db.amc_audit_logs.length > 1000) db.amc_audit_logs.length = 1000;
 }
+/* Same pre-linked AMC Google Sheet as the Worker: reads work from the public
+   link, so the dashboard needs no pasted URL. A saved disconnect stays saved. */
+const AMC_DEFAULT_SHEET = {
+  fileId: '1Zd1lzpiBqCLzHmOsLlibMVrLXcTLktc4',
+  sourceType: 'gsheet',
+  sourceUrl: 'https://docs.google.com/spreadsheets/d/1Zd1lzpiBqCLzHmOsLlibMVrLXcTLktc4',
+  fileName: 'KTM AMC Sites (Google Sheet)'
+};
 function loadLocalAmcExcelConfig(db) {
   const raw = (db.app_settings && db.app_settings.amc_excel_config) || {};
+  const saved = typeof raw === 'string' ? (() => { try { return JSON.parse(raw); } catch (_) { return {}; } })() : (raw || {});
+  const base = (!saved.fileId && saved.sourceType !== 'none')
+    ? AMC_DEFAULT_SHEET
+    : { fileId: '', sourceType: 'none', sourceUrl: '', fileName: '' };
   return Object.assign({
-    fileId: '',
-    sourceType: 'none',
-    sourceUrl: '',
-    fileName: '',
     lastSyncedAt: '',
     lastExportedAt: '',
     lastCheckedAt: '',
@@ -1612,7 +1641,7 @@ function loadLocalAmcExcelConfig(db) {
     lastRemoteChecksum: '',
     lastRemoteModifiedAt: '',
     lastSyncSummary: ''
-  }, typeof raw === 'string' ? (() => { try { return JSON.parse(raw); } catch (_) { return {}; } })() : raw);
+  }, base, saved);
 }
 function saveLocalAmcExcelConfig(db, cfg) {
   if (!db.app_settings || typeof db.app_settings !== 'object') db.app_settings = {};

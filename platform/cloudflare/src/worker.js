@@ -406,16 +406,27 @@ async function recordAmcAudit(db, user, action, entity, summary, details, siteId
     );
   } catch (_) {}
 }
+/* The team's live AMC Google Sheet. It is pre-linked so the dashboard pulls the
+   sheet without anyone pasting a link; sharing it with another file still wins.
+   Editor/Viewer sharing covers reads; writes need the service account. */
+const AMC_DEFAULT_SHEET = {
+  fileId: '1Zd1lzpiBqCLzHmOsLlibMVrLXcTLktc4',
+  sourceType: 'gsheet',
+  sourceUrl: 'https://docs.google.com/spreadsheets/d/1Zd1lzpiBqCLzHmOsLlibMVrLXcTLktc4',
+  fileName: 'KTM AMC Sites (Google Sheet)'
+};
 async function loadAmcExcelConfig(db) {
   await ensureAppSettings(db);
   const row = await one(db, 'SELECT value FROM app_settings WHERE key = ?', 'amc_excel_config');
   let cfg = {};
   if (row && row.value) { try { cfg = JSON.parse(row.value); } catch (_) { cfg = {}; } }
+  cfg = cfg || {};
+  /* An explicit disconnect is saved as sourceType 'none' with no fileId, and
+     must stay disconnected instead of snapping back to the default sheet. */
+  const base = (!cfg.fileId && cfg.sourceType !== 'none')
+    ? AMC_DEFAULT_SHEET
+    : { fileId: '', sourceType: 'none', sourceUrl: '', fileName: '' };
   return Object.assign({
-    fileId: '',
-    sourceType: 'none',
-    sourceUrl: '',
-    fileName: '',
     lastSyncedAt: '',
     lastExportedAt: '',
     lastCheckedAt: '',
@@ -423,7 +434,7 @@ async function loadAmcExcelConfig(db) {
     lastRemoteChecksum: '',
     lastRemoteModifiedAt: '',
     lastSyncSummary: ''
-  }, cfg || {});
+  }, base, cfg);
 }
 async function saveAmcExcelConfig(db, nextCfg) {
   await ensureAppSettings(db);
