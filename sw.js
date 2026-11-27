@@ -8,7 +8,7 @@ var SHELL = [
   '/assets/css/field.css',
   '/assets/js/field.js',
   '/manifest.webmanifest',
-  '/assets/images/field-icon.jpg'
+  '/assets/images/ktm-logo-field.webp'
 ];
 
 self.addEventListener('install', function (event) {

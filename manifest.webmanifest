@@ -6,19 +6,19 @@
   "scope": "/",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#F2F5FA",
+  "background_color": "#FFFFFF",
   "theme_color": "#0F1B33",
   "icons": [
     {
-      "src": "/assets/images/field-icon.jpg",
-      "sizes": "1024x1024",
-      "type": "image/jpeg",
+      "src": "/assets/images/ktm-logo-field.webp",
+      "sizes": "1080x1080",
+      "type": "image/webp",
       "purpose": "any"
     },
     {
-      "src": "/assets/images/field-icon.jpg",
-      "sizes": "1024x1024",
-      "type": "image/jpeg",
+      "src": "/assets/images/ktm-logo-field.webp",
+      "sizes": "1080x1080",
+      "type": "image/webp",
       "purpose": "maskable"
     }
   ]

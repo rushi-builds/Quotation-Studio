@@ -7,7 +7,7 @@
 <meta name="theme-color" content="#0F1B33">
 <meta name="description" content="Site engineers: see today's AMC visits and cleanings, start them, add site photos and close the work — even without network.">
 <link rel="manifest" href="/manifest.webmanifest">
-<link rel="icon" href="/assets/images/field-icon.jpg">
+<link rel="icon" type="image/webp" href="/assets/images/ktm-logo-field.webp">
 <link rel="apple-touch-icon" href="/assets/images/field-icon.jpg">
 <link rel="stylesheet" href="/assets/css/field.css">
 </head>
@@ -17,7 +17,7 @@
 
 <section id="login" class="login" hidden>
   <div class="login-card">
-    <div class="brand"><span class="brand-mark">KTM</span><span class="brand-sub">Field</span></div>
+    <div class="login-logo"><span class="logo-mark"><img src="/assets/images/ktm-logo-field.webp" alt="KTM Energy Experts"></span></div>
     <h1>Site work, in your pocket</h1>
     <p class="muted">Sign in with the same account you use in the office dashboard.</p>
     <form id="loginForm" autocomplete="on">
@@ -31,7 +31,10 @@
 
 <section id="app" hidden>
   <header class="topbar">
-    <div class="brand"><span class="brand-mark">KTM</span><span class="brand-sub">Field</span></div>
+    <div class="topbar-brand">
+      <span class="logo-chip"><span class="logo-mark sm"><img src="/assets/images/ktm-logo-field.webp" alt="KTM Energy Experts"></span></span>
+      <span class="brand-sub">Field</span>
+    </div>
     <button id="userChip" class="user-chip" type="button"><span id="userName">…</span><span class="caret">▾</span></button>
   </header>
 

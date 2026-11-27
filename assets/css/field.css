@@ -75,6 +75,19 @@ input:focus, select:focus, textarea:focus {
   outline: none; border-color: var(--brand); box-shadow: 0 0 0 3px rgba(242, 129, 29, .16);
 }
 
+/* The supplied logo is a square canvas with the mark in the middle, so the
+   visible part is cropped with a size box instead of leaving white margins. */
+.logo-mark { position: relative; overflow: hidden; display: block; aspect-ratio: 1.61; }
+/* The mark is 876 of the artwork's 1080 px wide, so ~118% fills the box with a
+   hair of white left over: the drawn logo, no big empty margins. */
+.logo-mark img { position: absolute; left: 50%; top: 50%; width: 112%; transform: translate(-50%, -50%); }
+.login-logo { display: flex; justify-content: center; margin-bottom: 14px; }
+.login-logo .logo-mark { height: 92px; border-radius: 12px; }
+.topbar-brand { display: flex; align-items: center; gap: 9px; }
+.logo-chip { display: flex; background: #fff; border-radius: 10px; padding: 5px 8px; }
+.logo-chip .logo-mark { height: 28px; }
+.topbar .brand-sub { color: #C9D5E8; font-size: 13px; }
+
 .brand { display: flex; align-items: baseline; gap: 7px; }
 .brand-mark {
   font-weight: 800; letter-spacing: .08em; font-size: 15px;
