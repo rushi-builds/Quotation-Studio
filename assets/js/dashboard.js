@@ -3682,6 +3682,8 @@
       if (reqId !== sessionsLoadReq) return;
       if (r && r.error) throw new Error(r.error);
       const sessions = (r && r.sessions) || [];
+       window.__lastSessions = sessions;
+
       if ($('sessionsPill')) $('sessionsPill').textContent = sessions.length + ' active';
       if (!sessions.length) {
         body.innerHTML = '<tr><td colspan="5" class="empty">No active sessions.</td></tr>';
@@ -3694,7 +3696,8 @@
         const metaLine = [s.device, s.ip].filter(Boolean).join(' · ');
         const actionCell = s.isCurrent
           ? '<span class="badge">This session</span>'
-          : '<button type="button" class="btn btn-sm btn-danger session-logout" data-token="' + escapeHtml(tokPrefix) + '">Force Logout</button>';
+          : '<button type="button" class="btn btn-sm btn-danger session-logout" data-token="' + escapeHtml(tokPrefix) + '">Force Logout</button>' +
+            ' <button type="button" class="btn btn-sm btn-danger session-logout-user" data-user="' + escapeHtml(s.userId) + '">Logout user</button>';
         return '<tr>' +
           '<td><strong>' + escapeHtml(s.userName || '—') + '</strong><br><span class="muted micro">' + escapeHtml(s.userEmail || '') + '</span>' + (metaLine ? '<br><span class="muted micro">' + escapeHtml(metaLine) + '</span>' : '') + '</td>' +
           '<td><span class="badge badge-power">' + escapeHtml(roleLabel({ role: s.userRole || 'sales', roleCustom: s.userRoleCustom || null })) + '</span></td>' +
@@ -3719,6 +3722,26 @@
           } catch (err) {
             btn.disabled = false;
             toast(err.message || 'Could not terminate session', 'err');
+          }
+        });
+      });
+      /* Wire per-user logout buttons. */
+      body.querySelectorAll('.session-logout-user').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const uid = btn.getAttribute('data-user');
+          btn.disabled = true;
+          try {
+            const rows = (window.__lastSessions || []).filter((x) => x.userId === uid);
+            for (const r of rows) {
+              const tp = r.tokenPrefix || String(r.token || '').replace(/[….s]+$/g, '');
+              try { await api.forceLogout(tp); } catch (_) {}
+            }
+            toast('User sessions terminated', 'ok');
+            await loadSessions();
+            loadAdminStats();
+          } catch (err) {
+            btn.disabled = false;
+            toast(err.message || 'Could not terminate user sessions', 'err');
           }
         });
       });
@@ -5869,6 +5892,8 @@
       const r = await api.listMySessions();
       if (reqId !== mySessionsReq) return;
       const sessions = (r && r.sessions) || [];
+       window.__lastSessions = sessions;
+
       const others = sessions.filter((s) => !s.isCurrent).length;
       if ($('btnRevokeOtherSessions')) $('btnRevokeOtherSessions').hidden = others === 0;
       if (!sessions.length) {
