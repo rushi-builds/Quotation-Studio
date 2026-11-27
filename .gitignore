@@ -16,6 +16,8 @@ platform/**/*.tmp
 .cf-vars
 platform/cloudflare/node_modules/
 platform/cloudflare/package-lock.json
+platform/field-app/node_modules/
+platform/field-app/package-lock.json
 # Company-account deploy config: local only, never commit (holds account
 # ids + owner/admin emails; secrets stay in env vars / wrangler secret put)
 platform/cloudflare/wrangler.company.toml
