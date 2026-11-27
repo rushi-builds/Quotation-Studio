@@ -1519,7 +1519,7 @@
                   <p class="sub" id="teamPanelSub">Your members, their roles, everything that matters — in one place.</p>
                   <div class="team-subtabs" id="teamSubtabs" role="tablist" aria-label="Team views">
                     <button type="button" class="team-subtab on" data-team-tab="members" role="tab" aria-selected="true">Members</button>
-                    <button type="button" class="team-subtab" data-team-tab="ars" id="teamTabArs" role="tab" aria-selected="false" hidden>Access Control (ARS)</button>
+                    <button type="button" class="team-subtab" data-team-tab="ars" id="teamTabArs" role="tab" aria-selected="false" hidden>Access Control</button>
                     <button type="button" class="team-subtab" data-team-tab="requests" id="teamTabRequests" role="tab" aria-selected="false" hidden>Requests <span class="qs-subbadge" id="teamRequestsBadge" hidden>0</span></button>
                   </div>
                   <!-- team-surface-card: unified toolbar + table card -->
@@ -1577,8 +1577,8 @@
                   <div id="arsCardBody" class="ars-panel" hidden>
                     <div class="ars-intro">
                       <div>
-                        <strong>Authority Resolution: Individual &gt; Department &gt; Role</strong>
-                        <p class="micro muted">Department policies apply automatically to everyone in that EPC department. Individual overrides stay tagged and can be reset to inherit anytime.</p>
+                        <strong>Access Control</strong>
+                        <p class="micro muted">Set permissions by department or override them for an individual member. Individual overrides take priority over department policies and can be reset anytime.</p>
                       </div>
                       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
                         <span id="arsVersionBadge" class="count-pill" hidden>v1</span>
@@ -1586,7 +1586,7 @@
                       </div>
                     </div>
 
-                    <!-- Scoped ARS Policy Designer (ARS-CRM parity) -->
+                    <!-- Scoped Access Control Designer -->
                     <section class="ars-designer-card" id="arsDesignerCard">
                       <div class="ars-designer-head">
                         <div class="ars-designer-controls">
@@ -1612,62 +1612,13 @@
                       <div id="arsDesignerSwitches" class="ars-switch-grid"></div>
 
                       <div class="ars-designer-footer">
-                        <p id="arsDesignerHint" class="micro muted">Changes sync directly with the Department &amp; Individual tables below.</p>
+                        <p id="arsDesignerHint" class="micro muted">Changes apply to the selected department or member once saved.</p>
                         <div style="display:flex;gap:8px;align-items:center;">
                           <button type="button" id="btnArsDesignerReset" class="btn btn-sm btn-ghost">Reset to inherit</button>
-                          <button type="button" id="btnArsDesignerSave" class="btn btn-sm btn-primary">Save scoped policy</button>
+                          <button type="button" id="btnArsDesignerSave" class="btn btn-sm btn-primary">Save policy</button>
                         </div>
                       </div>
                       <p id="arsDesignerMsg" class="micro" role="status"></p>
-                    </section>
-
-                    <section class="ars-section">
-                      <h3>By Department</h3>
-                      <div class="table-wrap">
-                        <table class="data ars-table">
-                          <thead>
-                            <tr>
-                              <th>DEPARTMENT</th>
-                              <th>ALL QUOTES</th>
-                              <th>QUOTES WRITE</th>
-                              <th>SHARE / PDF</th>
-                              <th>AMC SITES</th>
-                              <th>ASSIGN VISITS</th>
-                              <th>FIELD WORK</th>
-                              <th>GALLERY</th>
-                              <th>ANALYTICS</th>
-                              <th>RULE</th>
-                            </tr>
-                          </thead>
-                          <tbody id="arsDeptBody">
-                            <tr><td colspan="10" class="empty">Loading department policies…</td></tr>
-                          </tbody>
-                        </table>
-                      </div>
-                    </section>
-                    <section class="ars-section">
-                      <h3>Individual Overrides</h3>
-                      <div class="table-wrap">
-                        <table class="data ars-table">
-                          <thead>
-                            <tr>
-                              <th>MEMBER</th>
-                              <th>ALL QUOTES</th>
-                              <th>QUOTES WRITE</th>
-                              <th>SHARE / PDF</th>
-                              <th>AMC SITES</th>
-                              <th>ASSIGN VISITS</th>
-                              <th>FIELD WORK</th>
-                              <th>GALLERY</th>
-                              <th>ANALYTICS</th>
-                              <th>SOURCE</th>
-                            </tr>
-                          </thead>
-                          <tbody id="arsIndivBody">
-                            <tr><td colspan="10" class="empty">Loading member overrides…</td></tr>
-                          </tbody>
-                        </table>
-                      </div>
                     </section>
                   </div>
                   <div id="requestsCardBody" class="ars-panel" hidden>
@@ -1704,7 +1655,7 @@
                     <select id="activityEntityFilter" class="input input-sm" aria-label="Filter by category">
                       <option value="all">All categories</option>
                       <option value="user">Team &amp; Users</option>
-                      <option value="team">Access Control (ARS)</option>
+                      <option value="team">Access Control</option>
                       <option value="access_request">Access Requests</option>
                       <option value="proposal">Quotations</option>
                       <option value="amc">AMC &amp; Sites</option>

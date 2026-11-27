@@ -4892,61 +4892,6 @@ html[data-theme="dark"] .team-subtab.on {
   gap: 12px;
   flex-wrap: wrap;
 }
-.ars-section h3 {
-  margin: 0 0 8px;
-  font-size: 13px;
-}
-.ars-table-wrap {
-  overflow-x: auto;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-}
-.ars-table {
-  width: 100%;
-  border-collapse: collapse;
-  min-width: 680px;
-}
-.ars-table th,
-.ars-table td {
-  padding: 10px 10px;
-  border-bottom: 1px solid var(--line);
-  text-align: left;
-  font-size: 12px;
-  vertical-align: middle;
-}
-.ars-table th {
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--muted);
-  background: var(--surface-soft);
-  white-space: nowrap;
-}
-.ars-check-cell { text-align: center !important; }
-.ars-toggle { width: 16px; height: 16px; cursor: pointer; accent-color: var(--primary); }
-.ars-indiv-cell {
-  display: inline-flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 3px;
-  cursor: pointer;
-}
-.ars-src-pill {
-  font-size: 9px;
-  font-weight: 600;
-  color: var(--muted);
-  padding: 1px 5px;
-  border-radius: 999px;
-  background: var(--surface-soft);
-}
-.ars-src-pill.is-dept {
-  color: var(--green);
-  background: #2c806b1a;
-}
-.ars-src-pill.is-override {
-  color: var(--blue);
-  background: #416cb21f;
-}
-.ars-status-cell { white-space: nowrap; }
 
 @media (max-width: 1000px) {
   .amc-stats,
