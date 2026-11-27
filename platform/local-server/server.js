@@ -1127,11 +1127,13 @@ function passwordPolicyError(password) {
   return null;
 }
 function revokeUserSessions(db, userId, keepToken) {
+  const before = (db.sessions || []).length;
   db.sessions = (db.sessions || []).filter((s) => {
     if (s.user_id !== userId) return true;
     if (keepToken && s.token === keepToken) return true;
     return false;
   });
+  return Math.max(0, before - db.sessions.length);
 }
 /* Issue a fresh code: voids any previous unused one for that user and stores
    only its hash. `resendCount` is how many times this recovery attempt has
@@ -1807,6 +1809,105 @@ function summarizeAmcList(list, tasks = [], workEntries = [], viewerUserId = '')
   };
 }
 
+const PHOTO_MAX_CHARS = 60000;
+function parsePhotoDataUrl(raw) {
+  if (raw === null || raw === '') return { ok: true, clear: true, dataUrl: '', mime: '' };
+  if (typeof raw !== 'string') return { error: 'Photo must be a JPEG, PNG or WebP image.' };
+  const trimmed = raw.trim();
+  if (!trimmed) return { ok: true, clear: true, dataUrl: '', mime: '' };
+  const m = trimmed.match(/^data:(image\/(?:jpeg|jpg|png|webp));base64,([A-Za-z0-9+/=]+)$/i);
+  if (!m) return { error: 'Photo must be a valid base64 JPEG, PNG or WebP image.' };
+  if (trimmed.length > PHOTO_MAX_CHARS) return { error: 'Photo is too large. Keep it under 60 KB compressed.' };
+  const mime = m[1].toLowerCase() === 'image/jpg' ? 'image/jpeg' : m[1].toLowerCase();
+  return { ok: true, clear: false, dataUrl: 'data:' + mime + ';base64,' + m[2], mime };
+}
+function parseDeviceSummary(ua) {
+  const s = String(ua || '');
+  if (!s) return 'API client';
+  let browser = 'Browser';
+  if (/Edg\//i.test(s)) browser = 'Edge';
+  else if (/OPR\/|Opera/i.test(s)) browser = 'Opera';
+  else if (/CriOS|Chrome\//i.test(s)) browser = 'Chrome';
+  else if (/FxiOS|Firefox\//i.test(s)) browser = 'Firefox';
+  else if (/Safari\//i.test(s)) browser = 'Safari';
+  let os = 'Desktop';
+  if (/iPhone|iPad|iPod/i.test(s)) os = 'iOS';
+  else if (/Android/i.test(s)) os = 'Android';
+  else if (/Macintosh|Mac OS/i.test(s)) os = 'macOS';
+  else if (/Windows/i.test(s)) os = 'Windows';
+  else if (/Linux/i.test(s)) os = 'Linux';
+  return browser + ' · ' + os;
+}
+function localMailCardWrapper(origin, title, innerLines) {
+  const logoUrl = origin ? origin.replace(/\/+$/, '') + LOGO_PATH : '';
+  const logo = logoUrl
+    ? '<img src="' + mailEsc(logoUrl) + '" width="150" alt="KTM Energy Experts" style="display:block;border:0;height:auto;width:150px;max-width:100%">'
+    : '';
+  return [
+    '<!doctype html><html lang="en"><body style="margin:0;padding:0;background:#f4f6f9;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#17304a">',
+    '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f6f9;padding:24px 12px"><tr><td align="center">',
+    '<table role="presentation" width="560" cellpadding="0" cellspacing="0" style="max-width:560px;width:100%;background:#ffffff;border:1px solid #e2e8f0;border-radius:14px;overflow:hidden">',
+    '<tr><td style="padding:24px 30px 16px;border-bottom:1px solid #eef2f7">' + logo + '</td></tr>',
+    '<tr><td style="padding:24px 30px 10px">',
+    '<h1 style="margin:0 0 14px;font-size:20px;line-height:1.35;font-weight:700;color:#17304a">' + mailEsc(title) + '</h1>',
+    ...innerLines,
+    '</td></tr>',
+    '<tr><td style="padding:16px 30px 24px;border-top:1px solid #eef2f7">',
+    '<p style="margin:0;font-size:12px;line-height:1.6;color:#8494a8">KTM Studio · KTM Energy Experts<br>Automated account notice.</p>',
+    '</td></tr></table></td></tr></table></body></html>'
+  ].join('\n');
+}
+async function sendWelcomeEmail(toEmail, toName, tempPassword, role, origin) {
+  const pass = String(process.env.SMTP_PASSWORD || '').replace(/\s+/g, '');
+  if (!pass || !toEmail) return;
+  try {
+    const appLink = origin ? origin.replace(/\/+$/, '') + '/' : '';
+    const html = localMailCardWrapper(origin, 'Welcome to KTM Studio', [
+      '<p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#3c4a5e">Hello ' + mailEsc(Array.from(String(toName || '')).slice(0, 80).join('')) + ',</p>',
+      '<p style="margin:0 0 16px;font-size:15px;line-height:1.6;color:#3c4a5e">Your administrator has created your Quotation Studio workspace account.</p>',
+      '<div style="background:#f4f6f9;border:1px solid #d9e2ec;border-radius:10px;padding:16px;margin:0 0 16px">',
+      '<p style="margin:0 0 8px;font-size:13px"><strong>Email:</strong> ' + mailEsc(toEmail) + '</p>',
+      '<p style="margin:0 0 8px;font-size:13px"><strong>Temporary Password:</strong> <code style="background:#e6edf5;padding:2px 6px;border-radius:4px">' + mailEsc(tempPassword) + '</code></p>',
+      '<p style="margin:0;font-size:13px"><strong>Role:</strong> ' + mailEsc(role) + '</p>',
+      '</div>',
+      appLink ? '<p style="margin:0 0 12px;font-size:14px"><a href="' + mailEsc(appLink) + '" style="color:#d96c14;font-weight:600">Sign in to KTM Studio</a></p>' : '',
+      '<p style="margin:0 0 8px;font-size:13px;color:#5a6b80">Please change your password after signing in via Settings &rarr; Security.</p>'
+    ]);
+    await smtpSend(toEmail, 'KTM Studio - your account is ready', html, origin);
+  } catch (_) {}
+}
+async function sendAdminResetEmail(toEmail, toName, tempPassword, origin, mailOff) {
+  const pass = String(process.env.SMTP_PASSWORD || '').replace(/\s+/g, '');
+  if (!pass || !toEmail || Number(mailOff || 0) === 1) return;
+  try {
+    const appLink = origin ? origin.replace(/\/+$/, '') + '/' : '';
+    const html = localMailCardWrapper(origin, 'Password Reset', [
+      '<p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#3c4a5e">Hello ' + mailEsc(Array.from(String(toName || '')).slice(0, 80).join('')) + ',</p>',
+      '<p style="margin:0 0 16px;font-size:15px;line-height:1.6;color:#3c4a5e">An administrator set a temporary password for your Quotation Studio account and signed out older sessions.</p>',
+      '<div style="background:#f4f6f9;border:1px solid #d9e2ec;border-radius:10px;padding:16px;margin:0 0 16px">',
+      '<p style="margin:0 0 8px;font-size:13px"><strong>Email:</strong> ' + mailEsc(toEmail) + '</p>',
+      '<p style="margin:0;font-size:13px"><strong>Temporary Password:</strong> <code style="background:#e6edf5;padding:2px 6px;border-radius:4px">' + mailEsc(tempPassword) + '</code></p>',
+      '</div>',
+      appLink ? '<p style="margin:0 0 12px;font-size:14px"><a href="' + mailEsc(appLink) + '" style="color:#d96c14;font-weight:600">Sign in and choose a new password</a></p>' : ''
+    ]);
+    await smtpSend(toEmail, 'KTM Studio - your password was reset by an administrator', html, origin);
+  } catch (_) {}
+}
+async function sendAccessDecisionEmail(toEmail, toName, permLabel, decision, note, origin, mailOff) {
+  const pass = String(process.env.SMTP_PASSWORD || '').replace(/\s+/g, '');
+  if (!pass || !toEmail || Number(mailOff || 0) === 1) return;
+  try {
+    const approved = decision === 'approved';
+    const html = localMailCardWrapper(origin, approved ? 'Access Approved' : 'Access Request Updated', [
+      '<p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#3c4a5e">Hello ' + mailEsc(Array.from(String(toName || '')).slice(0, 80).join('')) + ',</p>',
+      '<p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#3c4a5e">Your request for <strong>' + mailEsc(permLabel) + '</strong> was <strong>' + mailEsc(approved ? 'approved' : 'declined') + '</strong>.</p>',
+      note ? '<p style="margin:0 0 12px;font-size:14px;line-height:1.5;background:#f4f6f9;padding:12px;border-radius:8px;color:#3c4a5e"><strong>Note:</strong> ' + mailEsc(note) + '</p>' : '',
+      '<p style="margin:0;font-size:13px;color:#5a6b80">Open Quotation Studio to review your updated permissions under Settings &rarr; Profile.</p>'
+    ]);
+    await smtpSend(toEmail, 'KTM Studio - access request ' + (approved ? 'approved' : 'updated'), html, origin);
+  } catch (_) {}
+}
+
 const ARS_PERMISSION_KEYS = [
   'allProposals',
   'quotationsWrite',
@@ -1816,6 +1917,12 @@ const ARS_PERMISSION_KEYS = [
   'amcWorkRecord',
   'galleryWrite',
   'analytics'
+];
+const ARS_SYSTEM_EXTRA_KEYS = ['login', 'teamAccess'];
+const ARS_CUSTOM_CONTROL_MAX = 12;
+const ARS_EXTRA_META = [
+  { key: 'login', label: 'Portal Access', description: 'Allow this member or department to sign in to Quotation Studio (Admins & Owners cannot be paused)' },
+  { key: 'teamAccess', label: 'Team Delegate', description: 'Allow delegating team list, departments & access approvals (Admins/Owners retain power & role guard control)' }
 ];
 const ARS_PERMISSIONS_META = [
   { key: 'allProposals', label: 'All Quotes', description: 'View team-wide quotations, tasks & reports instead of own records only' },
@@ -1828,18 +1935,67 @@ const ARS_PERMISSIONS_META = [
   { key: 'analytics', label: 'Analytics', description: 'View Studio Pulse analytics & quoted revenue totals' }
 ];
 const ARS_ROLE_DEFAULTS = {
-  admin:         { allProposals: true,  quotationsWrite: true,  exportShare: true,  amcSitesWrite: true,  amcTasksAssign: true,  amcWorkRecord: true,  galleryWrite: true,  analytics: true  },
-  owner:         { allProposals: true,  quotationsWrite: true,  exportShare: true,  amcSitesWrite: true,  amcTasksAssign: true,  amcWorkRecord: true,  galleryWrite: true,  analytics: true  },
-  manager:       { allProposals: true,  quotationsWrite: true,  exportShare: true,  amcSitesWrite: true,  amcTasksAssign: true,  amcWorkRecord: true,  galleryWrite: true,  analytics: true  },
-  sales:         { allProposals: false, quotationsWrite: true,  exportShare: true,  amcSitesWrite: true,  amcTasksAssign: true,  amcWorkRecord: true,  galleryWrite: true,  analytics: true  },
-  production:    { allProposals: false, quotationsWrite: true,  exportShare: true,  amcSitesWrite: true,  amcTasksAssign: true,  amcWorkRecord: true,  galleryWrite: true,  analytics: false },
-  site_engineer: { allProposals: false, quotationsWrite: false, exportShare: false, amcSitesWrite: false, amcTasksAssign: false, amcWorkRecord: true,  galleryWrite: true,  analytics: false },
-  viewer:        { allProposals: false, quotationsWrite: false, exportShare: false, amcSitesWrite: false, amcTasksAssign: false, amcWorkRecord: false, galleryWrite: false, analytics: false }
+  admin:         { allProposals: true,  quotationsWrite: true,  exportShare: true,  amcSitesWrite: true,  amcTasksAssign: true,  amcWorkRecord: true,  galleryWrite: true,  analytics: true,  login: true, teamAccess: true  },
+  owner:         { allProposals: true,  quotationsWrite: true,  exportShare: true,  amcSitesWrite: true,  amcTasksAssign: true,  amcWorkRecord: true,  galleryWrite: true,  analytics: true,  login: true, teamAccess: true  },
+  manager:       { allProposals: true,  quotationsWrite: true,  exportShare: true,  amcSitesWrite: true,  amcTasksAssign: true,  amcWorkRecord: true,  galleryWrite: true,  analytics: true,  login: true, teamAccess: false },
+  sales:         { allProposals: false, quotationsWrite: true,  exportShare: true,  amcSitesWrite: true,  amcTasksAssign: true,  amcWorkRecord: true,  galleryWrite: true,  analytics: true,  login: true, teamAccess: false },
+  production:    { allProposals: false, quotationsWrite: true,  exportShare: true,  amcSitesWrite: true,  amcTasksAssign: true,  amcWorkRecord: true,  galleryWrite: true,  analytics: false, login: true, teamAccess: false },
+  site_engineer: { allProposals: false, quotationsWrite: false, exportShare: false, amcSitesWrite: false, amcTasksAssign: false, amcWorkRecord: true,  galleryWrite: true,  analytics: false, login: true, teamAccess: false },
+  viewer:        { allProposals: false, quotationsWrite: false, exportShare: false, amcSitesWrite: false, amcTasksAssign: false, amcWorkRecord: false, galleryWrite: false, analytics: false, login: true, teamAccess: false }
 };
 const ARS_DEPT_DEFAULTS = {
   'Site Engineer': { allProposals: false, quotationsWrite: false, exportShare: false, amcSitesWrite: false, amcTasksAssign: false, amcWorkRecord: true, galleryWrite: true, analytics: false }
 };
-function cleanArsRuleMap(v) {
+function normalizeCustomControls(list) {
+  if (!Array.isArray(list)) return [];
+  const seen = new Set([...ARS_PERMISSION_KEYS, ...ARS_SYSTEM_EXTRA_KEYS, 'amcWrite']);
+  const out = [];
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue;
+    const rawKey = String(item.key || item.id || '').trim();
+    const key = rawKey.replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40);
+    if (!key || key.length < 2 || seen.has(key)) continue;
+    seen.add(key);
+    const label = String(item.label || key).trim().slice(0, 48) || key;
+    const description = String(item.description || '').trim().slice(0, 140);
+    out.push({ key, label, description, defaultEnabled: item.defaultEnabled === true });
+    if (out.length >= ARS_CUSTOM_CONTROL_MAX) break;
+  }
+  return out;
+}
+function normalizeCustomDepts(list) {
+  if (!Array.isArray(list)) return [];
+  const seen = new Set(DEPARTMENTS.map((d) => d.toLowerCase()));
+  const out = [];
+  for (const item of list) {
+    const raw = typeof item === 'string' ? item : (item && (item.name || item.label || item.id));
+    const name = String(raw || '').trim().replace(/\s+/g, ' ').slice(0, 40);
+    if (!name || seen.has(name.toLowerCase())) continue;
+    seen.add(name.toLowerCase());
+    out.push({ name, label: name });
+    if (out.length >= 24) break;
+  }
+  return out;
+}
+function normalizeCustomRoles(list) {
+  if (!Array.isArray(list)) return [];
+  const reserved = new Set(['admin', 'owner', 'manager', 'sales', 'editor', 'production', 'site_engineer', 'viewer', 'custom']);
+  const seen = new Set();
+  const out = [];
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue;
+    const label = String(item.label || item.name || '').trim().replace(/\s+/g, ' ').slice(0, 48);
+    if (!label) continue;
+    const rawId = String(item.id || label.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '')).slice(0, 40);
+    if (!rawId || reserved.has(rawId) || seen.has(rawId)) continue;
+    seen.add(rawId);
+    const baseRole = ['manager', 'sales', 'viewer'].includes(String(item.baseRole || '').toLowerCase()) ? String(item.baseRole).toLowerCase() : 'sales';
+    out.push({ id: rawId, label, baseRole, description: String(item.description || '').trim().slice(0, 140) });
+    if (out.length >= 20) break;
+  }
+  return out;
+}
+function cleanArsRuleMap(v, customControls) {
   const clean = {};
   if (!v || typeof v !== 'object') return clean;
   if (typeof v.amcWrite === 'boolean') {
@@ -1850,32 +2006,54 @@ function cleanArsRuleMap(v) {
   for (const p of ARS_PERMISSION_KEYS) {
     if (typeof v[p] === 'boolean') clean[p] = v[p];
   }
+  for (const p of ARS_SYSTEM_EXTRA_KEYS) {
+    if (typeof v[p] === 'boolean') clean[p] = v[p];
+  }
+  if (Array.isArray(customControls)) {
+    for (const cc of customControls) {
+      if (cc && cc.key && typeof v[cc.key] === 'boolean') clean[cc.key] = v[cc.key];
+    }
+  }
   return clean;
 }
 function normalizeArsRules(raw) {
   const src = raw && typeof raw === 'object' ? raw : {};
+  const customControls = normalizeCustomControls(src.customControls);
+  const customDepts = normalizeCustomDepts(src.customDepts);
+  const customRoles = normalizeCustomRoles(src.customRoles);
   const departments = {};
   const srcDepts = src.departments && typeof src.departments === 'object' ? src.departments : {};
   for (const [k, v] of Object.entries(srcDepts)) {
     const dept = departmentValue(k);
     if (!dept || !v || typeof v !== 'object') continue;
-    const clean = cleanArsRuleMap(v);
+    const clean = cleanArsRuleMap(v, customControls);
     if (Object.keys(clean).length) departments[dept] = clean;
   }
   const individuals = {};
   const srcInd = src.individuals && typeof src.individuals === 'object' ? src.individuals : {};
   for (const [uidKey, v] of Object.entries(srcInd)) {
     if (!uidKey || !v || typeof v !== 'object') continue;
-    const clean = cleanArsRuleMap(v);
+    const clean = cleanArsRuleMap(v, customControls);
     if (Object.keys(clean).length) individuals[uidKey] = clean;
   }
-  return { departments, individuals, updatedAt: src.updatedAt || null };
+  const ver = Number(src.version);
+  return {
+    version: Number.isFinite(ver) && ver >= 1 ? Math.floor(ver) : 1,
+    departments,
+    individuals,
+    customControls,
+    customDepts,
+    customRoles,
+    updatedAt: src.updatedAt || null
+  };
 }
 function loadArsRules(db) {
   return normalizeArsRules(db && db.ars_access);
 }
 function saveArsRules(db, rules) {
+  const prevVer = Number(db && db.ars_access && db.ars_access.version) || Number(rules && rules.version) || 1;
   const clean = normalizeArsRules(rules);
+  clean.version = prevVer + 1;
   clean.updatedAt = nowISO();
   db.ars_access = clean;
   return clean;
@@ -1918,16 +2096,56 @@ function resolveArsPermissions(user, rules) {
       sources[key] = inhSource;
     }
   }
+  for (const key of ARS_SYSTEM_EXTRA_KEYS) {
+    const defVal = key === 'login' ? true : isBoss;
+    if (isBoss) {
+      inherited[key] = true;
+      effective[key] = true;
+      sources[key] = 'role';
+      continue;
+    }
+    let inh = typeof deptRule[key] === 'boolean' ? deptRule[key] : defVal;
+    let inhSource = typeof deptRule[key] === 'boolean' ? 'department' : 'role';
+    inherited[key] = inh;
+    if (typeof indivRule[key] === 'boolean') {
+      effective[key] = indivRule[key];
+      sources[key] = 'individual';
+    } else {
+      effective[key] = inh;
+      sources[key] = inhSource;
+    }
+  }
+  for (const cc of norm.customControls) {
+    const key = cc.key;
+    if (isBoss) {
+      inherited[key] = true;
+      effective[key] = true;
+      sources[key] = 'role';
+      continue;
+    }
+    let inh = typeof deptRule[key] === 'boolean' ? deptRule[key] : Boolean(cc.defaultEnabled);
+    let inhSource = typeof deptRule[key] === 'boolean' ? 'department' : 'role';
+    inherited[key] = inh;
+    if (typeof indivRule[key] === 'boolean') {
+      effective[key] = indivRule[key];
+      sources[key] = 'individual';
+    } else {
+      effective[key] = inh;
+      sources[key] = inhSource;
+    }
+  }
   inherited.amcWrite = Boolean(inherited.amcSitesWrite || inherited.amcTasksAssign || inherited.amcWorkRecord);
   effective.amcWrite = Boolean(effective.amcSitesWrite || effective.amcTasksAssign || effective.amcWorkRecord);
   sources.amcWrite = sources.amcSitesWrite || sources.amcWorkRecord || 'role';
   return { effective, inherited, sources, role, department: dept };
 }
 function diffIndividualArsRules(user, requested, rules) {
-  const resolved = resolveArsPermissions(user, rules);
+  const norm = normalizeArsRules(rules);
+  const resolved = resolveArsPermissions(user, norm);
   const out = {};
-  const src = cleanArsRuleMap(requested);
-  for (const key of ARS_PERMISSION_KEYS) {
+  const src = cleanArsRuleMap(requested, norm.customControls);
+  const allKeys = [...ARS_PERMISSION_KEYS, ...ARS_SYSTEM_EXTRA_KEYS, ...norm.customControls.map((c) => c.key)];
+  for (const key of allKeys) {
     if (typeof src[key] === 'boolean' && src[key] !== resolved.inherited[key]) {
       out[key] = src[key];
     }
@@ -1975,8 +2193,12 @@ function roleDisplay(u) {
 function publicUser(u, arsRules) {
   const resolved = resolveArsPermissions(u, arsRules || null);
   const role = resolved.role;
-  const sees = roleRank(role) >= roleRank('owner') || !!resolved.effective.allProposals;
-  const explicitFull = roleRank(role) >= roleRank('owner') || Number((u && u.full_access) || 0) === 1 || (!!resolved.effective.allProposals && resolved.sources.allProposals !== 'role');
+  const isBoss = roleRank(role) >= roleRank('owner') || isAdminEmail(u);
+  const sees = isBoss || !!resolved.effective.allProposals;
+  const explicitFull = isBoss || Number((u && u.full_access) || 0) === 1 || (!!resolved.effective.allProposals && resolved.sources.allProposals !== 'role');
+  const canTeam = isBoss || !!resolved.effective.teamAccess;
+  const photoAt = Number((u && u.photo_at) || 0);
+  const hasPhoto = Boolean(u && u.photo);
   return {
     id: u.id, email: u.email, name: u.name,
     role: u.role,
@@ -1986,10 +2208,19 @@ function publicUser(u, arsRules) {
     isSystemAdmin: isAdminEmail(u),
     fullAccess: explicitFull,
     canWrite: !!resolved.effective.quotationsWrite,
-    canManageTeam: roleRank(role) >= roleRank('owner'),
+    canManageTeam: canTeam,
+    canManagePower: isBoss,
+    canManageArs: canTeam,
     seesAll: sees,
     permissions: resolved.effective,
     capabilities: resolved.effective,
+    hasPhoto,
+    photoAt,
+    avatarUrl: hasPhoto ? ('/api/avatar/' + encodeURIComponent(u.id) + '?v=' + (photoAt || 1)) : '',
+    theme: u.theme || '',
+    mailOff: Number(u.mail_off || 0) === 1,
+    disabled: Number(u.disabled || 0) === 1,
+    lastSeen: u.last_seen || '',
     phone: u.phone || '', instagram: u.instagram_url || '',
     linkedin: u.linkedin_url || '', custom: u.custom_url || '',
     profileDone: Number(u.profile_done || 0) === 1,
@@ -2011,13 +2242,23 @@ function memberPayload(u, lastLogin, opts) {
   const login = lastLogin || u.created_at || null;
   const o = opts || {};
   const resolved = resolveArsPermissions(u, o.arsRules || null);
-  const explicitFull = roleRank(stored) >= roleRank('owner') || isAdminEmail(u) || Number((u && u.full_access) || 0) === 1 || (!!resolved.effective.allProposals && resolved.sources.allProposals !== 'role');
+  const isBoss = roleRank(stored) >= roleRank('owner') || isAdminEmail(u);
+  const explicitFull = isBoss || Number((u && u.full_access) || 0) === 1 || (!!resolved.effective.allProposals && resolved.sources.allProposals !== 'role');
+  const canTeam = isBoss || !!resolved.effective.teamAccess;
+  const photoAt = Number((u && u.photo_at) || 0);
+  const hasPhoto = Boolean(u && u.photo);
   return {
     id: u.id, name: u.name,
     ...(o.contact ? { email: u.email } : {}),
     ...(o.contact ? { phone: u.phone || '' } : {}),
     instagram: u.instagram_url || '', linkedin: u.linkedin_url || '',
     custom: u.custom_url || '',
+    hasPhoto,
+    photoAt,
+    avatarUrl: hasPhoto ? ('/api/avatar/' + encodeURIComponent(u.id) + '?v=' + (photoAt || 1)) : '',
+    disabled: Number(u.disabled || 0) === 1,
+    mailOff: Number(u.mail_off || 0) === 1,
+    lastSeen: u.last_seen || '',
     likes: Number(o.likes || 0), likedByMe: !!o.likedByMe,
     role: u.role,
     roleCustom: u.role_custom || null, roleLabel: roleDisplay(u),
@@ -2026,7 +2267,8 @@ function memberPayload(u, lastLogin, opts) {
     isSystemAdmin: isAdminEmail(u),
     fullAccess: explicitFull,
     canWrite: !!resolved.effective.quotationsWrite || isAdminEmail(u),
-    canManageTeam: roleRank(stored) >= roleRank('owner') || isAdminEmail(u),
+    canManageTeam: canTeam,
+    canManagePower: isBoss,
     permissions: resolved.effective,
     capabilities: resolved.effective,
     inheritedCapabilities: resolved.inherited,
@@ -2067,7 +2309,12 @@ function permissionRole(user) {
   if (r === 'viewer') return 'viewer';
   return 'sales';
 }
-function canManageTeam(user) { return requireRole(user, 'owner'); }
+function canManagePower(user) { return requireRole(user, 'owner'); }
+function canManageTeam(user, arsRules) {
+  if (requireRole(user, 'owner')) return true;
+  if (arsRules) return !!resolveArsPermissions(user, arsRules).effective.teamAccess;
+  return false;
+}
 function canElevate(user) { return permissionRole(user) === 'admin'; }
 function seesAll(user, arsRules) {
   if (requireRole(user, 'owner')) return true;
@@ -2166,16 +2413,36 @@ function requireUser(req, db) {
   if (!session) return null;
   if (Date.parse(session.expires_at) <= Date.now()) return null;
   const user = (db.users || []).find((u) => u.id === session.user_id);
-  if (user && applyOwnerBootstrap(user, db)) saveDb(db);
-  return user || null;
+  if (!user) return null;
+  if (Number(user.disabled || 0) === 1) return null;
+  let dirty = applyOwnerBootstrap(user, db);
+  if (roleRank(permissionRole(user)) < roleRank('owner')) {
+    if (resolveArsPermissions(user, loadArsRules(db)).effective.login === false) return null;
+  }
+  const nowMs = Date.now();
+  const prevSeen = session.last_seen ? Date.parse(session.last_seen) : 0;
+  if (!prevSeen || (nowMs - prevSeen) > 120000) {
+    const stamp = nowISO();
+    session.last_seen = stamp;
+    session.device = session.device || parseDeviceSummary(req && req.headers && req.headers['user-agent']);
+    session.ip = session.ip || clientIp(req);
+    user.last_seen = stamp;
+    dirty = true;
+  }
+  if (dirty) saveDb(db);
+  return user;
 }
-function createSession(db, user, ttlMs) {
+function createSession(db, user, ttlMs, req) {
   /* ttlMs is the server-side life of the session — see worker.js. */
   const ttl = Number.isFinite(ttlMs) && ttlMs > 0 ? ttlMs : SESSION_DAYS * 864e5;
   const token = crypto.randomBytes(24).toString('hex');
+  const now = nowISO();
   const expires = new Date(Date.now() + ttl).toISOString();
-  db.sessions.push({ token, user_id: user.id, expires_at: expires, created_at: nowISO() });
-  return { token, expiresAt: expires };
+  const device = req ? parseDeviceSummary(req.headers['user-agent']) : '';
+  const ip = req ? clientIp(req) : '';
+  db.sessions.push({ token, user_id: user.id, device, ip, last_seen: now, expires_at: expires, created_at: now });
+  user.last_seen = now;
+  return { token, expiresAt: expires, device, ip };
 }
 function authSuccessHeaders(token, req, remember) {
   /* remember === true → 30-day cookie. Anything else → a session cookie (no
@@ -2384,10 +2651,11 @@ async function handleApi(req, res, url) {
     }
     /* AUTH */
     if (parts[0] === 'auth' && parts[1] === 'register' && method === 'POST') {
-      /* Admin-only: only admin/owner can create new team members. */
+      /* Admin-only: only admin/owner/delegated team manager can create new team members. */
       const actor = requireUser(req, db);
       if (!actor) return sendJson(res, 401, { error: 'Not signed in' });
-      if (!canManageTeam(actor)) return sendJson(res, 403, { error: 'Only admin or owner can create accounts.' });
+      const actorArs = loadArsRules(db);
+      if (!canManageTeam(actor, actorArs)) return sendJson(res, 403, { error: 'Only admin or owner can create accounts.' });
 
       const body = await readBody(req);
       const email = String(body.email || '').trim().toLowerCase();
@@ -2422,6 +2690,7 @@ async function handleApi(req, res, url) {
       }
 
       if (role === 'owner' || role === 'admin') {
+        if (!canManagePower(actor)) return sendJson(res, 403, { error: 'Only Admin or Owner can create Admin or Owner accounts.' });
         const auth = verifyRoleElevatePassword(db, req, actor, body.confirmPassword);
         if (!auth.ok) return sendJson(res, auth.status, auth.body);
       }
@@ -2432,12 +2701,15 @@ async function handleApi(req, res, url) {
         password_hash: hashPassword(password),
         role, role_custom: roleCustom, department,
         is_admin: 0, full_access: fullAccess, phone: '', profile_done: 0,
+        photo: '', photo_at: 0, theme: '', mail_off: 0, disabled: 0, last_seen: '',
         created_at: nowISO(), updated_at: nowISO()
       };
       db.users.push(user);
       logActivity(db, req, actor, 'member.created', 'user', user.id, user.name, 'Role: ' + roleDisplay(user));
       touchSyncState(db, 'team');
       saveDb(db);
+      const mailOrigin = String(req.headers.origin || (url.protocol + '//' + (req.headers.host || 'localhost')));
+      setImmediate(() => { sendWelcomeEmail(email, user.name, password, roleDisplay(user), mailOrigin).catch(() => {}); });
       const arsRules = loadArsRules(db);
       return sendJson(res, 201, { member: memberPayload(user, null, { contact: true, signin: true, arsRules }) });
     }
@@ -2468,11 +2740,18 @@ async function handleApi(req, res, url) {
       }
       applyOwnerBootstrap(user, db);
       authThrottleSuccess(email);
+      if (Number(user.disabled || 0) === 1) {
+        return sendJson(res, 403, { error: 'This account has been disabled by your administrator.', code: 'ACCOUNT_DISABLED' });
+      }
+      const arsRules = loadArsRules(db);
+      if (!isAdminEmail(user) && roleRank(permissionRole(user)) < roleRank('owner') &&
+          resolveArsPermissions(user, arsRules).effective.login === false) {
+        return sendJson(res, 403, { error: 'Portal sign-in for your account is currently paused by your administrator.', code: 'LOGIN_PAUSED' });
+      }
       const ttlMs = remember ? SESSION_DAYS * 864e5 : SESSION_HOURS_SHORT * 3600 * 1000;
-      const sess = createSession(db, user, ttlMs);
+      const sess = createSession(db, user, ttlMs, req);
       logActivity(db, req, user, 'auth.login', 'session', '', user.name, remember ? 'Signed in (remember me)' : 'Signed in');
       saveDb(db);
-      const arsRules = loadArsRules(db);
       return sendJson(res, 200, { user: publicUser(user, arsRules), token: sess.token, expiresAt: sess.expiresAt }, authSuccessHeaders(sess.token, req, remember));
     }
 
@@ -2490,11 +2769,36 @@ async function handleApi(req, res, url) {
       });
     }
 
-    if (parts[0] === 'auth' && parts[1] === 'me' && method === 'GET') {
+    if ((parts[0] === 'auth' && parts[1] === 'me' && method === 'GET') ||
+        (parts[0] === 'me' && parts.length === 1 && method === 'GET')) {
       const user = requireUser(req, db);
       if (!user) return sendJson(res, 401, { error: 'Not signed in' });
       const arsRules = loadArsRules(db);
       return sendJson(res, 200, { user: publicUser(user, arsRules) });
+    }
+
+    if (parts[0] === 'avatar' && parts[1] && parts.length === 2 && method === 'GET') {
+      const viewer = requireUser(req, db);
+      if (!viewer) return sendJson(res, 401, { error: 'Not signed in' });
+      const targetId = decodeURIComponent(parts[1]);
+      const target = (db.users || []).find((u) => u.id === targetId);
+      if (!target || !target.photo) return sendJson(res, 404, { error: 'Avatar not found' });
+      const parsed = parsePhotoDataUrl(target.photo);
+      if (!parsed.ok || parsed.clear) return sendJson(res, 404, { error: 'Avatar not found' });
+      const etag = '"' + String(target.photo_at || 1) + '"';
+      const headers = {
+        'Content-Type': parsed.mime,
+        'Cache-Control': 'private, max-age=604800, immutable',
+        'ETag': etag,
+        'X-Content-Type-Options': 'nosniff'
+      };
+      if (req.headers['if-none-match'] === etag) {
+        res.writeHead(304, headers);
+        return res.end();
+      }
+      const buf = Buffer.from(parsed.dataUrl.slice(parsed.dataUrl.indexOf(',') + 1), 'base64');
+      res.writeHead(200, headers);
+      return res.end(buf);
     }
 
     // --- Password recovery (owner decision, 2026-10-10) --------------------
@@ -2687,7 +2991,8 @@ async function handleApi(req, res, url) {
     if (parts[0] === 'team' && parts[1] === 'reset-password' && method === 'POST') {
       const actor = requireUser(req, db);
       if (!actor) return sendJson(res, 401, { error: 'Sign in required' });
-      if (!canManageTeam(actor)) return sendJson(res, 403, { error: 'Only admin or owner can reset passwords.' });
+      const actorArs = loadArsRules(db);
+      if (!canManageTeam(actor, actorArs)) return sendJson(res, 403, { error: 'Only admin or owner can reset passwords.' });
       const body = await readBody(req);
       const targetId = String(body.userId || '');
       const newPassword = String(body.newPassword || '');
@@ -2699,6 +3004,9 @@ async function handleApi(req, res, url) {
       if (String(target.role || '').toLowerCase() === 'admin' && permissionRole(actor) !== 'admin') {
         return sendJson(res, 403, { error: 'Only an Admin can reset another Admin password.' });
       }
+      if (!canManagePower(actor) && roleRank(permissionRole(target)) >= roleRank('owner')) {
+        return sendJson(res, 403, { error: 'Only full Admin or Owner can reset an Owner password.' });
+      }
       const policy = passwordPolicyError(newPassword);
       if (policy) return sendJson(res, 400, { error: policy });
       target.password_hash = hashPassword(newPassword);
@@ -2706,21 +3014,19 @@ async function handleApi(req, res, url) {
       revokeUserSessions(db, target.id);
       logActivity(db, req, actor, 'member.password_reset', 'user', target.id, target.name, 'Password reset by admin');
       saveDb(db);
+      const mailOrigin = String(req.headers.origin || (url.protocol + '//' + (req.headers.host || 'localhost')));
+      setImmediate(() => { sendAdminResetEmail(target.email, target.name, newPassword, mailOrigin, target.mail_off).catch(() => {}); });
       return sendJson(res, 200, { ok: true, message: 'Password reset. The member must sign in again.' });
     }
 
-    if (parts[0] === 'auth' && parts[1] === 'profile' && method === 'POST') {
+    if ((parts[0] === 'auth' && parts[1] === 'profile' && (method === 'POST' || method === 'PATCH')) ||
+        (parts[0] === 'me' && parts.length === 1 && (method === 'PATCH' || method === 'POST'))) {
       const sessionUser = requireUser(req, db);
       if (!sessionUser) return sendJson(res, 401, { error: 'Sign in required' });
       const body = await readBody(req);
       const user = (db.users || []).find((u) => u.id === sessionUser.id);
       if (!user) return sendJson(res, 401, { error: 'Sign in required' });
-      /* Display data only, and deliberately so — parity with the worker: this
-         writes name, contact number, the display title and the profile-nudge
-         flag, and never `role` or `is_admin`. A member editing their own
-         profile can no more grant themselves reach than they can reach another
-         row: permission is written in exactly one place, POST /api/team/role,
-         which keeps its own owner gate. */
+      const userArs = loadArsRules(db);
       const next = {
         name: user.name,
         phone: user.phone || '',
@@ -2728,10 +3034,14 @@ async function handleApi(req, res, url) {
         department: user.department || '',
         instagram: user.instagram_url || '',
         linkedin: user.linkedin_url || '',
-        custom: user.custom_url || ''
+        custom: user.custom_url || '',
+        photo: user.photo || '',
+        photoAt: Number(user.photo_at || 0),
+        theme: user.theme || '',
+        mailOff: Number(user.mail_off || 0)
       };
       if (body.department != null) {
-        if (!canManageTeam(user)) {
+        if (!canManageTeam(user, userArs)) {
           return sendJson(res, 403, { error: 'Only admin or owner can change departments.' });
         }
         next.department = departmentValue(body.department);
@@ -2742,14 +3052,28 @@ async function handleApi(req, res, url) {
         next.name = name.slice(0, 120);
       }
       if (body.phone != null) {
-        /* A contact number is display data, so the shape check only rejects
-           what a stray paste would carry. Empty is valid — declining to
-           publish a number is a choice, not an incomplete profile. */
         const phone = String(body.phone || '').trim().slice(0, 30);
         if (phone && !/^[0-9+\-().\s]{3,30}$/.test(phone)) {
           return sendJson(res, 400, { error: 'A phone number may contain digits and the characters + - ( ) only.' });
         }
         next.phone = phone;
+      }
+      if (body.photo !== undefined) {
+        const parsedPhoto = parsePhotoDataUrl(body.photo);
+        if (parsedPhoto.error) return sendJson(res, 400, { error: parsedPhoto.error });
+        next.photo = parsedPhoto.clear ? '' : parsedPhoto.dataUrl;
+        next.photoAt = parsedPhoto.clear ? 0 : Date.now();
+      }
+      if (body.theme != null) {
+        const t = String(body.theme || '').trim().toLowerCase();
+        if (t && !['light', 'dark', 'system'].includes(t)) {
+          return sendJson(res, 400, { error: 'Invalid theme preference.' });
+        }
+        next.theme = t || 'system';
+      }
+      const mailOffChanged = typeof body.mailOff === 'boolean' && (body.mailOff ? 1 : 0) !== next.mailOff;
+      if (typeof body.mailOff === 'boolean') {
+        next.mailOff = body.mailOff ? 1 : 0;
       }
       /* Social profile links. Display data only — shown as buttons on the
          member card, team-wide, because a social profile is public anyway and
@@ -2811,15 +3135,39 @@ async function handleApi(req, res, url) {
       user.instagram_url = next.instagram;
       user.linkedin_url = next.linkedin;
       user.custom_url = next.custom;
+      user.photo = next.photo;
+      user.photo_at = next.photoAt;
+      user.theme = next.theme;
+      user.mail_off = next.mailOff;
       /* profile_done flips on any successful save: it hides the one-time
          "update your role and info" nudge and appears in no gate. */
       user.profile_done = 1;
       user.updated_at = nowISO();
-      logActivity(db, req, user, 'auth.profile_updated', 'user', user.id, next.name, next.department ? 'Dept: ' + next.department : '');
+      if (mailOffChanged) {
+        db.access_requests = db.access_requests || [];
+        if (next.mailOff === 1) {
+          const existingMailReq = db.access_requests.find((r) => r && r.user_id === user.id && r.kind === 'mail' && r.status === 'pending');
+          if (!existingMailReq) {
+            db.access_requests.unshift({
+              id: uid('req'), user_id: user.id, kind: 'mail', perm_key: 'mail_notifications',
+              reason: String(body.mailOffReason || 'Member paused non-essential work emails').trim().slice(0, 400),
+              status: 'pending', decided_by: '', decided_at: '', note: '', created_at: nowISO()
+            });
+          }
+        } else {
+          db.access_requests.forEach((r) => {
+            if (r && r.user_id === user.id && r.kind === 'mail' && r.status === 'pending') {
+              r.status = 'approved'; r.decided_by = user.id; r.decided_at = nowISO(); r.note = 'Re-enabled by member';
+            }
+          });
+        }
+        logActivity(db, req, user, next.mailOff ? 'mail.paused' : 'mail.enabled', 'user', user.id, next.name, next.mailOff ? 'Paused work emails' : 'Re-enabled work emails');
+      } else {
+        logActivity(db, req, user, 'auth.profile_updated', 'user', user.id, next.name, next.department ? 'Dept: ' + next.department : '');
+      }
       touchSyncState(db, 'team');
       saveDb(db);
-      const arsRules = loadArsRules(db);
-      return sendJson(res, 200, { user: publicUser(user, arsRules) });
+      return sendJson(res, 200, { user: publicUser(user, userArs) });
     }
 
     if (parts[0] === 'health' && method === 'GET') {
@@ -3083,7 +3431,8 @@ async function handleApi(req, res, url) {
     const canWriteAmc = canAmcSitesWrite;
     const canWriteGallery = !!userPerms.galleryWrite;
     const canViewAnalytics = !!userPerms.analytics;
-    const canAdmin = requireRole(user, 'owner');
+    const canAdmin = canManageTeam(user, arsRules);
+    const canPower = canManagePower(user);
     /* Owner-sees-all + ARS allProposals — parity with the worker's OWN_SCOPE SQL guard. */
     const scope = userPerms.allProposals ? null : String((user && user.id) || '');
 
@@ -4979,9 +5328,14 @@ async function handleApi(req, res, url) {
           ? selfMemberPayload(u, login, Object.assign({ arsRules }, kudos(u)))
           : memberPayload(u, login, Object.assign({ contact: true, signin: canAdmin, arsRules }, kudos(u)));
       });
+      const pendingRequestsCount = canAdmin
+        ? (db.access_requests || []).filter((r) => r && r.status === 'pending').length
+        : 0;
       return sendJson(res, 200, {
         members,
         canManageTeam: canAdmin,
+        canManagePower: canPower,
+        pendingRequestsCount,
         departments: DEPARTMENTS,
         roles: [
           { id: 'admin', label: 'Admin', canWrite: true, canManageTeam: true },
@@ -4991,7 +5345,12 @@ async function handleApi(req, res, url) {
           { id: 'custom', label: 'Custom title', canWrite: true, canManageTeam: false, acceptsTitle: true }
         ],
         ars: {
+          version: arsRules.version || 1,
           permissions: ARS_PERMISSIONS_META,
+          extraPermissions: ARS_EXTRA_META,
+          customControls: arsRules.customControls || [],
+          customDepts: arsRules.customDepts || [],
+          customRoles: arsRules.customRoles || [],
           roleDefaults: ARS_ROLE_DEFAULTS,
           deptDefaults: ARS_DEPT_DEFAULTS,
           rules: arsRules
@@ -5000,11 +5359,16 @@ async function handleApi(req, res, url) {
     }
 
     if (parts[0] === 'team' && parts[1] === 'ars' && parts.length === 2 && method === 'GET') {
-      if (!canManageTeam(user)) return sendJson(res, 403, { error: 'Only admin or owner can view ARS access rules.' });
+      if (!canManageTeam(user, arsRules)) return sendJson(res, 403, { error: 'Only admin or owner can view ARS access rules.' });
       const members = (db.users || []).map((u) => memberPayload(u, u.created_at, { contact: true, signin: false, arsRules }));
       return sendJson(res, 200, {
         departments: DEPARTMENTS,
         permissions: ARS_PERMISSIONS_META,
+        extraPermissions: ARS_EXTRA_META,
+        customControls: arsRules.customControls || [],
+        customDepts: arsRules.customDepts || [],
+        customRoles: arsRules.customRoles || [],
+        version: arsRules.version || 1,
         roleDefaults: ARS_ROLE_DEFAULTS,
         deptDefaults: ARS_DEPT_DEFAULTS,
         rules: arsRules,
@@ -5012,16 +5376,140 @@ async function handleApi(req, res, url) {
       });
     }
 
-    if (parts[0] === 'team' && parts[1] === 'ars' && parts[2] === 'department' && method === 'PUT') {
-      if (!canManageTeam(user)) return sendJson(res, 403, { error: 'Only admin or owner can update department ARS rules.' });
+    if (parts[0] === 'team' && parts[1] === 'ars' && parts.length === 2 && method === 'PUT') {
+      if (!canManageTeam(user, arsRules)) return sendJson(res, 403, { error: 'Only admin or owner can update ARS access rules.' });
       const body = await readBody(req);
+      if (body.expectedVersion != null && Number(body.expectedVersion) !== Number(arsRules.version || 1)) {
+        return sendJson(res, 409, { error: 'Access rules were modified elsewhere. Refreshing latest version.', code: 'ARS_VERSION_CONFLICT', version: arsRules.version || 1 });
+      }
+      const nextRules = normalizeArsRules(body.rules || body);
+      if (!canPower) {
+        if (JSON.stringify(nextRules.customControls) !== JSON.stringify(arsRules.customControls || []) ||
+            JSON.stringify(nextRules.customRoles) !== JSON.stringify(arsRules.customRoles || [])) {
+          return sendJson(res, 403, { error: 'Only full Admin or Owner can modify workspace controls or custom roles.' });
+        }
+        for (const [dKey, dMap] of Object.entries(nextRules.departments || {})) {
+          const prevVal = (arsRules.departments && arsRules.departments[dKey] && arsRules.departments[dKey].teamAccess);
+          if (dMap.teamAccess !== prevVal) return sendJson(res, 403, { error: 'Only full Admin or Owner can change Team & Power delegation.' });
+        }
+        for (const [uKey, uMap] of Object.entries(nextRules.individuals || {})) {
+          const prevVal = (arsRules.individuals && arsRules.individuals[uKey] && arsRules.individuals[uKey].teamAccess);
+          if (uMap.teamAccess !== prevVal) return sendJson(res, 403, { error: 'Only full Admin or Owner can change Team & Power delegation.' });
+        }
+      }
+      const savedRules = saveArsRules(db, nextRules);
+      logActivity(db, req, user, 'ars.rules_saved', 'team', '', 'ARS Rules', 'Version ' + savedRules.version);
+      touchSyncState(db, 'team');
+      saveDb(db);
+      return sendJson(res, 200, { ok: true, rules: savedRules, version: savedRules.version });
+    }
+
+    if (parts[0] === 'team' && parts[1] === 'ars' && parts[2] === 'controls' && method === 'POST') {
+      if (!canPower) return sendJson(res, 403, { error: 'Only full Admin or Owner can manage custom access controls.' });
+      const body = await readBody(req);
+      const nextRules = normalizeArsRules(arsRules);
+      const removeKey = body.removeKey ? String(body.removeKey).trim() : '';
+      if (removeKey) {
+        nextRules.customControls = nextRules.customControls.filter((c) => c.key !== removeKey);
+        for (const d of Object.values(nextRules.departments)) delete d[removeKey];
+        for (const i of Object.values(nextRules.individuals)) delete i[removeKey];
+      } else {
+        const label = String(body.label || '').trim().slice(0, 48);
+        if (!label) return sendJson(res, 400, { error: 'Control name is required.' });
+        const key = String(body.key || label.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '')).slice(0, 40);
+        if (!key || key.length < 2) return sendJson(res, 400, { error: 'Enter a valid control name.' });
+        if ([...ARS_PERMISSION_KEYS, ...ARS_SYSTEM_EXTRA_KEYS, 'amcWrite'].includes(key) ||
+            nextRules.customControls.some((c) => c.key === key)) {
+          return sendJson(res, 409, { error: 'An access control with that key already exists.' });
+        }
+        if (nextRules.customControls.length >= ARS_CUSTOM_CONTROL_MAX) {
+          return sendJson(res, 400, { error: 'Maximum of 12 custom controls reached.' });
+        }
+        nextRules.customControls.push({
+          key, label, description: String(body.description || '').trim().slice(0, 140),
+          defaultEnabled: body.defaultEnabled === true
+        });
+      }
+      const savedRules = saveArsRules(db, nextRules);
+      logActivity(db, req, user, removeKey ? 'ars.control_removed' : 'ars.control_added', 'team', '', removeKey || String(body.label || ''), '');
+      touchSyncState(db, 'team');
+      saveDb(db);
+      return sendJson(res, 200, { ok: true, customControls: savedRules.customControls, rules: savedRules });
+    }
+
+    if (parts[0] === 'team' && parts[1] === 'ars' && parts[2] === 'departments' && method === 'POST') {
+      if (!canManageTeam(user, arsRules)) return sendJson(res, 403, { error: 'Only admin or owner can manage custom departments.' });
+      const body = await readBody(req);
+      const nextRules = normalizeArsRules(arsRules);
+      const removeName = body.removeName ? departmentValue(body.removeName) : '';
+      if (removeName) {
+        nextRules.customDepts = nextRules.customDepts.filter((d) => d.name.toLowerCase() !== removeName.toLowerCase());
+        delete nextRules.departments[removeName];
+      } else {
+        const name = departmentValue(body.name || body.label);
+        if (!name) return sendJson(res, 400, { error: 'Department name is required.' });
+        if (DEPARTMENTS.some((d) => d.toLowerCase() === name.toLowerCase()) ||
+            nextRules.customDepts.some((d) => d.name.toLowerCase() === name.toLowerCase())) {
+          return sendJson(res, 409, { error: 'Department already exists.' });
+        }
+        nextRules.customDepts.push({ name, label: name });
+        if (body.permissions && typeof body.permissions === 'object') {
+          const clean = cleanArsRuleMap(body.permissions, nextRules.customControls);
+          if (Object.keys(clean).length) nextRules.departments[name] = clean;
+        }
+      }
+      const savedRules = saveArsRules(db, nextRules);
+      logActivity(db, req, user, removeName ? 'ars.dept_removed' : 'ars.dept_added', 'department', removeName || String(body.name || ''), removeName || String(body.name || ''), '');
+      touchSyncState(db, 'team');
+      saveDb(db);
+      return sendJson(res, 200, { ok: true, customDepts: savedRules.customDepts, rules: savedRules });
+    }
+
+    if (parts[0] === 'team' && parts[1] === 'ars' && parts[2] === 'roles' && method === 'POST') {
+      if (!canPower) return sendJson(res, 403, { error: 'Only full Admin or Owner can manage custom roles.' });
+      const body = await readBody(req);
+      const nextRules = normalizeArsRules(arsRules);
+      const removeId = body.removeId ? String(body.removeId).trim() : '';
+      if (removeId) {
+        nextRules.customRoles = nextRules.customRoles.filter((r) => r.id !== removeId);
+      } else {
+        const label = String(body.label || body.name || '').trim().replace(/\s+/g, ' ').slice(0, 48);
+        if (!label) return sendJson(res, 400, { error: 'Role name is required.' });
+        const id = String(body.id || label.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '')).slice(0, 40);
+        if (['admin', 'owner', 'manager', 'sales', 'editor', 'production', 'site_engineer', 'viewer', 'custom'].includes(id) ||
+            nextRules.customRoles.some((r) => r.id === id)) {
+          return sendJson(res, 409, { error: 'Role already exists.' });
+        }
+        const baseRole = ['manager', 'sales', 'viewer'].includes(String(body.baseRole || '').toLowerCase()) ? String(body.baseRole).toLowerCase() : 'sales';
+        nextRules.customRoles.push({ id, label, baseRole, description: String(body.description || '').trim().slice(0, 140) });
+      }
+      const savedRules = saveArsRules(db, nextRules);
+      logActivity(db, req, user, removeId ? 'ars.role_removed' : 'ars.role_added', 'team', removeId || '', removeId || String(body.label || ''), '');
+      touchSyncState(db, 'team');
+      saveDb(db);
+      return sendJson(res, 200, { ok: true, customRoles: savedRules.customRoles, rules: savedRules });
+    }
+
+    if (parts[0] === 'team' && parts[1] === 'ars' && parts[2] === 'department' && method === 'PUT') {
+      if (!canManageTeam(user, arsRules)) return sendJson(res, 403, { error: 'Only admin or owner can update department ARS rules.' });
+      const body = await readBody(req);
+      if (body.expectedVersion != null && Number(body.expectedVersion) !== Number(arsRules.version || 1)) {
+        return sendJson(res, 409, { error: 'Access rules were updated elsewhere. Refreshing latest version.', code: 'ARS_VERSION_CONFLICT', version: arsRules.version || 1 });
+      }
       const dept = departmentValue(body.department);
       if (!dept) return sendJson(res, 400, { error: 'Department is required.' });
       const nextRules = normalizeArsRules(arsRules);
       if (body.reset === true || body.permissions === null) {
+        if (!canPower && nextRules.departments[dept] && typeof nextRules.departments[dept].teamAccess === 'boolean') {
+          return sendJson(res, 403, { error: 'Only full Admin or Owner can clear Team & Power delegation.' });
+        }
         delete nextRules.departments[dept];
       } else {
-        const clean = cleanArsRuleMap(body.permissions);
+        const clean = cleanArsRuleMap(body.permissions, nextRules.customControls);
+        const prevTeamAccess = nextRules.departments[dept] && nextRules.departments[dept].teamAccess;
+        if (!canPower && typeof clean.teamAccess === 'boolean' && clean.teamAccess !== prevTeamAccess) {
+          return sendJson(res, 403, { error: 'Only full Admin or Owner can change Team & Power delegation.' });
+        }
         if (Object.keys(clean).length) nextRules.departments[dept] = clean;
         else delete nextRules.departments[dept];
       }
@@ -5033,8 +5521,11 @@ async function handleApi(req, res, url) {
     }
 
     if (parts[0] === 'team' && parts[1] === 'ars' && parts[2] === 'individual' && method === 'PUT') {
-      if (!canManageTeam(user)) return sendJson(res, 403, { error: 'Only admin or owner can update individual ARS rules.' });
+      if (!canManageTeam(user, arsRules)) return sendJson(res, 403, { error: 'Only admin or owner can update individual ARS rules.' });
       const body = await readBody(req);
+      if (body.expectedVersion != null && Number(body.expectedVersion) !== Number(arsRules.version || 1)) {
+        return sendJson(res, 409, { error: 'Access rules were updated elsewhere. Refreshing latest version.', code: 'ARS_VERSION_CONFLICT', version: arsRules.version || 1 });
+      }
       const targetId = String(body.userId || '');
       const target = (db.users || []).find((u) => u.id === targetId);
       if (!target) return sendJson(res, 404, { error: 'User not found' });
@@ -5044,9 +5535,16 @@ async function handleApi(req, res, url) {
       const nextRules = normalizeArsRules(arsRules);
       const targetClean = Object.assign({}, target, { full_access: 0 });
       if (body.reset === true || body.permissions === null) {
+        if (!canPower && nextRules.individuals[target.id] && typeof nextRules.individuals[target.id].teamAccess === 'boolean') {
+          return sendJson(res, 403, { error: 'Only full Admin or Owner can clear Team & Power delegation.' });
+        }
         delete nextRules.individuals[target.id];
       } else {
         const diff = diffIndividualArsRules(targetClean, body.permissions, nextRules);
+        const prevTeamAccess = nextRules.individuals[target.id] && nextRules.individuals[target.id].teamAccess;
+        if (!canPower && typeof diff.teamAccess === 'boolean' && diff.teamAccess !== prevTeamAccess) {
+          return sendJson(res, 403, { error: 'Only full Admin or Owner can change Team & Power delegation.' });
+        }
         if (Object.keys(diff).length) nextRules.individuals[target.id] = diff;
         else delete nextRules.individuals[target.id];
       }
@@ -5056,6 +5554,9 @@ async function handleApi(req, res, url) {
       if (Number(target.full_access || 0) !== nextFullAccess) {
         target.full_access = nextFullAccess;
         target.updated_at = nowISO();
+      }
+      if (resolvedAfter.effective.login === false) {
+        revokeUserSessions(db, target.id);
       }
       logActivity(db, req, user, 'ars.individual_updated', 'user', target.id, target.name,
         body.reset ? 'Reset to inherited' : JSON.stringify(savedRules.individuals[target.id] || {}));
@@ -5210,7 +5711,7 @@ async function handleApi(req, res, url) {
     /* Department assignment — parity with the Worker. An organisation label,
        never a permission; only admin or owner may change it. */
     if (parts[0] === 'team' && parts[1] === 'department' && method === 'POST') {
-      if (!canManageTeam(user)) return sendJson(res, 403, { error: 'Only admin or owner can change departments.' });
+      if (!canManageTeam(user, arsRules)) return sendJson(res, 403, { error: 'Only admin or owner can change departments.' });
       const body = await readBody(req);
       const target = (db.users || []).find((u) => u.id === String(body.userId || ''));
       if (!target) return sendJson(res, 404, { error: 'User not found' });
@@ -5227,9 +5728,9 @@ async function handleApi(req, res, url) {
       return sendJson(res, 200, { member: outMember });
     }
 
-    /* Toggle full_access for a team member — admin/owner only. */
+    /* Toggle full_access for a team member — admin/owner/delegated team manager. */
     if (parts[0] === 'team' && parts[1] === 'access' && method === 'POST') {
-      if (!canManageTeam(user)) {
+      if (!canManageTeam(user, arsRules)) {
         return sendJson(res, 403, { error: 'Only admin or owner can change access levels.' });
       }
       const body = await readBody(req);
@@ -5265,25 +5766,201 @@ async function handleApi(req, res, url) {
       return sendJson(res, 200, { member: outMember, fullAccess: newVal === 1 });
     }
 
+    /* Soft-disable / re-enable a member without losing their proposals/audit history. */
+    if (parts[0] === 'team' && parts[1] === 'disable' && method === 'POST') {
+      if (!canManageTeam(user, arsRules)) return sendJson(res, 403, { error: 'Only admin or owner can disable accounts.' });
+      const body = await readBody(req);
+      const targetId = String(body.userId || '');
+      const disabled = body.disabled === true ? 1 : 0;
+      const target = (db.users || []).find((u) => u.id === targetId);
+      if (!target) return sendJson(res, 404, { error: 'User not found' });
+      if (target.id === user.id) return sendJson(res, 400, { error: 'You cannot disable your own account.' });
+      if (isAdminEmail(target)) return sendJson(res, 403, { error: 'The system Admin account cannot be disabled.' });
+      if (String(target.role || '').toLowerCase() === 'admin' && permissionRole(user) !== 'admin') {
+        return sendJson(res, 403, { error: 'Only an Admin can disable another Admin account.' });
+      }
+      if (!canPower && roleRank(permissionRole(target)) >= roleRank('owner')) {
+        return sendJson(res, 403, { error: 'Only full Admin or Owner can disable an Owner account.' });
+      }
+      target.disabled = disabled;
+      target.updated_at = nowISO();
+      if (disabled === 1) revokeUserSessions(db, target.id);
+      logActivity(db, req, user, disabled ? 'member.disabled' : 'member.enabled', 'user', target.id, target.name, disabled ? 'Account disabled' : 'Account re-enabled');
+      touchSyncState(db, 'team');
+      saveDb(db);
+      return sendJson(res, 200, {
+        ok: true,
+        disabled: disabled === 1,
+        member: memberPayload(target, undefined, { contact: true, signin: true, arsRules })
+      });
+    }
+
+    /* ---- Access & Mail Opt-out Requests (/api/access-requests) ---- */
+    if (parts[0] === 'access-requests' && parts.length === 1 && method === 'GET') {
+      db.access_requests = db.access_requests || [];
+      const canReview = canManageTeam(user, arsRules);
+      const metaMap = new Map([...ARS_PERMISSIONS_META, ...ARS_EXTRA_META, ...(arsRules.customControls || [])].map((m) => [m.key, m.label]));
+      const filtered = (canReview
+        ? db.access_requests.slice()
+        : db.access_requests.filter((r) => r && r.user_id === user.id))
+        .sort((a, b) => {
+          const ap = a.status === 'pending' ? 0 : 1;
+          const bp = b.status === 'pending' ? 0 : 1;
+          if (ap !== bp) return ap - bp;
+          return String(b.created_at || '').localeCompare(String(a.created_at || ''));
+        })
+        .slice(0, canReview ? 200 : 100);
+      const items = filtered.map((r) => {
+        const u = (db.users || []).find((x) => x.id === r.user_id) || {};
+        return {
+          id: r.id,
+          userId: r.user_id,
+          userName: u.name || '',
+          userEmail: canReview || r.user_id === user.id ? (u.email || '') : '',
+          userDept: u.department || '',
+          userRole: u.role || '',
+          userRoleCustom: u.role_custom || null,
+          hasPhoto: Boolean(u.photo),
+          photoAt: Number(u.photo_at || 0),
+          avatarUrl: u.photo ? ('/api/avatar/' + encodeURIComponent(r.user_id) + '?v=' + (Number(u.photo_at) || 1)) : '',
+          userMailOff: Number(u.mail_off || 0) === 1,
+          kind: r.kind || 'access',
+          permKey: r.perm_key || '',
+          permLabel: r.kind === 'mail' ? 'Work Email Notifications' : (metaMap.get(r.perm_key) || r.perm_key || 'Access'),
+          reason: r.reason || '',
+          status: r.status || 'pending',
+          decidedBy: r.decided_by || '',
+          decidedAt: r.decided_at || '',
+          note: r.note || '',
+          createdAt: r.created_at
+        };
+      });
+      const pendingCount = items.filter((it) => it.status === 'pending').length;
+      return sendJson(res, 200, { requests: items, pendingCount, mailOff: Number(user.mail_off || 0) === 1 });
+    }
+
+    if (parts[0] === 'access-requests' && parts.length === 1 && method === 'POST') {
+      db.access_requests = db.access_requests || [];
+      const body = await readBody(req);
+      const permKey = String(body.permKey || body.key || '').trim();
+      const reason = String(body.reason || '').trim().slice(0, 500);
+      const validKeys = new Set([...ARS_PERMISSION_KEYS, ...(arsRules.customControls || []).map((c) => c.key)]);
+      if (!permKey || !validKeys.has(permKey)) {
+        return sendJson(res, 400, { error: 'Choose a valid permission to request.' });
+      }
+      const resolved = resolveArsPermissions(user, arsRules);
+      if (resolved.effective[permKey] === true) {
+        return sendJson(res, 400, { error: 'You already have that permission enabled.' });
+      }
+      if (db.access_requests.some((r) => r && r.user_id === user.id && r.kind === 'access' && r.perm_key === permKey && r.status === 'pending')) {
+        return sendJson(res, 409, { error: 'You already have a pending request for that permission.' });
+      }
+      const reqId = uid('req');
+      const stamp = nowISO();
+      db.access_requests.unshift({
+        id: reqId, user_id: user.id, kind: 'access', perm_key: permKey, reason,
+        status: 'pending', decided_by: '', decided_at: '', note: '', created_at: stamp
+      });
+      logActivity(db, req, user, 'access_request.created', 'access_request', reqId, permKey, reason || 'Requested permission');
+      db.notifications = db.notifications || [];
+      (db.users || []).forEach((a) => {
+        if (!a || a.id === user.id) return;
+        if (['admin', 'owner'].includes(String(a.role || '').toLowerCase()) || Number(a.is_admin || 0) === 1) {
+          db.notifications.push({
+            id: uid('not'), owner_id: a.id, kind: 'access_request',
+            title: (user.name || 'Member') + ' requested ' + permKey,
+            body: reason || 'Open Users & roles → Access Requests to review.',
+            read_at: null, created_at: stamp
+          });
+        }
+      });
+      touchSyncState(db, 'team');
+      saveDb(db);
+      return sendJson(res, 201, { ok: true, request: { id: reqId, userId: user.id, kind: 'access', permKey, reason, status: 'pending', createdAt: stamp } });
+    }
+
+    if (parts[0] === 'access-requests' && parts[1] && parts[2] === 'decide' && method === 'POST') {
+      if (!canManageTeam(user, arsRules)) return sendJson(res, 403, { error: 'Only admin or owner can decide access requests.' });
+      db.access_requests = db.access_requests || [];
+      const reqId = decodeURIComponent(parts[1]);
+      const reqRow = db.access_requests.find((r) => r && r.id === reqId);
+      if (!reqRow) return sendJson(res, 404, { error: 'Access request not found.' });
+      const body = await readBody(req);
+      const decision = String(body.decision || '').trim().toLowerCase();
+      if (!['approved', 'denied'].includes(decision)) return sendJson(res, 400, { error: 'Decision must be approved or denied.' });
+      const note = String(body.note || '').trim().slice(0, 400);
+      const targetUser = (db.users || []).find((u) => u.id === reqRow.user_id);
+      if (!targetUser) return sendJson(res, 404, { error: 'Requester account no longer exists.' });
+      const decidedAt = nowISO();
+      let updatedRules = arsRules;
+      if (reqRow.kind === 'mail') {
+        if (decision === 'denied' || body.turnMailOn === true) {
+          targetUser.mail_off = 0;
+          targetUser.updated_at = decidedAt;
+        }
+      } else if (decision === 'approved') {
+        const cleanRules = normalizeArsRules(arsRules);
+        const permKey = String(reqRow.perm_key || '').trim();
+        if (permKey) {
+          cleanRules.individuals[targetUser.id] = Object.assign({}, cleanRules.individuals[targetUser.id] || {}, { [permKey]: true });
+          updatedRules = saveArsRules(db, cleanRules);
+          if (permKey === 'allProposals') {
+            targetUser.full_access = 1;
+            targetUser.updated_at = decidedAt;
+          }
+        }
+      }
+      reqRow.status = decision;
+      reqRow.decided_by = user.id;
+      reqRow.decided_at = decidedAt;
+      reqRow.note = note;
+      const metaMap = new Map([...ARS_PERMISSIONS_META, ...ARS_EXTRA_META, ...(updatedRules.customControls || [])].map((m) => [m.key, m.label]));
+      const permLabel = reqRow.kind === 'mail' ? 'Work Email Notifications' : (metaMap.get(reqRow.perm_key) || reqRow.perm_key || 'Access');
+      logActivity(db, req, user, 'access_request.' + decision, 'access_request', reqRow.id, targetUser.name, permLabel + (note ? ' — ' + note : ''));
+      db.notifications = db.notifications || [];
+      db.notifications.push({
+        id: uid('not'), owner_id: targetUser.id, kind: 'access_request_' + decision,
+        title: permLabel + ' ' + (decision === 'approved' ? 'approved' : 'declined'),
+        body: note || (decision === 'approved' ? 'Your permission has been updated.' : 'Contact your administrator for details.'),
+        read_at: null, created_at: decidedAt
+      });
+      touchSyncState(db, 'team');
+      saveDb(db);
+      if (reqRow.kind !== 'mail') {
+        const mailOrigin = String(req.headers.origin || (url.protocol + '//' + (req.headers.host || 'localhost')));
+        setImmediate(() => { sendAccessDecisionEmail(targetUser.email, targetUser.name, permLabel, decision, note, mailOrigin, targetUser.mail_off).catch(() => {}); });
+      }
+      return sendJson(res, 200, { ok: true, id: reqRow.id, status: decision, rules: updatedRules });
+    }
+
     /* ---- Activity Log (GET /api/activity?limit=... or /api/admin/activity) ---- */
     if (((parts[0] === 'activity' && parts.length === 1) || (parts[0] === 'admin' && parts[1] === 'activity')) && method === 'GET') {
-      if (!canManageTeam(user)) return sendJson(res, 403, { error: 'Insufficient access' });
+      if (!canManageTeam(user, arsRules)) return sendJson(res, 403, { error: 'Insufficient access' });
       const rawLimit = Number(url.searchParams.get('limit') || 50);
       const limit = Math.min(Math.max(1, Number.isFinite(rawLimit) ? rawLimit : 50), 200);
       const before = url.searchParams.get('before') || null;
+      const q = String(url.searchParams.get('q') || '').trim().toLowerCase();
+      const entity = String(url.searchParams.get('entity') || '').trim().toLowerCase();
+      const offset = Math.max(0, Number(url.searchParams.get('offset')) || 0);
       let logs = (db.activity_logs || []).slice().sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
       if (before) logs = logs.filter((r) => String(r.created_at || '') < before);
-      const entries = logs.slice(0, limit).map((r) => ({
+      if (entity && entity !== 'all') logs = logs.filter((r) => String(r.target_type || '').toLowerCase() === entity);
+      if (q) {
+        logs = logs.filter((r) => [r.actor_name, r.actor_email, r.action, r.target_name, r.detail]
+          .some((f) => String(f || '').toLowerCase().includes(q)));
+      }
+      const page = logs.slice(offset, offset + limit);
+      const entries = page.map((r) => ({
         id: r.id, actorName: r.actor_name, actorEmail: r.actor_email,
         action: r.action, targetType: r.target_type, targetId: r.target_id,
         targetName: r.target_name, detail: r.detail, ip: r.ip, createdAt: r.created_at
       }));
-      return sendJson(res, 200, { entries });
+      return sendJson(res, 200, { entries, hasMore: logs.length > offset + limit });
     }
 
     /* ---- Admin Dashboard Stats (GET /api/admin/stats) ---- */
     if (parts[0] === 'admin' && parts[1] === 'stats' && method === 'GET') {
-      if (!canManageTeam(user)) return sendJson(res, 403, { error: 'Insufficient access' });
+      if (!canManageTeam(user, arsRules)) return sendJson(res, 403, { error: 'Insufficient access' });
       const members = (db.users || []).length;
       const proposals = (db.proposals || []).length;
       const now = Date.now();
@@ -5298,9 +5975,55 @@ async function handleApi(req, res, url) {
       return sendJson(res, 200, { members, proposals, activeSessions, activityToday, proposalsByStatus: statusMap });
     }
 
+    /* ---- Self Sessions (/api/sessions/mine*) ---- */
+    if (parts[0] === 'sessions' && parts[1] === 'mine' && parts.length === 2 && method === 'GET') {
+      const currentToken = sessionTokenFrom(req);
+      const now = Date.now();
+      const mine = (db.sessions || [])
+        .filter((s) => s.user_id === user.id && Date.parse(s.expires_at) > now)
+        .sort((a, b) => Date.parse(b.created_at || 0) - Date.parse(a.created_at || 0))
+        .slice(0, 50)
+        .map((s) => ({
+          token: s.token.slice(0, 8) + '…',
+          tokenPrefix: s.token.slice(0, 16),
+          isCurrent: Boolean(currentToken && s.token === currentToken),
+          device: s.device || 'Signed-in browser',
+          ip: s.ip || '',
+          lastSeen: s.last_seen || s.created_at,
+          createdAt: s.created_at,
+          expiresAt: s.expires_at
+        }));
+      return sendJson(res, 200, { sessions: mine });
+    }
+    if (parts[0] === 'sessions' && parts[1] === 'mine' && parts[2] === 'revoke-others' && method === 'POST') {
+      const currentToken = sessionTokenFrom(req);
+      if (!currentToken) return sendJson(res, 401, { error: 'Not signed in' });
+      const revoked = revokeUserSessions(db, user.id, currentToken);
+      logActivity(db, req, user, 'session.revoke_others', 'user', user.id, user.name, 'Signed out all other devices');
+      saveDb(db);
+      return sendJson(res, 200, { ok: true, revoked });
+    }
+    if (parts[0] === 'sessions' && parts[1] === 'mine' && parts[2] && method === 'DELETE') {
+      const currentToken = sessionTokenFrom(req);
+      let rawPrefix = String(parts[2]);
+      try { rawPrefix = decodeURIComponent(rawPrefix); } catch (_) {}
+      const prefix = rawPrefix.replace(/[….\s]+$/g, '');
+      if (prefix.length < 6 || !/^[A-Za-z0-9_-]+$/.test(prefix)) {
+        return sendJson(res, 400, { error: 'Invalid session prefix' });
+      }
+      const matches = (db.sessions || []).filter((s) => s.user_id === user.id && s.token && s.token.startsWith(prefix));
+      if (!matches.length) return sendJson(res, 404, { error: 'Session not found' });
+      if (matches.length > 1) return sendJson(res, 409, { error: 'Session prefix matches multiple sessions; refresh and try again.' });
+      const match = matches[0];
+      db.sessions = (db.sessions || []).filter((s) => s.token !== match.token);
+      logActivity(db, req, user, 'session.self_logout', 'session', match.token.slice(0, 8), user.name, 'Signed out device');
+      saveDb(db);
+      return sendJson(res, 200, { ok: true, self: Boolean(currentToken && match.token === currentToken) });
+    }
+
     /* ---- Session Management ---- */
-    if (parts[0] === 'sessions' && method === 'GET') {
-      if (!canManageTeam(user)) return sendJson(res, 403, { error: 'Insufficient access' });
+    if (parts[0] === 'sessions' && parts.length === 1 && method === 'GET') {
+      if (!canManageTeam(user, arsRules)) return sendJson(res, 403, { error: 'Insufficient access' });
       const currentToken = sessionTokenFrom(req);
       const now = Date.now();
       const active = (db.sessions || [])
@@ -5314,13 +6037,14 @@ async function handleApi(req, res, url) {
           isCurrent: Boolean(currentToken && s.token === currentToken),
           userId: s.user_id, userName: u.name || '', userEmail: u.email || '',
           userRole: u.role || '', userRoleCustom: u.role_custom || null,
+          device: s.device || '', ip: s.ip || '', lastSeen: s.last_seen || s.created_at,
           expiresAt: s.expires_at, createdAt: s.created_at
         };
       });
       return sendJson(res, 200, { sessions });
     }
     if (parts[0] === 'sessions' && parts[1] && method === 'DELETE') {
-      if (!canManageTeam(user)) return sendJson(res, 403, { error: 'Insufficient access' });
+      if (!canManageTeam(user, arsRules)) return sendJson(res, 403, { error: 'Insufficient access' });
       const currentToken = sessionTokenFrom(req);
       let rawPrefix = String(parts[1]);
       try { rawPrefix = decodeURIComponent(rawPrefix); } catch (_) {}
@@ -5374,6 +6098,7 @@ async function handleApi(req, res, url) {
       if (db.ars_access && db.ars_access.individuals && db.ars_access.individuals[target.id]) {
         delete db.ars_access.individuals[target.id];
       }
+      db.access_requests = (db.access_requests || []).filter((r) => !(r && r.user_id === target.id));
       db.gallery = (db.gallery || []).filter((g) => !(g && g.created_by === target.id));
       db.sessions = (db.sessions || []).filter((s) => !(s && s.user_id === target.id));
       db.password_resets = (db.password_resets || []).filter((r) => !(r && r.user_id === target.id));
@@ -5386,7 +6111,7 @@ async function handleApi(req, res, url) {
 
     /* ---- Bulk Team Actions (POST /api/team/bulk) ---- */
     if (parts[0] === 'team' && parts[1] === 'bulk' && method === 'POST') {
-      if (!canManageTeam(user)) return sendJson(res, 403, { error: 'Only admin or owner can perform bulk actions.' });
+      if (!canManageTeam(user, arsRules)) return sendJson(res, 403, { error: 'Only admin or owner can perform bulk actions.' });
       const body = await readBody(req);
       const userIds = Array.isArray(body.userIds) ? body.userIds : [];
       const action = String(body.action || '');
@@ -5395,6 +6120,7 @@ async function handleApi(req, res, url) {
         let bulkRole = String(body.role || '').toLowerCase().replace(/\s+/g, '_');
         if (bulkRole === 'editor') bulkRole = 'sales';
         if (bulkRole === 'owner' || bulkRole === 'admin') {
+          if (!canPower) return sendJson(res, 403, { error: 'Only full Admin or Owner can assign Owner or Admin.' });
           const auth = verifyRoleElevatePassword(db, req, user, body.confirmPassword);
           if (!auth.ok) return sendJson(res, auth.status, auth.body);
         }
@@ -5441,6 +6167,16 @@ async function handleApi(req, res, url) {
             bulkRulesChanged = true;
           }
           results.push({ id: uid, ok: true, fullAccess: !!body.fullAccess });
+        } else if (action === 'disable' || action === 'enable') {
+          if (action === 'disable' && target.id === user.id) { results.push({ id: uid, error: 'Cannot disable yourself' }); continue; }
+          if (!canPower && roleRank(permissionRole(target)) >= roleRank('owner')) {
+            results.push({ id: uid, error: 'Only Admin/Owner can modify Owner accounts' }); continue;
+          }
+          const nextDis = action === 'disable' ? 1 : 0;
+          target.disabled = nextDis;
+          target.updated_at = nowISO();
+          if (nextDis === 1) revokeUserSessions(db, target.id);
+          results.push({ id: uid, ok: true, disabled: nextDis === 1 });
         } else if (action === 'delete') {
           if (target.id === user.id) { results.push({ id: uid, error: 'Cannot delete yourself' }); continue; }
           if (String(target.role || '').toLowerCase() === 'admin' && permissionRole(user) !== 'admin') {
@@ -5575,7 +6311,7 @@ const server = http.createServer(async (req, res) => {
       } catch (_) {}
     }
     const headers = {
-      'Access-Control-Allow-Methods': 'GET,POST,PUT,DELETE,OPTIONS',
+      'Access-Control-Allow-Methods': 'GET,POST,PUT,PATCH,DELETE,OPTIONS',
       'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-QS-Session',
       'Access-Control-Max-Age': '86400',
       'Vary': 'Origin'
@@ -5589,6 +6325,11 @@ const server = http.createServer(async (req, res) => {
 
   if (url.pathname === '/api' || url.pathname.startsWith('/api/')) {
     return handleApi(req, res, url);
+  }
+  if (url.pathname.startsWith('/avatar/') && (req.method === 'GET' || req.method === 'HEAD')) {
+    const apiUrl = new URL(url.toString());
+    apiUrl.pathname = '/api' + url.pathname;
+    return handleApi(req, res, apiUrl);
   }
   /* Per-project share card - parity with the Worker's /p/<id>. Social scrapers
      read the Open Graph tags; a browser follows the meta refresh into the

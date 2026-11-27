@@ -513,10 +513,12 @@ async function submitAuth(mode,data){
   if(mode==='in')r=await P.login(data.email.trim(),data.password,data.remember==='1');
   else r=await P.register(data.name.trim(),data.email.trim(),data.password,(data.role||'').trim());
   if(r&&r.token&&P.setSessionToken)P.setSessionToken(r.token);
+  try{if(r&&r.user&&r.user.theme&&['light','dark','system'].includes(r.user.theme))localStorage.setItem('qs.dashboard.theme',r.user.theme);}catch(_){}
   return r;
 }
 function honestError(err){
   if(!err)return 'Something went wrong. Check your details and try again.';
+  if(err.data&&err.data.code==='ACCOUNT_DISABLED')return 'Your account has been disabled by your administrator.';
   if(err.message==='noapi'||err instanceof TypeError)return 'Can\u2019t reach the server right now. Check your connection and try again.';
   if(typeof err.message==='string'&&err.message)return err.message;
   return 'Something went wrong. Check your details and try again.';
