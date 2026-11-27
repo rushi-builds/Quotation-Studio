@@ -63,19 +63,38 @@ const PASSWORD = "ReviewPass!123";
     assert.equal(health.status, 200, "local platform server healthy");
     ok("disposable platform server up (real API contract)", health.status === 200, "");
 
-    /* ---- seed via the REAL API entirely Node-side (disposable temp store) ---- */
-    const reg = await api("POST", "/api/auth/register", null, { name: "Review workspace", email: EMAIL, password: PASSWORD, role: "Owner" });
-    assert.ok(reg.json && (reg.json.token || reg.json.user), "register ok: " + JSON.stringify(reg.json || {}).slice(0, 120));
-    const login = await api("POST", "/api/auth/login", null, { email: EMAIL, password: PASSWORD });
-    assert.ok(login.json && login.json.token, "login ok with seeded account");
-    const uid = login.json.user && login.json.user.id;
-    /* Promote the seed to owner for write access (fresh signups are viewers).
-       Trusted offline fixture, same pattern as audit-dom/audit-fixes tests. */
+    /* ---- seed owner directly in disposable temp store + log in via REAL API ---- */
     const storePath = path.join(data, "db.json");
     const store = JSON.parse(fs.readFileSync(storePath, "utf8"));
-    store.users.find((u) => u.id === uid).role = "owner";
+    const crypto = require("crypto");
+    const salt = crypto.randomBytes(16).toString("hex");
+    const hash = "scrypt$" + salt + "$" + crypto.scryptSync(PASSWORD, salt, 32, { N: 1 << 15, r: 8, p: 1, maxmem: 64 * 1024 * 1024 }).toString("hex");
+    const nowIso = new Date().toISOString();
+    store.users = store.users || [];
+    store.users.push({
+      id: "usr_pulse_owner",
+      email: EMAIL,
+      name: "Review workspace",
+      password_hash: hash,
+      role: "owner",
+      role_custom: null,
+      department: "Management",
+      is_admin: 0,
+      full_access: 1,
+      phone: "",
+      profile_done: 1,
+      photo: "",
+      photo_at: 0,
+      theme: "",
+      mail_off: 0,
+      disabled: 0,
+      last_seen: nowIso,
+      created_at: nowIso,
+      updated_at: nowIso,
+    });
     fs.writeFileSync(storePath, JSON.stringify(store));
     const relogin = await api("POST", "/api/auth/login", null, { email: EMAIL, password: PASSWORD });
+    assert.ok(relogin.json && relogin.json.token, "login ok with seeded owner");
     const token = relogin.json.token;
     const me = await api("GET", "/api/auth/me", token);
     ok("auth/me returns {user:{...}} envelope with Owner role", me.json && me.json.user && me.json.user.role === "owner", JSON.stringify(me.json).slice(0, 140));
@@ -231,7 +250,8 @@ const PASSWORD = "ReviewPass!123";
     ok("all service Connect controls remain hard-disabled", await p.locator('.sc-connect[disabled]').count() === 8, "");
     await p.waitForSelector('#workspaceAccess [data-wa="prepare"]');
     ok("additional-account preparation uses the ACL backend, not provider OAuth", await p.locator('#connectionsAdd button').isEnabled() && await p.locator('#connectionsAdd button').getAttribute('data-wa')==='prepare', "");
-    await p.click('.side-nav [data-panel="sales"]');
+    await p.click('.side-nav [data-panel="proposals"]');
+    await p.click('#quoteSubtabPulse');
     await p.click('#ghTabs [data-bi-tab="desk"]');
     await p.waitForSelector(".pulse-action-table tbody tr", { timeout: 10000 });
     ok("manage-alert disabled without persistence", (await p.locator("[data-gov-action='alert'][disabled]").count()) > 0, "");

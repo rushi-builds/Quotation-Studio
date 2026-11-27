@@ -377,11 +377,20 @@ test('Local Server parity + Real Chromium UI ARS-CRM workflows', async () => {
 
     // 2. Real Chromium Playwright UI Verification
     const { chromium } = require('playwright');
-    const execPath = ['/tmp/chromium', process.env.CHROMIUM_PATH].find((p) => p && fs.existsSync(p));
+    let execPath = ['/tmp/chromium', process.env.CHROMIUM_PATH, process.env.QA_EXECUTABLE_PATH].find((p) => p && fs.existsSync(p));
+    let launchArgs = ['--no-sandbox', '--disable-setuid-sandbox'];
+    if (!execPath) {
+      try {
+        const sp = require('@sparticuz/chromium');
+        const c = sp.default || sp;
+        execPath = await c.executablePath();
+        if (Array.isArray(c.args)) launchArgs = c.args.filter((a) => a !== '--single-process');
+      } catch (_) {}
+    }
     const browser = await chromium.launch({
       ...(execPath ? { executablePath: execPath } : {}),
       headless: true,
-      args: ['--no-sandbox', '--disable-setuid-sandbox']
+      args: launchArgs
     });
     const pageErrors = [];
     const consoleErrors = [];
@@ -450,8 +459,9 @@ test('Local Server parity + Real Chromium UI ARS-CRM workflows', async () => {
       await mPage.fill('#reqAccessReason', 'Cover Pune West territory quotes');
       await mPage.click('#btnSubmitAccessReq');
       await mPage.waitForSelector('#myAccessRequestsList .my-req-row');
+      await memberCtx.close();
 
-      // --- Admin approves Member's Access Request & checks ARS Designer + Activity Filter + Member Disable ---
+      // --- Admin approves Member's Access Request & checks Access Control Designer + Activity Filter + Member Disable ---
       await page.click('#navUsers');
       await page.waitForSelector('#teamTabRequests', { state: 'visible' });
       await page.click('#teamTabRequests');
@@ -459,9 +469,11 @@ test('Local Server parity + Real Chromium UI ARS-CRM workflows', async () => {
       await page.click('.req-decide-btn[data-decision="approved"]');
       await page.waitForTimeout(300);
 
-      // Open ARS Designer tab, add a custom control & verify sync
+      // Open Access Control tab, confirm clean naming & no duplicate tables, add a custom control & verify sync
+      assert.equal((await page.textContent('#teamTabArs')).trim(), 'Access Control');
       await page.click('#teamTabArs');
       await page.waitForSelector('#arsDesignerCard', { state: 'visible' });
+      assert.equal(await page.locator('#arsDeptBody, #arsIndivBody').count(), 0);
       await page.click('#btnArsAddControl');
       await page.fill('#arsNewCtrlLabel', 'Approve BOM');
       await page.click('#arsInlineSaveBtn');
@@ -507,7 +519,6 @@ test('Local Server parity + Real Chromium UI ARS-CRM workflows', async () => {
       await page.selectOption('#activityEntityFilter', 'access_request');
       await page.waitForFunction(() => (document.querySelector('#activityLogBody')?.textContent || '').includes('Access'));
 
-      await memberCtx.close();
       await adminCtx.close();
     } finally {
       await browser.close();

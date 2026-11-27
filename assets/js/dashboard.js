@@ -595,6 +595,8 @@
     $('dash').classList.remove('nav-open');
     if ($('btnMenu')) $('btnMenu').setAttribute('aria-expanded','false');
     if ($('sidebarBackdrop')) $('sidebarBackdrop').hidden = true;
+    if (typeof window.scrollTo === 'function' && !/jsdom/i.test(navigator.userAgent || '')) window.scrollTo(0, 0);
+    document.querySelector('.main')?.scrollTo?.(0, 0);
     if (preferId && name === 'send') fillSendSelect(preferId);
     if (preferId && name === 'publish') fillPublishSelect(preferId);
     document.querySelectorAll('.panel').forEach((p) => p.classList.remove('on'));
@@ -636,7 +638,7 @@
     if ($('settingsHeading')) $('settingsHeading').textContent = adminMode ? 'Users & roles' : 'Settings';
     if ($('settingsSub')) {
       $('settingsSub').textContent = adminMode
-        ? 'Manage team members, roles, EPC departments, ARS permissions, audit log and active sessions.'
+        ? 'Manage team members, roles, EPC departments, access control, audit log and active sessions.'
         : 'Your profile, security and connected workspace tools.';
     }
     _inShowSettings = true;
@@ -671,7 +673,7 @@
     if (section === 'team' && canManage()) {
       refreshTeamPanel();
       if ($('teamTabArs')?.classList.contains('on')) refreshArsPanel();
-      if ($('teamTabRequests')?.classList.contains('on')) loadAccessRequests();
+      loadAccessRequests();
     }
     if (section === 'activity' && canManage()) loadActivityLog();
     if (section === 'sessions' && canManage()) loadSessions();
@@ -3491,6 +3493,9 @@
     'auth.avatar_removed': 'Profile photo removed',
     'auth.theme_changed': 'Theme updated',
     'auth.mail_off_changed': 'Mail notifications updated',
+    'mail.paused': 'Work mail paused',
+    'mail.enabled': 'Work mail enabled',
+    'mail.restored': 'Work mail restored',
     'auth.password_changed': 'Password changed',
     'member.created': 'Account created',
     'member.deleted': 'Account deleted',
@@ -3501,25 +3506,42 @@
     'member.enabled': 'Account enabled',
     'access.granted': 'Full access granted',
     'access.revoked': 'Full access revoked',
-    'ars.saved': 'ARS policy saved',
-    'ars.department_updated': 'Department ARS saved',
-    'ars.individual_updated': 'Member ARS override',
+    'ars.saved': 'Access policy saved',
+    'ars.rules_saved': 'Access policy saved',
+    'ars.department_updated': 'Department access saved',
+    'ars.individual_updated': 'Member access override',
     'ars.control_added': 'Custom control added',
     'ars.control_removed': 'Custom control removed',
     'ars.dept_added': 'Custom department added',
+    'ars.dept_removed': 'Custom department removed',
     'ars.role_added': 'Custom role added',
+    'ars.role_removed': 'Custom role removed',
     'access_request.created': 'Access requested',
     'access_request.approved': 'Access approved',
     'access_request.denied': 'Access denied',
+    'access_request.mail_restored': 'Work mail restored',
     'session.force_logout': 'Force logout',
+    'session.self_logout': 'Signed out device',
     'session.self_revoked': 'Signed out device',
+    'session.revoke_others': 'Signed out other devices',
     'sessions.self_revoked_others': 'Signed out other devices',
     'team.bulk_role': 'Bulk role change',
     'team.bulk_access': 'Bulk access change',
+    'team.bulk_enable': 'Bulk enable accounts',
+    'team.bulk_disable': 'Bulk disable accounts',
     'team.bulk_delete': 'Bulk delete',
     'role.auth_password_changed': 'Role password changed',
     'role.auth_failed': 'Role unlock failed',
     'role.auth_locked': 'Role unlock locked',
+    'amc.created': 'AMC site added',
+    'amc.updated': 'AMC site updated',
+    'amc.visit_logged': 'AMC visit logged',
+    'amc.deleted': 'AMC site deleted',
+    'amc.task_assigned': 'AMC visit assigned',
+    'amc.work_visit': 'AMC visit work logged',
+    'amc.work_cleaning': 'AMC cleaning logged',
+    'amc.excel_imported': 'AMC Excel imported',
+    'amc.excel_synced': 'AMC Sheet synced',
     'proposal.created': 'Quotation created',
     'proposal.status_changed': 'Quotation status updated',
     'proposal.duplicated': 'Quotation duplicated',
@@ -3534,6 +3556,18 @@
     'task.created': 'Follow-up created',
     'task.updated': 'Follow-up updated',
     'task.deleted': 'Follow-up deleted'
+  };
+  const ACTIVITY_TARGET_LABEL = {
+    allProposals: 'All Quotations View',
+    quotationsWrite: 'Edit Quotations',
+    exportShare: 'Share & PDF Export',
+    amcSitesWrite: 'Manage AMC Sites',
+    amcTasksAssign: 'Assign AMC Visits',
+    amcWorkRecord: 'Field Work Logs',
+    galleryWrite: 'Upload Project Gallery',
+    analytics: 'Analytics & Pulse',
+    teamAccess: 'Team Delegate',
+    login: 'Portal Access'
   };
 
   function wireActivityFilters() {
@@ -3609,11 +3643,12 @@
           ? t.toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
           : '—';
         const action = ACTIVITY_ACTION_LABEL[e.action] || e.action || '—';
+        const target = ACTIVITY_TARGET_LABEL[e.targetName] || e.targetName || '—';
         return '<tr>' +
-          '<td class="muted micro">' + escapeHtml(time) + '</td>' +
+          '<td class="muted micro nowrap">' + escapeHtml(time) + '</td>' +
           '<td><strong>' + escapeHtml(e.actorName || '—') + '</strong><br><span class="muted micro">' + escapeHtml(e.actorEmail || '') + '</span></td>' +
           '<td>' + escapeHtml(action) + '</td>' +
-          '<td>' + escapeHtml(e.targetName || '—') + '</td>' +
+          '<td>' + escapeHtml(target) + '</td>' +
           '<td class="muted micro">' + escapeHtml(e.detail || '') + '</td>' +
           '<td class="muted micro">' + escapeHtml(e.ip || '') + '</td>' +
         '</tr>';
@@ -5124,7 +5159,9 @@
       renderArsPanel();
     } catch (err) {
       if (reqId !== arsReq) return;
-      if ($('arsDeptBody')) $('arsDeptBody').innerHTML = '<tr><td colspan="10" class="empty">' + escapeHtml(err.message || 'Could not load ARS rules') + '</td></tr>';
+      if ($('arsDesignerSwitches')) {
+        $('arsDesignerSwitches').innerHTML = '<p class="empty">' + escapeHtml(err.message || 'Could not load access control rules') + '</p>';
+      }
     }
   }
 
@@ -5210,7 +5247,7 @@
     const actorIsTopPower = !!(user && (user.isAdmin || String(user.role || '').toLowerCase() === 'owner'));
     const allControls = [{ key: 'login', label: 'Portal Access', desc: 'Allow sign-in & workspace entry' }]
       .concat(arsPayload.permissions || [])
-      .concat(actorIsTopPower ? [{ key: 'teamAccess', label: 'Team Delegate', desc: 'Manage members, sessions & ARS' }] : [])
+      .concat(actorIsTopPower ? [{ key: 'teamAccess', label: 'Team Delegate', desc: 'Manage members, sessions & access' }] : [])
       .concat((rules.customControls || []).map((c) => ({ key: c.key, label: c.label, desc: c.description || 'Added workspace control', isCustomControl: true })));
 
     const grid = $('arsDesignerSwitches');
@@ -5221,7 +5258,7 @@
         return '<label class="ars-switch-card' + (checked ? ' is-on' : '') + (locked ? ' is-locked' : '') + '">' +
           '<div class="ars-switch-meta">' +
             '<strong>' + escapeHtml(ctrl.label) + '</strong>' +
-            '<span class="muted micro">' + escapeHtml(ctrl.desc || '') + '</span>' +
+            '<span class="muted micro">' + escapeHtml(ctrl.description || ctrl.desc || '') + '</span>' +
           '</div>' +
           '<div class="ars-switch-right">' +
             (ctrl.isCustomControl ? '<button type="button" class="ars-ctrl-del" data-del-ctrl="' + escapeHtml(ctrl.key) + '" title="Delete control" aria-label="Delete control">×</button>' : '') +
@@ -5333,140 +5370,6 @@
   function renderArsPanel() {
     if (!arsPayload) return;
     renderArsDesigner();
-    const perms = arsPayload.permissions || [];
-    const roleDefaults = arsPayload.roleDefaults || {};
-    const deptDefaults = arsPayload.deptDefaults || {};
-    const rules = arsPayload.rules || { departments: {}, individuals: {} };
-    const members = arsPayload.members || [];
-    const depts = allArsDepts();
-
-    const deptBody = $('arsDeptBody');
-    if (deptBody) {
-      const fallbackDefaults = roleDefaults.sales || { allProposals: false, quotationsWrite: true, exportShare: true, amcSitesWrite: false, amcTasksAssign: false, amcWorkRecord: true, galleryWrite: true, analytics: true };
-      deptBody.innerHTML = depts.map((dept) => {
-        const override = (rules.departments && rules.departments[dept]) || null;
-        const deptBase = deptDefaults[dept] || fallbackDefaults;
-        const effective = Object.assign({}, deptBase, override || {});
-        const cells = perms.map((p) => (
-          '<td class="ars-check-cell"><input type="checkbox" class="ars-toggle" data-ars-scope="dept" data-ars-target="' +
-          escapeHtml(dept) + '" data-ars-perm="' + escapeHtml(p.key) + '"' +
-          (effective[p.key] ? ' checked' : '') + ' aria-label="' + escapeHtml(dept + ' — ' + p.label) + '"></td>'
-        )).join('');
-        const resetCell = '<td class="ars-status-cell">' +
-          (override
-            ? '<span class="badge ready">Dept Rule</span> <button type="button" class="text-link ars-reset-btn" data-ars-reset="dept" data-ars-target="' + escapeHtml(dept) + '">Reset</button>'
-            : '<span class="muted micro">Role default</span>') +
-          '</td>';
-        return '<tr><td><strong>' + escapeHtml(dept) + '</strong></td>' + cells + resetCell + '</tr>';
-      }).join('') || '<tr><td colspan="10" class="empty">No departments configured.</td></tr>';
-    }
-
-    const indivBody = $('arsIndivBody');
-    if (indivBody) {
-      indivBody.innerHTML = members.map((m) => {
-        const r = String(m.role || '').toLowerCase();
-        const isPriv = !!(m.isAdmin || r === 'admin' || r === 'owner');
-        const indivRule = (rules.individuals && rules.individuals[m.id]) || null;
-        const deptRule = (m.department && rules.departments && rules.departments[m.department]) || null;
-        const resolved = m.permissions || Object.assign({}, roleDefaults[r] || roleDefaults.sales || {}, (m.department && deptDefaults[m.department]) || {}, deptRule || {}, indivRule || {});
-        const cells = perms.map((p) => {
-          const hasIndiv = indivRule && typeof indivRule[p.key] === 'boolean';
-          const hasDept = !hasIndiv && deptRule && typeof deptRule[p.key] === 'boolean';
-          const src = isPriv ? 'Full' : hasIndiv ? 'Override' : hasDept ? 'Dept' : 'Role';
-          return '<td class="ars-check-cell">' +
-            '<label class="ars-indiv-cell">' +
-              '<input type="checkbox" class="ars-toggle" data-ars-scope="indiv" data-ars-target="' + escapeHtml(m.id) +
-              '" data-ars-perm="' + escapeHtml(p.key) + '"' +
-              (resolved[p.key] ? ' checked' : '') + (isPriv ? ' disabled' : '') + ' aria-label="' + escapeHtml((m.name || '') + ' — ' + p.label) + '">' +
-              '<span class="ars-src-pill' + (hasIndiv ? ' is-override' : hasDept ? ' is-dept' : '') + '">' + escapeHtml(src) + '</span>' +
-            '</label>' +
-          '</td>';
-        }).join('');
-        const statusCell = '<td class="ars-status-cell">' +
-          (isPriv
-            ? '<span class="muted micro">Admin/Owner</span>'
-            : (indivRule
-                ? '<span class="badge sent">Custom</span> <button type="button" class="text-link ars-reset-btn" data-ars-reset="indiv" data-ars-target="' + escapeHtml(m.id) + '">Reset</button>'
-                : '<span class="muted micro">Inherited</span>')) +
-          '</td>';
-        return '<tr><td><strong>' + escapeHtml(m.name || '—') + '</strong><div class="muted micro">' + escapeHtml((m.department || 'No dept') + ' · ' + roleLabel(m)) + '</div></td>' + cells + statusCell + '</tr>';
-      }).join('') || '<tr><td colspan="10" class="empty">No members.</td></tr>';
-    }
-
-    document.querySelectorAll('#arsCardBody .ars-toggle').forEach((cb) => {
-      cb.addEventListener('change', onArsToggle);
-    });
-    document.querySelectorAll('#arsCardBody .ars-reset-btn').forEach((btn) => {
-      btn.addEventListener('click', onArsReset);
-    });
-  }
-
-  async function onArsToggle(ev) {
-    if (!arsPayload) return;
-    const cb = ev.currentTarget;
-    const scope = cb.getAttribute('data-ars-scope');
-    const target = cb.getAttribute('data-ars-target');
-    const perm = cb.getAttribute('data-ars-perm');
-    const val = !!cb.checked;
-    const prevRules = JSON.parse(JSON.stringify(arsPayload.rules || { departments: {}, individuals: {} }));
-    const rules = arsPayload.rules || (arsPayload.rules = { departments: {}, individuals: {} });
-    try {
-      if (scope === 'dept') {
-        const baseDefaults = (arsPayload.deptDefaults && arsPayload.deptDefaults[target]) || (arsPayload.roleDefaults && arsPayload.roleDefaults.sales) || {};
-        const nextDept = Object.assign({}, baseDefaults, (rules.departments && rules.departments[target]) || {}, { [perm]: val });
-        rules.departments[target] = nextDept;
-        arsDesignerDraft = null;
-        renderArsPanel();
-        const res = await api.saveArsDepartment(target, nextDept, false, arsPayload.version);
-        if (res && res.rules) arsPayload.rules = res.rules;
-        if (res && res.version) arsPayload.version = res.version;
-        await refreshArsPanel();
-        toast('Updated ' + target + ' access policy', 'ok');
-      } else {
-        const nextIndiv = Object.assign({}, (rules.individuals && rules.individuals[target]) || {}, { [perm]: val });
-        rules.individuals[target] = nextIndiv;
-        arsDesignerDraft = null;
-        renderArsPanel();
-        const res = await api.saveArsIndividual(target, nextIndiv, false, arsPayload.version);
-        if (res && res.rules) arsPayload.rules = res.rules;
-        if (res && res.version) arsPayload.version = res.version;
-        if (target === user.id && res && res.member && res.member.permissions) {
-          user.permissions = res.member.permissions;
-          showApp();
-        }
-        await refreshArsPanel();
-        toast('Updated member access override', 'ok');
-      }
-    } catch (err) {
-      arsPayload.rules = prevRules;
-      arsDesignerDraft = null;
-      renderArsPanel();
-      if (err && err.status === 409) refreshArsPanel();
-      toast(err.message || 'Could not update ARS permission', 'err');
-    }
-  }
-
-  async function onArsReset(ev) {
-    if (!arsPayload) return;
-    const btn = ev.currentTarget;
-    const scope = btn.getAttribute('data-ars-reset');
-    const target = btn.getAttribute('data-ars-target');
-    btn.disabled = true;
-    try {
-      if (scope === 'dept') {
-        await api.saveArsDepartment(target, null, true, arsPayload.version);
-        toast('Reset ' + target + ' to role defaults', 'ok');
-      } else {
-        await api.saveArsIndividual(target, null, true, arsPayload.version);
-        toast('Cleared individual overrides', 'ok');
-      }
-      arsDesignerDraft = null;
-      await refreshArsPanel();
-    } catch (err) {
-      toast(err.message || 'Could not reset ARS rule', 'err');
-    } finally {
-      btn.disabled = false;
-    }
   }
 
   function wireArsHandlers() {
@@ -6023,7 +5926,7 @@
         return;
       }
       const changed = [];
-      ['proposals', 'tasks', 'amc', 'feedback', 'gallery', 'activity', 'team'].forEach((k) => {
+      ['proposals', 'tasks', 'amc', 'feedback', 'gallery', 'activity', 'team', 'notifications'].forEach((k) => {
         if (tokens[k] && tokens[k] !== lastSyncTokens[k]) changed.push(k);
       });
       lastSyncTokens = Object.assign({}, tokens);
@@ -6031,9 +5934,9 @@
       for (const scope of changed) await applySyncScope(scope, true);
     } catch (err) {
       if (err && err.status === 401) {
-        showAuth();
         setAuthMode('login');
         showAuthError('Your session expired. Please sign in again.');
+        showAuth();
       }
     } finally {
       syncInFlight = false;
@@ -6067,11 +5970,46 @@
     if (scope === 'feedback' && window.QSFeedback && $('panel-feedback')?.classList.contains('on')) {
       window.QSFeedback.open();
     }
-    if (scope === 'activity' && $('panel-activity')?.classList.contains('on')) {
-      await refreshActivityPanel();
+    if (scope === 'notifications') {
+      if ($('panel-activity')?.classList.contains('on')) await refreshActivityPanel();
+      else await refreshAll();
     }
-    if (scope === 'team' && canManage() && $('teamCard') && !document.querySelector('[data-settings-section="team"]')?.hidden) {
-      await refreshTeamPanel();
+    if (scope === 'activity') {
+      if ($('panel-activity')?.classList.contains('on')) await refreshActivityPanel();
+      if (canManage() && $('activityCard') && !document.querySelector('[data-settings-section="activity"]')?.hidden) {
+        await loadActivityLog();
+      }
+    }
+    if (scope === 'team') {
+      try {
+        const freshUser = await api.currentUser();
+        if (freshUser) {
+          user = freshUser;
+          showApp();
+          syncProfileMailControls();
+          if (!document.querySelector('[data-settings-section="profile"]')?.hidden) {
+            renderProfileAccessCard();
+          }
+        }
+      } catch (err) {
+        if (err && err.status === 401) { showAuth(); return; }
+      }
+      if (canManage()) {
+        if ($('teamCard') && !document.querySelector('[data-settings-section="team"]')?.hidden) {
+          await refreshTeamPanel();
+          if ($('teamTabArs')?.classList.contains('on')) await refreshArsPanel();
+          await loadAccessRequests();
+        }
+        if ($('activityCard') && !document.querySelector('[data-settings-section="activity"]')?.hidden) {
+          await loadActivityLog();
+        }
+        if ($('sessionsCard') && !document.querySelector('[data-settings-section="sessions"]')?.hidden) {
+          await loadSessions();
+        }
+      }
+      if ($('settingsConnections') && !document.querySelector('[data-settings-section="connections"]')?.hidden) {
+        document.dispatchEvent(new CustomEvent('qs:workspace-sync'));
+      }
     }
   }
 

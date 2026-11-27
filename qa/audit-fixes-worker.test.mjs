@@ -97,53 +97,77 @@ async function asJson(res) {
   return { status: res.status, json: jsonBody, headers: res.headers };
 }
 
+async function seedOwner(db) {
+  const now = new Date().toISOString();
+  const tok = 'tok_seed_' + Math.random().toString(36).slice(2) + '_' + Date.now();
+  await db.prepare(
+    `INSERT OR IGNORE INTO users (id, email, name, password_hash, role, role_custom, is_admin, full_access, phone, profile_done, created_at, updated_at)
+     VALUES (?, ?, ?, ?, 'owner', NULL, 0, 1, '', 1, ?, ?)`
+  ).bind('usr_seed_worker', 'seed-worker@example.test', 'Seed Owner', 'scrypt$0000$0000', now, now).run();
+  await db.prepare(
+    `INSERT OR IGNORE INTO sessions (token, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)`
+  ).bind(tok, 'usr_seed_worker', new Date(Date.now() + 86400000).toISOString(), now).run();
+  return tok;
+}
+
 async function signupOwner(entry, db, email) {
+  const adminTok = await seedOwner(db);
   const raw = await call(entry, db, 'POST', '/api/auth/register', {
+    headers: { Authorization: `Bearer ${adminTok}` },
     body: { email, name: 'Audit', password: 'Audit-pass-9', role: 'Viewer' }
   });
   const res = await asJson(raw);
   assert.equal(res.status, 201, `signup failed: ${res.status} ${JSON.stringify(res.json)}`);
-  /* Fresh signups are viewers; promote in D1 for the write-path assertions. */
-  await db.prepare("UPDATE users SET role = 'owner' WHERE id = ?").bind(res.json.user.id).run();
-  return res.json;
+  await db.prepare("UPDATE users SET role = 'owner', full_access = 1 WHERE id = ?").bind(res.json.member.id).run();
+  const loginRes = await asJson(await call(entry, db, 'POST', '/api/auth/login', {
+    body: { email, password: 'Audit-pass-9' }
+  }));
+  assert.equal(loginRes.status, 200, `login failed: ${loginRes.status}`);
+  return loginRes.json;
 }
 
 const ENTRIES = [['worker', workerEntry], ['index', indexEntry]];
 for (const [name, entry] of ENTRIES) {
   console.log(`— entry: ${name} —`);
 
-  /* 1. Same-host Origin passes, foreign Origin is blocked, absent is allowed. */
+  /* 1. Same-host Origin passes (admin-authenticated register), foreign Origin is blocked, absent is allowed. */
   {
     const db = freshDb();
+    const seedTok = await seedOwner(db);
     const same = await asJson(await call(entry, db, 'POST', '/api/auth/register', {
-      headers: { Origin: 'https://studio.test' },
+      headers: { Origin: 'https://studio.test', Authorization: `Bearer ${seedTok}` },
       body: { email: 'same@example.com', name: 'S', password: 'Same-pass-9', role: 'Viewer' }
     }));
     t(`[${name}] same-host Origin register → 201`, same.status === 201, same.status);
     const evil = await asJson(await call(entry, db, 'POST', '/api/auth/register', {
-      headers: { Origin: 'https://evil.example' },
+      headers: { Origin: 'https://evil.example', Authorization: `Bearer ${seedTok}` },
       body: { email: 'evil@example.com', name: 'E', password: 'Evil-pass-9', role: 'Viewer' }
     }));
     t(`[${name}] foreign-Origin register → 403 ORIGIN_BLOCKED`,
       evil.status === 403 && evil.json && evil.json.code === 'ORIGIN_BLOCKED', evil.status);
     const productionApp = await asJson(await call(entry, db, 'POST', '/api/auth/register', {
       appUrl: 'https://quotation-studio-taupe.vercel.app',
-      headers: { Origin: 'https://quotation-studio-taupe.vercel.app' },
+      headers: { Origin: 'https://quotation-studio-taupe.vercel.app', Authorization: `Bearer ${seedTok}` },
       body: { email: 'prod-origin@example.com', name: 'P', password: 'Prod-origin-9', role: 'Viewer' }
     }));
     t(`[${name}] configured Vercel production origin is allowed`, productionApp.status === 201, productionApp.status);
     const previewOrigin = await asJson(await call(entry, db, 'POST', '/api/auth/register', {
       appUrl: 'https://quotation-studio-taupe.vercel.app',
-      headers: { Origin: 'https://quotation-studio-git-pr-123.vercel.app' },
+      headers: { Origin: 'https://quotation-studio-git-pr-123.vercel.app', Authorization: `Bearer ${seedTok}` },
       body: { email: 'preview-origin@example.com', name: 'V', password: 'Preview-origin-9', role: 'Viewer' }
     }));
     t(`[${name}] Vercel Preview origin cannot write to production Worker`,
       previewOrigin.status === 403 && previewOrigin.json && previewOrigin.json.code === 'ORIGIN_BLOCKED', previewOrigin.status);
     const none = await asJson(await call(entry, db, 'POST', '/api/auth/register', {
-      headers: {},
+      headers: { Authorization: `Bearer ${seedTok}` },
       body: { email: 'plain@example.com', name: 'P', password: 'Plain-pass-9', role: 'Viewer' }
     }));
     t(`[${name}] absent-Origin register → 201`, none.status === 201, none.status);
+    const anonReg = await asJson(await call(entry, db, 'POST', '/api/auth/register', {
+      headers: { Origin: 'https://studio.test' },
+      body: { email: 'anon-reg@example.com', name: 'A', password: 'Anon-pass-9', role: 'Viewer' }
+    }));
+    t(`[${name}] unauthenticated register → 401`, anonReg.status === 401, anonReg.status);
   }
 
   /* 2. Auth throttle: 6th bad login backs off, correct login still works

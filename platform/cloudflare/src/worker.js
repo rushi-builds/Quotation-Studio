@@ -1042,6 +1042,7 @@ async function logActivity(db, request, actor, action, targetType, targetId, tar
       clientIp(request),
       nowISO()
     );
+    await touchSyncState(db, 'activity');
   } catch (_) { /* keep primary workflow non-fatal if mock DB rejects DDL */ }
 }
 
@@ -4086,6 +4087,7 @@ async function handleApi(request, env, url, ctx) {
       const payload=method==='POST'?await boundedJson(request):{};
       const current=await requireUser(request,db,env);
       const result=await accessService.handleWorkspace({store:accessStore,actor:accessActor(current),route:parts.slice(1),method,body:payload});
+      if(method==='POST'&&result.status<400){await touchSyncState(db,'team');await touchSyncState(db,'notifications');}
       return json(result.body,result.status);
     }
     if(accessService.companyRoute(parts)&&!await accessService.membershipAccess(accessStore,accessActor(user))){
@@ -6893,6 +6895,7 @@ async function handleApi(request, env, url, ctx) {
       if (!currentToken) return json({ error: 'Not signed in' }, 401);
       const revoked = await revokeUserSessions(db, user.id, currentToken);
       await logActivity(db, request, user, 'session.revoke_others', 'user', user.id, user.name, 'Signed out all other devices');
+      await touchSyncState(db, 'team');
       return json({ ok: true, revoked });
     }
     if (parts[0] === 'sessions' && parts[1] === 'mine' && parts[2] && method === 'DELETE') {
@@ -6910,6 +6913,7 @@ async function handleApi(request, env, url, ctx) {
       const targetToken = matches[0].token;
       await run(db, 'DELETE FROM sessions WHERE token = ? AND user_id = ?', targetToken, user.id);
       await logActivity(db, request, user, 'session.self_logout', 'session', targetToken.slice(0, 8), user.name, 'Signed out device');
+      await touchSyncState(db, 'team');
       return json({ ok: true, self: Boolean(currentToken && targetToken === currentToken) });
     }
 
@@ -6953,6 +6957,7 @@ async function handleApi(request, env, url, ctx) {
       const targetToken = matches[0].token;
       await run(db, 'DELETE FROM sessions WHERE token = ?', targetToken);
       await logActivity(db, request, user, 'session.force_logout', 'session', targetToken.slice(0, 8), '', 'Forced logout');
+      await touchSyncState(db, 'team');
       return json({ ok: true, self: Boolean(currentToken && targetToken === currentToken) });
     }
 

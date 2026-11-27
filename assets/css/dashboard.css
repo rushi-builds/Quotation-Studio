@@ -3967,6 +3967,21 @@ html[data-theme="dark"] .badge-dept[data-dept-tone="owner"] {
 html[data-theme="dark"] .badge-dept[data-dept-tone="management"] {
   background: rgba(16, 185, 129, 0.18); color: #a7f3d0; border-color: rgba(52, 211, 153, 0.35);
 }
+html[data-theme="dark"] .badge-dept[data-dept-tone="sales"] {
+  background: rgba(59, 130, 246, 0.18); color: #bfdbfe; border-color: rgba(96, 165, 250, 0.35);
+}
+html[data-theme="dark"] .badge-dept[data-dept-tone="tech"] {
+  background: rgba(6, 182, 212, 0.18); color: #a5f3fc; border-color: rgba(34, 211, 238, 0.35);
+}
+html[data-theme="dark"] .badge-dept[data-dept-tone="ops"] {
+  background: rgba(148, 163, 184, 0.18); color: #e2e8f0; border-color: rgba(148, 163, 184, 0.35);
+}
+html[data-theme="dark"] .badge-dept[data-dept-tone="finance"] {
+  background: rgba(244, 63, 94, 0.18); color: #fecdd3; border-color: rgba(251, 113, 133, 0.35);
+}
+html[data-theme="dark"] .badge-full-view {
+  background: rgba(245, 158, 11, 0.18); color: #fde68a; border-color: rgba(251, 191, 36, 0.35);
+}
 
 .badge-role {
   display: inline-block;
@@ -4892,61 +4907,6 @@ html[data-theme="dark"] .team-subtab.on {
   gap: 12px;
   flex-wrap: wrap;
 }
-.ars-section h3 {
-  margin: 0 0 8px;
-  font-size: 13px;
-}
-.ars-table-wrap {
-  overflow-x: auto;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-}
-.ars-table {
-  width: 100%;
-  border-collapse: collapse;
-  min-width: 680px;
-}
-.ars-table th,
-.ars-table td {
-  padding: 10px 10px;
-  border-bottom: 1px solid var(--line);
-  text-align: left;
-  font-size: 12px;
-  vertical-align: middle;
-}
-.ars-table th {
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--muted);
-  background: var(--surface-soft);
-  white-space: nowrap;
-}
-.ars-check-cell { text-align: center !important; }
-.ars-toggle { width: 16px; height: 16px; cursor: pointer; accent-color: var(--primary); }
-.ars-indiv-cell {
-  display: inline-flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 3px;
-  cursor: pointer;
-}
-.ars-src-pill {
-  font-size: 9px;
-  font-weight: 600;
-  color: var(--muted);
-  padding: 1px 5px;
-  border-radius: 999px;
-  background: var(--surface-soft);
-}
-.ars-src-pill.is-dept {
-  color: var(--green);
-  background: #2c806b1a;
-}
-.ars-src-pill.is-override {
-  color: var(--blue);
-  background: #416cb21f;
-}
-.ars-status-cell { white-space: nowrap; }
 
 @media (max-width: 1000px) {
   .amc-stats,
@@ -5503,5 +5463,164 @@ html[data-theme="dark"] .sec-pw-rules li.ok::before { border-color: #4ade80; bac
   margin-top: 12px;
 }
 
+/* ---------- Verified UI & Responsive Polish Fixes ---------- */
+.nowrap { white-space: nowrap; }
+#galleryLayout:has(> #galleryUploadDrawer[hidden]) {
+  grid-template-columns: minmax(0, 1fr);
+}
+.settings-profile-meta {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+#profileMailPrefsField .profile-label-row {
+  justify-content: flex-start;
+  gap: 10px;
+}
+.ars-intro > div:first-child {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+.ars-intro > div:first-child p {
+  margin: 4px 0 0;
+}
+#arsDesignerScopeBadge {
+  margin-bottom: 5px;
+}
+.workspace-content {
+  padding-bottom: 124px;
+}
+.main .gbar {
+  top: 0;
+}
+@media (max-width: 760px) {
+  .workspace-content {
+    padding-bottom: 124px;
+  }
+  .settings-profile-badges {
+    margin-left: 0;
+    flex-basis: 100%;
+  }
+  .assistant-launcher {
+    bottom: 14px;
+    right: 14px;
+    padding: 9px 13px;
+  }
+}
+@media (max-width: 640px) {
+  .quote-library .library-select {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+}
+
+.sales-back-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--line, rgba(20, 34, 52, 0.14));
+  background: var(--surface, rgba(255, 255, 255, 0.78));
+  color: var(--muted);
+  border-radius: 999px;
+  padding: 6px 14px;
+  margin: 0 0 14px;
+  font: 600 12px/1.2 inherit;
+  cursor: pointer;
+  transition: border-color 0.16s ease, color 0.16s ease, background 0.16s ease;
+}
+.sales-back-link:hover {
+  color: var(--text);
+  border-color: var(--accent);
+}
+html[data-theme="dark"] .sales-back-link {
+  background: rgba(23, 39, 58, 0.78);
+  border-color: rgba(200, 220, 242, 0.22);
+  color: #cbd5e1;
+}
+html[data-theme="dark"] .sales-back-link:hover {
+  color: #f8fafc;
+  border-color: #eab308;
+}
+
+.tasks-layout .task-compose {
+  padding: 20px 22px;
+}
+.tasks-layout .task-compose .sub {
+  margin-bottom: 12px;
+}
+.tasks-layout .task-compose .field {
+  margin-bottom: 10px;
+}
+.tasks-layout .task-compose textarea {
+  min-height: 54px;
+  padding-top: 8px;
+  padding-bottom: 8px;
+}
+
+html[data-theme="dark"] .task-reminder {
+  background: rgba(245, 158, 11, 0.14);
+  border-color: rgba(245, 158, 11, 0.34);
+  color: #fcd34d;
+}
+html[data-theme="dark"] .task-reminder.overdue {
+  background: rgba(248, 113, 113, 0.14);
+  border-color: rgba(248, 113, 113, 0.36);
+  color: #fca5a5;
+}
+
+@media (min-width: 1180px) {
+  #panel-amc .page-heading {
+    gap: 18px;
+  }
+  #panel-amc .page-heading > div:first-child {
+    min-width: 0;
+  }
+  #panel-amc .amc-top-actions {
+    flex-wrap: nowrap;
+    flex-shrink: 0;
+    gap: 8px;
+  }
+  #panel-amc .amc-top-actions .btn {
+    white-space: nowrap;
+    padding: 9px 13px;
+    font-size: 12px;
+  }
+}
+
+#settingsConnections .sc-availability {
+  background: rgba(255, 255, 255, 0.78);
+  border: 1px solid var(--line, rgba(20, 34, 52, 0.12));
+  border-radius: 12px;
+  padding: 11px 14px;
+  margin: 14px 0 22px;
+  backdrop-filter: blur(8px);
+}
+html[data-theme="dark"] #settingsConnections .sc-availability {
+  background: rgba(20, 35, 55, 0.78);
+  border-color: rgba(200, 220, 242, 0.16);
+}
+
+#addMemberDialog {
+  width: min(440px, calc(100vw - 32px));
+}
+#addMemberDialog > div > label {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text);
+}
+#addMemberDialog > div > label:has(input[type="checkbox"]) {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 9px;
+  margin-top: 4px;
+  font-weight: 400;
+}
+#addMemberDialog .input {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
 
 

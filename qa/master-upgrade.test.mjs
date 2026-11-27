@@ -524,24 +524,29 @@ async function runBrowserSuite(origin) {
 
     await page.click('#teamTabArs');
     await page.waitForSelector('#arsCardBody:not([hidden])');
-    await page.waitForSelector('#arsDeptBody tr');
-    const siteEngDeptWork = await page.locator('#arsDeptBody input[data-ars-target="Site Engineer"][data-ars-perm="amcWorkRecord"]').isChecked();
-    const siteEngDeptSites = await page.locator('#arsDeptBody input[data-ars-target="Site Engineer"][data-ars-perm="amcSitesWrite"]').isChecked();
-    check('ARS Site Engineer department defaults to Field Work ON & AMC Sites OFF', siteEngDeptWork === true && siteEngDeptSites === false);
-    const engShareCb = page.locator('#arsDeptBody input[data-ars-target="Engineer"][data-ars-perm="exportShare"]');
+    await page.waitForSelector('#arsDesignerSwitches input[data-designer-key="amcWorkRecord"]');
+    await page.selectOption('#arsDesignerDept', 'Site Engineer');
+    const siteEngDeptWork = await page.locator('#arsDesignerSwitches input[data-designer-key="amcWorkRecord"]').isChecked();
+    const siteEngDeptSites = await page.locator('#arsDesignerSwitches input[data-designer-key="amcSitesWrite"]').isChecked();
+    check('Access Control Site Engineer department defaults to Field Work ON & AMC Sites OFF', siteEngDeptWork === true && siteEngDeptSites === false);
+    await page.selectOption('#arsDesignerDept', 'Engineer');
+    const engShareCb = page.locator('#arsDesignerSwitches input[data-designer-key="exportShare"]');
     const beforeChecked = await engShareCb.isChecked();
     await engShareCb.click();
-    await page.waitForFunction(() => (document.getElementById('arsDeptBody')?.textContent || '').includes('Dept Rule'));
-    check('ARS Department toggle saves rule and displays Dept Rule badge', (await engShareCb.isChecked()) !== beforeChecked);
+    await page.click('#btnArsDesignerSave');
+    await page.waitForFunction(() => (document.getElementById('arsDesignerScopeBadge')?.textContent || '').includes('Department rule'));
+    check('Access Control Department toggle saves rule and displays Department rule badge', (await engShareCb.isChecked()) !== beforeChecked);
 
-    // Individual override toggle + reset
-    const indivAmcCb = page.locator('#arsIndivBody input[data-ars-target="u-eng"][data-ars-perm="amcSitesWrite"]');
+    // Individual override toggle + reset via Scoped Access Control Designer
+    await page.selectOption('#arsDesignerTarget', 'u-eng');
+    const indivAmcCb = page.locator('#arsDesignerSwitches input[data-designer-key="amcSitesWrite"]');
     await indivAmcCb.click();
-    await page.waitForFunction(() => (document.getElementById('arsIndivBody')?.textContent || '').includes('Custom'));
-    check('ARS Individual toggle creates Custom override on granular amcSitesWrite', true);
-    await page.locator('#arsIndivBody button[data-ars-reset="indiv"][data-ars-target="u-eng"]').click();
-    await page.waitForFunction(() => !(document.getElementById('arsIndivBody')?.textContent || '').includes('Custom'));
-    check('ARS Reset restores individual inheritance', true);
+    await page.click('#btnArsDesignerSave');
+    await page.waitForFunction(() => (document.getElementById('arsDesignerScopeBadge')?.textContent || '').includes('Member override'));
+    check('Access Control Individual toggle creates Member override on granular amcSitesWrite', true);
+    await page.click('#btnArsDesignerReset');
+    await page.waitForFunction(() => (document.getElementById('arsDesignerScopeBadge')?.textContent || '').includes('Inheriting'));
+    check('Access Control Reset restores individual inheritance', true);
     await snap(page, 'ars-1440.png');
 
     // P4: Cross-tab Real-Time Sync between Tab A and Tab B (deleting unworked seeded site S-001)
