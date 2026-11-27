@@ -4558,18 +4558,20 @@ async function handleApi(request, env, url, ctx) {
 
     if (parts[0] === 'amc' && parts[1] === 'excel' && parts[2] === 'export' && method === 'GET') {
       const bundle = await loadAmcBundle();
+      const teamRows = await all(db, 'SELECT name, email, role, role_custom, department, phone, disabled, created_at, last_seen FROM users ORDER BY name ASC');
       const bytes = buildAmcWorkbookBytes({
         sites: bundle.sites,
         tasks: bundle.tasks,
         workEntries: bundle.workEntries,
-        auditLogs: bundle.auditLogs
+        auditLogs: bundle.auditLogs,
+        users: teamRows || []
       });
       const ts = nowISO();
       const cfg = await loadAmcExcelConfig(db);
       cfg.lastExportedAt = ts;
       cfg.lastSyncedFingerprint = bundle.currentFingerprint;
       await saveAmcExcelConfig(db, cfg);
-      await recordAmcAudit(db, user, 'excel.exported', 'AMC Excel Backup', 'Downloaded 4-sheet AMC Excel workbook (' + bundle.sites.length + ' sites)', '');
+      await recordAmcAudit(db, user, 'excel.exported', 'AMC Excel Backup', 'Downloaded AMC Excel workbook (' + bundle.sites.length + ' sites)', '');
       return new Response(bytes, {
         status: 200,
         headers: {
@@ -4661,11 +4663,15 @@ async function handleApi(request, env, url, ctx) {
       }
       const merged = await mergeImportedAmcSites(pulled.parsed.sites, pulled.fileName || 'AMC Google Sheet');
       const bundleAfterPull = await loadAmcBundle();
+      /* Push the team sheet too, otherwise a sync would blank the Team Members
+         tab that the office fills in by hand. */
+      const teamForPush = await all(db, 'SELECT name, email, role, role_custom, department, phone, disabled, created_at, last_seen FROM users ORDER BY name ASC');
       const pushRes = await pushAmcWorkbookToGoogle(effectiveCfg, {
         sites: bundleAfterPull.sites,
         tasks: bundleAfterPull.tasks,
         workEntries: bundleAfterPull.workEntries,
-        auditLogs: bundleAfterPull.auditLogs
+        auditLogs: bundleAfterPull.auditLogs,
+        users: teamForPush || []
       }, env, { fetch: fetchImpl });
       const ts = nowISO();
       cfg.fileId = effectiveCfg.fileId;

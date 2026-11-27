@@ -852,12 +852,13 @@ export function parseAmcWorkbook(input) {
   };
 }
 
-export function buildAmcWorkbookRows({ sites = [], tasks = [], workEntries = [], auditLogs = [] }) {
+export function buildAmcWorkbookRows({ sites = [], tasks = [], workEntries = [], auditLogs = [], users = [] }) {
   const siteRows = [
-    ["Site Code", "Site Name", "Customer", "Phone", "Location", "Capacity (kWp)", "Subsidy", "AMC Status", "AMC Start", "AMC End", "Service Scope", "Visit Frequency", "Last Visit", "Next Visit", "Visits Count", "Assigned To", "Remarks", "Source", "Updated At", "Updated By", "ID"]
+    ["Sr No", "Site Code", "Site Name", "Customer", "Phone", "Location", "Capacity (kWp)", "Subsidy", "AMC Status", "AMC Start", "AMC End", "Service Scope", "Visit Frequency", "Last Visit", "Next Visit", "Visits Count", "Assigned To", "Remarks", "Source", "Updated At", "Updated By", "ID"]
   ];
-  for (const s of sites) {
+  sites.forEach((s, i) => {
     siteRows.push([
+      i + 1,
       s.siteCode || "",
       s.siteName || "",
       s.customerName || "",
@@ -880,51 +881,81 @@ export function buildAmcWorkbookRows({ sites = [], tasks = [], workEntries = [],
       s.updatedBy || "",
       s.id || ""
     ]);
-  }
+  });
   const taskRows = [
-    ["Task ID", "Site Code", "Site Name", "Location", "Customer", "Type", "Scheduled Date", "Assigned Engineer", "Status", "Hold Reason", "Started At", "Completed At", "Updated At", "Updated By", "Notes"]
+    ["Sr No", "Task ID", "Site Code", "Site Name", "Location", "Customer", "Type", "Scheduled Date", "Assigned Engineer", "Status", "Hold Reason", "Started At", "Completed At", "Updated At", "Updated By", "Notes"]
   ];
-  for (const t of tasks) {
+  tasks.forEach((t, i) => {
     taskRows.push([
+      i + 1,
       t.id || "", t.siteCode || "", t.siteName || "", t.location || "", t.customerName || "",
       t.type || "Cleaning", t.scheduledDate || "", t.assignedName || "", t.status || "Scheduled",
       t.holdReason || "", t.startedAt || "", t.completedAt || "", t.updatedAt || "",
       t.lastByName || "", t.notes || ""
     ]);
-  }
+  });
   const workRows = [
-    ["Entry ID", "Task ID", "Site Code", "Site Name", "Action", "Summary", "Hold Reason", "Module Cleaning", "Inverter & String", "ACDB / DCDB", "Earthing & Structure", "Photos Count", "Recorded By", "Timestamp"]
+    ["Sr No", "Entry ID", "Task ID", "Site Code", "Site Name", "Action", "Summary", "Hold Reason", "Module Cleaning", "Inverter & String", "ACDB / DCDB", "Earthing & Structure", "Photos Count", "Recorded By", "Timestamp"]
   ];
-  for (const w of workEntries) {
+  workEntries.forEach((w, i) => {
     const chk = w.checklist && typeof w.checklist === "object" ? w.checklist : {};
     const photos = Array.isArray(w.photos) ? w.photos : [];
     workRows.push([
+      i + 1,
       w.id || "", w.taskId || "", w.siteCode || "", w.siteName || "", w.action || "",
       w.summary || "", w.holdReason || "", chk.modules || "", chk.inverter || "",
       chk.acdb || "", chk.earthing || "", photos.length, w.byName || "", w.at || ""
     ]);
-  }
+  });
   const auditRows = [
-    ["Timestamp", "User", "Role", "Entity", "Summary", "Details"]
+    ["Sr No", "Timestamp", "User", "Role", "Entity", "Summary", "Details"]
   ];
-  for (const a of auditLogs) {
-    auditRows.push([a.at || "", a.byName || "", a.byRole || "", a.entity || "", a.summary || "", a.details || ""]);
+  auditLogs.forEach((a, i) => {
+    auditRows.push([i + 1, a.at || "", a.byName || "", a.byRole || "", a.entity || "", a.summary || "", a.details || ""]);
+  });
+  /* Team Members belongs in the same workbook: the office asks "who covers this
+     site" while reading the site row. Assignment counts come from the site
+     sheet's own Assigned To column, so the two sheets agree. */
+  const teamRows = [
+    ["Sr No", "Team Member", "Role", "Department", "Email", "Phone", "Status", "Sites Assigned", "Joined On", "Last Seen"]
+  ];
+  const countBy = new Map();
+  for (const s of sites) {
+    const key = String(s.assignedName || "").trim().toLowerCase();
+    if (key) countBy.set(key, (countBy.get(key) || 0) + 1);
   }
-  return { siteRows, taskRows, workRows, auditRows };
+  users.forEach((u, i) => {
+    const name = String(u.name || u.email || "").trim();
+    const disabled = u.disabled === true || u.disabled === 1 || u.disabled === "1";
+    teamRows.push([
+      i + 1,
+      name,
+      String(u.roleCustom || u.role_custom || u.role || "").trim(),
+      String(u.department || "").trim(),
+      String(u.email || "").trim(),
+      String(u.phone || "").trim(),
+      disabled ? "Disabled" : "Active",
+      countBy.get(name.toLowerCase()) || 0,
+      String(u.createdAt || u.created_at || "").slice(0, 10),
+      String(u.lastSeen || u.last_seen || "").slice(0, 10)
+    ]);
+  });
+  return { siteRows, taskRows, workRows, auditRows, teamRows };
 }
 
 export function buildAmcWorkbookBytes(data) {
-  const { siteRows, taskRows, workRows, auditRows } = buildAmcWorkbookRows(data || {});
+  const { siteRows, taskRows, workRows, auditRows, teamRows } = buildAmcWorkbookRows(data || {});
   const wb = XLSX.utils.book_new();
   const makeSheet = (rows, widths) => {
     const ws = XLSX.utils.aoa_to_sheet(rows);
     if (Array.isArray(widths)) ws["!cols"] = widths.map((wch) => ({ wch }));
     return ws;
   };
-  XLSX.utils.book_append_sheet(wb, makeSheet(siteRows, [10, 34, 22, 15, 18, 14, 14, 18, 12, 12, 22, 15, 12, 12, 12, 18, 34, 20, 22, 18, 16]), "Sites Master");
-  XLSX.utils.book_append_sheet(wb, makeSheet(taskRows, [16, 10, 30, 16, 20, 12, 14, 20, 14, 24, 22, 22, 22, 18, 30]), "Visits & Cleaning");
-  XLSX.utils.book_append_sheet(wb, makeSheet(workRows, [16, 16, 10, 28, 12, 34, 22, 18, 18, 18, 20, 12, 18, 22]), "Work & Photo Log");
-  XLSX.utils.book_append_sheet(wb, makeSheet(auditRows, [22, 18, 14, 24, 34, 38]), "Audit Trail");
+  XLSX.utils.book_append_sheet(wb, makeSheet(siteRows, [6, 10, 34, 22, 15, 18, 14, 14, 18, 12, 12, 22, 15, 12, 12, 12, 18, 34, 20, 22, 18, 16]), "Sites Master");
+  XLSX.utils.book_append_sheet(wb, makeSheet(teamRows, [6, 26, 16, 20, 30, 18, 12, 14, 12, 12]), "Team Members");
+  XLSX.utils.book_append_sheet(wb, makeSheet(taskRows, [6, 16, 10, 30, 16, 20, 12, 14, 20, 14, 24, 22, 22, 22, 18, 30]), "Visits & Cleaning");
+  XLSX.utils.book_append_sheet(wb, makeSheet(workRows, [6, 16, 16, 10, 28, 12, 34, 22, 18, 18, 18, 20, 12, 18, 22]), "Work & Photo Log");
+  XLSX.utils.book_append_sheet(wb, makeSheet(auditRows, [6, 22, 18, 14, 24, 34, 38]), "Audit Trail");
   const out = XLSX.write(wb, { type: "array", bookType: "xlsx" });
   return new Uint8Array(out);
 }
@@ -1041,9 +1072,10 @@ export async function pushAmcWorkbookToGoogle(config, data, env = {}, options = 
   if (!metaRes.ok) return { pushed: false, reason: "DRIVE_META_FAILED" };
   const meta = await metaRes.json();
   if (meta.mimeType === "application/vnd.google-apps.spreadsheet") {
-    const { siteRows, taskRows, workRows, auditRows } = buildAmcWorkbookRows(data);
+    const { siteRows, taskRows, workRows, auditRows, teamRows } = buildAmcWorkbookRows(data);
     const valueRanges = [
       { range: "Sites Master!A1", values: siteRows },
+      { range: "Team Members!A1", values: teamRows },
       { range: "Visits & Cleaning!A1", values: taskRows },
       { range: "Work & Photo Log!A1", values: workRows },
       { range: "Audit Trail!A1", values: auditRows }
@@ -1052,7 +1084,7 @@ export async function pushAmcWorkbookToGoogle(config, data, env = {}, options = 
     if (!sheetInfoRes.ok) return { pushed: false, reason: "SHEETS_WRITE_FORBIDDEN" };
     const sheetInfo = await sheetInfoRes.json();
     const existingTitles = new Set((sheetInfo.sheets || []).map((s) => s.properties && s.properties.title));
-    const addRequests = ["Sites Master", "Visits & Cleaning", "Work & Photo Log", "Audit Trail"]
+    const addRequests = ["Sites Master", "Team Members", "Visits & Cleaning", "Work & Photo Log", "Audit Trail"]
       .filter((t) => !existingTitles.has(t))
       .map((title) => ({ addSheet: { properties: { title } } }));
     if (addRequests.length) {

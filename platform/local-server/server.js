@@ -3879,11 +3879,15 @@ async function handleApi(req, res, url) {
       cfg.lastExportedAt = ts;
       cfg.lastSyncedFingerprint = bundle.currentFingerprint;
       saveLocalAmcExcelConfig(db, cfg);
-      recordLocalAmcAudit(db, user, 'excel.exported', 'AMC Excel Backup', 'Downloaded 4-sheet AMC Excel workbook (' + bundle.sites.length + ' sites)', '');
+      recordLocalAmcAudit(db, user, 'excel.exported', 'AMC Excel Backup', 'Downloaded AMC Excel workbook (' + bundle.sites.length + ' sites)', '');
       saveDb(db);
       if (ex && typeof ex.buildAmcWorkbookBytes === 'function') {
         const bytes = ex.buildAmcWorkbookBytes({
-          sites: bundle.sites, tasks: bundle.tasks, workEntries: bundle.workEntries, auditLogs: bundle.auditLogs
+          sites: bundle.sites, tasks: bundle.tasks, workEntries: bundle.workEntries, auditLogs: bundle.auditLogs,
+          users: (db.users || []).map((u) => ({
+            name: u.name, email: u.email, role: u.role, roleCustom: u.role_custom, department: u.department,
+            phone: u.phone, disabled: u.disabled, createdAt: u.created_at, lastSeen: u.last_seen
+          }))
         });
         res.writeHead(200, {
           'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
@@ -3966,7 +3970,11 @@ async function handleApi(req, res, url) {
       const merged = mergeLocalAmcSites(pulled.parsed.sites, pulled.fileName || 'AMC Google Sheet');
       const bundleAfterPull = await loadLocalAmcBundle();
       const pushRes = await ex.pushAmcWorkbookToGoogle(effectiveCfg, {
-        sites: bundleAfterPull.sites, tasks: bundleAfterPull.tasks, workEntries: bundleAfterPull.workEntries, auditLogs: bundleAfterPull.auditLogs
+        sites: bundleAfterPull.sites, tasks: bundleAfterPull.tasks, workEntries: bundleAfterPull.workEntries, auditLogs: bundleAfterPull.auditLogs,
+        users: (db.users || []).map((u) => ({
+          name: u.name, email: u.email, role: u.role, roleCustom: u.role_custom, department: u.department,
+          phone: u.phone, disabled: u.disabled, createdAt: u.created_at, lastSeen: u.last_seen
+        }))
       }, process.env);
       const ts = nowISO();
       cfg.fileId = effectiveCfg.fileId; cfg.sourceType = effectiveCfg.sourceType;
