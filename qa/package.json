@@ -41,7 +41,8 @@
     "test:connections": "node connections-ui.test.cjs",
     "test:roles-parity": "node public-package.test.cjs && node roles-parity.test.js",
     "test:amc": "node amc-field-rules.test.mjs",
-    "test:document-studio": "node document-studio.test.cjs && node document-lifecycle.test.cjs && node document-reports.test.cjs"
+    "test:document-studio": "node document-studio.test.cjs && node document-lifecycle.test.cjs && node document-reports.test.cjs",
+    "test:amc-excel": "node --test amc-excel-roundtrip.test.mjs"
   },
   "keywords": [],
   "author": "",
