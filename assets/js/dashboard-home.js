@@ -172,7 +172,7 @@
         {label:'Users & roles',detail:'Administration',keywords:'users roles team ars access permissions admin manage',run:()=>settings('team')},
         {label:'Manage team',detail:'Users & roles · Team & ARS',keywords:'team roles permission members users',run:()=>settings('team')},
         {label:'Activity Log',detail:'Users & roles · Audit trail',keywords:'activity log audit trail history events admin',run:()=>settings('activity')},
-        {label:'Active Sessions',detail:'Settings · Live logins',keywords:'sessions active logins force logout admin',run:()=>settings('sessions')}
+        {label:'Active Sessions',detail:'Users & roles · Live logins',keywords:'sessions active logins force logout admin',run:()=>settings('sessions')}
       );
     }
     return rows;
