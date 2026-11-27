@@ -432,6 +432,15 @@
     recordAmcWork(payload) {
       return mutate('amc', () => request('POST', '/api/amc/work', payload || {}));
     },
+    /* Work photos are no longer part of the AMC list payload; load them for the task or entries on screen. */
+    getAmcTaskWork(taskId) {
+      return request('GET', '/api/amc/work?taskId=' + encodeURIComponent(taskId));
+    },
+    getAmcEntryPhotos(entryIds) {
+      const ids = (Array.isArray(entryIds) ? entryIds : []).filter(Boolean).slice(0, 40);
+      if (!ids.length) return Promise.resolve({ workEntries: [] });
+      return request('GET', '/api/amc/work?entryIds=' + encodeURIComponent(ids.join(',')));
+    },
     getAmcSiteReport(siteId, taskId) {
       const qs = taskId ? '?taskId=' + encodeURIComponent(taskId) : '';
       return request('GET', '/api/amc/report/' + encodeURIComponent(siteId) + qs);

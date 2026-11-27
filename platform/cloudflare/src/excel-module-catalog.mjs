@@ -785,13 +785,14 @@ export function parseAmcWorkbook(input) {
 
   const h = headerMap(rows[headerIdx]);
   const cols = {
-    code: column(h, "SITE CODE", ["CODE", "SITE ID", "SR", "SR NO"]),
+    /* "Sr No" is only a row number. Treating it as a site code gave new records codes like "1". */
+    code: column(h, "SITE CODE", ["CODE", "SITE ID"]),
     name: column(h, "SITE NAME", ["SITE", "NAME", "PLANT NAME", "PROJECT"]),
     customer: column(h, "CUSTOMER", ["CUSTOMER NAME", "CLIENT", "CLIENT NAME", "CONTACT PERSON"]),
     phone: column(h, "PHONE", ["MOBILE", "CONTACT", "PHONE NO", "MOBILE NO"]),
     location: column(h, "LOCATION", ["CITY", "ADDRESS", "AREA"]),
     kw: column(h, "CAPACITY (KWP)", ["CAPACITY KW", "CAPACITY", "KW", "KWP", "SYSTEM KW"]),
-    subsidy: column(h, "SUBSIDY", ["SUBSIDY TYPE"]),
+    subsidy: column(h, "SUBSIDY", ["SUBSIDY TYPE", "SUBSIDY NON SUBSIDY", "SUBSIDY/NON SUBSIDY"]),
     amc: column(h, "AMC STATUS", ["AMC", "CONTRACT STATUS", "STATUS"]),
     start: column(h, "AMC START", ["START DATE", "AMC START DATE"]),
     end: column(h, "AMC END", ["END DATE", "AMC END DATE"]),
@@ -818,7 +819,8 @@ export function parseAmcWorkbook(input) {
       phone: cols.phone >= 0 ? textCell(r[cols.phone]).slice(0, 40) : "",
       location: cols.location >= 0 ? textCell(r[cols.location]).slice(0, 120) : "",
       capacityKw: cols.kw >= 0 ? textCell(r[cols.kw]).slice(0, 40) : "",
-      subsidy: cols.subsidy >= 0 ? normalizeAmcSubsidy(r[cols.subsidy]) : "Non-subsidy",
+      /* A blank cell stays blank so an import can never replace a known subsidy with "Non-subsidy". */
+      subsidy: cols.subsidy >= 0 && textCell(r[cols.subsidy]) ? normalizeAmcSubsidy(r[cols.subsidy]) : "",
       amcStatus: cols.amc >= 0 ? normalizeAmcStatusLabel(r[cols.amc]) : "No AMC",
       startDate: cols.start >= 0 ? cleanDateCell(r[cols.start]) : "",
       endDate: cols.end >= 0 ? cleanDateCell(r[cols.end]) : "",

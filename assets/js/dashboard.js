@@ -4245,7 +4245,7 @@
       const taskType = t.type || t.taskType || 'Visit';
       const plannedDate = t.scheduledDate || t.plannedDate || '';
       const taskEntries = entriesByTask.get(t.id) || [];
-      const photoTotal = taskEntries.reduce((n, e) => n + ((e.photos && e.photos.length) || 0), 0);
+      const photoTotal = taskEntries.reduce((n, e) => n + amcEntryPhotoCount(e), 0);
       const isOverdue = t.status !== 'Done' && plannedDate && plannedDate < todayIso;
       const actAllowed = amcCanActOnTask(t);
       const statusCls = t.status === 'Done' ? 'accepted' : t.status === 'Hold' ? 'rejected' : t.status === 'In progress' ? 'sent' : 'ready';
@@ -4365,13 +4365,16 @@
       const recent = amcWorkEntries.slice(0, 25);
       workEl.innerHTML = recent.length ? recent.map((w) => {
         const site = amcContracts.find((s) => s.id === w.siteId);
+        const photoTotal = amcEntryPhotoCount(w);
         const photosHtml = (w.photos && w.photos.length)
           ? '<div class="amc-log-photos">' + w.photos.map((p) => (
               '<a href="' + escapeHtml(p.dataUrl) + '" target="_blank" rel="noopener" title="' + escapeHtml((p.label || 'Photo') + ' ' + (p.caption || '')) + '">' +
                 '<img src="' + escapeHtml(p.dataUrl) + '" alt="' + escapeHtml(p.label || 'Site photo') + '" loading="lazy" />' +
               '</a>'
             )).join('') + '</div>'
-          : '';
+          : (photoTotal
+            ? '<button type="button" class="btn btn-ghost btn-sm" data-work-photos="' + escapeHtml(w.id) + '">Show ' + photoTotal + ' photo' + (photoTotal === 1 ? '' : 's') + '</button>'
+            : '');
         return '<div class="amc-work-entry">' +
           '<div class="amc-work-entry-head">' +
             '<strong>' + escapeHtml(site ? ((site.siteCode ? site.siteCode + ' · ' : '') + (site.siteName || site.customerName)) : (w.siteName || w.siteId)) + '</strong>' +
@@ -4382,6 +4385,21 @@
           photosHtml +
         '</div>';
       }).join('') : '<p class="muted micro">No field work logged yet.</p>';
+      workEl.querySelectorAll('[data-work-photos]').forEach((b) => b.addEventListener('click', async () => {
+        const entryId = b.getAttribute('data-work-photos');
+        b.disabled = true;
+        b.textContent = 'Loading photos…';
+        try {
+          const res = await api.getAmcEntryPhotos([entryId]);
+          const full = (res && Array.isArray(res.workEntries) ? res.workEntries : []).find((e) => e.id === entryId);
+          if (!full) { b.disabled = false; b.textContent = 'No photos'; return; }
+          amcWorkEntries = amcWorkEntries.map((e) => (e.id === entryId ? full : e));
+          renderAmcReportsAndAudit();
+        } catch (_) {
+          b.disabled = false;
+          b.textContent = 'Retry photos';
+        }
+      }));
     }
     const auditEl = $('amcAuditBody');
     if ($('amcAuditCountPill')) $('amcAuditCountPill').textContent = amcAuditLogs.length + ' events';
@@ -4679,7 +4697,13 @@
     }));
   }
 
-  function openAmcWorkDialog(task, mode) {
+  function amcEntryPhotoCount(entry) {
+    if (!entry) return 0;
+    if (entry.photoCount != null) return Number(entry.photoCount) || 0;
+    return Array.isArray(entry.photos) ? entry.photos.length : 0;
+  }
+
+  async function openAmcWorkDialog(task, mode) {
     const dlg = $('amcWorkDialog');
     if (!dlg || !task) return;
     workingTaskId = task.id;
@@ -4700,7 +4724,19 @@
       $('amcWorkSubtitle').textContent = (task.siteCode ? task.siteCode + ' · ' : '') + (task.siteName || task.customerName) +
         ' (' + (task.type || task.taskType || 'Cleaning') + ' · Planned ' + (task.scheduledDate || task.plannedDate || '—') + ')';
     }
-    const taskEntries = amcWorkEntries.filter((e) => e.taskId === task.id);
+    let taskEntries = amcWorkEntries.filter((e) => e.taskId === task.id);
+    /* The AMC list does not carry photo images any more; pull this task's entries with photos first. */
+    if (taskEntries.some((e) => amcEntryPhotoCount(e) > 0 && !(e.photos && e.photos.length))) {
+      try {
+        const full = await api.getAmcTaskWork(task.id);
+        const fresh = Array.isArray(full && full.workEntries) ? full.workEntries : [];
+        if (fresh.length) {
+          const byId = new Map(fresh.map((e) => [e.id, e]));
+          amcWorkEntries = amcWorkEntries.map((e) => byId.get(e.id) || e);
+          taskEntries = amcWorkEntries.filter((e) => e.taskId === task.id);
+        }
+      } catch (_) {}
+    }
     const histEl = $('amcWorkHistoryWrap');
     if (histEl) {
       histEl.hidden = !taskEntries.length && workingMode !== 'view';

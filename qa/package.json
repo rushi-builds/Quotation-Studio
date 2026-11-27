@@ -40,6 +40,7 @@
     "test:pulse": "node pulse-integration.test.js && node pulse-browser.test.cjs",
     "test:connections": "node connections-ui.test.cjs",
     "test:roles-parity": "node public-package.test.cjs && node roles-parity.test.js",
+    "test:amc": "node amc-field-rules.test.mjs",
     "test:document-studio": "node document-studio.test.cjs && node document-lifecycle.test.cjs && node document-reports.test.cjs"
   },
   "keywords": [],
