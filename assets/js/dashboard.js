@@ -509,7 +509,7 @@
     if ($('btnToggleGalleryUpload')) { $('btnToggleGalleryUpload').hidden = !canGalleryWrite(); }
     if ($('btnAmcAdd')) { $('btnAmcAdd').hidden = !canAmcSitesWrite(); }
     if ($('btnAmcAssignTask')) { $('btnAmcAssignTask').hidden = !canAmcTasksAssign(); }
-    if ($('quoteSubtabPulse')) $('quoteSubtabPulse').hidden = !canAnalytics();
+    if ($('navSales')) $('navSales').hidden = !canAnalytics();
     if ($('quoteSubtabReports')) $('quoteSubtabReports').hidden = !canAnalytics();
     if ($('quoteSubtabShare')) $('quoteSubtabShare').hidden = !canExportShare();
   }
@@ -567,8 +567,8 @@
   /* ---------- navigation ---------- */
   let lastLaunch = null, lastSendId = null, lastSendChannel = null;
 
-  const PAGE_LABELS = {home:'Overview',proposals:'Quotations',amc:'AMC & Maintenance',tasks:'Follow-ups',activity:'Customer activity',feedback:'Feedback',send:'Sharing',publish:'Sharing',gallery:'Project gallery',reports:'Analytics',sales:'Studio Pulse',settings:'Settings'};
-  const QUOTATIONS_GROUP_PANELS = new Set(['proposals', 'tasks', 'activity', 'feedback', 'sales', 'send', 'publish', 'reports']);
+  const PAGE_LABELS = {home:'Overview',proposals:'Quotations',amc:'AMC & Maintenance',tasks:'Follow-ups',activity:'Customer activity',feedback:'Feedback',send:'Sharing',publish:'Sharing',gallery:'Project gallery',reports:'Analytics',sales:'Sales & CRM',settings:'Settings'};
+  const QUOTATIONS_GROUP_PANELS = new Set(['proposals', 'tasks', 'activity', 'feedback', 'send', 'publish', 'reports']);
   function syncQuotationsSubtabs(activePanel) {
     const bar = $('quotationsSubtabs');
     if (!bar) return;
@@ -3565,7 +3565,7 @@
     amcTasksAssign: 'Assign AMC Visits',
     amcWorkRecord: 'Field Work Logs',
     galleryWrite: 'Upload Project Gallery',
-    analytics: 'Analytics & Pulse',
+    analytics: 'Analytics & Sales CRM',
     teamAccess: 'Team Delegate',
     login: 'Portal Access'
   };
@@ -5741,7 +5741,7 @@
     { key: 'amcTasksAssign', label: 'Assign AMC Visits' },
     { key: 'amcWorkRecord', label: 'Field Work Logs' },
     { key: 'galleryWrite', label: 'Upload Project Gallery' },
-    { key: 'analytics', label: 'Analytics & Pulse' }
+    { key: 'analytics', label: 'Analytics & Sales CRM' }
   ];
 
   async function renderProfileAccessCard() {

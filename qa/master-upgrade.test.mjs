@@ -348,7 +348,13 @@ async function runBrowserSuite(origin) {
 
     const visiblePrimaryCount = await page.locator('.side-nav > .nav-item[data-panel]:not(#navSettings)').count();
     const visibleSecondaryCount = await page.locator('.side-nav > .nav-item[data-settings-nav], .side-nav > #navSettings').count();
-    check('Sidebar has compact 4 primary + 2 secondary items', visiblePrimaryCount === 4 && visibleSecondaryCount === 2, `${visiblePrimaryCount}+${visibleSecondaryCount}`);
+    check('Sidebar has compact 5 primary + 2 secondary items', visiblePrimaryCount === 5 && visibleSecondaryCount === 2, `${visiblePrimaryCount}+${visibleSecondaryCount}`);
+
+    const salesOrderOk = await page.evaluate(() => {
+      const amc = document.getElementById('navAmc');
+      return amc && amc.nextElementSibling && amc.nextElementSibling.id === 'navSales' && amc.nextElementSibling.textContent.includes('Sales & CRM');
+    });
+    check('Sales & CRM nav item sits directly below AMC & Maintenance', salesOrderOk);
 
     const logoBox = await page.locator('.sidebar .ktm-brand-logo').boundingBox();
     check('Compact brand logo ~108x64', Math.round(logoBox.width) === 108 && Math.round(logoBox.height) === 64, `${logoBox.width}x${logoBox.height}`);
@@ -359,11 +365,21 @@ async function runBrowserSuite(origin) {
     await page.click('.side-nav > .nav-item[data-panel="proposals"]');
     await page.waitForSelector('#panel-proposals.on');
     check('#quotationsSubtabs visible on Quotations', await page.locator('#quotationsSubtabs').isVisible());
-    for (const sub of ['tasks', 'activity', 'feedback', 'sales', 'send', 'reports']) {
+    for (const sub of ['tasks', 'activity', 'feedback', 'send', 'reports']) {
       await page.click(`#quotationsSubtabs [data-quote-subtab="${sub}"]`);
       await page.waitForSelector(`#panel-${sub}.on`);
       check(`Quotations sub-tab "${sub}" activates #panel-${sub} & keeps sidebar Quotations on`, await page.locator('.side-nav > .nav-item[data-panel="proposals"]').evaluate((el) => el.classList.contains('on')));
     }
+
+    // Sidebar Sales & CRM behavior
+    await page.click('.side-nav > .nav-item[data-panel="sales"]');
+    await page.waitForSelector('#panel-sales.on');
+    check('Sales & CRM sidebar click hides #quotationsSubtabs and activates #navSales only',
+      (await page.locator('#quotationsSubtabs').isHidden()) &&
+      (await page.locator('#navSales').evaluate((el) => el.classList.contains('on'))) &&
+      !(await page.locator('.side-nav > .nav-item[data-panel="proposals"]').evaluate((el) => el.classList.contains('on'))) &&
+      (await page.locator('#currentPage').textContent()).trim() === 'Sales & CRM'
+    );
 
     // Collapsible Gallery Upload Drawer
     await page.click('.side-nav > .nav-item[data-panel="gallery"]');
@@ -490,9 +506,9 @@ async function runBrowserSuite(origin) {
     check('Laptop 1568x710 zero horizontal overflow', !(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)));
     const sidebarFitsLaptop = await page.evaluate(() => {
       const items = Array.from(document.querySelectorAll('.side-nav > .nav-item')).filter((el) => !el.hidden);
-      return items.length === 6 && items.every((el) => el.getBoundingClientRect().bottom <= window.innerHeight);
+      return items.length === 7 && items.every((el) => el.getBoundingClientRect().bottom <= window.innerHeight);
     });
-    check('Laptop 1568x710 all 6 sidebar nav items fit inside viewport height', sidebarFitsLaptop);
+    check('Laptop 1568x710 all 7 sidebar nav items fit inside viewport height', sidebarFitsLaptop);
     await snap(page, 'laptop-1568x710.png');
 
     // P3: Users & Access -> dedicated Users & roles view vs separate Settings view

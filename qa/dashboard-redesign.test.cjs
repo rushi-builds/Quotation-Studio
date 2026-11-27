@@ -138,7 +138,7 @@ const { spawn } = require("child_process"),
     const shot = async (name) =>
       p.screenshot({ path: path.join(shots, name + ".png"), fullPage: true, animations: "disabled", timeout: 60000 });
     const nav = async (name) => {
-      if (['tasks', 'activity', 'feedback', 'sales', 'send', 'reports'].includes(name)) {
+      if (['tasks', 'activity', 'feedback', 'send', 'reports'].includes(name)) {
         if (await p.locator("#btnMenu").isVisible() && !(await p.locator(`.nav-item[data-panel="proposals"]`).isVisible())) {
           await p.click("#btnMenu");
         }

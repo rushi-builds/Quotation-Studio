@@ -149,8 +149,7 @@ function check(name, condition, detail = '') {
       await p.click(`[data-settings="${name}"]`);
       check(`${name} navigation shows only one Settings section`, await p.locator('[data-settings-section]:visible').count() === 1 && await p.locator(`[data-settings-section="${name}"]`).isVisible());
     }
-    await p.click('.side-nav button[data-panel="proposals"]');
-    await p.click('#quoteSubtabPulse');
+    await p.click('.side-nav button[data-panel="sales"]');
     await p.click('#ghTabs [data-bi-tab="connections"]');
     check('Pulse exposes read-only channel status', await p.locator('.sc-pulse-status').isVisible());
     check('Pulse has no duplicate management cards, storage form or setup controls', await p.locator('#panel-sales .bi-connections,#panel-sales .pg-add-card,#panel-sales .pulse-storage-card,#biConnectionForm').count() === 0);
