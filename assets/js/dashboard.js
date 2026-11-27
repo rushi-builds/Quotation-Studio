@@ -4103,7 +4103,10 @@
         sync.lastSyncedAt ? 'Last Synced: ' + sync.lastSyncedAt.replace('T', ' ').slice(0, 19) : '',
         sync.lastExportedAt ? 'Last Exported: ' + sync.lastExportedAt.replace('T', ' ').slice(0, 19) : '',
         sync.lastSyncSummary || '',
-        (sync.errorHint || sync.lastError) ? 'Error: ' + (sync.errorHint || sync.lastError) : ''
+        (sync.errorHint || sync.lastError) ? 'Error: ' + (sync.errorHint || sync.lastError) : '',
+        /* Dashboard edits reach the sheet only when it is shared with the worker,
+           so show the address to share with instead of a dead end. */
+        !sync.pushReady && sync.serviceAccountEmail ? 'Sheet ko Editor/Viewer do: ' + sync.serviceAccountEmail : ''
       ].filter(Boolean).join(' · ') || 'Ready to import, export, or link your separate AMC Google Sheet.';
     }
     if ($('amcExcelUrl') && wbUrl && document.activeElement !== $('amcExcelUrl')) {

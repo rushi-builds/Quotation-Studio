@@ -4315,6 +4315,10 @@ async function handleApi(request, env, url, ctx) {
         excelCfg,
         excelSync: {
           configured: Boolean(excelCfg.fileId || (env && env.GOOGLE_DRIVE_AMC_FILE_ID)),
+          /* The sheet is readable only by this address: the office needs it to
+             share the file with the worker. It is an address, never the key. */
+          pushReady: Boolean(amcServiceAccountEmail(env)),
+          serviceAccountEmail: amcServiceAccountEmail(env),
           sourceType: excelCfg.sourceType || ((env && env.GOOGLE_DRIVE_AMC_FILE_ID) ? 'gdrive' : 'none'),
           fileId: excelCfg.fileId || String((env && env.GOOGLE_DRIVE_AMC_FILE_ID) || ''),
           fileName: excelCfg.fileName || excelCfg.lastRemoteName || '',
@@ -4424,8 +4428,49 @@ async function handleApi(request, env, url, ctx) {
       return { added, updated };
     }
 
+    /* Dashboard edits should reach the connected sheet without anyone pressing Sync.
+       Needs a connected file plus the service account; anything else stays silent
+       because the Sync button still reports the real reason. */
+    function amcServiceAccountEmail(env) {
+      try {
+        return String(JSON.parse(String((env && env.GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON) || '{}')).client_email || '').trim();
+      } catch (_) { return ''; }
+    }
+    async function pushAmcSheetAfterChange(db, env) {
+      try {
+        const cfg = await loadAmcExcelConfig(db);
+        const fileId = String((cfg && cfg.fileId) || (env && env.GOOGLE_DRIVE_AMC_FILE_ID) || '').trim();
+        if (!fileId || !(env && env.GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON)) return;
+        const bundle = await loadAmcBundle();
+        const teamForPush = await all(db, 'SELECT name, email, role, role_custom, department, phone, disabled, created_at, last_seen FROM users ORDER BY name ASC');
+        const res = await pushAmcWorkbookToGoogle(Object.assign({}, cfg, { fileId }), {
+          sites: bundle.sites,
+          tasks: bundle.tasks,
+          workEntries: bundle.workEntries,
+          auditLogs: bundle.auditLogs,
+          users: teamForPush || []
+        }, env);
+        if (res && res.pushed) {
+          await saveAmcExcelConfig(db, Object.assign({}, cfg, {
+            fileId,
+            lastSyncedAt: nowISO(),
+            lastCheckedAt: nowISO(),
+            lastRemoteModifiedAt: res.modifiedTime || '',
+            lastSyncedFingerprint: bundle.currentFingerprint,
+            lastSyncSummary: 'Auto-pushed ' + bundle.sites.length + ' sites to Google Sheet'
+          }));
+        }
+      } catch (_) { /* offline, or the sheet is not shared with the service account yet */ }
+    }
+    function scheduleAmcSheetPush(ctx, db, env) {
+      const task = pushAmcSheetAfterChange(db, env);
+      if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(task);
+      else task.catch(() => {});
+    }
+
     if (parts[0] === 'amc' && parts.length === 1 && method === 'GET') {
       const bundle = await loadAmcBundle();
+      if (bundle.excelSync.dashboardChanged && bundle.excelSync.pushReady) scheduleAmcSheetPush(ctx, db, env);
       const statusQ = String(url.searchParams.get('status') || '').trim();
       const amcQ = String(url.searchParams.get('amc') || '').trim();
       const planQ = String(url.searchParams.get('plan') || '').trim();
@@ -4743,6 +4788,7 @@ async function handleApi(request, env, url, ctx) {
         'Assigned ' + taskType + ' on ' + plannedDate + ' to ' + assigneeName, notes, site.id, taskId);
       await logActivity(db, request, user, 'amc.task_assigned', 'amc_task', taskId, site.site_name || site.customer_name, taskType + ' → ' + assigneeName + ' (' + plannedDate + ')');
       await touchSyncState(db, 'amc');
+      scheduleAmcSheetPush(ctx, db, env);
       const bundle = await loadAmcBundle();
       return json({
         task: bundle.tasks.find((t) => t.id === taskId),
@@ -4975,6 +5021,7 @@ async function handleApi(request, env, url, ctx) {
         kind === 'complete' && autoNextDate ? ('Next visit scheduled: ' + autoNextDate) : note, site.id, task.id);
       await logActivity(db, request, user, 'amc.work_' + kind, 'amc_task', task.id, site.site_name || site.customer_name, actLabel);
       await touchSyncState(db, 'amc');
+      scheduleAmcSheetPush(ctx, db, env);
 
       const bundle = await loadAmcBundle();
       return json({
@@ -5058,6 +5105,7 @@ async function handleApi(request, env, url, ctx) {
       await recordAmcAudit(db, user, 'site.created', row.site_code + ' ' + row.site_name, 'Added AMC site (' + row.amc_status + ')', row.location, row.id, '');
       await logActivity(db, request, user, 'amc.created', 'amc', row.id, row.site_name || row.customer_name, row.plan_type + (row.capacity_kw ? ' · ' + row.capacity_kw + ' kWp' : ''));
       await touchSyncState(db, 'amc');
+      scheduleAmcSheetPush(ctx, db, env);
       const bundle = await loadAmcBundle();
       return json({ contract: publicAmc(row), site: publicAmc(row), summary: bundle.summary, excelSync: bundle.excelSync }, 201);
     }
@@ -5141,6 +5189,7 @@ async function handleApi(request, env, url, ctx) {
       await logActivity(db, request, user, body.markVisitDone ? 'amc.visit_logged' : 'amc.updated', 'amc', row.id, next.site_name || next.customer_name,
         body.markVisitDone ? ('Visit #' + visitCount + (nextServiceAt ? ' · Next ' + nextServiceAt : '')) : next.amc_status);
       await touchSyncState(db, 'amc');
+      scheduleAmcSheetPush(ctx, db, env);
       const bundle = await loadAmcBundle();
       return json({ contract: publicAmc(updatedRow), site: publicAmc(updatedRow), summary: bundle.summary, excelSync: bundle.excelSync });
     }
@@ -5158,6 +5207,7 @@ async function handleApi(request, env, url, ctx) {
       await recordAmcAudit(db, user, 'site.deleted', (gone.site_code ? gone.site_code + ' ' : '') + (gone.site_name || gone.customer_name), 'Deleted site record', '', gone.id, '');
       await logActivity(db, request, user, 'amc.deleted', 'amc', gone.id, gone.site_name || gone.customer_name, '');
       await touchSyncState(db, 'amc');
+      scheduleAmcSheetPush(ctx, db, env);
       const bundle = await loadAmcBundle();
       return json({ ok: true, summary: bundle.summary, excelSync: bundle.excelSync });
     }

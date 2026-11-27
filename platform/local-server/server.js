@@ -3644,6 +3644,8 @@ async function handleApi(req, res, url) {
         excelCfg,
         excelSync: {
           configured: Boolean(excelCfg.fileId || envDriveId),
+          pushReady: Boolean(localServiceAccountEmail()),
+          serviceAccountEmail: localServiceAccountEmail(),
           sourceType: excelCfg.sourceType || (envDriveId ? 'gdrive' : 'none'),
           fileId: excelCfg.fileId || envDriveId,
           fileName: excelCfg.fileName || excelCfg.lastRemoteName || '',
@@ -3742,8 +3744,43 @@ async function handleApi(req, res, url) {
       return { added, updated };
     }
 
+    /* Same two-way rule as the deployed worker: a dashboard edit is pushed to the
+       connected sheet in the background, without the user pressing Sync. */
+    function localServiceAccountEmail() {
+      try { return String(JSON.parse(String(process.env.GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON || '{}')).client_email || '').trim(); }
+      catch (_) { return ''; }
+    }
+    async function pushLocalAmcSheetAfterChange(db) {
+      try {
+        const cfg = loadLocalAmcExcelConfig(db);
+        const fileId = String((cfg && cfg.fileId) || process.env.GOOGLE_DRIVE_AMC_FILE_ID || '').trim();
+        if (!fileId || !process.env.GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON) return;
+        const ex = await excelCatalogModule;
+        if (!ex || typeof ex.pushAmcWorkbookToGoogle !== 'function') return;
+        const bundle = await loadLocalAmcBundle();
+        const res = await ex.pushAmcWorkbookToGoogle(Object.assign({}, cfg, { fileId }), {
+          sites: bundle.sites, tasks: bundle.tasks, workEntries: bundle.workEntries, auditLogs: bundle.auditLogs,
+          users: (db.users || []).map((u) => ({
+            name: u.name, email: u.email, role: u.role, roleCustom: u.role_custom, department: u.department,
+            phone: u.phone, disabled: u.disabled, createdAt: u.created_at, lastSeen: u.last_seen
+          }))
+        }, process.env);
+        if (res && res.pushed) {
+          saveLocalAmcExcelConfig(db, Object.assign({}, cfg, {
+            fileId, lastSyncedAt: nowISO(), lastCheckedAt: nowISO(),
+            lastRemoteModifiedAt: res.modifiedTime || '',
+            lastSyncedFingerprint: bundle.currentFingerprint,
+            lastSyncSummary: 'Auto-pushed ' + bundle.sites.length + ' sites to Google Sheet'
+          }));
+          saveDb(db);
+        }
+      } catch (_) { /* offline, or the sheet is not shared with the service account yet */ }
+    }
+    function scheduleLocalAmcSheetPush(db) { pushLocalAmcSheetAfterChange(db).catch(() => {}); }
+
     if (parts[0] === 'amc' && parts.length === 1 && method === 'GET') {
       const bundle = await loadLocalAmcBundle();
+      if (bundle.excelSync.dashboardChanged && bundle.excelSync.pushReady) scheduleLocalAmcSheetPush(db);
       const statusQ = String(url.searchParams.get('status') || '').trim();
       const amcQ = String(url.searchParams.get('amc') || '').trim();
       const planQ = String(url.searchParams.get('plan') || '').trim();
@@ -4258,6 +4295,7 @@ async function handleApi(req, res, url) {
       recordLocalAmcAudit(db, user, 'site.created', row.site_code + ' ' + row.site_name, 'Added AMC site (' + row.amc_status + ')', row.location, row.id, '');
       logActivity(db, req, user, 'amc.created', 'amc', row.id, row.site_name || row.customer_name, row.plan_type + (row.capacity_kw ? ' · ' + row.capacity_kw + ' kWp' : ''));
       touchSyncState(db, 'amc');
+      scheduleLocalAmcSheetPush(db);
       saveDb(db);
       const bundle = await loadLocalAmcBundle();
       return sendJson(res, 201, { contract: publicAmc(row), site: publicAmc(row), summary: bundle.summary, excelSync: bundle.excelSync });
@@ -4316,6 +4354,7 @@ async function handleApi(req, res, url) {
       logActivity(db, req, user, body.markVisitDone ? 'amc.visit_logged' : 'amc.updated', 'amc', row.id, row.site_name || row.customer_name,
         body.markVisitDone ? ('Visit #' + visitCount + (nextServiceAt ? ' · Next ' + nextServiceAt : '')) : row.amc_status);
       touchSyncState(db, 'amc');
+      scheduleLocalAmcSheetPush(db);
       saveDb(db);
       const bundle = await loadLocalAmcBundle();
       return sendJson(res, 200, { contract: publicAmc(row), site: publicAmc(row), summary: bundle.summary, excelSync: bundle.excelSync });
@@ -4334,6 +4373,7 @@ async function handleApi(req, res, url) {
       recordLocalAmcAudit(db, user, 'site.deleted', (gone.site_code ? gone.site_code + ' ' : '') + (gone.site_name || gone.customer_name), 'Deleted site record', '', gone.id, '');
       logActivity(db, req, user, 'amc.deleted', 'amc', gone.id, gone.site_name || gone.customer_name, '');
       touchSyncState(db, 'amc');
+      scheduleLocalAmcSheetPush(db);
       saveDb(db);
       const bundle = await loadLocalAmcBundle();
       return sendJson(res, 200, { ok: true, summary: bundle.summary, excelSync: bundle.excelSync });
