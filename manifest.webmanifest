@@ -1,0 +1,25 @@
+{
+  "name": "KTM Field — AMC visits",
+  "short_name": "KTM Field",
+  "description": "Site engineers: today's visits and cleanings, site photos and work notes, synced with the office dashboard.",
+  "start_url": "/field.html",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#F2F5FA",
+  "theme_color": "#0F1B33",
+  "icons": [
+    {
+      "src": "/assets/images/field-icon.jpg",
+      "sizes": "1024x1024",
+      "type": "image/jpeg",
+      "purpose": "any"
+    },
+    {
+      "src": "/assets/images/field-icon.jpg",
+      "sizes": "1024x1024",
+      "type": "image/jpeg",
+      "purpose": "maskable"
+    }
+  ]
+}

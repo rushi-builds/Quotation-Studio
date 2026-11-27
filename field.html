@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>KTM Field · AMC visits</title>
+<meta name="theme-color" content="#0F1B33">
+<meta name="description" content="Site engineers: see today's AMC visits and cleanings, start them, add site photos and close the work — even without network.">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/assets/images/field-icon.jpg">
+<link rel="apple-touch-icon" href="/assets/images/field-icon.jpg">
+<link rel="stylesheet" href="/assets/css/field.css">
+</head>
+<body>
+
+<div id="booting" class="booting"><span class="spin"></span> Loading…</div>
+
+<section id="login" class="login" hidden>
+  <div class="login-card">
+    <div class="brand"><span class="brand-mark">KTM</span><span class="brand-sub">Field</span></div>
+    <h1>Site work, in your pocket</h1>
+    <p class="muted">Sign in with the same account you use in the office dashboard.</p>
+    <form id="loginForm" autocomplete="on">
+      <label>Email<input id="loginEmail" type="email" name="email" inputmode="email" autocomplete="username" required></label>
+      <label>Password<input id="loginPass" type="password" name="password" autocomplete="current-password" required></label>
+      <button class="btn primary" type="submit" id="loginBtn">Sign in</button>
+      <p id="loginError" class="error" hidden></p>
+    </form>
+  </div>
+</section>
+
+<section id="app" hidden>
+  <header class="topbar">
+    <div class="brand"><span class="brand-mark">KTM</span><span class="brand-sub">Field</span></div>
+    <button id="userChip" class="user-chip" type="button"><span id="userName">…</span><span class="caret">▾</span></button>
+  </header>
+
+  <div id="netbar" class="netbar" hidden></div>
+
+  <nav class="tabs" role="tablist">
+    <button class="tab on" data-tab="today" role="tab">Today</button>
+    <button class="tab" data-tab="open" role="tab">Open</button>
+    <button class="tab" data-tab="done" role="tab">Done</button>
+  </nav>
+
+  <main id="list" class="list"></main>
+  <p id="empty" class="empty" hidden></p>
+
+  <section id="queueBox" class="queue" hidden>
+    <h2>Waiting to sync <span id="queueCount" class="pill"></span></h2>
+    <ul id="queueList"></ul>
+    <button id="retryQueue" class="btn ghost small" type="button">Try again</button>
+  </section>
+</section>
+
+<div id="sheet" class="sheet" hidden>
+  <div class="sheet-bg" data-close></div>
+  <div class="sheet-card" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
+    <header class="sheet-head">
+      <div>
+        <h2 id="sheetTitle">Site</h2>
+        <p id="sheetSub" class="muted"></p>
+      </div>
+      <button class="icon-btn" type="button" data-close aria-label="Close">✕</button>
+    </header>
+    <div id="sheetBody" class="sheet-body"></div>
+    <footer id="sheetActions" class="sheet-actions"></footer>
+  </div>
+</div>
+
+<div id="toast" class="toast" hidden></div>
+
+<script src="/assets/js/field.js" defer></script>
+</body>
+</html>

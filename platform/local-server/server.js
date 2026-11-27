@@ -1247,6 +1247,7 @@ const MIME = {
   '.js': 'application/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
@@ -2499,6 +2500,10 @@ function safePath(urlPath) {
 const PUBLIC_HTML = new Set([
   'index.html', 'dashboard.html', 'quotation.html', 'portal.html',
   'share.html', 'gallery.html', 'oauth-complete.html',
+  /* Field app for site engineers: same session and API as the dashboard, made
+     to be installed on a phone. Its manifest and service worker are root files
+     because a PWA may only control the origin it is served from. */
+  'field.html', 'manifest.webmanifest', 'sw.js',
   /* Design preview of the customer feedback form. Noindex, inert (its own
      script mounts it with preview: true) and mounted on the static hosts, so
      the local server serves it too - otherwise the only way to look at the
@@ -2514,7 +2519,7 @@ function devRoutesEnabled() {
 }
 function isPublicPath(urlPath) {
   const clean = String(urlPath || '').split('?')[0];
-  if (clean === '/' || clean === '/dashboard') return true;
+  if (clean === '/' || clean === '/dashboard' || clean === '/field') return true;
   if (clean.startsWith('/assets/')) return true;
   if (clean.startsWith('/platform/data/gallery/')) return false;
   if (clean.startsWith('/tmp/bag-reference/')) return devRoutesEnabled();
@@ -6384,6 +6389,7 @@ function serveStatic(req, res, urlPath) {
   let rel = urlPath === '/' ? '/index.html' : urlPath;
   /* dashboard pretty path */
   if (rel === '/dashboard') rel = '/dashboard.html';
+  if (rel === '/field') rel = '/field.html';
   const full = safePath(rel);
   if (!full) return send(res, 400, 'Bad path');
   fs.stat(full, (err, st) => {

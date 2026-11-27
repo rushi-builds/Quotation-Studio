@@ -1,0 +1,629 @@
+/* KTM Field — the engineer's phone view of the AMC module.
+   Same account, same API as the office dashboard, so nothing is a copy: a visit
+   closed here is closed for the dashboard, the Excel log and the sheet sync.
+   Everything works offline: actions wait in a queue and replay in order. */
+(function () {
+  'use strict';
+
+  var $ = function (sel, root) { return (root || document).querySelector(sel); };
+  var CACHE_KEY = 'ktmFieldCache.v1';
+  var QUEUE_KEY = 'ktmFieldQueue.v1';
+  var MAX_PHOTOS = 6;
+
+  var state = {
+    user: null,
+    tasks: [],
+    sites: {},
+    entries: [],
+    permissions: {},
+    tab: 'today',
+    current: null,
+    photos: [],
+    busy: false
+  };
+
+  function pad(n) { return String(n).padStart(2, '0'); }
+  function todayISO() {
+    var d = new Date();
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+  }
+  function esc(v) {
+    return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function timeOf(iso) {
+    if (!iso) return '';
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return String(iso).slice(0, 10);
+    return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  }
+  function dayLabel(iso) {
+    if (!iso) return 'No date';
+    var today = todayISO();
+    if (iso === today) return 'Today';
+    var t = new Date(today + 'T00:00:00');
+    t.setDate(t.getDate() + 1);
+    if (iso === t.toISOString().slice(0, 10)) return 'Tomorrow';
+    var d = new Date(iso + 'T00:00:00');
+    if (isNaN(d.getTime())) return iso;
+    return d.toLocaleDateString([], { day: '2-digit', month: 'short' });
+  }
+
+  /* ---------- api ---------- */
+  function api(path, opts) {
+    opts = opts || {};
+    var init = { method: opts.method || 'GET', credentials: 'same-origin' };
+    if (opts.body) {
+      init.headers = { 'Content-Type': 'application/json' };
+      init.body = JSON.stringify(opts.body);
+    }
+    return fetch('/api' + path, init).then(function (res) {
+      return res.json().catch(function () { return {}; }).then(function (data) {
+        if (!res.ok) {
+          var err = new Error(data.error || ('Request failed (' + res.status + ')'));
+          err.status = res.status;
+          throw err;
+        }
+        return data;
+      });
+    });
+  }
+
+  /* ---------- storage ---------- */
+  function saveCache(bundle) {
+    try {
+      localStorage.setItem(CACHE_KEY, JSON.stringify({
+        at: new Date().toISOString(),
+        user: state.user,
+        tasks: bundle.tasks || [],
+        sites: bundle.sites || bundle.contracts || [],
+        entries: bundle.workEntries || [],
+        permissions: bundle.permissions || {}
+      }));
+    } catch (_) { /* a full phone storage only costs the offline copy */ }
+  }
+  function readCache() {
+    try { return JSON.parse(localStorage.getItem(CACHE_KEY) || 'null'); } catch (_) { return null; }
+  }
+  function readQueue() {
+    try { return JSON.parse(localStorage.getItem(QUEUE_KEY) || '[]'); } catch (_) { return []; }
+  }
+  function writeQueue(items) {
+    try { localStorage.setItem(QUEUE_KEY, JSON.stringify(items)); } catch (_) {}
+    renderQueue();
+  }
+
+  /* ---------- boot ---------- */
+  function registerSW() {
+    if (!('serviceWorker' in navigator)) return;
+    window.addEventListener('load', function () {
+      navigator.serviceWorker.register('/sw.js').catch(function () {});
+    });
+  }
+
+  function boot() {
+    registerSW();
+    wireStatic();
+    updateNet();
+    api('/auth/me').then(function (me) {
+      state.user = me.user;
+      showApp();
+      return load();
+    }).catch(function () {
+      var cached = readCache();
+      if (cached && navigator.onLine === false) {
+        state.user = cached.user;
+        applyBundle(cached);
+        showApp();
+        setOffline(true);
+      } else {
+        showLogin();
+      }
+    }).then(function () {
+      $('#booting').hidden = true;
+    });
+  }
+
+  function showApp() {
+    $('#login').hidden = true;
+    $('#app').hidden = false;
+    $('#userName').textContent = (state.user && state.user.name) || 'Signed in';
+    renderQueue();
+  }
+  function showLogin() {
+    $('#app').hidden = true;
+    $('#login').hidden = false;
+    $('#loginEmail').focus();
+  }
+
+  /* ---------- data ---------- */
+  function applyBundle(bundle) {
+    state.tasks = bundle.tasks || [];
+    state.entries = bundle.workEntries || [];
+    state.permissions = bundle.permissions || {};
+    var sites = {};
+    (bundle.sites || bundle.contracts || []).forEach(function (s) { sites[s.id] = s; });
+    state.sites = sites;
+    render();
+  }
+
+  function load() {
+    return api('/amc').then(function (bundle) {
+      applyBundle(bundle);
+      saveCache(bundle);
+      setOffline(false);
+      return flushQueue();
+    }).catch(function (err) {
+      var cached = readCache();
+      if (cached) {
+        applyBundle(cached);
+        setOffline(true);
+      } else {
+        toast(err.message || 'Could not load your work.', 'bad');
+      }
+    });
+  }
+
+  /* Engineers see their own visits; managers and admins see everything. */
+  function visibleTasks() {
+    var canManage = state.permissions && (state.permissions.canTasksAssign || state.permissions.isBoss);
+    if (canManage) return state.tasks;
+    var myId = state.user && state.user.id;
+    return state.tasks.filter(function (t) { return !t.assignedTo || t.assignedTo === myId; });
+  }
+
+  function tasksForTab() {
+    var list = visibleTasks();
+    var today = todayISO();
+    if (state.tab === 'done') {
+      return list.filter(function (t) { return t.status === 'Done'; })
+        .sort(function (a, b) { return String(b.completedAt || '').localeCompare(String(a.completedAt || '')); })
+        .slice(0, 40);
+    }
+    var open = list.filter(function (t) { return t.status !== 'Done'; });
+    if (state.tab === 'today') {
+      open = open.filter(function (t) { return !t.scheduledDate || t.scheduledDate <= today; });
+    }
+    return open.sort(function (a, b) {
+      return String(a.scheduledDate || '').localeCompare(String(b.scheduledDate || ''));
+    });
+  }
+
+  /* ---------- rendering ---------- */
+  function render() {
+    var list = $('#list');
+    var items = tasksForTab();
+    var pending = readQueue();
+    var today = todayISO();
+    list.innerHTML = items.map(function (t) {
+      var queued = pending.some(function (q) { return q.payload && q.payload.taskId === t.id; });
+      var chips = [];
+      chips.push('<span class="chip type">' + esc(t.type) + '</span>');
+      chips.push('<span class="chip ' + statusClass(t.status) + '">' + esc(t.status) + '</span>');
+      if (t.isOverdue) chips.push('<span class="chip overdue">Overdue</span>');
+      if (queued) chips.push('<span class="chip progress">Waiting to sync</span>');
+      if (t.photosCount) chips.push('<span class="chip">' + t.photosCount + ' photo' + (t.photosCount > 1 ? 's' : '') + '</span>');
+      return '<button class="card" data-task="' + esc(t.id) + '" type="button">' +
+        '<div class="card-top"><div>' +
+          '<div class="site-code">' + esc(t.siteCode || 'Site') + '</div>' +
+          '<h3>' + esc(t.siteName || t.customerName || 'Site visit') + '</h3>' +
+        '</div><span class="chip ' + (t.status === 'Done' ? 'done' : 'scheduled') + '">' +
+          esc(dayLabel(t.scheduledDate)) + '</span></div>' +
+        '<div class="chips">' + chips.join('') + '</div>' +
+        '<div class="card-meta">' +
+          (t.location ? '<span>' + esc(t.location) + '</span>' : '') +
+          (t.capacityKw ? '<span><b>' + esc(t.capacityKw) + ' kWp</b></span>' : '') +
+          (t.assignedName ? '<span>' + esc(t.assignedName) + '</span>' : '') +
+        '</div></button>';
+    }).join('');
+
+    $('#empty').hidden = items.length > 0;
+    if (!items.length) {
+      $('#empty').textContent = state.tab === 'done'
+        ? 'No completed visits yet.'
+        : state.tab === 'today' ? 'Nothing due today. Open the “Open” tab for later visits.' : 'No open visits.';
+    }
+  }
+
+  function statusClass(status) {
+    if (status === 'Done') return 'done';
+    if (status === 'In progress') return 'progress';
+    if (status === 'Hold') return 'hold';
+    return 'scheduled';
+  }
+
+  function renderQueue() {
+    var items = readQueue();
+    var box = $('#queueBox');
+    box.hidden = !items.length;
+    $('#queueCount').textContent = String(items.length);
+    $('#queueList').innerHTML = items.map(function (q) {
+      return '<li class="' + (q.error ? 'failed' : '') + '"><span class="dot"></span><span>' +
+        esc(q.label || 'Work update') +
+        '<small>' + (q.error ? 'Rejected: ' + esc(q.error) : 'Saved on this phone — will sync when online') + '</small>' +
+        '</span></li>';
+    }).join('');
+    render();
+  }
+
+  /* ---------- network state ---------- */
+  function setOffline(offline) {
+    var bar = $('#netbar');
+    var queued = readQueue().length;
+    if (!offline) {
+      bar.hidden = !queued;
+      if (queued) bar.textContent = queued + ' update' + (queued > 1 ? 's' : '') + ' waiting to sync…';
+      bar.classList.remove('off');
+      return;
+    }
+    bar.hidden = false;
+    bar.classList.add('off');
+    var cached = readCache();
+    bar.textContent = 'Offline · showing work saved at ' + (cached ? timeOf(cached.at) : 'last sync') +
+      (queued ? ' · ' + queued + ' update' + (queued > 1 ? 's' : '') + ' waiting' : '');
+  }
+  function updateNet() { setOffline(!navigator.onLine); }
+
+  /* ---------- sheet ---------- */
+  function openSheet(task) {
+    state.current = task;
+    state.photos = [];
+    $('#sheetTitle').textContent = task.siteName || task.customerName || 'Site';
+    $('#sheetSub').textContent = [task.siteCode, task.type, dayLabel(task.scheduledDate)].filter(Boolean).join(' · ');
+    renderSheet();
+    $('#sheet').hidden = false;
+    document.body.style.overflow = 'hidden';
+  }
+  function closeSheet() {
+    $('#sheet').hidden = true;
+    state.current = null;
+    state.photos = [];
+    document.body.style.overflow = '';
+  }
+
+  function entriesFor(taskId) {
+    return state.entries.filter(function (e) { return e.taskId === taskId; })
+      .sort(function (a, b) { return String(a.at || '').localeCompare(String(b.at || '')); });
+  }
+
+  function renderSheet() {
+    var t = state.current;
+    if (!t) return;
+    var site = state.sites[t.siteId] || {};
+    var phone = t.phone || site.phone || '';
+    var maps = 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent([t.siteName, t.location, site.city].filter(Boolean).join(', '));
+    var entries = entriesFor(t.id);
+
+    var body = '<div class="facts">' +
+      '<div><span class="k">Scheduled</span><span class="v">' + esc(dayLabel(t.scheduledDate)) + '</span></div>' +
+      '<div><span class="k">Status</span><span class="v">' + esc(t.status) + '</span></div>' +
+      '<div><span class="k">Visit type</span><span class="v">' + esc(t.type) + '</span></div>' +
+      '<div><span class="k">Frequency</span><span class="v">' + esc(t.visitFreq || 'Not set') + '</span></div>' +
+      '<div><span class="k">Capacity</span><span class="v">' + esc(t.capacityKw ? t.capacityKw + ' kWp' : '—') + '</span></div>' +
+      '<div><span class="k">Engineer</span><span class="v">' + esc(t.assignedName || 'Unassigned') + '</span></div>' +
+      '</div>';
+
+    body += '<div class="actions-line">' +
+      (phone ? '<a class="link-btn" href="tel:' + esc(phone) + '">Call customer</a>' : '') +
+      '<a class="link-btn" href="' + esc(maps) + '" target="_blank" rel="noopener">Open in Maps</a></div>';
+
+    if (t.serviceScope && t.serviceScope !== 'Not confirmed') {
+      body += '<p class="muted">Scope: ' + esc(t.serviceScope) + '</p>';
+    }
+    if (t.notes) body += '<p class="muted">Office note: ' + esc(t.notes) + '</p>';
+    if (t.holdReason) body += '<p class="muted">On hold: ' + esc(t.holdReason) + '</p>';
+
+    if (entries.length) {
+      body += '<ul class="timeline">' + entries.map(function (e) {
+        var bits = [];
+        if (e.note) bits.push(esc(e.note));
+        if (e.holdReason) bits.push('Reason: ' + esc(e.holdReason));
+        if (e.photoCount) bits.push(e.photoCount + ' photo' + (e.photoCount > 1 ? 's' : ''));
+        return '<li><div><b>' + esc(kindLabel(e.kind)) + ' · ' + esc(e.byName || '') + ' · ' + esc(timeOf(e.at)) +
+          '</b><p>' + (bits.join(' · ') || '—') + '</p></div></li>';
+      }).join('') + '</ul>';
+    }
+
+    $('#sheetBody').innerHTML = body;
+
+    var actions = '';
+    if (t.status === 'Scheduled') {
+      actions = '<button class="btn primary" data-act="start" type="button">Start work</button>';
+    } else if (t.status === 'In progress') {
+      actions = '<button class="btn primary" data-act="complete" type="button">Complete visit</button>' +
+        '<button class="btn warn" data-act="hold" type="button">Put on hold</button>';
+    } else if (t.status === 'Hold') {
+      actions = '<button class="btn primary" data-act="resume" type="button">Resume work</button>';
+    } else {
+      actions = '<p class="muted" style="text-align:center">Completed ' +
+        esc(t.completedAt ? timeOf(t.completedAt) + ' · ' + new Date(t.completedAt).toLocaleDateString() : '') + '</p>';
+    }
+    $('#sheetActions').innerHTML = actions;
+  }
+
+  function kindLabel(kind) {
+    return { start: 'Started', hold: 'On hold', resume: 'Resumed', complete: 'Completed' }[kind] || kind;
+  }
+
+  /* ---------- complete form ---------- */
+  var CHECK_ITEMS = [
+    ['modules', 'Module cleaning'],
+    ['inverter', 'Inverter & string'],
+    ['acdb', 'ACDB / DCDB'],
+    ['earthing', 'Earthing & structure']
+  ];
+
+  function renderCompleteForm() {
+    var t = state.current;
+    var cleaning = t.type === 'Cleaning' && !String(t.serviceScope || '').includes('Only visit');
+    var rows = CHECK_ITEMS.map(function (item) {
+      var key = item[0];
+      var disabled = key === 'modules' && !cleaning;
+      var value = disabled ? 'N/A (Visit only)' : 'Checked – OK';
+      var opts = disabled
+        ? '<option>N/A (Visit only)</option>'
+        : ['Checked – OK', 'Cleaned', 'Issue found'].map(function (o) {
+            return '<option>' + o + '</option>';
+          }).join('');
+      return '<div class="check-row"><span>' + esc(item[1]) + '</span>' +
+        '<select data-chk="' + key + '"' + (disabled ? ' disabled' : '') + '>' + opts + '</select></div>';
+    }).join('');
+
+    $('#sheetBody').innerHTML =
+      '<div class="field"><span>Site checklist</span><div class="check-grid">' + rows + '</div></div>' +
+      '<div class="field"><span>Photos</span><div class="photos" id="photoGrid"></div>' +
+      '<p class="muted">Up to ' + MAX_PHOTOS + ' photos. They are compressed on the phone first.</p></div>' +
+      '<div class="field"><span>Work note</span>' +
+      '<textarea id="workNote" placeholder="What was done, parts used, anything the office should know"></textarea></div>';
+
+    renderPhotos();
+    $('#sheetActions').innerHTML =
+      '<button class="btn primary" data-act="submit-complete" type="button">Submit completion</button>' +
+      '<button class="btn ghost" data-act="back" type="button">Back</button>';
+  }
+
+  function renderPhotos() {
+    var grid = $('#photoGrid');
+    if (!grid) return;
+    grid.innerHTML = state.photos.map(function (p, i) {
+      return '<div class="photo"><img alt="Site photo ' + (i + 1) + '" src="' + p.dataUrl + '">' +
+        '<button type="button" data-drop-photo="' + i + '" aria-label="Remove photo">✕</button></div>';
+    }).join('') + (state.photos.length < MAX_PHOTOS
+      ? '<label class="photo-add">Add<input id="photoInput" type="file" accept="image/*" capture="environment" hidden></label>'
+      : '');
+    var input = $('#photoInput');
+    if (input) input.addEventListener('change', onPhotoPicked);
+  }
+
+  function onPhotoPicked(ev) {
+    var file = ev.target.files && ev.target.files[0];
+    if (!file) return;
+    toast('Preparing photo…');
+    compress(file).then(function (dataUrl) {
+      state.photos.push({ label: 'Site', caption: '', dataUrl: dataUrl });
+      renderPhotos();
+    }).catch(function () {
+      toast('That photo could not be read.', 'bad');
+    });
+  }
+
+  function compress(file) {
+    return new Promise(function (resolve, reject) {
+      var url = URL.createObjectURL(file);
+      var img = new Image();
+      img.onload = function () {
+        var max = 1280;
+        var scale = Math.min(1, max / Math.max(img.width, img.height));
+        var canvas = document.createElement('canvas');
+        canvas.width = Math.round(img.width * scale);
+        canvas.height = Math.round(img.height * scale);
+        canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+        var quality = 0.72;
+        var out = canvas.toDataURL('image/jpeg', quality);
+        while (out.length > 320000 && quality > 0.3) {
+          quality -= 0.12;
+          out = canvas.toDataURL('image/jpeg', quality);
+        }
+        URL.revokeObjectURL(url);
+        if (out.length > 480000) reject(new Error('too big'));
+        else resolve(out);
+      };
+      img.onerror = function () { URL.revokeObjectURL(url); reject(new Error('unreadable')); };
+      img.src = url;
+    });
+  }
+
+  function renderHoldForm() {
+    $('#sheetBody').innerHTML = '<div class="field"><span>Why is this visit on hold?</span>' +
+      '<textarea id="holdReason" placeholder="Customer not available, site locked, spare part missing…"></textarea></div>';
+    $('#sheetActions').innerHTML =
+      '<button class="btn warn" data-act="submit-hold" type="button">Put on hold</button>' +
+      '<button class="btn ghost" data-act="back" type="button">Back</button>';
+  }
+
+  /* ---------- actions ---------- */
+  function submitWork(payload, label) {
+    if (state.busy) return Promise.resolve();
+    state.busy = true;
+    var finish = function () { state.busy = false; };
+    if (!navigator.onLine) {
+      enqueue(payload, label);
+      finish();
+      return Promise.resolve();
+    }
+    return api('/amc/work', { method: 'POST', body: payload }).then(function () {
+      toast('Saved', 'good');
+      closeSheet();
+      return load();
+    }).catch(function (err) {
+      if (err.status && err.status >= 400 && err.status < 500) {
+        toast(err.message, 'bad');
+        throw err;
+      }
+      enqueue(payload, label);
+    }).then(finish, function (e) { finish(); throw e; });
+  }
+
+  function enqueue(payload, label) {
+    var items = readQueue();
+    items.push({ id: 'q' + Date.now() + Math.random().toString(16).slice(2, 6), payload: payload, label: label, createdAt: new Date().toISOString() });
+    writeQueue(items);
+    setOffline(!navigator.onLine);
+    toast('Saved on the phone — will sync when online', 'good');
+  }
+
+  function flushQueue() {
+    var items = readQueue();
+    if (!items.length || !navigator.onLine) { renderQueue(); return Promise.resolve(); }
+    var chain = Promise.resolve();
+    items.forEach(function (item) {
+      chain = chain.then(function () {
+        if (item.error) return;
+        return api('/amc/work', { method: 'POST', body: item.payload }).then(function () {
+          var left = readQueue().filter(function (q) { return q.id !== item.id; });
+          writeQueue(left);
+        }).catch(function (err) {
+          if (err.status && err.status >= 400 && err.status < 500) {
+            var list = readQueue().map(function (q) {
+              if (q.id === item.id) q.error = err.message;
+              return q;
+            });
+            writeQueue(list);
+          } else {
+            throw err;
+          }
+        });
+      });
+    });
+    return chain.then(function () { return load(); }).catch(function () {
+      setOffline(true);
+    });
+  }
+
+  function startOrResume(kind) {
+    var t = state.current;
+    submitWork({ taskId: t.id, kind: kind, workDate: todayISO() }, kind === 'start' ? 'Started ' + t.siteName : 'Resumed ' + t.siteName)
+      .catch(function () {});
+  }
+
+  function submitComplete() {
+    var t = state.current;
+    var checklist = {};
+    document.querySelectorAll('[data-chk]').forEach(function (sel) {
+      checklist[sel.getAttribute('data-chk')] = sel.value;
+    });
+    var note = ($('#workNote') && $('#workNote').value || '').trim();
+    if (state.photos.length === 0 && !note) {
+      toast('Add a photo or a short note before closing the visit.', 'bad');
+      return;
+    }
+    submitWork({
+      taskId: t.id,
+      kind: 'complete',
+      workDate: todayISO(),
+      note: note,
+      checklist: checklist,
+      photos: state.photos
+    }, 'Completed ' + t.siteName).catch(function () {});
+  }
+
+  function submitHold() {
+    var t = state.current;
+    var reason = ($('#holdReason') && $('#holdReason').value || '').trim();
+    if (!reason) { toast('Write why the visit is on hold.', 'bad'); return; }
+    submitWork({ taskId: t.id, kind: 'hold', workDate: todayISO(), holdReason: reason }, 'On hold · ' + t.siteName)
+      .catch(function () {});
+  }
+
+  /* ---------- wiring ---------- */
+  function wireStatic() {
+    $('#loginForm').addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      var btn = $('#loginBtn');
+      var err = $('#loginError');
+      err.hidden = true;
+      btn.disabled = true;
+      btn.textContent = 'Signing in…';
+      api('/auth/login', {
+        method: 'POST',
+        body: { email: $('#loginEmail').value.trim(), password: $('#loginPass').value }
+      }).then(function (res) {
+        state.user = res.user;
+        showApp();
+        return load();
+      }).catch(function (e) {
+        err.textContent = e.message || 'Could not sign in.';
+        err.hidden = false;
+      }).then(function () {
+        btn.disabled = false;
+        btn.textContent = 'Sign in';
+      });
+    });
+
+    $('#userChip').addEventListener('click', function () {
+      if (!confirm('Sign out of the field app?')) return;
+      api('/auth/logout', { method: 'POST' }).catch(function () {}).then(function () {
+        try { localStorage.removeItem(CACHE_KEY); } catch (_) {}
+        state.user = null;
+        showLogin();
+      });
+    });
+
+    document.querySelectorAll('.tab').forEach(function (tab) {
+      tab.addEventListener('click', function () {
+        document.querySelectorAll('.tab').forEach(function (t) { t.classList.remove('on'); });
+        tab.classList.add('on');
+        state.tab = tab.getAttribute('data-tab');
+        render();
+      });
+    });
+
+    $('#list').addEventListener('click', function (ev) {
+      var card = ev.target.closest('[data-task]');
+      if (!card) return;
+      var task = state.tasks.find(function (t) { return t.id === card.getAttribute('data-task'); });
+      if (task) openSheet(task);
+    });
+
+    $('#sheet').addEventListener('click', function (ev) {
+      if (ev.target.closest('[data-close]')) { closeSheet(); return; }
+      var drop = ev.target.closest('[data-drop-photo]');
+      if (drop) {
+        state.photos.splice(Number(drop.getAttribute('data-drop-photo')), 1);
+        renderPhotos();
+        return;
+      }
+      var btn = ev.target.closest('[data-act]');
+      if (!btn) return;
+      var act = btn.getAttribute('data-act');
+      if (act === 'start') startOrResume('start');
+      else if (act === 'resume') startOrResume('resume');
+      else if (act === 'hold') renderHoldForm();
+      else if (act === 'back') renderSheet();
+      else if (act === 'complete') renderCompleteForm();
+      else if (act === 'submit-complete') submitComplete();
+      else if (act === 'submit-hold') submitHold();
+    });
+
+    $('#retryQueue').addEventListener('click', function () { flushQueue(); });
+    window.addEventListener('online', function () { updateNet(); flushQueue(); });
+    window.addEventListener('offline', function () { updateNet(); });
+    document.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Escape' && !$('#sheet').hidden) closeSheet();
+    });
+  }
+
+  var toastTimer = null;
+  function toast(message, kind) {
+    var el = $('#toast');
+    el.textContent = message;
+    el.className = 'toast' + (kind ? ' ' + kind : '');
+    el.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { el.hidden = true; }, kind === 'bad' ? 4200 : 2200);
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+  else boot();
+})();

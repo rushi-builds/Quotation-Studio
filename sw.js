@@ -1,0 +1,56 @@
+/* Service worker for the field app only.
+   It never answers for the dashboard, the API or any other page: a request that
+   is not one of the shell files below is left to the network untouched, so this
+   worker can never serve a stale office screen. */
+var CACHE = 'ktm-field-v1';
+var SHELL = [
+  '/field.html',
+  '/assets/css/field.css',
+  '/assets/js/field.js',
+  '/manifest.webmanifest',
+  '/assets/images/field-icon.jpg'
+];
+
+self.addEventListener('install', function (event) {
+  event.waitUntil(
+    caches.open(CACHE)
+      .then(function (cache) { return cache.addAll(SHELL); })
+      .then(function () { return self.skipWaiting(); })
+      .catch(function () {})
+  );
+});
+
+self.addEventListener('activate', function (event) {
+  event.waitUntil(
+    caches.keys()
+      .then(function (keys) {
+        return Promise.all(keys.filter(function (k) { return k !== CACHE; })
+          .map(function (k) { return caches.delete(k); }));
+      })
+      .then(function () { return self.clients.claim(); })
+  );
+});
+
+self.addEventListener('fetch', function (event) {
+  var request = event.request;
+  if (request.method !== 'GET') return;
+  var url = new URL(request.url);
+  if (url.origin !== self.location.origin) return;
+  var isShell = url.pathname === '/field.html' || url.pathname === '/field' ||
+    SHELL.indexOf(url.pathname) !== -1;
+  if (!isShell) return;
+  /* Network first, so a new deploy lands immediately; the cache is the offline fallback. */
+  event.respondWith(
+    fetch(request).then(function (response) {
+      if (response && response.ok) {
+        var copy = response.clone();
+        caches.open(CACHE).then(function (cache) { cache.put(request, copy); });
+      }
+      return response;
+    }).catch(function () {
+      return caches.match(request).then(function (hit) {
+        return hit || caches.match('/field.html');
+      });
+    })
+  );
+});
