@@ -794,6 +794,9 @@ export function parseAmcWorkbook(input) {
     kw: column(h, "CAPACITY (KWP)", ["CAPACITY KW", "CAPACITY", "KW", "KWP", "SYSTEM KW"]),
     subsidy: column(h, "SUBSIDY", ["SUBSIDY TYPE", "SUBSIDY NON SUBSIDY", "SUBSIDY/NON SUBSIDY"]),
     amc: column(h, "AMC STATUS", ["AMC", "CONTRACT STATUS", "STATUS"]),
+    /* The office's own sheet marks AMC with two tick columns, not a status cell. */
+    onlyVisit: column(h, "AMC ONLY VISIT", ["ONLY VISIT", "AMC ONLY VISITS"]),
+    cleaning: column(h, "AMC MODULE CLEANING", ["MODULE CLEANING", "AMC CLEANING"]),
     start: column(h, "AMC START", ["START DATE", "AMC START DATE"]),
     end: column(h, "AMC END", ["END DATE", "AMC END DATE"]),
     scope: column(h, "SERVICE SCOPE", ["SCOPE", "PLAN", "PLAN TYPE"]),
@@ -811,6 +814,12 @@ export function parseAmcWorkbook(input) {
     const siteName = cols.name >= 0 ? textCell(r[cols.name]) : "";
     const customerName = cols.customer >= 0 ? textCell(r[cols.customer]) : "";
     if (!siteName && !customerName) continue;
+    /* "AMC (Only Visit)" / "AMC (Module Cleaning)" are the only AMC evidence the
+       office sheet carries, so a tick there decides both status and scope. A
+       dedicated AMC Status / Service Scope column, when present, always wins. */
+    const markOnlyVisit = cols.onlyVisit >= 0 && textCell(r[cols.onlyVisit]) !== "";
+    const markCleaning = cols.cleaning >= 0 && textCell(r[cols.cleaning]) !== "";
+    const amcMark = markOnlyVisit || markCleaning;
     sites.push({
       id: cols.id >= 0 ? textCell(r[cols.id]) : "",
       siteCode: cols.code >= 0 ? textCell(r[cols.code]).toUpperCase() : "",
@@ -821,10 +830,12 @@ export function parseAmcWorkbook(input) {
       capacityKw: cols.kw >= 0 ? textCell(r[cols.kw]).slice(0, 40) : "",
       /* A blank cell stays blank so an import can never replace a known subsidy with "Non-subsidy". */
       subsidy: cols.subsidy >= 0 && textCell(r[cols.subsidy]) ? normalizeAmcSubsidy(r[cols.subsidy]) : "",
-      amcStatus: cols.amc >= 0 ? normalizeAmcStatusLabel(r[cols.amc]) : "No AMC",
+      amcStatus: cols.amc >= 0 && textCell(r[cols.amc]) ? normalizeAmcStatusLabel(r[cols.amc])
+        : (amcMark ? "Active" : "No AMC"),
       startDate: cols.start >= 0 ? cleanDateCell(r[cols.start]) : "",
       endDate: cols.end >= 0 ? cleanDateCell(r[cols.end]) : "",
-      serviceScope: cols.scope >= 0 ? normalizeAmcScope(r[cols.scope]) : "Not confirmed",
+      serviceScope: cols.scope >= 0 && textCell(r[cols.scope]) ? normalizeAmcScope(r[cols.scope])
+        : (markCleaning ? "Cleaning + Visit" : markOnlyVisit ? "Only visit – No cleaning" : "Not confirmed"),
       visitFreq: cols.freq >= 0 ? normalizeAmcFreq(r[cols.freq]) : "Not set",
       nextServiceAt: cols.nextVisit >= 0 ? cleanDateCell(r[cols.nextVisit]) : "",
       assignedName: cols.assignedName >= 0 ? textCell(r[cols.assignedName]).slice(0, 120) : "",

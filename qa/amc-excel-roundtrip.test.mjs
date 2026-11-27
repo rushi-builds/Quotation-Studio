@@ -102,6 +102,41 @@ test('the task sheet is exported but never mistaken for sites', () => {
   assert.equal(parsed.sites[0].siteCode, 'S-003');
 });
 
+test('the office tick columns decide AMC status and scope', () => {
+  /* The sheet the office actually keeps has no AMC Status cell: it ticks
+     "AMC (Only Visit)" and/or "AMC (Module Cleaning)". Those ticks are the only
+     AMC evidence in the file, so they must not be ignored. */
+  const wb = XLSX.utils.book_new();
+  const ws = XLSX.utils.aoa_to_sheet([
+    ['Sr No', 'Site Name ', 'Location', 'AMC (Only Visit)', 'AMC (Module Cleaning)', 'Subsidy/Non Subsidy'],
+    [1, 'Agarwal Technoplast', 'Chakan', '\u2713', '', 'Non Subsidy'],
+    [2, 'Amstead Clothing - 54KWp', 'Kondhwa', '', '\u2713', 'Non Subsidy'],
+    [3, 'Citypride Multiplex', 'Satara Road', '', '', 'Subsidy']
+  ]);
+  XLSX.utils.book_append_sheet(wb, ws, 'Sites List');
+  const parsed = catalog.parseAmcWorkbook(new Uint8Array(XLSX.write(wb, { type: 'array', bookType: 'xlsx' })));
+
+  assert.equal(parsed.sites.length, 3);
+  assert.equal(parsed.sites[0].amcStatus, 'Active', 'an only-visit tick means the site has AMC');
+  assert.equal(parsed.sites[0].serviceScope, 'Only visit – No cleaning');
+  assert.equal(parsed.sites[1].amcStatus, 'Active');
+  assert.equal(parsed.sites[1].serviceScope, 'Cleaning + Visit');
+  assert.equal(parsed.sites[2].amcStatus, 'No AMC');
+  assert.equal(parsed.sites[2].serviceScope, 'Not confirmed');
+});
+
+test('an explicit AMC Status column still wins over the ticks', () => {
+  const wb = XLSX.utils.book_new();
+  const ws = XLSX.utils.aoa_to_sheet([
+    ['Site Name', 'AMC (Only Visit)', 'AMC Status', 'Service Scope'],
+    ['Belsare Hospital', '\u2713', 'Expired', 'Only visit – No cleaning']
+  ]);
+  XLSX.utils.book_append_sheet(wb, ws, 'Sites List');
+  const parsed = catalog.parseAmcWorkbook(new Uint8Array(XLSX.write(wb, { type: 'array', bookType: 'xlsx' })));
+  assert.equal(parsed.sites[0].amcStatus, 'Expired');
+  assert.equal(parsed.sites[0].serviceScope, 'Only visit – No cleaning');
+});
+
 test('an office sheet without Site Code / AMC Status / Capacity still imports', () => {
   /* The real sheet the office keeps has no Site Code column and sometimes no
      capacity. Import must not invent codes and must not blank a known value. */
