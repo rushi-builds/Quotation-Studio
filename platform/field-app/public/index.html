@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f1b2d">
+<meta name="robots" content="noindex, nofollow">
+<title>KTM Field</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icon.svg">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+
+<!-- Sign in ------------------------------------------------------------- -->
+<section id="login-view" class="view login-view" hidden>
+  <div class="login-card">
+    <div class="brand brand-lg">
+      <span class="brand-mark">KTM</span>
+      <span class="brand-sub">Field</span>
+    </div>
+    <p class="login-hint">Sign in with the account your office created for you.</p>
+    <form id="login-form" autocomplete="on">
+      <label class="field">
+        <span>Email</span>
+        <input id="login-email" type="email" name="email" autocomplete="username" inputmode="email" required>
+      </label>
+      <label class="field">
+        <span>Password</span>
+        <input id="login-password" type="password" name="password" autocomplete="current-password" required>
+      </label>
+      <label class="check">
+        <input id="login-remember" type="checkbox">
+        <span>Keep me signed in on this phone</span>
+      </label>
+      <button id="login-submit" class="btn btn-primary btn-block" type="submit">Sign in</button>
+      <p id="login-error" class="form-error" role="alert" hidden></p>
+    </form>
+  </div>
+</section>
+
+<!-- Task list ----------------------------------------------------------- -->
+<section id="list-view" class="view" hidden>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark">KTM</span>
+      <span class="brand-sub">Field</span>
+    </div>
+    <div class="topbar-right">
+      <span id="who" class="who"></span>
+      <button id="refresh-btn" class="icon-btn" type="button" title="Refresh" aria-label="Refresh">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v4h-4"/></svg>
+      </button>
+      <button id="signout-btn" class="icon-btn" type="button" title="Sign out" aria-label="Sign out">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 17l5-5-5-5M20 12H9M12 3H5v18h7"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <div class="tabs" role="tablist">
+    <button class="tab is-active" id="tab-mine" role="tab" aria-selected="true" type="button">My work</button>
+    <button class="tab" id="tab-all" role="tab" aria-selected="false" type="button" hidden>All sites</button>
+  </div>
+
+  <div id="summary" class="summary"></div>
+
+  <main class="list" id="task-list"></main>
+  <p id="list-empty" class="empty" hidden></p>
+</section>
+
+<!-- Task detail --------------------------------------------------------- -->
+<section id="detail-view" class="view detail-view" hidden>
+  <header class="topbar">
+    <button id="back-btn" class="icon-btn" type="button" aria-label="Back">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+    </button>
+    <span id="detail-title" class="detail-title"></span>
+    <button id="detail-refresh" class="icon-btn" type="button" aria-label="Refresh">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v4h-4"/></svg>
+    </button>
+  </header>
+  <main id="detail-body" class="detail-body"></main>
+  <footer id="detail-actions" class="action-bar"></footer>
+</section>
+
+<!-- Dialogs ------------------------------------------------------------- -->
+<dialog id="complete-dialog" class="sheet">
+  <form method="dialog" class="sheet-form" id="complete-form">
+    <h2>Complete this visit</h2>
+    <p class="sheet-sub" id="complete-sub"></p>
+    <div id="checklist-fields"></div>
+    <label class="field">
+      <span>Work note <span class="muted">(optional)</span></span>
+      <textarea id="complete-note" rows="3" maxlength="1500" placeholder="Anything the office should know"></textarea>
+    </label>
+    <div class="field">
+      <span>Site photos <span class="muted" id="photo-counter"></span></span>
+      <div class="photo-actions">
+        <button type="button" class="btn btn-ghost" id="photo-camera">Take photo</button>
+        <button type="button" class="btn btn-ghost" id="photo-pick">Choose photos</button>
+      </div>
+      <input id="photo-input" type="file" accept="image/*" capture="environment" hidden>
+      <input id="photo-files" type="file" accept="image/*" multiple hidden>
+      <div id="photo-list" class="photo-list"></div>
+    </div>
+    <label class="field">
+      <span>Next visit date <span class="muted">(optional — leave blank to auto-calculate)</span></span>
+      <input id="complete-next" type="date">
+    </label>
+    <p id="complete-error" class="form-error" role="alert" hidden></p>
+    <div class="sheet-actions">
+      <button type="button" class="btn btn-ghost" data-close>Cancel</button>
+      <button type="submit" class="btn btn-primary" id="complete-submit">Complete visit</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="hold-dialog" class="sheet">
+  <form method="dialog" class="sheet-form" id="hold-form">
+    <h2>Put on hold</h2>
+    <p class="sheet-sub">The office sees this reason, so keep it short and specific.</p>
+    <label class="field">
+      <span>Reason</span>
+      <textarea id="hold-reason" rows="3" maxlength="400" required placeholder="e.g. Customer not available, gate locked"></textarea>
+    </label>
+    <p id="hold-error" class="form-error" role="alert" hidden></p>
+    <div class="sheet-actions">
+      <button type="button" class="btn btn-ghost" data-close>Cancel</button>
+      <button type="submit" class="btn btn-hold" id="hold-submit">Put on hold</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="photos-dialog" class="sheet">
+  <div class="sheet-form">
+    <h2>Site photos</h2>
+    <div id="photos-body" class="photos-body"></div>
+    <div class="sheet-actions">
+      <button type="button" class="btn btn-ghost" data-close>Close</button>
+    </div>
+  </div>
+</dialog>
+
+<div id="toast" class="toast" role="status" hidden></div>
+
+<script src="/app.js" defer></script>
+</body>
+</html>

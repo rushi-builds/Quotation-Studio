@@ -1,0 +1,14 @@
+{
+  "name": "ktm-field-app",
+  "private": true,
+  "type": "module",
+  "description": "Field-engineer app for the Quotation Studio AMC module (separate Worker, no database of its own).",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "check": "node --check src/worker.js && node --check public/app.js"
+  },
+  "devDependencies": {
+    "wrangler": "^3.99.0"
+  }
+}
