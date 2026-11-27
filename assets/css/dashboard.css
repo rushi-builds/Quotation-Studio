@@ -4870,13 +4870,25 @@ html[data-theme="dark"] .team-subtab.on {
 /* Separate Settings (Profile/Security/Connections) vs Users & roles (Team/Activity/Sessions) */
 #panel-settings[data-mode="settings"] .settings-nav [data-settings="team"],
 #panel-settings[data-mode="settings"] .settings-nav [data-settings="activity"],
-#panel-settings[data-mode="settings"] .settings-nav [data-settings="sessions"] {
-  display: none;
+#panel-settings[data-mode="settings"] .settings-nav [data-settings="sessions"],
+#panel-settings[data-mode="settings"] [data-settings-section="team"],
+#panel-settings[data-mode="settings"] [data-settings-section="activity"],
+#panel-settings[data-mode="settings"] [data-settings-section="sessions"] {
+  display: none !important;
 }
 #panel-settings[data-mode="admin"] .settings-nav [data-settings="profile"],
 #panel-settings[data-mode="admin"] .settings-nav [data-settings="security"],
-#panel-settings[data-mode="admin"] .settings-nav [data-settings="connections"] {
-  display: none;
+#panel-settings[data-mode="admin"] .settings-nav [data-settings="connections"],
+#panel-settings[data-mode="admin"] [data-settings-section="profile"],
+#panel-settings[data-mode="admin"] [data-settings-section="security"],
+#panel-settings[data-mode="admin"] [data-settings-section="connections"] {
+  display: none !important;
+}
+#sessionsBody .session-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
 }
 
 /* Compact Team 6-col layout + ARS Access Control Matrix */

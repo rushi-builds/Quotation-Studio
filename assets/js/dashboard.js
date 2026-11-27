@@ -3672,6 +3672,7 @@
     if (Number.isNaN(d.getTime())) return '—';
     return d.toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
   }
+  let lastAdminSessions = [];
   async function loadSessions() {
     const body = $('sessionsBody');
     if (!body || !canManage()) return;
@@ -3682,7 +3683,7 @@
       if (reqId !== sessionsLoadReq) return;
       if (r && r.error) throw new Error(r.error);
       const sessions = (r && r.sessions) || [];
-       window.__lastSessions = sessions;
+      lastAdminSessions = sessions;
 
       if ($('sessionsPill')) $('sessionsPill').textContent = sessions.length + ' active';
       if (!sessions.length) {
@@ -3696,8 +3697,8 @@
         const metaLine = [s.device, s.ip].filter(Boolean).join(' · ');
         const actionCell = s.isCurrent
           ? '<span class="badge">This session</span>'
-          : '<button type="button" class="btn btn-sm btn-danger session-logout" data-token="' + escapeHtml(tokPrefix) + '">Force Logout</button>' +
-            ' <button type="button" class="btn btn-sm btn-danger session-logout-user" data-user="' + escapeHtml(s.userId) + '">Logout user</button>';
+          : '<div class="session-actions"><button type="button" class="btn btn-sm btn-danger session-logout" data-token="' + escapeHtml(tokPrefix) + '">Force Logout</button>' +
+            '<button type="button" class="btn btn-sm btn-danger session-logout-user" data-user="' + escapeHtml(s.userId) + '">Logout user</button></div>';
         return '<tr>' +
           '<td><strong>' + escapeHtml(s.userName || '—') + '</strong><br><span class="muted micro">' + escapeHtml(s.userEmail || '') + '</span>' + (metaLine ? '<br><span class="muted micro">' + escapeHtml(metaLine) + '</span>' : '') + '</td>' +
           '<td><span class="badge badge-power">' + escapeHtml(roleLabel({ role: s.userRole || 'sales', roleCustom: s.userRoleCustom || null })) + '</span></td>' +
@@ -3731,10 +3732,10 @@
           const uid = btn.getAttribute('data-user');
           btn.disabled = true;
           try {
-            const rows = (window.__lastSessions || []).filter((x) => x.userId === uid);
-            for (const r of rows) {
-              const tp = r.tokenPrefix || String(r.token || '').replace(/[….s]+$/g, '');
-              try { await api.forceLogout(tp); } catch (_) {}
+            const rows = lastAdminSessions.filter((x) => x.userId === uid && !x.isCurrent);
+            for (const row of rows) {
+              const tp = row.tokenPrefix || String(row.token || '').replace(/[….\s]+$/g, '');
+              if (tp) await api.forceLogout(tp);
             }
             toast('User sessions terminated', 'ok');
             await loadSessions();
@@ -3931,7 +3932,12 @@
       if ($('adminStatsWidget')) $('adminStatsWidget').hidden = true;
       return;
     }
-    if ($('teamCard')) $('teamCard').hidden = false;
+    const onTeamSection = Boolean(
+      $('panel-settings')?.classList.contains('on') &&
+      $('panel-settings')?.getAttribute('data-mode') === 'admin' &&
+      document.querySelector('[data-settings="team"].selected')
+    );
+    if ($('teamCard')) $('teamCard').hidden = !onTeamSection;
     loadAdminStats();
     refreshRequestsBadge();
   }
@@ -5892,7 +5898,6 @@
       const r = await api.listMySessions();
       if (reqId !== mySessionsReq) return;
       const sessions = (r && r.sessions) || [];
-       window.__lastSessions = sessions;
 
       const others = sessions.filter((s) => !s.isCurrent).length;
       if ($('btnRevokeOtherSessions')) $('btnRevokeOtherSessions').hidden = others === 0;
