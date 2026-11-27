@@ -2,7 +2,7 @@
    It never answers for the dashboard, the API or any other page: a request that
    is not one of the shell files below is left to the network untouched, so this
    worker can never serve a stale office screen. */
-var CACHE = 'ktm-field-v1';
+var CACHE = 'ktm-field-v2';
 var SHELL = [
   '/field.html',
   '/assets/css/field.css',

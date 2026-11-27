@@ -46,6 +46,18 @@
     <button class="tab" data-tab="done" role="tab">Done</button>
   </nav>
 
+  <section id="installCard" class="install" hidden>
+    <div class="install-txt">
+      <b>Install KTM Field</b>
+      <span id="installHint">Add it to your home screen — it then opens like an app, even without network.</span>
+    </div>
+    <div class="install-row">
+      <button id="installBtn" class="btn primary small" type="button">Install app</button>
+      <button id="copyLinkBtn" class="btn ghost small" type="button">Copy link</button>
+    </div>
+    <button id="installClose" class="install-x" type="button" aria-label="Dismiss">✕</button>
+  </section>
+
   <main id="list" class="list"></main>
   <p id="empty" class="empty" hidden></p>
 

@@ -129,6 +129,22 @@ input:focus, select:focus, textarea:focus {
 }
 .tab.on { background: var(--ink); border-color: var(--ink); color: #fff; }
 
+/* ---------- install prompt ---------- */
+.install {
+  position: relative; margin: 14px 16px 0; padding: 14px 15px;
+  background: #fff; border: 1px solid var(--line); border-radius: var(--radius);
+  box-shadow: var(--shadow); display: grid; gap: 10px; max-width: 620px;
+}
+@media (min-width: 720px) { .install { margin-inline: auto; } }
+.install-txt b { display: block; font-size: 15px; }
+.install-txt span { font-size: 13px; color: var(--muted); }
+.install-row { display: flex; gap: 8px; }
+.install-row .btn { flex: 1; }
+.install-x {
+  position: absolute; top: 8px; right: 8px; width: 26px; height: 26px;
+  border: none; background: transparent; color: var(--muted); font-size: 13px;
+}
+
 /* ---------- task cards ---------- */
 .list { padding: 14px 16px 4px; display: grid; gap: 12px; max-width: 620px; margin: 0 auto; }
 .card {

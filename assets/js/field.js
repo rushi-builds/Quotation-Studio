@@ -606,12 +606,73 @@
       else if (act === 'submit-hold') submitHold();
     });
 
+    syncInstallCard();
+    window.addEventListener('beforeinstallprompt', function (ev) {
+      ev.preventDefault();
+      deferredInstall = ev;
+      syncInstallCard();
+    });
+    window.addEventListener('appinstalled', function () {
+      deferredInstall = null;
+      $('#installCard').hidden = true;
+      try { localStorage.setItem('ktmFieldInstalled', '1'); } catch (_) {}
+    });
+    $('#installBtn').addEventListener('click', promptInstall);
+    $('#copyLinkBtn').addEventListener('click', copyAppLink);
+    $('#installClose').addEventListener('click', function () {
+      $('#installCard').hidden = true;
+      try { localStorage.setItem('ktmFieldInstallDismissed', '1'); } catch (_) {}
+    });
+
     $('#retryQueue').addEventListener('click', function () { flushQueue(); });
     window.addEventListener('online', function () { updateNet(); flushQueue(); });
     window.addEventListener('offline', function () { updateNet(); });
     document.addEventListener('keydown', function (ev) {
       if (ev.key === 'Escape' && !$('#sheet').hidden) closeSheet();
     });
+  }
+
+  /* ---------- install the app on a phone ---------- */
+  var deferredInstall = null;
+
+  function isStandalone() {
+    return (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) ||
+      window.navigator.standalone === true;
+  }
+  function isIos() { return /iphone|ipad|ipod/i.test(navigator.userAgent); }
+
+  function syncInstallCard() {
+    var card = $('#installCard');
+    if (!card) return;
+    if (isStandalone()) { card.hidden = true; return; }
+    try {
+      if (localStorage.getItem('ktmFieldInstallDismissed') === '1') { card.hidden = true; return; }
+    } catch (_) {}
+    if (isIos()) {
+      $('#installHint').textContent = 'On iPhone: open this page in Safari, tap Share, then “Add to Home Screen”.';
+      $('#installBtn').textContent = 'How to install';
+    }
+    card.hidden = false;
+  }
+
+  function promptInstall() {
+    if (deferredInstall) {
+      deferredInstall.prompt();
+      deferredInstall = null;
+      return;
+    }
+    if (isIos()) { toast('Safari → Share ⤴ → Add to Home Screen'); return; }
+    toast('Browser menu → “Install app” or “Add to Home screen”.');
+  }
+
+  function copyAppLink() {
+    var url = location.origin + '/field';
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(url).then(function () { toast('Link copied', 'good'); })
+        .catch(function () { toast(url); });
+    } else {
+      toast(url);
+    }
   }
 
   var toastTimer = null;
