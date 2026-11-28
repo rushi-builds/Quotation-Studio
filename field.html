@@ -6,9 +6,15 @@
 <title>KTM Field · AMC visits</title>
 <meta name="theme-color" content="#0F1B33">
 <meta name="description" content="Site engineers: see today's AMC visits and cleanings, start them, add site photos and close the work — even without network.">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="KTM Field">
+<meta name="format-detection" content="telephone=no">
 <link rel="manifest" href="/manifest.webmanifest">
-<link rel="icon" type="image/webp" href="/assets/images/ktm-logo-field.webp">
-<link rel="apple-touch-icon" href="/assets/images/field-icon.jpg">
+<link rel="icon" type="image/png" sizes="48x48" href="/assets/images/favicon-48.png">
+<link rel="icon" type="image/png" sizes="192x192" href="/assets/images/app-icon-192.png">
+<link rel="apple-touch-icon" sizes="180x180" href="/assets/images/apple-touch-icon.png">
 <link rel="stylesheet" href="/assets/css/field.css">
 </head>
 <body>
@@ -17,7 +23,7 @@
 
 <section id="login" class="login" hidden>
   <div class="login-card">
-    <div class="login-logo"><span class="logo-mark"><img src="/assets/images/ktm-logo-field.webp" alt="KTM Energy Experts"></span></div>
+    <div class="login-logo"><span class="logo-mark"><img src="/assets/images/ktm-logo-field-trim.png" alt="KTM Energy Experts"></span></div>
     <h1>Site work, in your pocket</h1>
     <p class="muted">Sign in with the same account you use in the office dashboard.</p>
     <form id="loginForm" autocomplete="on">
@@ -26,13 +32,14 @@
       <button class="btn primary" type="submit" id="loginBtn">Sign in</button>
       <p id="loginError" class="error" hidden></p>
     </form>
+    <button id="loginInstall" class="btn ghost small install-link" type="button">Install this app on your phone</button>
   </div>
 </section>
 
 <section id="app" hidden>
   <header class="topbar">
     <div class="topbar-brand">
-      <span class="logo-chip"><span class="logo-mark sm"><img src="/assets/images/ktm-logo-field.webp" alt="KTM Energy Experts"></span></span>
+      <span class="logo-chip"><span class="logo-mark sm"><img src="/assets/images/ktm-logo-field-trim.png" alt="KTM Energy Experts"></span></span>
       <span class="brand-sub">Field</span>
     </div>
     <button id="userChip" class="user-chip" type="button"><span id="userName">…</span><span class="caret">▾</span></button>
@@ -81,6 +88,25 @@
     <div id="sheetBody" class="sheet-body"></div>
     <footer id="sheetActions" class="sheet-actions"></footer>
   </div>
+</div>
+
+<div id="installHelp" class="sheet" hidden>
+  <div class="sheet-bg" data-close></div>
+  <div class="sheet-card install-help" role="dialog" aria-modal="true" aria-labelledby="installHelpTitle">
+    <header class="sheet-head">
+      <div>
+        <h2 id="installHelpTitle">Install KTM Field</h2>
+        <p class="muted">One time, then it opens like any app.</p>
+      </div>
+      <button class="icon-btn" type="button" data-close aria-label="Close">✕</button>
+    </header>
+    <div id="installHelpBody" class="sheet-body"></div>
+  </div>
+</div>
+
+<div id="updateBar" class="update-bar" hidden>
+  <span>A new version of KTM Field is ready.</span>
+  <button id="updateNow" class="btn primary small" type="button">Update</button>
 </div>
 
 <div id="toast" class="toast" hidden></div>

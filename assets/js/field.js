@@ -97,14 +97,49 @@
   /* ---------- boot ---------- */
   function registerSW() {
     if (!('serviceWorker' in navigator)) return;
-    window.addEventListener('load', function () {
-      navigator.serviceWorker.register('/sw.js').catch(function () {});
+    var reg = null;
+
+    function check() { if (reg) reg.update().catch(function () {}); }
+
+    navigator.serviceWorker.register('/sw.js').then(function (r) {
+      reg = r;
+      /* A deploy that landed while the app was open keeps waiting on a phone;
+         ask the browser now instead of on the next cold start. */
+      setTimeout(check, 3000);
+    }).catch(function () {});
+
+    window.addEventListener('load', check);
+    document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState !== 'visible') return;
+      check();
+      if (state.user && navigator.onLine !== false && $('#sheet').hidden) load().catch(function () {});
+    });
+
+    var reloading = false;
+    navigator.serviceWorker.addEventListener('controllerchange', function () {
+      if (reloading) return;
+      reloading = true;
+      var reloadedAt = 0;
+      try { reloadedAt = Number(sessionStorage.getItem('ktmFieldReloadedAt') || 0) || 0; } catch (_) {}
+      /* This page was already freshly loaded after an update: nothing to do. */
+      if (reloadedAt && Date.now() - reloadedAt < 20000) return;
+      /* New build took over: load it right away unless the engineer is busy. */
+      if (!$('#sheet').hidden || !$('#installHelp').hidden ||
+          (document.activeElement && /INPUT|TEXTAREA/.test(document.activeElement.tagName))) {
+        showUpdateBar();
+        return;
+      }
+      try { sessionStorage.setItem('ktmFieldReloadedAt', String(Date.now())); } catch (_) {}
+      location.reload();
     });
   }
+
+  function showUpdateBar() { $('#updateBar').hidden = false; }
 
   function boot() {
     registerSW();
     wireStatic();
+
     updateNet();
     api('/auth/me').then(function (me) {
       state.user = me.user;
@@ -128,6 +163,7 @@
   function showApp() {
     $('#login').hidden = true;
     $('#app').hidden = false;
+    closeInstallHelp();
     $('#userName').textContent = (state.user && state.user.name) || 'Signed in';
     renderQueue();
   }
@@ -619,15 +655,25 @@
     });
     $('#installBtn').addEventListener('click', promptInstall);
     $('#copyLinkBtn').addEventListener('click', copyAppLink);
+    $('#loginInstall').addEventListener('click', openInstallHelp);
+    $('#installHelp').addEventListener('click', function (ev) {
+      if (ev.target.closest('[data-close]')) closeInstallHelp();
+    });
+    $('#updateNow').addEventListener('click', function () {
+      $('#updateBar').hidden = true;
+      try { sessionStorage.setItem('ktmFieldReloadedAt', String(Date.now())); } catch (_) {}
+      location.reload();
+    });
     $('#installClose').addEventListener('click', function () {
       $('#installCard').hidden = true;
-      try { localStorage.setItem('ktmFieldInstallDismissed', '1'); } catch (_) {}
+      try { localStorage.setItem('ktmFieldInstallDismissed', String(Date.now())); } catch (_) {}
     });
 
     $('#retryQueue').addEventListener('click', function () { flushQueue(); });
     window.addEventListener('online', function () { updateNet(); flushQueue(); });
     window.addEventListener('offline', function () { updateNet(); });
     document.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Escape' && !$('#installHelp').hidden) { closeInstallHelp(); return; }
       if (ev.key === 'Escape' && !$('#sheet').hidden) closeSheet();
     });
   }
@@ -646,7 +692,11 @@
     if (!card) return;
     if (isStandalone()) { card.hidden = true; return; }
     try {
-      if (localStorage.getItem('ktmFieldInstallDismissed') === '1') { card.hidden = true; return; }
+      /* Hiding the card is not forever: it comes back after three days, so a
+         phone that skipped it once still gets a chance to install. */
+      var dismissedAt = Number(localStorage.getItem('ktmFieldInstallDismissed') || 0) ||
+        (localStorage.getItem('ktmFieldInstallDismissed') === '1' ? Date.now() : 0);
+      if (dismissedAt && Date.now() - dismissedAt < 3 * 24 * 60 * 60 * 1000) { card.hidden = true; return; }
     } catch (_) {}
     if (isIos()) {
       $('#installHint').textContent = 'On iPhone: open this page in Safari, tap Share, then “Add to Home Screen”.';
@@ -655,24 +705,64 @@
     card.hidden = false;
   }
 
-  function promptInstall() {
-    if (deferredInstall) {
-      deferredInstall.prompt();
-      deferredInstall = null;
-      return;
-    }
-    if (isIos()) { toast('Safari → Share ⤴ → Add to Home Screen'); return; }
-    toast('Browser menu → “Install app” or “Add to Home screen”.');
-  }
+  function appLink() { return location.origin + '/field'; }
 
   function copyAppLink() {
-    var url = location.origin + '/field';
+    var url = appLink();
     if (navigator.clipboard && navigator.clipboard.writeText) {
       navigator.clipboard.writeText(url).then(function () { toast('Link copied', 'good'); })
         .catch(function () { toast(url); });
     } else {
       toast(url);
     }
+  }
+
+  function installHelpHtml() {
+    var steps;
+    if (isIos()) {
+      steps = '<ol>' +
+        '<li>Open this page in <b>Safari</b> — Chrome on iPhone cannot install it.</li>' +
+        '<li>Tap the <b>Share</b> button (square with an arrow, bottom of the screen).</li>' +
+        '<li>Scroll down and tap <b>Add to Home Screen</b>, then <b>Add</b>.</li>' +
+        '</ol>' +
+        '<p class="muted">The KTM Field icon then appears on your home screen and opens full screen.</p>';
+    } else {
+      steps = '<ol>' +
+        '<li>Open this page in <b>Chrome</b>.</li>' +
+        '<li>Tap the <b>⋮</b> menu at the top right.</li>' +
+        '<li>Tap <b>Install app</b> (or <b>Add to Home screen</b>), then <b>Install</b>.</li>' +
+        '</ol>' +
+        '<p class="muted">Already installed? The KTM Field icon is on your home screen — open it from there.</p>';
+    }
+    return steps +
+      '<div class="link-box"><span>' + appLink() + '</span></div>' +
+      '<button id="helpCopy" class="btn ghost small" type="button">Copy link for your team</button>';
+  }
+
+  function openInstallHelp() {
+    var body = $('#installHelpBody');
+    body.innerHTML = installHelpHtml();
+    var copy = $('#helpCopy');
+    if (copy) copy.addEventListener('click', copyAppLink);
+    $('#installHelp').hidden = false;
+  }
+  function closeInstallHelp() { $('#installHelp').hidden = true; }
+
+  function promptInstall() {
+    if (deferredInstall) {
+      /* Android/Chrome: the system install dialog. If the engineer cancels it,
+         the steps stay one tap away behind the card. */
+      var prompt = deferredInstall;
+      deferredInstall = null;
+      prompt.prompt();
+      if (prompt.userChoice) {
+        prompt.userChoice.then(function (res) {
+          if (res && res.outcome === 'accepted') $('#installCard').hidden = true;
+        }).catch(function () {});
+      }
+      return;
+    }
+    openInstallHelp();
   }
 
   var toastTimer = null;
