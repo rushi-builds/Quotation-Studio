@@ -4,6 +4,11 @@ function abortAfter(ms) { const c = new AbortController(); setTimeout(() => c.ab
    not loaded or executed, and operational/cost/customer sheets are not parsed. */
 import * as XLSX from '@e965/xlsx';
 import { createHash } from 'node:crypto';
+import { inflateRawSync, deflateRawSync } from 'node:zlib';
+
+export const DEFAULT_AMC_DRIVE_FILE_ID = '1Zd1lzpiBqCLzHmOsLlibMVrLXcTLktc4';
+export const DEFAULT_AMC_DRIVE_FILE_NAME = 'KTM-AMC-Sites-backend-system.xlsx';
+export const DEFAULT_AMC_DRIVE_URL = 'https://docs.google.com/spreadsheets/d/1Zd1lzpiBqCLzHmOsLlibMVrLXcTLktc4/edit';
 
 export const PRODUCT_CATALOG_MAX_BYTES = 10 * 1024 * 1024;
 export const MODULE_CATALOG_MAX_BYTES = PRODUCT_CATALOG_MAX_BYTES;
@@ -693,6 +698,70 @@ export function normalizeAmcFreq(v) {
   return "Not set";
 }
 
+export function resolveEffectiveAmcExcelConfig(rawCfg, env = {}) {
+  const base = {
+    fileId: "",
+    sourceType: "none",
+    sourceUrl: "",
+    fileName: "",
+    disconnected: false,
+    autoConnected: false,
+    configured: false,
+    lastSyncedAt: "",
+    lastExportedAt: "",
+    lastCheckedAt: "",
+    lastSyncedFingerprint: "",
+    lastRemoteChecksum: "",
+    lastRemoteModifiedAt: "",
+    lastSyncSummary: "",
+    lastError: "",
+    lastSyncedSiteSnapshot: null,
+    lastSyncedTaskSnapshot: null,
+    deletedSiteKeys: [],
+    deletedTaskIds: []
+  };
+  const cfg = Object.assign({}, base, (rawCfg && typeof rawCfg === "object") ? rawCfg : {});
+  if (!Array.isArray(cfg.deletedSiteKeys)) cfg.deletedSiteKeys = [];
+  if (!Array.isArray(cfg.deletedTaskIds)) cfg.deletedTaskIds = [];
+  if (cfg.disconnected === true) {
+    return Object.assign(cfg, {
+      fileId: "",
+      sourceType: "none",
+      sourceUrl: "",
+      fileName: "",
+      autoConnected: false,
+      isDefaultDrive: false,
+      configured: false
+    });
+  }
+  if (cfg.fileId && /^[A-Za-z0-9_-]{12,200}$/.test(String(cfg.fileId).trim())) {
+    const id = String(cfg.fileId).trim();
+    const isDefault = id === DEFAULT_AMC_DRIVE_FILE_ID || (env && env.GOOGLE_DRIVE_AMC_FILE_ID && id === String(env.GOOGLE_DRIVE_AMC_FILE_ID).trim());
+    return Object.assign(cfg, {
+      fileId: id,
+      sourceType: cfg.sourceType && cfg.sourceType !== "none" ? cfg.sourceType : "gdrive",
+      sourceUrl: cfg.sourceUrl || ("https://docs.google.com/spreadsheets/d/" + id + "/edit"),
+      fileName: cfg.fileName || (isDefault ? DEFAULT_AMC_DRIVE_FILE_NAME : "KTM AMC Master"),
+      autoConnected: Boolean(isDefault && !cfg.customOverride),
+      isDefaultDrive: Boolean(isDefault && !cfg.customOverride),
+      configured: true
+    });
+  }
+  const envId = String((env && env.GOOGLE_DRIVE_AMC_FILE_ID) || DEFAULT_AMC_DRIVE_FILE_ID || "").trim();
+  if (/^[A-Za-z0-9_-]{12,200}$/.test(envId)) {
+    return Object.assign(cfg, {
+      fileId: envId,
+      sourceType: "gdrive",
+      sourceUrl: "https://docs.google.com/spreadsheets/d/" + envId + "/edit",
+      fileName: cfg.fileName || (envId === DEFAULT_AMC_DRIVE_FILE_ID ? DEFAULT_AMC_DRIVE_FILE_NAME : "KTM AMC Master.xlsx"),
+      autoConnected: true,
+      isDefaultDrive: true,
+      configured: true
+    });
+  }
+  return cfg;
+}
+
 export function normalizeGoogleAmcSource(rawInput, preferredType) {
   const raw = String(rawInput || "").trim();
   if (!raw) return { fileId: "", sourceType: "none", sourceUrl: "" };
@@ -725,6 +794,29 @@ export function normalizeGoogleAmcSource(rawInput, preferredType) {
   throw catalogError("AMC_EXCEL_SOURCE_INVALID");
 }
 
+function cleanDateTimeCell(v) {
+  if (v == null || v === "") return "";
+  if (v instanceof Date && !Number.isNaN(v.getTime())) return v.toISOString();
+  if (typeof v === "number" && Number.isFinite(v) && v > 20000 && v < 80000) {
+    const d = new Date(Math.round((v - 25569) * 86400 * 1000));
+    if (!Number.isNaN(d.getTime())) return d.toISOString();
+  }
+  return String(v).trim().slice(0, 64);
+}
+
+function normalizeTaskTypeLabel(v) {
+  return String(v || "").toLowerCase().includes("visit") ? "Visit" : "Cleaning";
+}
+
+function normalizeTaskStatusPair(v) {
+  const s = String(v || "").trim().toLowerCase();
+  if (s === "done" || s === "completed" || s === "complete") return { code: "done", label: "Done" };
+  if (s === "in_progress" || s === "in progress" || s === "working" || s === "started") return { code: "in_progress", label: "In progress" };
+  if (s === "hold" || s === "on hold" || s === "paused") return { code: "hold", label: "Hold" };
+  if (s === "cancelled" || s === "canceled") return { code: "cancelled", label: "Cancelled" };
+  return { code: "scheduled", label: "Scheduled" };
+}
+
 export function computeAmcFingerprint(payload) {
   const sites = (Array.isArray(payload && payload.sites) ? payload.sites : [])
     .map((s) => ({
@@ -740,16 +832,27 @@ export function computeAmcFingerprint(payload) {
       end: cleanDateCell(s.endDate || s.amcEnd),
       scope: normalizeAmcScope(s.serviceScope || s.scope),
       freq: normalizeAmcFreq(s.visitFreq || s.freq),
+      last: cleanDateCell(s.lastServiceAt || s.lastVisit),
+      next: cleanDateCell(s.nextServiceAt || s.nextVisit),
+      visits: Number(s.visitCount || 0) || 0,
+      assigned: String(s.assignedName || "").trim(),
       remarks: String(s.remarks || s.notes || "").trim()
     }))
     .sort((a, b) => (a.code + "::" + a.name).localeCompare(b.code + "::" + b.name));
   const tasksCount = Array.isArray(payload && payload.tasks) ? payload.tasks.length : 0;
   const tasksDigest = (Array.isArray(payload && payload.tasks) ? payload.tasks : [])
-    .map((t) => [t.id, t.siteId, t.type, t.scheduledDate, t.status, t.assignedTo, t.completedAt].join("|"))
+    .map((t) => [
+      t.id, t.siteId, t.siteCode || "", t.type || t.taskType || "",
+      cleanDateCell(t.scheduledDate || t.plannedDate), t.status || "",
+      t.assignedTo || t.assigneeId || "", t.assignedName || t.assigneeName || "",
+      t.holdReason || "", t.notes || "", t.completedAt || ""
+    ].join("|"))
     .sort()
     .join(";");
+  const workCount = Array.isArray(payload && payload.workEntries) ? payload.workEntries.length : 0;
+  const auditCount = Array.isArray(payload && payload.auditLogs) ? payload.auditLogs.length : 0;
   return createHash("sha256")
-    .update(JSON.stringify({ sites, tasksCount, tasksDigest }))
+    .update(JSON.stringify({ sites, tasksCount, tasksDigest, workCount, auditCount }))
     .digest("hex");
 }
 
@@ -760,7 +863,17 @@ function findAmcSiteSheet(workbook) {
     const hit = names.find((n) => normalizeKey(n) === target);
     if (hit) return hit;
   }
-  return names[0] || "";
+  const excluded = new Set(["OVERVIEW", "TEAM MEMBERS", "VISITS CLEANING", "WORK PHOTO LOG", "AUDIT TRAIL"]);
+  return names.find((n) => !excluded.has(normalizeKey(n))) || names[0] || "";
+}
+
+function findNamedSheet(workbook, targets) {
+  const names = workbook.SheetNames || [];
+  for (const t of targets) {
+    const hit = names.find((n) => normalizeKey(n) === t);
+    if (hit) return hit;
+  }
+  return "";
 }
 
 export function parseAmcWorkbook(input) {
@@ -785,7 +898,7 @@ export function parseAmcWorkbook(input) {
 
   const h = headerMap(rows[headerIdx]);
   const cols = {
-    code: column(h, "SITE CODE", ["CODE", "SITE ID", "SR", "SR NO"]),
+    code: column(h, "SITE CODE", ["CODE", "SITE ID"]),
     name: column(h, "SITE NAME", ["SITE", "NAME", "PLANT NAME", "PROJECT"]),
     customer: column(h, "CUSTOMER", ["CUSTOMER NAME", "CLIENT", "CLIENT NAME", "CONTACT PERSON"]),
     phone: column(h, "PHONE", ["MOBILE", "CONTACT", "PHONE NO", "MOBILE NO"]),
@@ -797,10 +910,14 @@ export function parseAmcWorkbook(input) {
     end: column(h, "AMC END", ["END DATE", "AMC END DATE"]),
     scope: column(h, "SERVICE SCOPE", ["SCOPE", "PLAN", "PLAN TYPE"]),
     freq: column(h, "VISIT FREQUENCY", ["FREQUENCY", "FREQ"]),
+    lastVisit: column(h, "LAST VISIT", ["LAST SERVICE", "LAST SERVICE DATE"]),
     nextVisit: column(h, "NEXT VISIT", ["NEXT SERVICE", "NEXT SERVICE DATE"]),
+    visitsCount: column(h, "VISITS COUNT", ["VISITS", "VISIT COUNT"]),
     assignedName: column(h, "ASSIGNED TO", ["ENGINEER", "TECHNICIAN", "ASSIGNED NAME"]),
     remarks: column(h, "REMARKS", ["NOTES", "COMMENT", "OBSERVATIONS"]),
     src: column(h, "SOURCE", ["SRC"]),
+    updatedAt: column(h, "UPDATED AT", ["LAST UPDATED"]),
+    updatedBy: column(h, "UPDATED BY", ["MODIFIED BY"]),
     id: column(h, "ID", ["RECORD ID"])
   };
   const sites = [];
@@ -810,6 +927,11 @@ export function parseAmcWorkbook(input) {
     const siteName = cols.name >= 0 ? textCell(r[cols.name]) : "";
     const customerName = cols.customer >= 0 ? textCell(r[cols.customer]) : "";
     if (!siteName && !customerName) continue;
+    const rawVisits = cols.visitsCount >= 0 ? Number(r[cols.visitsCount]) : NaN;
+    const rawKw = cols.kw >= 0 ? r[cols.kw] : "";
+    const capKw = typeof rawKw === "number" && Number.isFinite(rawKw)
+      ? String(Math.round(rawKw * 1000) / 1000)
+      : textCell(rawKw);
     sites.push({
       id: cols.id >= 0 ? textCell(r[cols.id]) : "",
       siteCode: cols.code >= 0 ? textCell(r[cols.code]).toUpperCase() : "",
@@ -817,34 +939,478 @@ export function parseAmcWorkbook(input) {
       customerName: customerName.slice(0, 140),
       phone: cols.phone >= 0 ? textCell(r[cols.phone]).slice(0, 40) : "",
       location: cols.location >= 0 ? textCell(r[cols.location]).slice(0, 120) : "",
-      capacityKw: cols.kw >= 0 ? textCell(r[cols.kw]).slice(0, 40) : "",
+      capacityKw: capKw.slice(0, 40),
       subsidy: cols.subsidy >= 0 ? normalizeAmcSubsidy(r[cols.subsidy]) : "Non-subsidy",
       amcStatus: cols.amc >= 0 ? normalizeAmcStatusLabel(r[cols.amc]) : "No AMC",
       startDate: cols.start >= 0 ? cleanDateCell(r[cols.start]) : "",
       endDate: cols.end >= 0 ? cleanDateCell(r[cols.end]) : "",
       serviceScope: cols.scope >= 0 ? normalizeAmcScope(r[cols.scope]) : "Not confirmed",
       visitFreq: cols.freq >= 0 ? normalizeAmcFreq(r[cols.freq]) : "Not set",
+      lastServiceAt: cols.lastVisit >= 0 ? cleanDateCell(r[cols.lastVisit]) : "",
       nextServiceAt: cols.nextVisit >= 0 ? cleanDateCell(r[cols.nextVisit]) : "",
+      visitCount: Number.isFinite(rawVisits) && rawVisits >= 0 ? Math.trunc(rawVisits) : 0,
       assignedName: cols.assignedName >= 0 ? textCell(r[cols.assignedName]).slice(0, 120) : "",
       remarks: cols.remarks >= 0 ? textCell(r[cols.remarks]).slice(0, 1000) : "",
-      sourceLabel: cols.src >= 0 && textCell(r[cols.src]) ? textCell(r[cols.src]).slice(0, 120) : "Excel import"
+      sourceLabel: cols.src >= 0 && textCell(r[cols.src]) ? textCell(r[cols.src]).slice(0, 120) : "Excel import",
+      updatedAt: cols.updatedAt >= 0 ? cleanDateTimeCell(r[cols.updatedAt]) : "",
+      updatedBy: cols.updatedBy >= 0 ? textCell(r[cols.updatedBy]).slice(0, 120) : ""
     });
   }
+
+  // Optional Visits & Cleaning sheet
+  const tasks = [];
+  const taskSheetName = findNamedSheet(workbook, ["VISITS CLEANING", "VISITS AND CLEANING", "AMC TASKS", "TASKS"]);
+  if (taskSheetName && workbook.Sheets[taskSheetName]) {
+    const tRows = XLSX.utils.sheet_to_json(workbook.Sheets[taskSheetName], { header: 1, raw: true, defval: "" });
+    const tHeaderIdx = tRows.findIndex((r) => {
+      const th = headerMap(r);
+      return column(th, "SITE CODE", ["SITE NAME", "TASK ID", "TYPE"]) >= 0 && column(th, "TYPE", ["SCHEDULED DATE", "TASK TYPE"]) >= 0;
+    });
+    if (tHeaderIdx >= 0) {
+      const th = headerMap(tRows[tHeaderIdx]);
+      const tc = {
+        id: column(th, "TASK ID", ["ID"]),
+        siteCode: column(th, "SITE CODE", ["CODE"]),
+        siteName: column(th, "SITE NAME", ["SITE"]),
+        location: column(th, "LOCATION", ["CITY"]),
+        customerName: column(th, "CUSTOMER", ["CUSTOMER NAME"]),
+        type: column(th, "TYPE", ["TASK TYPE"]),
+        scheduledDate: column(th, "SCHEDULED DATE", ["PLANNED DATE", "DATE"]),
+        assignedName: column(th, "ASSIGNED ENGINEER", ["ASSIGNED TO", "ENGINEER"]),
+        status: column(th, "STATUS", ["STATE"]),
+        holdReason: column(th, "HOLD REASON", ["HOLD"]),
+        startedAt: column(th, "STARTED AT", ["START"]),
+        completedAt: column(th, "COMPLETED AT", ["COMPLETE"]),
+        updatedAt: column(th, "UPDATED AT", []),
+        updatedBy: column(th, "UPDATED BY", []),
+        notes: column(th, "NOTES", ["REMARKS"])
+      };
+      for (let i = tHeaderIdx + 1; i < tRows.length && tasks.length < 4000; i += 1) {
+        const r = tRows[i];
+        if (!Array.isArray(r) || r.every((c) => textCell(c) === "")) continue;
+        const sc = tc.siteCode >= 0 ? textCell(r[tc.siteCode]).toUpperCase() : "";
+        const sn = tc.siteName >= 0 ? textCell(r[tc.siteName]) : "";
+        const tid = tc.id >= 0 ? textCell(r[tc.id]) : "";
+        if (!sc && !sn && !tid) continue;
+        const st = normalizeTaskStatusPair(tc.status >= 0 ? r[tc.status] : "");
+        tasks.push({
+          id: tid,
+          siteCode: sc,
+          siteName: sn.slice(0, 160),
+          location: tc.location >= 0 ? textCell(r[tc.location]).slice(0, 120) : "",
+          customerName: tc.customerName >= 0 ? textCell(r[tc.customerName]).slice(0, 140) : "",
+          type: normalizeTaskTypeLabel(tc.type >= 0 ? r[tc.type] : ""),
+          scheduledDate: tc.scheduledDate >= 0 ? cleanDateCell(r[tc.scheduledDate]) : "",
+          assignedName: tc.assignedName >= 0 ? textCell(r[tc.assignedName]).slice(0, 120) : "",
+          status: st.code,
+          statusLabel: st.label,
+          holdReason: tc.holdReason >= 0 ? textCell(r[tc.holdReason]).slice(0, 500) : "",
+          startedAt: tc.startedAt >= 0 ? cleanDateTimeCell(r[tc.startedAt]) : "",
+          completedAt: tc.completedAt >= 0 ? cleanDateTimeCell(r[tc.completedAt]) : "",
+          updatedAt: tc.updatedAt >= 0 ? cleanDateTimeCell(r[tc.updatedAt]) : "",
+          updatedBy: tc.updatedBy >= 0 ? textCell(r[tc.updatedBy]).slice(0, 120) : "",
+          notes: tc.notes >= 0 ? textCell(r[tc.notes]).slice(0, 1000) : ""
+        });
+      }
+    }
+  }
+
+  // Optional Team Members sheet
+  const members = [];
+  const teamSheetName = findNamedSheet(workbook, ["TEAM MEMBERS", "TEAM"]);
+  if (teamSheetName && workbook.Sheets[teamSheetName]) {
+    const mRows = XLSX.utils.sheet_to_json(workbook.Sheets[teamSheetName], { header: 1, raw: true, defval: "" });
+    const mHeaderIdx = mRows.findIndex((r) => {
+      const mh = headerMap(r);
+      return column(mh, "TEAM MEMBER", ["NAME", "MEMBER"]) >= 0;
+    });
+    if (mHeaderIdx >= 0) {
+      const mh = headerMap(mRows[mHeaderIdx]);
+      const mc = {
+        name: column(mh, "TEAM MEMBER", ["NAME", "MEMBER"]),
+        role: column(mh, "ROLE", []),
+        department: column(mh, "DEPARTMENT", ["DEPT"]),
+        email: column(mh, "EMAIL", []),
+        phone: column(mh, "PHONE", []),
+        status: column(mh, "STATUS", [])
+      };
+      for (let i = mHeaderIdx + 1; i < mRows.length && members.length < 500; i += 1) {
+        const r = mRows[i];
+        if (!Array.isArray(r) || r.every((c) => textCell(c) === "")) continue;
+        const name = mc.name >= 0 ? textCell(r[mc.name]) : "";
+        if (!name) continue;
+        members.push({
+          name: name.slice(0, 120),
+          role: mc.role >= 0 ? textCell(r[mc.role]).slice(0, 60) : "",
+          department: mc.department >= 0 ? textCell(r[mc.department]).slice(0, 80) : "",
+          email: mc.email >= 0 ? textCell(r[mc.email]).slice(0, 160) : "",
+          phone: mc.phone >= 0 ? textCell(r[mc.phone]).slice(0, 40) : "",
+          status: mc.status >= 0 ? textCell(r[mc.status]).slice(0, 40) : ""
+        });
+      }
+    }
+  }
+
   const sheetHash = createHash("sha256").update(bytes).digest("hex");
   return {
     sheetName,
+    sheetNames: workbook.SheetNames || [],
     sites,
+    tasks,
+    members,
     workbookHash: sheetHash,
-    sitesFingerprint: computeAmcFingerprint({ sites, tasks: [] })
+    sitesFingerprint: computeAmcFingerprint({ sites, tasks })
   };
 }
 
-export function buildAmcWorkbookRows({ sites = [], tasks = [], workEntries = [], auditLogs = [] }) {
-  const siteRows = [
-    ["Site Code", "Site Name", "Customer", "Phone", "Location", "Capacity (kWp)", "Subsidy", "AMC Status", "AMC Start", "AMC End", "Service Scope", "Visit Frequency", "Last Visit", "Next Visit", "Visits Count", "Assigned To", "Remarks", "Source", "Updated At", "Updated By", "ID"]
-  ];
+function siteSnapshotEntry(s) {
+  return {
+    siteCode: String(s.siteCode || "").trim().toUpperCase(),
+    siteName: String(s.siteName || "").trim(),
+    customerName: String(s.customerName || "").trim(),
+    phone: String(s.phone || "").trim(),
+    location: String(s.location || "").trim(),
+    capacityKw: String(s.capacityKw || "").trim(),
+    subsidy: normalizeAmcSubsidy(s.subsidy),
+    amcStatus: normalizeAmcStatusLabel(s.amcStatus),
+    startDate: cleanDateCell(s.startDate),
+    endDate: cleanDateCell(s.endDate),
+    serviceScope: normalizeAmcScope(s.serviceScope),
+    visitFreq: normalizeAmcFreq(s.visitFreq),
+    lastServiceAt: cleanDateCell(s.lastServiceAt),
+    nextServiceAt: cleanDateCell(s.nextServiceAt),
+    visitCount: Number(s.visitCount || 0) || 0,
+    assignedName: String(s.assignedName || "").trim(),
+    remarks: String(s.remarks || s.notes || "").trim()
+  };
+}
+
+function taskSnapshotEntry(t) {
+  const st = normalizeTaskStatusPair(t.status || t.statusLabel);
+  return {
+    siteCode: String(t.siteCode || "").trim().toUpperCase(),
+    type: normalizeTaskTypeLabel(t.type || t.taskType),
+    scheduledDate: cleanDateCell(t.scheduledDate || t.plannedDate),
+    assignedName: String(t.assignedName || t.assigneeName || "").trim(),
+    status: st.code,
+    holdReason: String(t.holdReason || "").trim(),
+    notes: String(t.notes || "").trim()
+  };
+}
+
+export function buildAmcSnapshotMap({ sites = [], tasks = [] }) {
+  const siteSnapshot = {};
   for (const s of sites) {
+    const key = String(s.siteCode || s.id || "").trim().toUpperCase();
+    if (key) siteSnapshot[key] = siteSnapshotEntry(s);
+  }
+  const taskSnapshot = {};
+  for (const t of tasks) {
+    if (t.id) taskSnapshot[t.id] = taskSnapshotEntry(t);
+  }
+  return { siteSnapshot, taskSnapshot };
+}
+
+function statusCodeForAmcLabel(label) {
+  const norm = normalizeAmcStatusLabel(label);
+  if (norm === "Active") return "active";
+  if (norm === "Needs verification") return "pending_renewal";
+  if (norm === "Expired") return "expired";
+  return "paused";
+}
+
+export function planAmcTwoWayMerge({
+  existingSites = [],
+  existingTasks = [],
+  remoteParsed = { sites: [], tasks: [] },
+  members = [],
+  config = {},
+  nowIso = new Date().toISOString()
+}) {
+  const byId = new Map();
+  const byCode = new Map();
+  const byName = new Map();
+  for (const s of existingSites) {
+    if (s.id) byId.set(String(s.id), s);
+    if (s.siteCode) byCode.set(String(s.siteCode).trim().toUpperCase(), s);
+    if (s.siteName) byName.set(String(s.siteName).trim().toLowerCase(), s);
+  }
+  const memberByName = new Map();
+  for (const m of members) {
+    const nm = String(m.name || "").trim().toLowerCase();
+    if (nm) memberByName.set(nm, m);
+  }
+  const deletedIdSet = new Set();
+  const deletedCodeSet = new Set();
+  for (const d of (Array.isArray(config.deletedSiteKeys) ? config.deletedSiteKeys : [])) {
+    if (d && d.id) deletedIdSet.add(String(d.id));
+    if (d && d.siteCode) deletedCodeSet.add(String(d.siteCode).trim().toUpperCase());
+  }
+  const prevSiteSnap = (config.lastSyncedSiteSnapshot && typeof config.lastSyncedSiteSnapshot === "object")
+    ? config.lastSyncedSiteSnapshot
+    : null;
+  const lastSyncedAt = String(config.lastSyncedAt || "");
+
+  const sitesToInsert = [];
+  const sitesToUpdate = [];
+  let skippedDeletedSites = 0;
+
+  const remoteSites = Array.isArray(remoteParsed.sites) ? remoteParsed.sites : [];
+  for (const r of remoteSites) {
+    const rCode = String(r.siteCode || "").trim().toUpperCase();
+    const rNameKey = String(r.siteName || "").trim().toLowerCase();
+    const match = (r.id && byId.get(r.id))
+      || (rCode && byCode.get(rCode))
+      || (rNameKey && byName.get(rNameKey));
+
+    if (!match) {
+      if ((r.id && deletedIdSet.has(r.id)) || (rCode && deletedCodeSet.has(rCode)) || (prevSiteSnap && rCode && prevSiteSnap[rCode])) {
+        skippedDeletedSites += 1;
+        continue;
+      }
+      const matchedMember = r.assignedName ? memberByName.get(r.assignedName.trim().toLowerCase()) : null;
+      sitesToInsert.push({
+        ...r,
+        siteCode: rCode,
+        assignedTo: matchedMember ? matchedMember.id : null,
+        statusCode: statusCodeForAmcLabel(r.amcStatus)
+      });
+      continue;
+    }
+
+    const base = prevSiteSnap ? (prevSiteSnap[String(match.siteCode || "").trim().toUpperCase()] || prevSiteSnap[match.id] || null) : null;
+    const localNorm = siteSnapshotEntry(match);
+    const remoteNorm = siteSnapshotEntry(r);
+    const localUpdatedBy = String(match.updatedBy || "").trim().toLowerCase();
+    const isUntouchedSeed = !base && (!lastSyncedAt) && (
+      localUpdatedBy === "system" || localUpdatedBy === "seed" || localUpdatedBy === "" ||
+      (match.updatedAt && match.createdAt && match.updatedAt === match.createdAt)
+    );
+    const remoteTs = String(r.updatedAt || "");
+    const localTs = String(match.updatedAt || "");
+    const remoteNewer = Boolean(remoteTs && localTs && remoteTs > localTs);
+
+    const fields = [
+      "siteName", "customerName", "phone", "location", "capacityKw",
+      "subsidy", "amcStatus", "startDate", "endDate", "serviceScope",
+      "visitFreq", "lastServiceAt", "nextServiceAt", "visitCount",
+      "assignedName", "remarks"
+    ];
+    const nextVals = {};
+    let changed = false;
+
+    for (const f of fields) {
+      const lv = localNorm[f];
+      const rv = remoteNorm[f];
+      if (lv === rv) {
+        nextVals[f] = lv;
+        continue;
+      }
+      if (base) {
+        const bv = base[f];
+        const lChanged = lv !== bv;
+        const rChanged = rv !== bv;
+        if (!lChanged && rChanged) {
+          nextVals[f] = rv;
+          changed = true;
+        } else if (lChanged && !rChanged) {
+          nextVals[f] = lv;
+        } else if (remoteNewer) {
+          nextVals[f] = rv;
+          changed = true;
+        } else {
+          nextVals[f] = lv;
+        }
+      } else if (isUntouchedSeed) {
+        // Initial sync against untouched seed: take any populated/changed value from Excel
+        const isDefaultRemote = (f === "amcStatus" && rv === "No AMC") ||
+          (f === "subsidy" && rv === "Non-subsidy") ||
+          (f === "serviceScope" && rv === "Not confirmed") ||
+          (f === "visitFreq" && rv === "Not set") ||
+          (f === "visitCount" && rv === 0) ||
+          rv === "";
+        const remoteEditedRow = Boolean(r.updatedBy && r.updatedBy.trim().toLowerCase() !== "system");
+        if (!isDefaultRemote || remoteEditedRow || !lv || lv === "No AMC" || lv === "Not confirmed" || lv === "Not set") {
+          if (rv !== "" || remoteEditedRow) {
+            nextVals[f] = rv;
+            changed = true;
+          } else {
+            nextVals[f] = lv;
+          }
+        } else {
+          nextVals[f] = lv;
+        }
+      } else {
+        // Initial sync where local already has user edits: take remote if remote newer or local empty
+        if (remoteNewer || (!lv && rv) || (lv === "Not set" && rv !== "Not set") || (lv === "Not confirmed" && rv !== "Not confirmed") || (lv === "No AMC" && rv !== "No AMC")) {
+          nextVals[f] = rv;
+          changed = true;
+        } else {
+          nextVals[f] = lv;
+        }
+      }
+    }
+
+    if (changed) {
+      const matchedMember = nextVals.assignedName
+        ? memberByName.get(String(nextVals.assignedName).trim().toLowerCase())
+        : null;
+      const assignedTo = nextVals.assignedName === localNorm.assignedName
+        ? (match.assignedTo || (matchedMember ? matchedMember.id : null))
+        : (matchedMember ? matchedMember.id : null);
+      sitesToUpdate.push({
+        id: match.id,
+        siteCode: match.siteCode || rCode,
+        ...nextVals,
+        assignedTo,
+        statusCode: statusCodeForAmcLabel(nextVals.amcStatus),
+        sourceLabel: r.sourceLabel || match.sourceLabel || "Excel Sync",
+        updatedAt: (remoteTs && remoteTs > nowIso) ? remoteTs : nowIso,
+        updatedBy: r.updatedBy || match.updatedBy || "Excel Sync"
+      });
+    }
+  }
+
+  // Build unified lookup for task matching (includes newly queued sites!)
+  const siteByIdAll = new Map();
+  const siteByCodeAll = new Map();
+  const siteByNameAll = new Map();
+  for (const s of existingSites) {
+    if (s.id) siteByIdAll.set(String(s.id), s);
+    if (s.siteCode) siteByCodeAll.set(String(s.siteCode).trim().toUpperCase(), s);
+    if (s.siteName) siteByNameAll.set(String(s.siteName).trim().toLowerCase(), s);
+  }
+  for (const s of sitesToInsert) {
+    if (s.siteCode) siteByCodeAll.set(s.siteCode, s);
+    if (s.siteName) siteByNameAll.set(s.siteName.toLowerCase(), s);
+  }
+
+  const taskById = new Map();
+  for (const t of existingTasks) {
+    if (t.id) taskById.set(String(t.id), t);
+  }
+  const deletedTaskSet = new Set(Array.isArray(config.deletedTaskIds) ? config.deletedTaskIds : []);
+  const prevTaskSnap = (config.lastSyncedTaskSnapshot && typeof config.lastSyncedTaskSnapshot === "object")
+    ? config.lastSyncedTaskSnapshot
+    : null;
+
+  const tasksToInsert = [];
+  const tasksToUpdate = [];
+  let skippedDeletedTasks = 0;
+
+  const remoteTasks = Array.isArray(remoteParsed.tasks) ? remoteParsed.tasks : [];
+  for (const rt of remoteTasks) {
+    const existingTask = rt.id ? taskById.get(rt.id) : null;
+    if (!existingTask) {
+      if (rt.id && (deletedTaskSet.has(rt.id) || (prevTaskSnap && prevTaskSnap[rt.id]))) {
+        skippedDeletedTasks += 1;
+        continue;
+      }
+      const targetSite = (rt.siteCode && siteByCodeAll.get(rt.siteCode))
+        || (rt.siteName && siteByNameAll.get(rt.siteName.toLowerCase()));
+      if (!targetSite) continue;
+      // Only create open/scheduled/hold tasks from Excel (completed tasks require immutable work entry)
+      const safeStatus = rt.status === "done" ? "scheduled" : rt.status;
+      const matchedMember = rt.assignedName ? memberByName.get(rt.assignedName.trim().toLowerCase()) : null;
+      tasksToInsert.push({
+        ...rt,
+        siteId: targetSite.id || "",
+        siteCode: targetSite.siteCode || rt.siteCode || "",
+        siteName: targetSite.siteName || rt.siteName || "",
+        status: safeStatus,
+        assigneeId: matchedMember ? matchedMember.id : null,
+        assigneeName: rt.assignedName || (matchedMember ? matchedMember.name : "Unassigned")
+      });
+      continue;
+    }
+
+    if (String(existingTask.status || "").toLowerCase() === "done") continue;
+    const baseT = prevTaskSnap ? (prevTaskSnap[existingTask.id] || null) : null;
+    const localT = taskSnapshotEntry(existingTask);
+    const remoteT = taskSnapshotEntry(rt);
+    const localEdited = Boolean(lastSyncedAt && existingTask.updatedAt && existingTask.updatedAt > lastSyncedAt);
+    const remoteTs = String(rt.updatedAt || "");
+    const remoteNewer = Boolean(remoteTs && existingTask.updatedAt && remoteTs > existingTask.updatedAt);
+
+    let nextTask = null;
+    if (baseT) {
+      const merged = {};
+      let tChanged = false;
+      for (const f of ["type", "scheduledDate", "assignedName", "status", "holdReason", "notes"]) {
+        const lv = localT[f];
+        const rv = remoteT[f];
+        if (lv === rv) { merged[f] = lv; continue; }
+        const bv = baseT[f];
+        const lc = lv !== bv;
+        const rc = rv !== bv;
+        if (!lc && rc) {
+          merged[f] = f === "status" && rv === "done" ? lv : rv;
+          if (merged[f] !== lv) tChanged = true;
+        } else if (lc && !rc) {
+          merged[f] = lv;
+        } else if (remoteNewer && !(f === "status" && rv === "done")) {
+          merged[f] = rv;
+          tChanged = true;
+        } else {
+          merged[f] = lv;
+        }
+      }
+      if (tChanged) nextTask = merged;
+    } else if (!localEdited || remoteNewer) {
+      const safeStatus = remoteT.status === "done" ? localT.status : remoteT.status;
+      if (
+        remoteT.type !== localT.type ||
+        remoteT.scheduledDate !== localT.scheduledDate ||
+        remoteT.assignedName !== localT.assignedName ||
+        safeStatus !== localT.status ||
+        remoteT.holdReason !== localT.holdReason ||
+        remoteT.notes !== localT.notes
+      ) {
+        nextTask = { ...remoteT, status: safeStatus };
+      }
+    }
+    if (nextTask) {
+      const matchedMember = nextTask.assignedName ? memberByName.get(nextTask.assignedName.trim().toLowerCase()) : null;
+      tasksToUpdate.push({
+        id: existingTask.id,
+        taskType: nextTask.type,
+        plannedDate: nextTask.scheduledDate || existingTask.plannedDate || nowIso.slice(0, 10),
+        assigneeId: nextTask.assignedName === localT.assignedName ? (existingTask.assigneeId || (matchedMember ? matchedMember.id : null)) : (matchedMember ? matchedMember.id : null),
+        assigneeName: nextTask.assignedName || "Unassigned",
+        status: nextTask.status,
+        holdReason: nextTask.holdReason,
+        notes: nextTask.notes
+      });
+    }
+  }
+
+  return {
+    sitesToInsert,
+    sitesToUpdate,
+    tasksToInsert,
+    tasksToUpdate,
+    skippedDeletedSites,
+    skippedDeletedTasks,
+    added: sitesToInsert.length,
+    updated: sitesToUpdate.length,
+    tasksAdded: tasksToInsert.length,
+    tasksUpdated: tasksToUpdate.length
+  };
+}
+
+export function buildAmcWorkbookRows({ sites = [], tasks = [], workEntries = [], auditLogs = [], members = [] }) {
+  const siteRows = [
+    ["Sr No", "Site Code", "Site Name", "Customer", "Phone", "Location", "Capacity (kWp)", "Subsidy", "AMC Status", "AMC Start", "AMC End", "Service Scope", "Visit Frequency", "Last Visit", "Next Visit", "Visits Count", "Assigned To", "Remarks", "Source", "Updated At", "Updated By", "ID"]
+  ];
+  const assignedCountByName = new Map();
+  const assignedCountById = new Map();
+  sites.forEach((s, idx) => {
+    const an = String(s.assignedName || "").trim().toLowerCase();
+    const aid = String(s.assignedTo || "").trim();
+    if (an && an !== "unassigned") assignedCountByName.set(an, (assignedCountByName.get(an) || 0) + 1);
+    if (aid) assignedCountById.set(aid, (assignedCountById.get(aid) || 0) + 1);
     siteRows.push([
+      idx + 1,
       s.siteCode || "",
       s.siteName || "",
       s.customerName || "",
@@ -867,51 +1433,434 @@ export function buildAmcWorkbookRows({ sites = [], tasks = [], workEntries = [],
       s.updatedBy || "",
       s.id || ""
     ]);
-  }
-  const taskRows = [
-    ["Task ID", "Site Code", "Site Name", "Location", "Customer", "Type", "Scheduled Date", "Assigned Engineer", "Status", "Hold Reason", "Started At", "Completed At", "Updated At", "Updated By", "Notes"]
+  });
+
+  const memberRows = [
+    ["Sr No", "Team Member", "Role", "Department", "Email", "Phone", "Status", "Sites Assigned", "Joined On", "Last Seen"]
   ];
-  for (const t of tasks) {
-    taskRows.push([
-      t.id || "", t.siteCode || "", t.siteName || "", t.location || "", t.customerName || "",
-      t.type || "Cleaning", t.scheduledDate || "", t.assignedName || "", t.status || "Scheduled",
-      t.holdReason || "", t.startedAt || "", t.completedAt || "", t.updatedAt || "",
-      t.lastByName || "", t.notes || ""
+  members.forEach((m, idx) => {
+    const mName = String(m.name || "").trim();
+    const cnt = (m.id && assignedCountById.get(String(m.id))) || (mName && assignedCountByName.get(mName.toLowerCase())) || 0;
+    memberRows.push([
+      idx + 1,
+      mName,
+      m.role || "",
+      m.department || "",
+      m.email || "",
+      m.phone || "",
+      m.status || (m.active === false ? "Inactive" : "Active"),
+      cnt,
+      cleanDateCell(m.joinedOn || m.createdAt || m.created_at),
+      cleanDateCell(m.lastSeen || m.lastSeenAt || m.last_seen_at || "")
     ]);
-  }
-  const workRows = [
-    ["Entry ID", "Task ID", "Site Code", "Site Name", "Action", "Summary", "Hold Reason", "Module Cleaning", "Inverter & String", "ACDB / DCDB", "Earthing & Structure", "Photos Count", "Recorded By", "Timestamp"]
+  });
+
+  const taskRows = [
+    ["Sr No", "Task ID", "Site Code", "Site Name", "Location", "Customer", "Type", "Scheduled Date", "Assigned Engineer", "Status", "Hold Reason", "Started At", "Completed At", "Updated At", "Updated By", "Notes"]
   ];
-  for (const w of workEntries) {
+  tasks.forEach((t, idx) => {
+    taskRows.push([
+      idx + 1,
+      t.id || "", t.siteCode || "", t.siteName || "", t.location || "", t.customerName || "",
+      t.type || t.taskType || "Cleaning", t.scheduledDate || t.plannedDate || "", t.assignedName || t.assigneeName || "",
+      t.status || "Scheduled", t.holdReason || "", t.startedAt || "", t.completedAt || "",
+      t.updatedAt || "", t.lastByName || t.updatedBy || "", t.notes || ""
+    ]);
+  });
+
+  const workRows = [
+    ["Sr No", "Entry ID", "Task ID", "Site Code", "Site Name", "Action", "Summary", "Hold Reason", "Module Cleaning", "Inverter & String", "ACDB / DCDB", "Earthing & Structure", "Photos Count", "Recorded By", "Timestamp"]
+  ];
+  workEntries.forEach((w, idx) => {
     const chk = w.checklist && typeof w.checklist === "object" ? w.checklist : {};
     const photos = Array.isArray(w.photos) ? w.photos : [];
     workRows.push([
+      idx + 1,
       w.id || "", w.taskId || "", w.siteCode || "", w.siteName || "", w.action || "",
       w.summary || "", w.holdReason || "", chk.modules || "", chk.inverter || "",
       chk.acdb || "", chk.earthing || "", photos.length, w.byName || "", w.at || ""
     ]);
-  }
+  });
+
   const auditRows = [
-    ["Timestamp", "User", "Role", "Entity", "Summary", "Details"]
+    ["Sr No", "Timestamp", "User", "Role", "Entity", "Summary", "Details"]
   ];
-  for (const a of auditLogs) {
-    auditRows.push([a.at || "", a.byName || "", a.byRole || "", a.entity || "", a.summary || "", a.details || ""]);
+  auditLogs.forEach((a, idx) => {
+    auditRows.push([idx + 1, a.at || "", a.byName || "", a.byRole || "", a.entity || "", a.summary || "", a.details || ""]);
+  });
+
+  return { siteRows, memberRows, taskRows, workRows, auditRows };
+}
+
+/* --------------------------------------------------------------------------
+   Minimal pure-JS ZIP reader/writer + Non-Destructive OOXML Worksheet Patcher
+   Preserves Overview formulas, theme, conditional formatting, dataValidations,
+   column widths, and styles inside KTM-AMC-Sites-backend-system.xlsx.
+   -------------------------------------------------------------------------- */
+const CRC_TABLE = (() => {
+  const t = new Uint32Array(256);
+  for (let i = 0; i < 256; i += 1) {
+    let c = i;
+    for (let k = 0; k < 8; k += 1) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+    t[i] = c >>> 0;
   }
-  return { siteRows, taskRows, workRows, auditRows };
+  return t;
+})();
+
+function crc32Bytes(u8) {
+  let c = 0xffffffff;
+  for (let i = 0; i < u8.length; i += 1) c = CRC_TABLE[(c ^ u8[i]) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+function readU16(b, o) { return b[o] | (b[o + 1] << 8); }
+function readU32(b, o) { return (b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24)) >>> 0; }
+function writeU16(b, o, v) { b[o] = v & 0xff; b[o + 1] = (v >>> 8) & 0xff; }
+function writeU32(b, o, v) { b[o] = v & 0xff; b[o + 1] = (v >>> 8) & 0xff; b[o + 2] = (v >>> 16) & 0xff; b[o + 3] = (v >>> 24) & 0xff; }
+
+function parseZipEntries(inputBytes) {
+  const b = bytesOf(inputBytes);
+  let eocd = -1;
+  for (let i = b.length - 22; i >= Math.max(0, b.length - 65558); i -= 1) {
+    if (b[i] === 0x50 && b[i + 1] === 0x4b && b[i + 2] === 0x05 && b[i + 3] === 0x06) {
+      eocd = i;
+      break;
+    }
+  }
+  if (eocd < 0) throw new Error("INVALID_ZIP_EOCD");
+  const cdCount = readU16(b, eocd + 10);
+  const cdOffset = readU32(b, eocd + 16);
+  const td = new TextDecoder();
+  const entries = [];
+  let pos = cdOffset;
+  for (let i = 0; i < cdCount; i += 1) {
+    if (readU32(b, pos) !== 0x02014b50) throw new Error("INVALID_ZIP_CD");
+    const method = readU16(b, pos + 10);
+    const modTime = readU16(b, pos + 12);
+    const modDate = readU16(b, pos + 14);
+    const compSize = readU32(b, pos + 20);
+    const nameLen = readU16(b, pos + 28);
+    const extraLen = readU16(b, pos + 30);
+    const commentLen = readU16(b, pos + 32);
+    const externalAttr = readU32(b, pos + 38);
+    const lfhOffset = readU32(b, pos + 42);
+    const name = td.decode(b.subarray(pos + 46, pos + 46 + nameLen));
+    pos += 46 + nameLen + extraLen + commentLen;
+    if (readU32(b, lfhOffset) !== 0x04034b50) throw new Error("INVALID_ZIP_LFH");
+    const lNameLen = readU16(b, lfhOffset + 26);
+    const lExtraLen = readU16(b, lfhOffset + 28);
+    const dataStart = lfhOffset + 30 + lNameLen + lExtraLen;
+    const compSlice = b.subarray(dataStart, dataStart + compSize);
+    const rawData = method === 0 ? new Uint8Array(compSlice) : new Uint8Array(inflateRawSync(compSlice));
+    entries.push({ name, data: rawData, modTime, modDate, externalAttr });
+  }
+  return entries;
+}
+
+function buildZipEntries(entries) {
+  const te = new TextEncoder();
+  const parts = [];
+  const cdParts = [];
+  let offset = 0;
+  for (const e of entries) {
+    const nameBytes = te.encode(e.name);
+    const raw = e.data instanceof Uint8Array ? e.data : new Uint8Array(e.data);
+    const crc = crc32Bytes(raw);
+    const useDeflate = raw.length > 0;
+    const comp = useDeflate ? new Uint8Array(deflateRawSync(raw, { level: 6 })) : raw;
+    const method = useDeflate ? 8 : 0;
+    const modTime = e.modTime || 0;
+    const modDate = e.modDate || 0x5421;
+    const extAttr = e.externalAttr || 0;
+
+    const lfh = new Uint8Array(30 + nameBytes.length);
+    writeU32(lfh, 0, 0x04034b50);
+    writeU16(lfh, 4, 20);
+    writeU16(lfh, 6, 0x0800); // UTF-8
+    writeU16(lfh, 8, method);
+    writeU16(lfh, 10, modTime);
+    writeU16(lfh, 12, modDate);
+    writeU32(lfh, 14, crc);
+    writeU32(lfh, 18, comp.length);
+    writeU32(lfh, 22, raw.length);
+    writeU16(lfh, 26, nameBytes.length);
+    writeU16(lfh, 28, 0);
+    lfh.set(nameBytes, 30);
+
+    parts.push(lfh, comp);
+
+    const cd = new Uint8Array(46 + nameBytes.length);
+    writeU32(cd, 0, 0x02014b50);
+    writeU16(cd, 4, 20);
+    writeU16(cd, 6, 20);
+    writeU16(cd, 8, 0x0800);
+    writeU16(cd, 10, method);
+    writeU16(cd, 12, modTime);
+    writeU16(cd, 14, modDate);
+    writeU32(cd, 16, crc);
+    writeU32(cd, 20, comp.length);
+    writeU32(cd, 24, raw.length);
+    writeU16(cd, 28, nameBytes.length);
+    writeU16(cd, 30, 0);
+    writeU16(cd, 32, 0);
+    writeU16(cd, 34, 0);
+    writeU16(cd, 36, 0);
+    writeU32(cd, 38, extAttr);
+    writeU32(cd, 42, offset);
+    cd.set(nameBytes, 46);
+    cdParts.push(cd);
+
+    offset += lfh.length + comp.length;
+  }
+  const cdSize = cdParts.reduce((a, b) => a + b.length, 0);
+  const eocd = new Uint8Array(22);
+  writeU32(eocd, 0, 0x06054b50);
+  writeU16(eocd, 4, 0);
+  writeU16(eocd, 6, 0);
+  writeU16(eocd, 8, entries.length);
+  writeU16(eocd, 10, entries.length);
+  writeU32(eocd, 12, cdSize);
+  writeU32(eocd, 16, offset);
+  writeU16(eocd, 20, 0);
+
+  const total = offset + cdSize + 22;
+  const out = new Uint8Array(total);
+  let p = 0;
+  for (const part of parts) { out.set(part, p); p += part.length; }
+  for (const part of cdParts) { out.set(part, p); p += part.length; }
+  out.set(eocd, p);
+  return out;
+}
+
+function xmlEscape(v) {
+  return String(v == null ? "" : v)
+    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function colIdxToLetter(idx) {
+  let n = idx + 1;
+  let out = "";
+  while (n > 0) {
+    const r = (n - 1) % 26;
+    out = String.fromCharCode(65 + r) + out;
+    n = Math.floor((n - 1) / 26);
+  }
+  return out;
+}
+
+function dateStrToExcelSerial(dateStr) {
+  const m = String(dateStr || "").trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return null;
+  const ms = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  if (!Number.isFinite(ms)) return null;
+  return Math.floor(ms / 86400000) + 25569 + 0.5;
+}
+
+function extractColStylesFromRow(rowXml, colCount) {
+  const styles = new Array(colCount).fill("20");
+  if (!rowXml) return styles;
+  const cells = rowXml.matchAll(/<c\b[^>]*\br="([A-Z]+)\d+"[^>]*\bs="(\d+)"/g);
+  for (const m of cells) {
+    let idx = 0;
+    for (let i = 0; i < m[1].length; i += 1) idx = idx * 26 + (m[1].charCodeAt(i) - 64);
+    idx -= 1;
+    if (idx >= 0 && idx < colCount) styles[idx] = m[2];
+  }
+  return styles;
+}
+
+function patchWorksheetXml(xmlStr, rows, colTypes = {}, minVisualRows = 2) {
+  const sdStart = xmlStr.indexOf("<sheetData>");
+  const sdEnd = xmlStr.indexOf("</sheetData>");
+  if (sdStart < 0 || sdEnd < 0) return xmlStr;
+  const sheetDataInner = xmlStr.slice(sdStart + 11, sdEnd);
+  const existingRowMatches = sheetDataInner.match(/<row\b[^>]*>[\s\S]*?<\/row>/g) || [];
+  const headerRowXml = existingRowMatches[0] || "";
+  const colCount = rows[0] ? rows[0].length : 1;
+  const evenStyles = extractColStylesFromRow(existingRowMatches[1], colCount);
+  const oddStyles = existingRowMatches[2]
+    ? extractColStylesFromRow(existingRowMatches[2], colCount)
+    : evenStyles.slice();
+
+  const rowChunks = [];
+  if (headerRowXml) {
+    rowChunks.push(headerRowXml);
+  } else if (rows[0]) {
+    const hdrCells = rows[0].map((v, c) =>
+      `<c r="${colIdxToLetter(c)}1" s="16" t="inlineStr"><is><t>${xmlEscape(v)}</t></is></c>`
+    ).join("");
+    rowChunks.push(`<row r="1" ht="34" customHeight="1" spans="1:${colCount}">${hdrCells}</row>`);
+  }
+
+  const totalRows = Math.max(rows.length, minVisualRows);
+  for (let rIdx = 1; rIdx < totalRows; rIdx += 1) {
+    const excelRow = rIdx + 1;
+    const isEven = (excelRow % 2) === 0;
+    const baseStyles = isEven ? evenStyles : oddStyles;
+    const rowVals = rIdx < rows.length ? rows[rIdx] : null;
+    const cells = [];
+    for (let c = 0; c < colCount; c += 1) {
+      const ref = colIdxToLetter(c) + excelRow;
+      let styleId = baseStyles[c] || (isEven ? "20" : "29");
+      const val = rowVals ? rowVals[c] : "";
+      const cType = colTypes[c] || "text";
+      if (val === "" || val == null) {
+        cells.push(`<c r="${ref}" s="${styleId}"/>`);
+        continue;
+      }
+      if (cType === "number") {
+        const stripped = typeof val === "number" ? String(val) : String(val).replace(/\bkwp?\b/gi, "").trim();
+        const isPureNum = typeof val === "number" || /^-?\d+(?:\.\d+)?$/.test(stripped);
+        const cleaned = isPureNum ? Number(stripped) : NaN;
+        if (isPureNum && Number.isFinite(cleaned)) {
+          cells.push(`<c r="${ref}" s="${styleId}"><v>${cleaned}</v></c>`);
+          continue;
+        }
+      } else if (cType === "date") {
+        const serial = dateStrToExcelSerial(val);
+        if (serial !== null) {
+          if (evenStyles[c] === "22" || (colTypes.dateStyle && c in colTypes)) styleId = colTypes.dateStyle || styleId;
+          cells.push(`<c r="${ref}" s="${styleId}"><v>${serial}</v></c>`);
+          continue;
+        }
+      }
+      cells.push(`<c r="${ref}" s="${styleId}" t="inlineStr"><is><t>${xmlEscape(val)}</t></is></c>`);
+    }
+    rowChunks.push(`<row r="${excelRow}" ht="18" customHeight="1" spans="1:${colCount}">${cells.join("")}</row>`);
+  }
+
+  const lastCol = colIdxToLetter(colCount - 1);
+  let out = xmlStr.slice(0, sdStart) + "<sheetData>" + rowChunks.join("") + xmlStr.slice(sdEnd);
+  out = out.replace(/<dimension ref="[^"]*"\/>/, `<dimension ref="A1:${lastCol}${totalRows}"/>`);
+  // Expand conditionalFormatting & dataValidation ranges cleanly if data exceeds template limit
+  out = out.replace(/sqref="([A-Z]+)(\d+):([A-Z]+)(\d+)"/g, (_, c1, r1, c2, r2) => {
+    const newEnd = Math.max(Number(r2) || 100, totalRows + 20);
+    return `sqref="${c1}${r1}:${c2}${newEnd}"`;
+  });
+  return out;
+}
+
+export function patchAmcWorkbookBytes(templateBytes, data) {
+  const entries = parseZipEntries(templateBytes);
+  const td = new TextDecoder();
+  const te = new TextEncoder();
+  const byName = new Map(entries.map((e) => [e.name, e]));
+  const wbEntry = byName.get("xl/workbook.xml");
+  const relsEntry = byName.get("xl/_rels/workbook.xml.rels");
+  if (!wbEntry || !relsEntry) return buildAmcWorkbookBytes(data);
+
+  const wbXml = td.decode(wbEntry.data);
+  const relsXml = td.decode(relsEntry.data);
+  const relTarget = new Map();
+  for (const m of relsXml.matchAll(/<Relationship\b[^>]*\bId="([^"]+)"[^>]*\bTarget="([^"]+)"/g)) {
+    relTarget.set(m[1], m[2].replace(/^\/+/, ""));
+  }
+  const sheetPathByName = new Map();
+  for (const m of wbXml.matchAll(/<sheet\b[^>]*\bname="([^"]+)"[^>]*\br:id="([^"]+)"/g)) {
+    const name = m[1].replace(/&amp;/g, "&");
+    const tgt = relTarget.get(m[2]);
+    if (tgt) sheetPathByName.set(normalizeKey(name), tgt.startsWith("xl/") ? tgt : "xl/" + tgt);
+  }
+
+  const { siteRows, memberRows, taskRows, workRows, auditRows } = buildAmcWorkbookRows(data || {});
+
+  // Detect date style id from xl/styles.xml (e.g. numFmtId="165" -> s="22")
+  let dateStyleId = "22";
+  const stylesEntry = byName.get("xl/styles.xml");
+  if (stylesEntry) {
+    const stylesXml = td.decode(stylesEntry.data);
+    const xfsMatch = stylesXml.match(/<cellXfs[^>]*>([\s\S]*?)<\/cellXfs>/);
+    if (xfsMatch) {
+      const xfs = xfsMatch[1].match(/<xf\b[^>]*?(?:\/>|>[\s\S]*?<\/xf>)/g) || [];
+      const foundIdx = xfs.findIndex((x) => /numFmtId="(?:14|165)"/.test(x));
+      if (foundIdx >= 0) dateStyleId = String(foundIdx);
+    }
+  }
+
+  const patches = [
+    {
+      keys: ["SITES MASTER", "SITES", "AMC SITES"],
+      rows: siteRows,
+      colTypes: { 0: "number", 6: "number", 9: "date", 10: "date", 13: "date", 14: "date", 15: "number", dateStyle: dateStyleId },
+      minRows: siteRows.length
+    },
+    {
+      keys: ["TEAM MEMBERS", "TEAM"],
+      rows: memberRows,
+      colTypes: { 0: "number", 7: "number" },
+      minRows: 16
+    },
+    {
+      keys: ["VISITS CLEANING", "VISITS AND CLEANING", "TASKS"],
+      rows: taskRows,
+      colTypes: { 0: "number" },
+      minRows: 30
+    },
+    {
+      keys: ["WORK PHOTO LOG", "WORK LOG"],
+      rows: workRows,
+      colTypes: { 0: "number", 12: "number" },
+      minRows: 30
+    },
+    {
+      keys: ["AUDIT TRAIL", "AUDIT"],
+      rows: auditRows,
+      colTypes: { 0: "number" },
+      minRows: 30
+    }
+  ];
+
+  for (const p of patches) {
+    let targetPath = "";
+    for (const k of p.keys) {
+      if (sheetPathByName.has(k)) { targetPath = sheetPathByName.get(k); break; }
+    }
+    if (targetPath && byName.has(targetPath)) {
+      const entry = byName.get(targetPath);
+      const xml = td.decode(entry.data);
+      entry.data = te.encode(patchWorksheetXml(xml, p.rows, p.colTypes, p.minRows));
+    }
+  }
+
+  // Ensure workbook recalculates Overview KPI formulas on open
+  const nextWbXml = wbXml.includes("fullCalcOnLoad")
+    ? wbXml
+    : wbXml.replace(/<calcPr\b/, '<calcPr fullCalcOnLoad="1"');
+  wbEntry.data = te.encode(nextWbXml);
+
+  return buildZipEntries(entries);
 }
 
 export function buildAmcWorkbookBytes(data) {
-  const { siteRows, taskRows, workRows, auditRows } = buildAmcWorkbookRows(data || {});
+  const { siteRows, memberRows, taskRows, workRows, auditRows } = buildAmcWorkbookRows(data || {});
   const wb = XLSX.utils.book_new();
   const makeSheet = (rows, widths) => {
     const ws = XLSX.utils.aoa_to_sheet(rows);
     if (Array.isArray(widths)) ws["!cols"] = widths.map((wch) => ({ wch }));
     return ws;
   };
-  XLSX.utils.book_append_sheet(wb, makeSheet(siteRows, [10, 34, 22, 15, 18, 14, 14, 18, 12, 12, 22, 15, 12, 12, 12, 18, 34, 20, 22, 18, 16]), "Sites Master");
-  XLSX.utils.book_append_sheet(wb, makeSheet(taskRows, [16, 10, 30, 16, 20, 12, 14, 20, 14, 24, 22, 22, 22, 18, 30]), "Visits & Cleaning");
-  XLSX.utils.book_append_sheet(wb, makeSheet(workRows, [16, 16, 10, 28, 12, 34, 22, 18, 18, 18, 20, 12, 18, 22]), "Work & Photo Log");
-  XLSX.utils.book_append_sheet(wb, makeSheet(auditRows, [22, 18, 14, 24, 34, 38]), "Audit Trail");
+  const overviewWs = XLSX.utils.aoa_to_sheet([
+    ["KTM Energy Experts — AMC & Solar O&M Master"],
+    ["Metric", "Formula Value"],
+    ["Total Sites", { f: "COUNTA('Sites Master'!B2:B1000)" }],
+    ["Active AMC Sites", { f: "COUNTIF('Sites Master'!I2:I1000,\"Active\")" }],
+    ["No AMC Sites", { f: "COUNTIF('Sites Master'!I2:I1000,\"No AMC\")" }],
+    ["Needs Verification", { f: "COUNTIF('Sites Master'!I2:I1000,\"Needs verification\")" }],
+    ["Total Capacity (kWp)", { f: "ROUND(SUM('Sites Master'!G2:G1000),2)" }],
+    ["Total Completed Visits", { f: "SUM('Sites Master'!P2:P1000)" }],
+    ["Team Members", { f: "COUNTA('Team Members'!B2:B200)" }]
+  ]);
+  overviewWs["!cols"] = [{ wch: 28 }, { wch: 18 }];
+  XLSX.utils.book_append_sheet(wb, overviewWs, "Overview");
+  XLSX.utils.book_append_sheet(wb, makeSheet(siteRows, [7, 11, 34, 22, 16, 18, 13, 14, 15, 13, 13, 22, 14, 13, 13, 12, 18, 34, 14, 20, 16, 16]), "Sites Master");
+  XLSX.utils.book_append_sheet(wb, makeSheet(memberRows, [7, 24, 12, 18, 26, 15, 12, 14, 13, 13]), "Team Members");
+  XLSX.utils.book_append_sheet(wb, makeSheet(taskRows, [7, 16, 11, 28, 18, 20, 12, 14, 18, 14, 24, 20, 20, 20, 16, 28]), "Visits & Cleaning");
+  XLSX.utils.book_append_sheet(wb, makeSheet(workRows, [7, 16, 16, 11, 28, 12, 34, 22, 18, 18, 18, 18, 12, 18, 20]), "Work & Photo Log");
+  XLSX.utils.book_append_sheet(wb, makeSheet(auditRows, [7, 22, 18, 14, 24, 36, 40]), "Audit Trail");
   const out = XLSX.write(wb, { type: "array", bookType: "xlsx" });
   return new Uint8Array(out);
 }
@@ -921,12 +1870,44 @@ function isAllowedGoogleDownloadUrl(urlStr) {
     const u = new URL(urlStr);
     return u.protocol === "https:" && (
       u.hostname === "docs.google.com" ||
+      u.hostname === "drive.google.com" ||
+      u.hostname === "drive.usercontent.google.com" ||
       u.hostname === "www.googleapis.com" ||
       u.hostname.endsWith(".googleusercontent.com")
     );
   } catch (_) {
     return false;
   }
+}
+
+async function fetchPublicGoogleAmcBytes(fileId, fetchImpl) {
+  const candidates = [
+    "https://drive.google.com/uc?export=download&id=" + encodeURIComponent(fileId),
+    "https://docs.google.com/spreadsheets/d/" + encodeURIComponent(fileId) + "/export?format=xlsx"
+  ];
+  let lastRes = null;
+  for (const startUrl of candidates) {
+    try {
+      let res = await fetchImpl(startUrl, { signal: abortAfter(15000), redirect: "manual" });
+      let hops = 0;
+      while (res && res.status >= 300 && res.status < 400 && hops < 5) {
+        const loc = res.headers.get("location");
+        if (!loc || !isAllowedGoogleDownloadUrl(loc)) { res = null; break; }
+        res = await fetchImpl(loc, { signal: abortAfter(15000), redirect: "manual" });
+        hops += 1;
+      }
+      if (!res || !res.ok) continue;
+      const ctype = String(res.headers.get("content-type") || "").toLowerCase();
+      if (ctype.includes("text/html")) continue;
+      const bytes = await boundedArrayBuffer(res, AMC_SYNC_MAX_BYTES);
+      const parsed = parseAmcWorkbook(bytes);
+      lastRes = { res, bytes, parsed };
+      break;
+    } catch (_) {
+      // Try next candidate
+    }
+  }
+  return lastRes;
 }
 
 export async function fetchAmcRemoteWorkbook(config, env = {}, options = {}) {
@@ -938,69 +1919,90 @@ export async function fetchAmcRemoteWorkbook(config, env = {}, options = {}) {
     try { sa = JSON.parse(String(env.GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON)); } catch (_) { sa = null; }
   }
   if (sa) {
-    const token = await serviceAccountToken(sa, fetchImpl, DRIVE_SCOPE);
-    const headers = { Authorization: "Bearer " + token };
-    const metaUrl = new URL("/drive/v3/files/" + encodeURIComponent(fileId), GOOGLE_API_ORIGIN);
-    metaUrl.searchParams.set("supportsAllDrives", "true");
-    metaUrl.searchParams.set("fields", "id,name,mimeType,modifiedTime,md5Checksum,size");
-    let metaRes;
-    try { metaRes = await fetchImpl(metaUrl.toString(), { headers, signal: abortAfter(10000), redirect: "manual" }); }
-    catch (_) { throw catalogError("EXCEL_DRIVE_UNAVAILABLE"); }
-    if (metaRes.status === 404 || metaRes.status === 403) throw catalogError("EXCEL_DRIVE_FILE_UNAVAILABLE");
-    if (!metaRes.ok) throw catalogError("EXCEL_DRIVE_UNAVAILABLE");
-    const meta = await metaRes.json();
-    const isGoogleSheet = meta.mimeType === "application/vnd.google-apps.spreadsheet";
-    if (options.metaOnly) {
+    try {
+      const token = await serviceAccountToken(sa, fetchImpl, DRIVE_SCOPE);
+      const headers = { Authorization: "Bearer " + token };
+      const metaUrl = new URL("/drive/v3/files/" + encodeURIComponent(fileId), GOOGLE_API_ORIGIN);
+      metaUrl.searchParams.set("supportsAllDrives", "true");
+      metaUrl.searchParams.set("fields", "id,name,mimeType,modifiedTime,md5Checksum,size");
+      let metaRes;
+      try { metaRes = await fetchImpl(metaUrl.toString(), { headers, signal: abortAfter(10000), redirect: "manual" }); }
+      catch (_) { throw catalogError("EXCEL_DRIVE_UNAVAILABLE"); }
+      if (metaRes.status === 404 || metaRes.status === 403) throw catalogError("EXCEL_DRIVE_FILE_UNAVAILABLE");
+      if (!metaRes.ok) throw catalogError("EXCEL_DRIVE_UNAVAILABLE");
+      const meta = await metaRes.json();
+      const isGoogleSheet = meta.mimeType === "application/vnd.google-apps.spreadsheet";
+      if (options.metaOnly) {
+        return {
+          metaOnly: true,
+          fileId,
+          fileName: meta.name || "",
+          mimeType: meta.mimeType || "",
+          modifiedTime: meta.modifiedTime || "",
+          remoteChecksum: meta.md5Checksum || meta.modifiedTime || "",
+          usedServiceAccount: true
+        };
+      }
+      const dlUrl = isGoogleSheet
+        ? new URL("/drive/v3/files/" + encodeURIComponent(fileId) + "/export?mimeType=" + encodeURIComponent("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"), GOOGLE_API_ORIGIN)
+        : new URL("/drive/v3/files/" + encodeURIComponent(fileId) + "?alt=media&supportsAllDrives=true", GOOGLE_API_ORIGIN);
+      const fileRes = await fetchImpl(dlUrl.toString(), { headers, signal: abortAfter(20000), redirect: "manual" });
+      if (!fileRes.ok) throw catalogError("EXCEL_DRIVE_FILE_UNAVAILABLE");
+      const bytes = await boundedArrayBuffer(fileRes, AMC_SYNC_MAX_BYTES);
+      const parsed = parseAmcWorkbook(bytes);
+      const sha = createHash("sha256").update(bytes).digest("hex");
       return {
-        metaOnly: true,
         fileId,
-        fileName: meta.name || "",
+        fileName: meta.name || (isGoogleSheet ? "KTM AMC Master (Google Sheet)" : DEFAULT_AMC_DRIVE_FILE_NAME),
         mimeType: meta.mimeType || "",
         modifiedTime: meta.modifiedTime || "",
-        remoteChecksum: meta.md5Checksum || meta.modifiedTime || "",
+        remoteChecksum: meta.md5Checksum || sha,
+        bytes,
+        parsed,
         usedServiceAccount: true
       };
+    } catch (err) {
+      if (err && err.code === "EXCEL_DRIVE_UNAVAILABLE") throw err;
+      if (options.metaOnly) throw err;
+      // Fall through to link-shared download fallback when SA is not shared directly on file
+      const pub = await fetchPublicGoogleAmcBytes(fileId, fetchImpl);
+      if (!pub) throw err;
+      const sha = createHash("sha256").update(pub.bytes).digest("hex");
+      return {
+        fileId,
+        fileName: (config && config.fileName) || DEFAULT_AMC_DRIVE_FILE_NAME,
+        mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        modifiedTime: pub.res.headers.get("last-modified") || "",
+        remoteChecksum: sha,
+        bytes: pub.bytes,
+        parsed: pub.parsed,
+        usedServiceAccount: false
+      };
     }
-    const dlUrl = isGoogleSheet
-      ? new URL("/drive/v3/files/" + encodeURIComponent(fileId) + "/export?mimeType=" + encodeURIComponent("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"), GOOGLE_API_ORIGIN)
-      : new URL("/drive/v3/files/" + encodeURIComponent(fileId) + "?alt=media&supportsAllDrives=true", GOOGLE_API_ORIGIN);
-    const fileRes = await fetchImpl(dlUrl.toString(), { headers, signal: abortAfter(20000), redirect: "manual" });
-    if (!fileRes.ok) throw catalogError("EXCEL_DRIVE_FILE_UNAVAILABLE");
-    const bytes = await boundedArrayBuffer(fileRes, AMC_SYNC_MAX_BYTES);
-    const parsed = parseAmcWorkbook(bytes);
-    const sha = createHash("sha256").update(bytes).digest("hex");
+  }
+  if (options.metaOnly) {
+    // Public link cannot cheaply check head metadata without downloading; skip full download on background poll
     return {
+      metaOnly: true,
       fileId,
-      fileName: meta.name || (isGoogleSheet ? "KTM AMC Master (Google Sheet)" : "KTM AMC Master.xlsx"),
-      mimeType: meta.mimeType || "",
-      modifiedTime: meta.modifiedTime || "",
-      remoteChecksum: meta.md5Checksum || sha,
-      bytes,
-      parsed,
-      usedServiceAccount: true
+      fileName: (config && config.fileName) || DEFAULT_AMC_DRIVE_FILE_NAME,
+      mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      modifiedTime: "",
+      remoteChecksum: "",
+      usedServiceAccount: false
     };
   }
-  const exportUrl = "https://docs.google.com/spreadsheets/d/" + encodeURIComponent(fileId) + "/export?format=xlsx";
-  let res = await fetchImpl(exportUrl, { signal: abortAfter(15000), redirect: "manual" });
-  let hops = 0;
-  while (res && res.status >= 300 && res.status < 400 && hops < 4) {
-    const loc = res.headers.get("location");
-    if (!loc || !isAllowedGoogleDownloadUrl(loc)) throw catalogError("EXCEL_DRIVE_FILE_UNAVAILABLE");
-    res = await fetchImpl(loc, { signal: abortAfter(15000), redirect: "manual" });
-    hops += 1;
-  }
-  if (!res || !res.ok) throw catalogError("EXCEL_DRIVE_FILE_UNAVAILABLE");
-  const bytes = await boundedArrayBuffer(res, AMC_SYNC_MAX_BYTES);
-  const parsed = parseAmcWorkbook(bytes);
-  const sha = createHash("sha256").update(bytes).digest("hex");
+  const pub = await fetchPublicGoogleAmcBytes(fileId, fetchImpl);
+  if (!pub) throw catalogError("EXCEL_DRIVE_FILE_UNAVAILABLE");
+  const sha = createHash("sha256").update(pub.bytes).digest("hex");
   return {
     fileId,
-    fileName: "KTM AMC Google Sheet",
-    mimeType: "application/vnd.google-apps.spreadsheet",
-    modifiedTime: res.headers.get("last-modified") || "",
+    fileName: (config && config.fileName) || DEFAULT_AMC_DRIVE_FILE_NAME,
+    mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    modifiedTime: pub.res.headers.get("last-modified") || "",
     remoteChecksum: sha,
-    bytes,
-    parsed,
+    bytes: pub.bytes,
+    parsed: pub.parsed,
     usedServiceAccount: false
   };
 }
@@ -1028,9 +2030,10 @@ export async function pushAmcWorkbookToGoogle(config, data, env = {}, options = 
   if (!metaRes.ok) return { pushed: false, reason: "DRIVE_META_FAILED" };
   const meta = await metaRes.json();
   if (meta.mimeType === "application/vnd.google-apps.spreadsheet") {
-    const { siteRows, taskRows, workRows, auditRows } = buildAmcWorkbookRows(data);
+    const { siteRows, memberRows, taskRows, workRows, auditRows } = buildAmcWorkbookRows(data);
     const valueRanges = [
       { range: "Sites Master!A1", values: siteRows },
+      { range: "Team Members!A1", values: memberRows },
       { range: "Visits & Cleaning!A1", values: taskRows },
       { range: "Work & Photo Log!A1", values: workRows },
       { range: "Audit Trail!A1", values: auditRows }
@@ -1039,7 +2042,7 @@ export async function pushAmcWorkbookToGoogle(config, data, env = {}, options = 
     if (!sheetInfoRes.ok) return { pushed: false, reason: "SHEETS_WRITE_FORBIDDEN" };
     const sheetInfo = await sheetInfoRes.json();
     const existingTitles = new Set((sheetInfo.sheets || []).map((s) => s.properties && s.properties.title));
-    const addRequests = ["Sites Master", "Visits & Cleaning", "Work & Photo Log", "Audit Trail"]
+    const addRequests = ["Sites Master", "Team Members", "Visits & Cleaning", "Work & Photo Log", "Audit Trail"]
       .filter((t) => !existingTitles.has(t))
       .map((title) => ({ addSheet: { properties: { title } } }));
     if (addRequests.length) {
@@ -1051,6 +2054,21 @@ export async function pushAmcWorkbookToGoogle(config, data, env = {}, options = 
         redirect: "manual"
       });
     }
+    await fetchImpl(SHEETS_API_ORIGIN + "/v4/spreadsheets/" + encodeURIComponent(fileId) + "/values:batchClear", {
+      method: "POST",
+      headers: { ...headers, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        ranges: [
+          "Sites Master!A2:Z2500",
+          "Team Members!A2:Z500",
+          "Visits & Cleaning!A2:Z4000",
+          "Work & Photo Log!A2:Z4000",
+          "Audit Trail!A2:Z4000"
+        ]
+      }),
+      signal: abortAfter(10000),
+      redirect: "manual"
+    }).catch(() => null);
     const batchRes = await fetchImpl(SHEETS_API_ORIGIN + "/v4/spreadsheets/" + encodeURIComponent(fileId) + "/values:batchUpdate", {
       method: "POST",
       headers: { ...headers, "Content-Type": "application/json" },
@@ -1059,10 +2077,34 @@ export async function pushAmcWorkbookToGoogle(config, data, env = {}, options = 
       redirect: "manual"
     });
     if (!batchRes.ok) return { pushed: false, reason: "SHEETS_BATCH_WRITE_FAILED" };
-    return { pushed: true, mode: "google_sheets_api", modifiedTime: new Date().toISOString() };
+    const postMetaRes = await fetchImpl(metaUrl.toString(), { headers, signal: abortAfter(8000), redirect: "manual" }).catch(() => null);
+    const postMeta = postMetaRes && postMetaRes.ok ? await postMetaRes.json().catch(() => ({})) : {};
+    return {
+      pushed: true,
+      mode: "google_sheets_api",
+      modifiedTime: postMeta.modifiedTime || new Date().toISOString(),
+      remoteChecksum: postMeta.md5Checksum || postMeta.modifiedTime || ""
+    };
   }
-  const bytes = buildAmcWorkbookBytes(data);
-  const uploadUrl = GOOGLE_API_ORIGIN + "/upload/drive/v3/files/" + encodeURIComponent(fileId) + "?uploadType=media&supportsAllDrives=true";
+  let templateBytes = options.templateBytes || null;
+  if (!templateBytes) {
+    try {
+      const dlUrl = new URL("/drive/v3/files/" + encodeURIComponent(fileId) + "?alt=media&supportsAllDrives=true", GOOGLE_API_ORIGIN);
+      const tplRes = await fetchImpl(dlUrl.toString(), { headers, signal: abortAfter(15000), redirect: "manual" });
+      if (tplRes.ok) templateBytes = await boundedArrayBuffer(tplRes, AMC_SYNC_MAX_BYTES);
+    } catch (_) {
+      templateBytes = null;
+    }
+  }
+  let bytes;
+  if (templateBytes) {
+    try { bytes = patchAmcWorkbookBytes(templateBytes, data); }
+    catch (_) { bytes = buildAmcWorkbookBytes(data); }
+  } else {
+    bytes = buildAmcWorkbookBytes(data);
+  }
+  const uploadUrl = GOOGLE_API_ORIGIN + "/upload/drive/v3/files/" + encodeURIComponent(fileId) +
+    "?uploadType=media&supportsAllDrives=true&fields=id,name,mimeType,modifiedTime,md5Checksum";
   const upRes = await fetchImpl(uploadUrl, {
     method: "PATCH",
     headers: {
@@ -1075,5 +2117,10 @@ export async function pushAmcWorkbookToGoogle(config, data, env = {}, options = 
   });
   if (!upRes.ok) return { pushed: false, reason: "DRIVE_UPLOAD_FORBIDDEN" };
   const upMeta = await upRes.json().catch(() => ({}));
-  return { pushed: true, mode: "drive_media", modifiedTime: upMeta.modifiedTime || new Date().toISOString(), remoteChecksum: upMeta.md5Checksum || "" };
+  return {
+    pushed: true,
+    mode: "drive_media",
+    modifiedTime: upMeta.modifiedTime || new Date().toISOString(),
+    remoteChecksum: upMeta.md5Checksum || ""
+  };
 }

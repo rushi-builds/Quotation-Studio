@@ -509,6 +509,7 @@
     if ($('btnToggleGalleryUpload')) { $('btnToggleGalleryUpload').hidden = !canGalleryWrite(); }
     if ($('btnAmcAdd')) { $('btnAmcAdd').hidden = !canAmcSitesWrite(); }
     if ($('btnAmcAssignTask')) { $('btnAmcAssignTask').hidden = !canAmcTasksAssign(); }
+    if ($('btnAmcQuickSync')) { $('btnAmcQuickSync').hidden = !canAmcSitesWrite() || !(amcExcelSync && amcExcelSync.configured); }
     if ($('navSales')) $('navSales').hidden = !canAnalytics();
     if ($('quoteSubtabReports')) $('quoteSubtabReports').hidden = !canAnalytics();
     if ($('quoteSubtabShare')) $('quoteSubtabShare').hidden = !canExportShare();
@@ -3973,6 +3974,11 @@
   let amcActiveTab = 'sites';
   let amcTabInitialized = false;
   let amcLoadReq = 0;
+  let amcSyncInFlight = false;
+  let amcExcelCheckInFlight = false;
+  let amcWorkbookReturnPending = false;
+  let amcLastRemoteCheckAt = 0;
+  let amcNextManual = false;
 
   const AMC_STATUS_LABELS = {
     active: 'Active',
@@ -4112,63 +4118,136 @@
     ];
   }
 
+  function formatAmcSyncHint(code) {
+    const raw = String(code || '').trim();
+    if (!raw) return '';
+    if (raw === 'EXCEL_DRIVE_FILE_UNAVAILABLE' || raw === 'REMOTE_CHECK_FAILED' || /fetch failed|enotfound|etimedout/i.test(raw)) {
+      return 'Remote check skipped (offline or Drive check pending — click Sync Now to sync)';
+    }
+    if (raw === 'NOT_CONFIGURED') return 'No workbook connected yet';
+    return raw;
+  }
+
   function renderAmcExcelState() {
     const sync = amcExcelSync || {};
     const dot = $('amcSyncDot');
+    const quickDot = $('amcQuickSyncDot');
     const lbl = $('amcSyncBtnLabel');
+    const quickBtn = $('btnAmcQuickSync');
+    const quickTxt = quickBtn && quickBtn.querySelector('span:last-child');
     const banner = $('amcExcelBanner');
     const title = $('amcExcelBannerTitle');
     const sub = $('amcExcelBannerSub');
-    const wbName = sync.fileName || sync.workbookName || 'KTM AMC Workbook';
-    const wbUrl = sync.sourceUrl || sync.workbookUrl || '';
-    if (dot) {
-      dot.className = 'amc-sync-dot ' + (sync.remoteChanged ? 'is-warn' : sync.dashboardChanged ? 'is-info' : sync.configured ? 'is-ok' : '');
+    const wbName = sync.fileName || sync.workbookName || 'KTM-AMC-Sites-backend-system.xlsx';
+    const wbUrl = sync.driveEditUrl || sync.sourceUrl || sync.workbookUrl || '';
+    const isSyncedClean = Boolean(sync.configured && sync.lastSyncedAt && !sync.remoteChanged && !sync.dashboardChanged && sync.status === 'synced');
+    const dotClass = 'amc-sync-dot ' + (sync.remoteChanged ? 'is-warn' : sync.dashboardChanged ? 'is-info' : sync.configured ? 'is-ok' : '');
+    if (dot) dot.className = dotClass;
+    if (quickDot) quickDot.className = dotClass;
+    if (quickBtn) {
+      quickBtn.hidden = !sync.configured || !canAmcSitesWrite();
+      quickBtn.disabled = amcSyncInFlight;
+    }
+    if (quickTxt) {
+      quickTxt.textContent = amcSyncInFlight ? 'Syncing…'
+        : amcExcelCheckInFlight ? 'Checking…'
+        : sync.remoteChanged ? 'Sync Updates'
+        : sync.dashboardChanged ? 'Push Updates'
+        : 'Sync Drive';
     }
     if (lbl) {
-      lbl.textContent = sync.remoteChanged ? 'Excel updated · Sync'
-        : sync.dashboardChanged ? 'AMC Excel · Push ready'
-        : sync.configured ? 'AMC Excel Synced'
+      lbl.textContent = amcSyncInFlight ? 'Syncing…'
+        : amcExcelCheckInFlight ? 'Checking…'
+        : sync.remoteChanged ? 'Excel updated · Sync now'
+        : sync.dashboardChanged ? 'Dashboard updated · Sync now'
+        : isSyncedClean ? 'System up to date'
+        : sync.configured ? 'Sync needed'
         : 'AMC Excel Sync';
     }
+    const setDriveLink = (el) => {
+      if (!el) return;
+      if (sync.configured && wbUrl) {
+        el.href = wbUrl;
+        el.hidden = false;
+      } else {
+        el.removeAttribute('href');
+        el.hidden = true;
+      }
+    };
+    setDriveLink($('amcExcelDriveLink'));
+    setDriveLink($('amcExcelDialogDriveLink'));
     if (banner) {
       const showBanner = !!(sync.configured || sync.remoteChanged || sync.dashboardChanged);
       banner.hidden = !showBanner;
       banner.classList.toggle('is-warn', !!sync.remoteChanged);
       banner.classList.toggle('is-info', !sync.remoteChanged && !!sync.dashboardChanged);
       if (title) {
-        title.textContent = sync.remoteChanged
-          ? 'Excel updated · Please sync'
-          : sync.dashboardChanged
-            ? 'Dashboard updated since last Excel sync'
-            : 'Separate AMC Sheet connected: ' + wbName;
+        title.textContent = amcSyncInFlight
+          ? 'Syncing two-way with ' + wbName + '…'
+          : amcExcelCheckInFlight
+            ? 'Checking Google Drive workbook (' + wbName + ')…'
+            : sync.remoteChanged
+              ? 'Excel updated · Sync now (' + wbName + ')'
+              : sync.dashboardChanged
+                ? 'Dashboard updated · Ready to sync two-way (' + wbName + ')'
+                : isSyncedClean
+                  ? 'System up to date · ' + wbName
+                  : 'Sync needed · Connected to ' + wbName;
       }
       if (sub) {
         const parts = [];
         if (sync.lastSyncedAt) parts.push('Last sync: ' + sync.lastSyncedAt.replace('T', ' ').slice(0, 16));
+        else if (sync.isDefaultDrive) parts.push('Auto-connected KTM AMC Master');
         if (sync.lastSyncSummary) parts.push(sync.lastSyncSummary);
-        if (sync.errorHint || sync.lastError) parts.push('Warning: ' + (sync.errorHint || sync.lastError));
+        const hint = formatAmcSyncHint(sync.errorHint || sync.lastError);
+        if (hint) parts.push(hint);
         sub.textContent = parts.join(' · ') || 'Dedicated to AMC Sites & Visits only (separate from Quotation Catalogue).';
       }
-      if ($('btnAmcBannerSync')) $('btnAmcBannerSync').hidden = !sync.configured || !canAmcSitesWrite();
+      if ($('btnAmcBannerSync')) {
+        $('btnAmcBannerSync').hidden = !sync.configured || !canAmcSitesWrite();
+        $('btnAmcBannerSync').disabled = amcSyncInFlight;
+        $('btnAmcBannerSync').textContent = amcSyncInFlight ? 'Syncing…'
+          : sync.remoteChanged ? 'Sync Updates'
+          : sync.dashboardChanged ? 'Push Now'
+          : 'Sync Now';
+      }
     }
     const modalState = $('amcExcelStatusState');
     const modalMeta = $('amcExcelStatusMeta');
     if (modalState) {
-      modalState.textContent = sync.remoteChanged
-        ? 'Excel Sheet has new updates — Sync recommended'
-        : sync.dashboardChanged
-          ? 'Dashboard has new edits — Two-way Sync or Export .xlsx'
-          : sync.configured
-            ? 'Connected & up to date (' + wbName + ')'
-            : 'Not linked to a Google Sheet yet (Local Excel .xlsx backup & upload ready anytime)';
+      modalState.textContent = amcSyncInFlight
+        ? 'Syncing two-way with ' + wbName + '…'
+        : amcExcelCheckInFlight
+          ? 'Checking ' + wbName + ' for updates…'
+          : sync.remoteChanged
+            ? 'Excel updated · Click Two-Way Sync Now to pull & align'
+            : sync.dashboardChanged
+              ? 'Dashboard updated · Click Two-Way Sync Now to push'
+              : isSyncedClean
+                ? 'System up to date with ' + wbName
+                : sync.configured
+                  ? 'Sync needed — connected to ' + wbName
+                  : 'Disconnected (Download .xlsx backup or Reconnect Default Drive anytime)';
     }
     if (modalMeta) {
+      const hint = formatAmcSyncHint(sync.errorHint || sync.lastError);
       modalMeta.textContent = [
         sync.lastSyncedAt ? 'Last Synced: ' + sync.lastSyncedAt.replace('T', ' ').slice(0, 19) : '',
         sync.lastExportedAt ? 'Last Exported: ' + sync.lastExportedAt.replace('T', ' ').slice(0, 19) : '',
         sync.lastSyncSummary || '',
-        (sync.errorHint || sync.lastError) ? 'Error: ' + (sync.errorHint || sync.lastError) : ''
-      ].filter(Boolean).join(' · ') || 'Ready to import, export, or link your separate AMC Google Sheet.';
+        sync.configured && !sync.writablePush ? 'Two-way pull active · Download .xlsx or share file with Service Account for direct Drive push' : '',
+        hint
+      ].filter(Boolean).join(' · ') || 'Ready to sync two-way with Google Drive or export/import Excel (.xlsx).';
+    }
+    if ($('btnAmcExcelSyncNow')) {
+      $('btnAmcExcelSyncNow').disabled = !sync.configured || amcSyncInFlight || !canAmcSitesWrite();
+      $('btnAmcExcelSyncNow').textContent = amcSyncInFlight ? 'Syncing…' : 'Two-Way Sync Now';
+    }
+    if ($('btnAmcExcelReconnectDefault')) {
+      $('btnAmcExcelReconnectDefault').hidden = !(sync.disconnected || (!sync.isDefaultDrive && canAmcSitesWrite()));
+    }
+    if ($('amcExcelManualDetails') && !sync.configured && sync.disconnected) {
+      $('amcExcelManualDetails').open = true;
     }
     if ($('amcExcelUrl') && wbUrl && document.activeElement !== $('amcExcelUrl')) {
       $('amcExcelUrl').value = wbUrl;
@@ -4461,7 +4540,26 @@
     }
   }
 
-  async function refreshAmcPanel() {
+  async function checkAmcExcelStatus(forceCheck = false) {
+    if (amcSyncInFlight || amcExcelCheckInFlight) return null;
+    if (!amcExcelSync || !amcExcelSync.configured) return null;
+    if (!forceCheck && Date.now() - amcLastRemoteCheckAt < 5000) return amcExcelSync;
+    amcExcelCheckInFlight = true;
+    renderAmcExcelState();
+    try {
+      const st = await api.getAmcExcelStatus(true);
+      amcLastRemoteCheckAt = Date.now();
+      if (st && st.excelSync) amcExcelSync = st.excelSync;
+      return amcExcelSync;
+    } catch (_) {
+      return null;
+    } finally {
+      amcExcelCheckInFlight = false;
+      renderAmcExcelState();
+    }
+  }
+
+  async function refreshAmcPanel(skipAutoCheck = false) {
     const body = $('amcTableBody');
     const reqId = ++amcLoadReq;
     try {
@@ -4488,10 +4586,8 @@
       renderAmcTasks();
       renderAmcOverview();
       renderAmcReportsAndAudit();
-      if (amcExcelSync && amcExcelSync.configured) {
-        api.getAmcExcelStatus(true).then((st) => {
-          if (st && st.excelSync) { amcExcelSync = st.excelSync; renderAmcExcelState(); }
-        }).catch(() => {});
+      if (!skipAutoCheck && amcExcelSync && amcExcelSync.configured) {
+        checkAmcExcelStatus(false);
       }
     } catch (err) {
       if (reqId !== amcLoadReq) return;
@@ -4538,10 +4634,29 @@
     }
   }
 
+  function amcLifecycleFromLabel(amcLbl) {
+    const v = String(amcLbl || '').trim();
+    if (v === 'Active') return 'active';
+    if (v === 'Expired') return 'expired';
+    if (v === 'Needs verification') return 'pending_renewal';
+    if (v === 'Paused' || v === 'No AMC') return 'paused';
+    return 'active';
+  }
+
+  function amcLabelFromLifecycle(statusCode) {
+    const v = String(statusCode || '').trim();
+    if (v === 'active') return 'Active';
+    if (v === 'expired' || v === 'completed') return 'Expired';
+    if (v === 'pending_renewal') return 'Needs verification';
+    if (v === 'paused') return 'Paused';
+    return 'Active';
+  }
+
   async function openAmcDialog(contract) {
     const dlg = $('amcDialog');
     if (!dlg) return;
     editingAmcId = contract ? contract.id : null;
+    amcNextManual = Boolean(contract && contract.nextServiceAt);
     if ($('amcDialogTitle')) $('amcDialogTitle').textContent = contract ? 'Edit AMC Site / Contract' : 'Add AMC Site / Contract';
     fillAmcProposalSelect(contract ? contract.proposalId : '');
     if ($('amcSiteCode')) $('amcSiteCode').value = contract ? (contract.siteCode || '') : '';
@@ -4551,17 +4666,21 @@
     if ($('amcLocation')) $('amcLocation').value = contract ? (contract.location || '') : '';
     if ($('amcCapacity')) $('amcCapacity').value = contract ? (contract.capacityKw || '') : '';
     if ($('amcSubsidy')) $('amcSubsidy').value = (contract && contract.subsidy) || 'Non-subsidy';
-    if ($('amcAmcStatus')) $('amcAmcStatus').value = (contract && contract.amcStatus) || 'Active';
-    if ($('amcServiceScope')) $('amcServiceScope').value = (contract && contract.serviceScope) || 'Cleaning + Visit';
-    if ($('amcVisitFreq')) $('amcVisitFreq').value = (contract && contract.visitFreq) || 'Quarterly';
-    if ($('amcPlan')) $('amcPlan').value = (contract && contract.planType) || 'Comprehensive';
-    if ($('amcStatus')) $('amcStatus').value = (contract && contract.status) || 'active';
+    const initialAmcStatus = (contract && contract.amcStatus) || 'Active';
+    if ($('amcAmcStatus')) $('amcAmcStatus').value = initialAmcStatus;
+    const initialScope = (contract && contract.serviceScope) || 'Cleaning + Visit';
+    if ($('amcServiceScope')) $('amcServiceScope').value = initialScope;
+    const initialFreq = (contract && contract.visitFreq) || 'Quarterly';
+    if ($('amcVisitFreq')) $('amcVisitFreq').value = initialFreq;
+    if ($('amcPlan')) $('amcPlan').value = (contract && contract.planType) || (initialScope.includes('Only visit') ? 'Preventive' : 'Comprehensive');
+    if ($('amcStatus')) $('amcStatus').value = (contract && contract.status) || amcLifecycleFromLabel(initialAmcStatus);
     const today = new Date().toISOString().slice(0, 10);
-    const nextYear = amcAddDaysIso(today, 365);
-    const nextQuarter = amcAddDaysIso(today, 90);
-    if ($('amcStart')) $('amcStart').value = (contract && contract.startDate) || today;
+    const startVal = (contract && contract.startDate) || today;
+    const nextYear = amcAddDaysIso(startVal, 365);
+    const suggestedNext = amcSuggestNextDate(startVal, initialFreq);
+    if ($('amcStart')) $('amcStart').value = startVal;
     if ($('amcEnd')) $('amcEnd').value = (contract && contract.endDate) || nextYear;
-    if ($('amcNextService')) $('amcNextService').value = (contract && contract.nextServiceAt) || nextQuarter;
+    if ($('amcNextService')) $('amcNextService').value = (contract && contract.nextServiceAt) || suggestedNext;
     await fillMemberDropdown($('amcAssigned'), contract ? contract.assignedTo : '', contract ? contract.assignedName : '');
     if ($('amcNotes')) $('amcNotes').value = contract ? (contract.notes || '') : '';
     if ($('amcMsg')) $('amcMsg').textContent = '';
@@ -4598,7 +4717,7 @@
       serviceScope: ($('amcServiceScope') && $('amcServiceScope').value) || 'Cleaning + Visit',
       visitFreq: ($('amcVisitFreq') && $('amcVisitFreq').value) || 'Quarterly',
       planType: ($('amcPlan') && $('amcPlan').value) || 'Comprehensive',
-      status: ($('amcStatus') && $('amcStatus').value) || 'active',
+      status: ($('amcStatus') && $('amcStatus').value) || amcLifecycleFromLabel(amcStatusVal),
       startDate: ($('amcStart') && $('amcStart').value) || null,
       endDate: ($('amcEnd') && $('amcEnd').value) || null,
       nextServiceAt: ($('amcNextService') && $('amcNextService').value) || null,
@@ -4633,16 +4752,16 @@
     if ($('amcTaskDialogTitle')) $('amcTaskDialogTitle').textContent = task ? 'Edit Visit / Cleaning Assignment' : 'Assign Visit / Cleaning';
     const siteSel = $('amcTaskSite');
     if (siteSel) {
-      siteSel.innerHTML = amcContracts.map((s) => (
+      siteSel.innerHTML = amcContracts.length ? amcContracts.map((s) => (
         '<option value="' + escapeHtml(s.id) + '">' +
           escapeHtml((s.siteCode ? s.siteCode + ' · ' : '') + (s.siteName || s.customerName) + (s.location ? ' (' + s.location + ')' : '')) +
         '</option>'
-      )).join('');
+      )).join('') : '<option value="">No sites available yet</option>';
       const targetSite = (task && task.siteId) || preselectedSiteId || (amcContracts[0] && amcContracts[0].id) || '';
       if (targetSite) siteSel.value = targetSite;
-      siteSel.disabled = !!task;
+      siteSel.disabled = !!task || !amcContracts.length;
     }
-    const updateTaskTypeScope = () => {
+    const updateTaskTypeScope = (applyDefaultEngineer = false) => {
       const sid = $('amcTaskSite') && $('amcTaskSite').value;
       const site = amcContracts.find((s) => s.id === sid);
       const onlyVisit = amcSiteIsOnlyVisit(site);
@@ -4654,18 +4773,29 @@
         if (onlyVisit) typeSel.value = 'Visit';
       }
       if (hint) {
-        hint.textContent = onlyVisit
-          ? 'Site scope is "Only visit – No cleaning". Cleaning tasks are blocked for this site.'
-          : (site && site.visitFreq ? 'Visit frequency: ' + site.visitFreq : '');
+        const parts = [];
+        if (onlyVisit) {
+          parts.push('Site scope is "Only visit – No cleaning". Cleaning tasks are blocked for this site.');
+        } else if (site && site.visitFreq && site.visitFreq !== 'Not set') {
+          parts.push('Visit frequency: ' + site.visitFreq);
+        }
+        if (site && site.nextServiceAt) parts.push('Next scheduled visit: ' + site.nextServiceAt);
+        hint.textContent = parts.join(' · ');
+      }
+      if (applyDefaultEngineer && !task && site && $('amcTaskAssignee')) {
+        fillMemberDropdown($('amcTaskAssignee'), site.assignedTo || '', site.assignedName || '');
       }
     };
     if ($('amcTaskType')) $('amcTaskType').value = (task && (task.type || task.taskType)) || 'Cleaning';
     if ($('amcTaskDate')) $('amcTaskDate').value = (task && (task.scheduledDate || task.plannedDate)) || new Date().toISOString().slice(0, 10);
-    await fillMemberDropdown($('amcTaskAssignee'), task ? task.assignedTo : '', task ? task.assignedName : '');
+    const initialSite = amcContracts.find((s) => s.id === ((task && task.siteId) || preselectedSiteId || (amcContracts[0] && amcContracts[0].id)));
+    const preAssignedTo = task ? (task.assignedTo || '') : (initialSite && initialSite.assignedTo) || '';
+    const preAssignedName = task ? (task.assignedName || '') : (initialSite && initialSite.assignedName) || '';
+    await fillMemberDropdown($('amcTaskAssignee'), preAssignedTo, preAssignedName);
     if ($('amcTaskNotes')) $('amcTaskNotes').value = (task && task.notes) || '';
     if ($('amcTaskMsg')) $('amcTaskMsg').textContent = '';
-    if ($('amcTaskSite')) $('amcTaskSite').onchange = updateTaskTypeScope;
-    updateTaskTypeScope();
+    if ($('amcTaskSite')) $('amcTaskSite').onchange = () => updateTaskTypeScope(true);
+    updateTaskTypeScope(false);
     if (typeof dlg.showModal === 'function') dlg.showModal();
     else dlg.setAttribute('open', '');
   }
@@ -4925,13 +5055,7 @@
     renderAmcExcelState();
     if (typeof dlg.showModal === 'function') dlg.showModal();
     else dlg.setAttribute('open', '');
-    try {
-      const st = await api.getAmcExcelStatus(true);
-      if (st && st.excelSync) {
-        amcExcelSync = st.excelSync;
-        renderAmcExcelState();
-      }
-    } catch (_) {}
+    await checkAmcExcelStatus(true);
   }
 
   async function onAmcAction(ev) {
@@ -5070,32 +5194,71 @@
       } catch (err) { toast(err.message || 'Excel export failed', 'err'); }
     };
     const doExcelSync = async () => {
+      if (amcSyncInFlight) return;
+      amcSyncInFlight = true;
+      renderAmcExcelState();
       try {
-        if ($('amcExcelMsg')) $('amcExcelMsg').textContent = 'Running two-way AMC sync…';
+        if ($('amcExcelMsg')) $('amcExcelMsg').textContent = 'Syncing two-way with Google Drive…';
         const res = await api.syncAmcExcel({});
+        amcLastRemoteCheckAt = Date.now();
         if (res && res.excelSync) amcExcelSync = res.excelSync;
-        renderAmcExcelState();
-        toast((res && res.excelSync && res.excelSync.lastSyncSummary) || 'AMC Excel synced', 'ok');
-        if ($('amcExcelMsg')) $('amcExcelMsg').textContent = (res && res.excelSync && res.excelSync.lastSyncSummary) || 'Sync complete.';
-        await refreshAmcPanel();
+        const rawSummary = (res && res.excelSync && res.excelSync.lastSyncSummary) || 'AMC Google Drive sync complete';
+        const isClean = amcExcelSync && !amcExcelSync.remoteChanged && !amcExcelSync.dashboardChanged && amcExcelSync.status === 'synced';
+        const msg = isClean ? ('System up to date · ' + rawSummary) : rawSummary;
+        toast(msg, 'ok');
+        if ($('amcExcelMsg')) $('amcExcelMsg').textContent = msg;
+        await refreshAmcPanel(true);
       } catch (err) {
         if ($('amcExcelMsg')) $('amcExcelMsg').textContent = err.message || 'Sync failed';
         toast(err.message || 'Sync failed', 'err');
+      } finally {
+        amcSyncInFlight = false;
+        renderAmcExcelState();
       }
     };
+    const markDriveReturnPending = () => {
+      amcWorkbookReturnPending = true;
+    };
+    $('amcExcelDriveLink')?.addEventListener('click', markDriveReturnPending);
+    $('amcExcelDialogDriveLink')?.addEventListener('click', markDriveReturnPending);
+    const checkOnReturn = () => {
+      if (document.hidden) return;
+      const onAmc = $('panel-amc')?.classList.contains('on');
+      if (amcWorkbookReturnPending || onAmc) {
+        const force = amcWorkbookReturnPending;
+        amcWorkbookReturnPending = false;
+        checkAmcExcelStatus(force);
+      }
+    };
+    window.addEventListener('focus', checkOnReturn);
+    document.addEventListener('visibilitychange', checkOnReturn);
     $('btnAmcExportSitesCsv')?.addEventListener('click', () => doDownloadCsv('sites', 'ktm-amc-sites.csv'));
     $('btnAmcExportTasksCsv')?.addEventListener('click', () => doDownloadCsv('tasks', 'ktm-amc-tasks.csv'));
     $('btnAmcDownloadXlsx')?.addEventListener('click', doDownloadXlsx);
     $('btnAmcBannerExport')?.addEventListener('click', doDownloadXlsx);
     $('btnAmcExcelDownload')?.addEventListener('click', doDownloadXlsx);
+    $('btnAmcQuickSync')?.addEventListener('click', doExcelSync);
     $('btnAmcBannerSync')?.addEventListener('click', doExcelSync);
     $('btnAmcExcelSyncNow')?.addEventListener('click', doExcelSync);
     $('amcExcelClose')?.addEventListener('click', () => closeDialog('amcExcelDialog'));
+    $('btnAmcExcelReconnectDefault')?.addEventListener('click', async () => {
+      try {
+        const res = await api.saveAmcExcelConfig({ reconnectDefault: true, checkNow: true });
+        if (res && res.excelSync) amcExcelSync = res.excelSync;
+        if ($('amcExcelManualDetails')) $('amcExcelManualDetails').open = false;
+        renderAmcExcelState();
+        toast('Reconnected default Google Drive workbook', 'ok');
+        if ($('amcExcelMsg')) $('amcExcelMsg').textContent = 'Reconnected KTM-AMC-Sites-backend-system.xlsx.';
+      } catch (err) {
+        if ($('amcExcelMsg')) $('amcExcelMsg').textContent = err.message || 'Could not reconnect default Drive workbook';
+      }
+    });
     $('btnAmcExcelSaveCfg')?.addEventListener('click', async () => {
       try {
         const res = await api.saveAmcExcelConfig({
           sourceUrl: ($('amcExcelUrl') && $('amcExcelUrl').value || '').trim(),
-          fileName: ($('amcExcelName') && $('amcExcelName').value || '').trim()
+          fileName: ($('amcExcelName') && $('amcExcelName').value || '').trim(),
+          checkNow: true
         });
         if (res && res.excelSync) amcExcelSync = res.excelSync;
         renderAmcExcelState();
@@ -5107,10 +5270,14 @@
     });
     $('btnAmcExcelCheck')?.addEventListener('click', async () => {
       try {
-        const res = await api.getAmcExcelStatus(true);
-        if (res && res.excelSync) amcExcelSync = res.excelSync;
-        renderAmcExcelState();
-        toast(amcExcelSync.remoteChanged ? 'Excel updated · Please sync' : 'Checked remote sheet', 'ok');
+        const sync = await checkAmcExcelStatus(true);
+        const msg = !sync ? 'Could not reach Google Drive right now'
+          : sync.remoteChanged ? 'Excel updated · Click Two-Way Sync Now'
+          : sync.dashboardChanged ? 'Dashboard updated · Click Two-Way Sync Now to push'
+          : sync.status === 'synced' ? 'System up to date with remote workbook'
+          : 'Sync needed';
+        toast(msg, sync && !sync.remoteChanged && !sync.dashboardChanged && sync.status === 'synced' ? 'ok' : 'info');
+        if ($('amcExcelMsg')) $('amcExcelMsg').textContent = msg;
       } catch (err) {
         if ($('amcExcelMsg')) $('amcExcelMsg').textContent = err.message || 'Check failed';
       }
@@ -5125,6 +5292,46 @@
         toast('Disconnected AMC Google Sheet', 'ok');
       } catch (err) { toast(err.message || 'Could not disconnect', 'err'); }
     });
+    $('amcAmcStatus')?.addEventListener('change', () => {
+      if ($('amcStatus') && $('amcAmcStatus')) {
+        $('amcStatus').value = amcLifecycleFromLabel($('amcAmcStatus').value);
+      }
+    });
+    $('amcStatus')?.addEventListener('change', () => {
+      if ($('amcAmcStatus') && $('amcStatus')) {
+        $('amcAmcStatus').value = amcLabelFromLifecycle($('amcStatus').value);
+      }
+    });
+    $('amcServiceScope')?.addEventListener('change', () => {
+      const scopeEl = $('amcServiceScope');
+      const planEl = $('amcPlan');
+      if (!scopeEl || !planEl) return;
+      if (scopeEl.value.includes('Only visit')) planEl.value = 'Preventive';
+      else if (planEl.value === 'Preventive') planEl.value = 'Comprehensive';
+    });
+    $('amcPlan')?.addEventListener('change', () => {
+      const scopeEl = $('amcServiceScope');
+      const planEl = $('amcPlan');
+      if (!scopeEl || !planEl) return;
+      if (planEl.value === 'Preventive') scopeEl.value = 'Only visit – No cleaning';
+      else if (scopeEl.value.includes('Only visit')) scopeEl.value = 'Cleaning + Visit';
+    });
+    $('amcNextService')?.addEventListener('change', () => { amcNextManual = true; });
+    const updateSuggestedSchedule = () => {
+      const startEl = $('amcStart');
+      const freqEl = $('amcVisitFreq');
+      const endEl = $('amcEnd');
+      const nextEl = $('amcNextService');
+      const startVal = (startEl && startEl.value) || new Date().toISOString().slice(0, 10);
+      if (!editingAmcId && endEl && startEl && startEl.value) {
+        endEl.value = amcAddDaysIso(startVal, 365);
+      }
+      if (!amcNextManual && nextEl && freqEl) {
+        nextEl.value = amcSuggestNextDate(startVal, freqEl.value);
+      }
+    };
+    $('amcVisitFreq')?.addEventListener('change', updateSuggestedSchedule);
+    $('amcStart')?.addEventListener('change', updateSuggestedSchedule);
     $('amcExcelUploadFile')?.addEventListener('change', async (ev) => {
       const file = ev.target.files && ev.target.files[0];
       ev.target.value = '';

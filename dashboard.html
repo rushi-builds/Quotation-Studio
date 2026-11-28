@@ -848,6 +848,10 @@
                 <p class="sub">Central 81-site master, cleaning &amp; visit tracking, field photo logs, PDF customer reports, and separate AMC Excel sync.</p>
               </div>
               <div class="topbar-actions amc-top-actions">
+                <button type="button" id="btnAmcQuickSync" class="btn btn-secondary" hidden>
+                  <span class="amc-sync-dot is-ok" id="amcQuickSyncDot" aria-hidden="true"></span>
+                  <span>Sync Drive</span>
+                </button>
                 <button type="button" id="btnAmcExcelSync" class="btn btn-secondary">
                   <span class="amc-sync-dot" id="amcSyncDot" aria-hidden="true"></span>
                   <span id="amcSyncBtnLabel">AMC Excel Sync</span>
@@ -858,11 +862,12 @@
             </div>
             <div id="amcExcelBanner" class="amc-excel-banner" hidden>
               <div class="amc-excel-banner-copy">
-                <strong id="amcExcelBannerTitle">AMC Excel Sync</strong>
+                <strong id="amcExcelBannerTitle">Google Drive connected: KTM-AMC-Sites-backend-system.xlsx</strong>
                 <span id="amcExcelBannerSub" class="micro muted"></span>
               </div>
               <div class="amc-excel-banner-actions">
                 <button type="button" id="btnAmcBannerSync" class="btn btn-primary btn-sm">Sync Now</button>
+                <a id="amcExcelDriveLink" class="btn btn-ghost btn-sm" href="#" target="_blank" rel="noopener" hidden>Open in Drive ↗</a>
                 <button type="button" id="btnAmcBannerExport" class="btn btn-secondary btn-sm">Download .xlsx</button>
                 <button type="button" id="btnAmcBannerConfig" class="btn btn-ghost btn-sm">Sheet settings</button>
               </div>
@@ -2202,19 +2207,15 @@
       <h2>AMC Excel &amp; Google Sheet Sync</h2>
       <p class="sub">Dedicated workbook sync strictly for AMC Sites, Visits &amp; Field Logs — kept completely separate from the Quotation Equipment Catalogue.</p>
       <div class="amc-excel-status-box" id="amcExcelStatusBox">
-        <strong id="amcExcelStatusState">Checking sync state…</strong>
-        <div class="micro muted" id="amcExcelStatusMeta"></div>
-      </div>
-      <div class="amc-form-grid" style="margin-top:12px;">
-        <label style="grid-column:1 / -1;">Google Sheet Link or Google Drive File ID (Separate AMC Workbook)
-          <input type="text" id="amcExcelUrl" class="input" placeholder="https://docs.google.com/spreadsheets/d/... or Drive File ID" />
-        </label>
-        <label style="grid-column:1 / -1;">Workbook Label (Optional)
-          <input type="text" id="amcExcelName" class="input" placeholder="e.g. KTM AMC Master 2026" />
-        </label>
+        <div class="amc-excel-status-row">
+          <div>
+            <strong id="amcExcelStatusState">Checking sync state…</strong>
+            <div class="micro muted" id="amcExcelStatusMeta"></div>
+          </div>
+          <a id="amcExcelDialogDriveLink" class="btn btn-secondary btn-sm" href="#" target="_blank" rel="noopener" hidden>Open Workbook ↗</a>
+        </div>
       </div>
       <div class="dc-actions" style="justify-content:flex-start;flex-wrap:wrap;gap:8px;margin-top:12px;">
-        <button type="button" id="btnAmcExcelSaveCfg" class="btn btn-secondary">Save Sheet Link</button>
         <button type="button" id="btnAmcExcelSyncNow" class="btn btn-primary">Two-Way Sync Now</button>
         <button type="button" id="btnAmcExcelCheck" class="btn btn-secondary">Check Updates</button>
         <button type="button" id="btnAmcExcelDownload" class="btn btn-secondary">Download .xlsx Backup</button>
@@ -2222,8 +2223,23 @@
           Upload Updated .xlsx / .csv
           <input type="file" id="amcExcelUploadFile" accept=".xlsx,.xlsm,.xls,.csv" hidden />
         </label>
-        <button type="button" id="btnAmcExcelDisconnect" class="btn btn-ghost">Disconnect</button>
+        <button type="button" id="btnAmcExcelReconnectDefault" class="btn btn-secondary" hidden>Reconnect Default Drive</button>
       </div>
+      <details id="amcExcelManualDetails" class="amc-excel-details">
+        <summary>Custom Google Sheet / Drive File Override (Optional)</summary>
+        <div class="amc-form-grid" style="margin-top:10px;">
+          <label style="grid-column:1 / -1;">Google Sheet Link or Google Drive File ID (Separate AMC Workbook)
+            <input type="text" id="amcExcelUrl" class="input" placeholder="https://drive.google.com/file/d/... or Drive File ID" />
+          </label>
+          <label style="grid-column:1 / -1;">Workbook Label (Optional)
+            <input type="text" id="amcExcelName" class="input" placeholder="e.g. KTM-AMC-Sites-backend-system.xlsx" />
+          </label>
+        </div>
+        <div class="dc-actions" style="justify-content:flex-start;flex-wrap:wrap;gap:8px;margin-top:10px;">
+          <button type="button" id="btnAmcExcelSaveCfg" class="btn btn-secondary btn-sm">Use Custom Link</button>
+          <button type="button" id="btnAmcExcelDisconnect" class="btn btn-ghost btn-sm">Disconnect</button>
+        </div>
+      </details>
       <p id="amcExcelMsg" class="micro" role="status" style="margin-top:8px;"></p>
     </dialog>
 
