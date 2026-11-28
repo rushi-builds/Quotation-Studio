@@ -16,6 +16,15 @@
 <link rel="icon" type="image/png" sizes="192x192" href="/assets/images/app-icon-192.png">
 <link rel="apple-touch-icon" sizes="180x180" href="/assets/images/apple-touch-icon.png">
 <link rel="stylesheet" href="/assets/css/field.css">
+<script>
+  /* Paint the saved theme before the first frame so a dark-theme phone never
+     flashes white on open. */
+  try {
+    var t = localStorage.getItem('ktmFieldTheme') || 'system';
+    if (t === 'system') t = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+    document.documentElement.setAttribute('data-theme', t === 'dark' ? 'dark' : 'light');
+  } catch (e) {}
+</script>
 </head>
 <body>
 
@@ -39,10 +48,13 @@
 <section id="app" hidden>
   <header class="topbar">
     <div class="topbar-brand">
-      <span class="logo-chip"><span class="logo-mark sm"><img src="/assets/images/ktm-logo-field-trim.png" alt="KTM Energy Experts"></span></span>
+      <span class="logo-orb"><img src="/assets/images/ktm-logo-field-trim.png" alt="KTM Energy Experts"></span>
       <span class="brand-sub">Field</span>
     </div>
-    <button id="userChip" class="user-chip" type="button"><span id="userName">…</span><span class="caret">▾</span></button>
+    <button id="userChip" class="user-chip" type="button" aria-label="Profile and settings">
+      <span class="avatar" id="userAvatar">–</span>
+      <span class="user-name" id="userName">…</span>
+    </button>
   </header>
 
   <div id="netbar" class="netbar" hidden></div>
@@ -87,6 +99,51 @@
     </header>
     <div id="sheetBody" class="sheet-body"></div>
     <footer id="sheetActions" class="sheet-actions"></footer>
+  </div>
+</div>
+
+<div id="profile" class="sheet" hidden>
+  <div class="sheet-bg" data-close></div>
+  <div class="sheet-card" role="dialog" aria-modal="true" aria-labelledby="profileName">
+    <header class="sheet-head">
+      <div class="profile-hero">
+        <span class="avatar lg" id="profileAvatar">–</span>
+        <div>
+          <h2 id="profileName">…</h2>
+          <p class="muted" id="profileEmail"></p>
+          <span class="pill-role" id="profileRole"></span>
+        </div>
+      </div>
+      <button class="icon-btn" type="button" data-close aria-label="Close">✕</button>
+    </header>
+    <div class="sheet-body">
+      <div class="pform">
+        <label>Name<input id="pfName" type="text" maxlength="120" autocomplete="name"></label>
+        <label>Phone<input id="pfPhone" type="tel" inputmode="tel" maxlength="30" autocomplete="tel" placeholder="+91 …"></label>
+        <label>Email<input id="pfEmail" type="email" readonly></label>
+      </div>
+
+      <div class="psection">
+        <p class="label-sm">Theme</p>
+        <div class="seg" id="pfTheme">
+          <button type="button" data-theme="system">System</button>
+          <button type="button" data-theme="light">Light</button>
+          <button type="button" data-theme="dark">Dark</button>
+        </div>
+      </div>
+
+      <label class="switch"><span>Email notifications</span><input id="pfMail" type="checkbox"></label>
+
+      <div class="plinks">
+        <a class="plink" href="/dashboard.html" target="_blank" rel="noopener"><span>Office dashboard</span><small>same account</small></a>
+        <button class="plink" id="pfInstall" type="button"><span>Install on this phone</span><small>home screen</small></button>
+        <button class="plink" id="pfCopy" type="button"><span>Copy app link</span><small>share with the team</small></button>
+      </div>
+    </div>
+    <footer class="sheet-actions">
+      <button class="btn primary" id="pfSave" type="button">Save profile</button>
+      <button class="btn ghost" id="pfSignout" type="button">Sign out</button>
+    </footer>
   </div>
 </div>
 

@@ -9,6 +9,67 @@
   var CACHE_KEY = 'ktmFieldCache.v1';
   var QUEUE_KEY = 'ktmFieldQueue.v1';
   var MAX_PHOTOS = 6;
+  var THEME_KEY = 'ktmFieldTheme';
+  /* One colour per person, picked from their name, so the avatar in the header
+     is stable without storing anything: RD is always the same red for Rushikesh. */
+  var AVATAR_COLORS = ['#F2811D', '#2E6FD9', '#7B3FE4', '#0E9F6E', '#D9455F', '#0B8AA8', '#B8791A', '#5B5BD6'];
+
+  function systemPrefersDark() {
+    return !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+  }
+  function resolvedTheme(pref) {
+    if (pref === 'dark' || pref === 'light') return pref;
+    return systemPrefersDark() ? 'dark' : 'light';
+  }
+  function paintThemeSeg() {
+    var seg = $('#pfTheme');
+    if (!seg) return;
+    var active = state.theme || 'system';
+    Array.prototype.forEach.call(seg.querySelectorAll('button'), function (b) {
+      b.classList.toggle('on', b.getAttribute('data-theme') === active);
+    });
+  }
+  function applyTheme(pref) {
+    var next = pref || 'system';
+    state.theme = next;
+    try { localStorage.setItem(THEME_KEY, next); } catch (_) {}
+    document.documentElement.setAttribute('data-theme', resolvedTheme(next));
+    paintThemeSeg();
+  }
+  function readThemePref() {
+    try { return localStorage.getItem(THEME_KEY) || 'system'; } catch (_) { return 'system'; }
+  }
+
+  function initialsOf(name) {
+    var parts = String(name || '').trim().split(/\s+/).filter(Boolean);
+    if (!parts.length) return 'KTM';
+    var first = parts[0].charAt(0) || '';
+    var second = parts.length > 1 ? parts[parts.length - 1].charAt(0) : (parts[0].charAt(1) || '');
+    return (first + second).toUpperCase();
+  }
+  function colorFor(value) {
+    var s = String(value || 'ktm'), h = 0;
+    for (var i = 0; i < s.length; i += 1) h = (h * 31 + s.charCodeAt(i)) % 100000;
+    return AVATAR_COLORS[h % AVATAR_COLORS.length];
+  }
+  function paintAvatar(el, user) {
+    if (!el) return;
+    var name = (user && user.name) || '';
+    el.style.setProperty('--av', colorFor(name || (user && user.email) || 'ktm'));
+    var url = user && user.avatarUrl;
+    if (!url) { el.textContent = initialsOf(name || (user && user.email)); return; }
+    el.textContent = '';
+    var img = document.createElement('img');
+    img.alt = name;
+    img.src = url;
+    img.onerror = function () { el.textContent = initialsOf(name); };
+    el.appendChild(img);
+  }
+  function paintUser() {
+    var u = state.user || {};
+    $('#userName').textContent = u.name || 'Signed in';
+    paintAvatar($('#userAvatar'), u);
+  }
 
   var state = {
     user: null,
@@ -137,12 +198,14 @@
   function showUpdateBar() { $('#updateBar').hidden = false; }
 
   function boot() {
+    applyTheme(readThemePref());
     registerSW();
     wireStatic();
 
     updateNet();
     api('/auth/me').then(function (me) {
       state.user = me.user;
+      applyTheme((me.user && me.user.theme) || readThemePref());
       showApp();
       return load();
     }).catch(function () {
@@ -164,7 +227,7 @@
     $('#login').hidden = true;
     $('#app').hidden = false;
     closeInstallHelp();
-    $('#userName').textContent = (state.user && state.user.name) || 'Signed in';
+    paintUser();
     renderQueue();
   }
   function showLogin() {
@@ -597,14 +660,24 @@
       });
     });
 
-    $('#userChip').addEventListener('click', function () {
-      if (!confirm('Sign out of the field app?')) return;
-      api('/auth/logout', { method: 'POST' }).catch(function () {}).then(function () {
-        try { localStorage.removeItem(CACHE_KEY); } catch (_) {}
-        state.user = null;
-        showLogin();
-      });
+    $('#userChip').addEventListener('click', openProfile);
+    $('#profile').addEventListener('click', function (ev) {
+      if (ev.target.closest('[data-close]')) closeProfile();
     });
+    $('#pfSave').addEventListener('click', saveProfile);
+    $('#pfSignout').addEventListener('click', signOut);
+    $('#pfTheme').addEventListener('click', function (ev) {
+      var choice = ev.target.closest('[data-theme]');
+      if (choice) applyTheme(choice.getAttribute('data-theme'));
+    });
+    $('#pfInstall').addEventListener('click', function () { closeProfile(); promptInstall(); });
+    $('#pfCopy').addEventListener('click', copyAppLink);
+    if (window.matchMedia) {
+      var darkQuery = window.matchMedia('(prefers-color-scheme: dark)');
+      var onScheme = function () { if ((state.theme || 'system') === 'system') applyTheme('system'); };
+      if (darkQuery.addEventListener) darkQuery.addEventListener('change', onScheme);
+      else if (darkQuery.addListener) darkQuery.addListener(onScheme);
+    }
 
     document.querySelectorAll('.tab').forEach(function (tab) {
       tab.addEventListener('click', function () {
@@ -673,6 +746,7 @@
     window.addEventListener('online', function () { updateNet(); flushQueue(); });
     window.addEventListener('offline', function () { updateNet(); });
     document.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Escape' && !$('#profile').hidden) { closeProfile(); return; }
       if (ev.key === 'Escape' && !$('#installHelp').hidden) { closeInstallHelp(); return; }
       if (ev.key === 'Escape' && !$('#sheet').hidden) closeSheet();
     });
@@ -763,6 +837,59 @@
       return;
     }
     openInstallHelp();
+  }
+
+  /* ---------- profile + settings ---------- */
+  function openProfile() {
+    var u = state.user || {};
+    $('#profileName').textContent = u.name || 'Signed in';
+    $('#profileEmail').textContent = u.email || '';
+    $('#profileRole').textContent = u.roleLabel || u.role || 'member';
+    paintAvatar($('#profileAvatar'), u);
+    $('#pfName').value = u.name || '';
+    $('#pfPhone').value = u.phone || '';
+    $('#pfEmail').value = u.email || '';
+    $('#pfMail').checked = !u.mailOff;
+    paintThemeSeg();
+    $('#profile').hidden = false;
+  }
+  function closeProfile() { $('#profile').hidden = true; }
+
+  function saveProfile() {
+    var btn = $('#pfSave');
+    var name = $('#pfName').value.trim().replace(/\s+/g, ' ');
+    if (!name) { toast('Name cannot be empty'); return; }
+    btn.disabled = true;
+    btn.textContent = 'Saving…';
+    api('/me', {
+      method: 'PATCH',
+      body: {
+        name: name,
+        phone: $('#pfPhone').value.trim(),
+        theme: state.theme || 'system',
+        mailOff: !$('#pfMail').checked
+      }
+    }).then(function (res) {
+      state.user = Object.assign({}, state.user, (res && res.user) || {}, { name: name });
+      paintUser();
+      toast('Profile saved', 'good');
+      closeProfile();
+    }).catch(function (err) {
+      toast((err && err.message) || 'Could not save profile', 'bad');
+    }).then(function () {
+      btn.disabled = false;
+      btn.textContent = 'Save profile';
+    });
+  }
+
+  function signOut() {
+    if (!confirm('Sign out of the field app?')) return;
+    api('/auth/logout', { method: 'POST' }).catch(function () {}).then(function () {
+      try { localStorage.removeItem(CACHE_KEY); } catch (_) {}
+      state.user = null;
+      closeProfile();
+      showLogin();
+    });
   }
 
   var toastTimer = null;
