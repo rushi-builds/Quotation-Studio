@@ -1601,19 +1601,26 @@ function recordLocalAmcAudit(db, user, action, entity, summary, details, siteId 
 }
 function loadLocalAmcExcelConfig(db) {
   const raw = (db.app_settings && db.app_settings.amc_excel_config) || {};
+  const parsed = typeof raw === 'string' ? (() => { try { return JSON.parse(raw); } catch (_) { return {}; } })() : raw;
   return Object.assign({
     fileId: '',
     sourceType: 'none',
     sourceUrl: '',
     fileName: '',
+    disconnected: false,
+    autoConnected: false,
+    isDefaultDrive: false,
     lastSyncedAt: '',
     lastExportedAt: '',
     lastCheckedAt: '',
     lastSyncedFingerprint: '',
     lastRemoteChecksum: '',
     lastRemoteModifiedAt: '',
-    lastSyncSummary: ''
-  }, typeof raw === 'string' ? (() => { try { return JSON.parse(raw); } catch (_) { return {}; } })() : raw);
+    lastSyncSummary: '',
+    lastRemoteSnapshots: null,
+    deletedSiteKeys: [],
+    deletedTaskIds: []
+  }, parsed);
 }
 function saveLocalAmcExcelConfig(db, cfg) {
   if (!db.app_settings || typeof db.app_settings !== 'object') db.app_settings = {};
@@ -3576,39 +3583,47 @@ async function handleApi(req, res, url) {
         .sort((a, b) => String(a.planned_date || '').localeCompare(String(b.planned_date || '')) || String(b.created_at || '').localeCompare(String(a.created_at || '')))
         .map((t) => publicAmcTask(t, siteMap, workByTask, todayStr));
       const auditLogs = (db.amc_audit_logs || []).slice(0, 400).map(publicAmcAudit);
-      const engineers = (db.users || [])
-        .filter((u) => String(u.role || '').toLowerCase() !== 'viewer')
-        .slice()
-        .sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')))
-        .map((u) => ({
-          id: u.id,
-          name: u.name,
-          department: departmentValue(u.department) || '',
-          roleLabel: roleDisplay(u),
-          role: storedRoleWord(u)
+      const allUsers = (db.users || []).slice().sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
+      const members = allUsers.map((u) => ({
+        id: u.id,
+        name: u.name,
+        email: u.email || '',
+        role: storedRoleWord(u),
+        roleLabel: roleDisplay(u),
+        department: departmentValue(u.department) || '',
+        phone: u.phone || '',
+        active: !u.disabled,
+        lastSeenAt: u.last_seen || ''
+      }));
+      const engineers = members
+        .filter((m) => m.active && String(m.role || '').toLowerCase() !== 'viewer')
+        .map((m) => ({
+          id: m.id,
+          name: m.name,
+          department: m.department,
+          roleLabel: m.roleLabel,
+          role: m.role
         }));
       const currentFingerprint = (ex && typeof ex.computeAmcFingerprint === 'function')
         ? ex.computeAmcFingerprint({ sites, tasks, workEntries })
         : crypto.createHash('sha256').update(JSON.stringify({ s: sites.length, t: tasks.length, w: workEntries.length })).digest('hex');
-      const excelCfg = loadLocalAmcExcelConfig(db);
-      const envDriveId = String(process.env.GOOGLE_DRIVE_AMC_FILE_ID || '').trim();
+      const rawCfg = loadLocalAmcExcelConfig(db);
+      const excelCfg = (ex && typeof ex.resolveEffectiveAmcExcelConfig === 'function')
+        ? ex.resolveEffectiveAmcExcelConfig(rawCfg, process.env)
+        : rawCfg;
       let syncState = 'unconfigured', remoteChanged = false, dashboardChanged = false, remoteError = '';
-      if (excelCfg.fileId || envDriveId) {
-        const effectiveCfg = Object.assign({}, excelCfg, {
-          fileId: excelCfg.fileId || envDriveId,
-          sourceType: excelCfg.fileId ? excelCfg.sourceType : 'gdrive'
-        });
+      if (excelCfg.fileId) {
         if (opts.checkRemote && ex && typeof ex.fetchAmcRemoteWorkbook === 'function') {
           try {
-            const remoteMeta = await ex.fetchAmcRemoteWorkbook(effectiveCfg, process.env, {
-              metaOnly: effectiveCfg.sourceType === 'gdrive' && !!process.env.GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON
+            const remoteMeta = await ex.fetchAmcRemoteWorkbook(excelCfg, process.env, {
+              metaOnly: excelCfg.sourceType === 'gdrive' && !!process.env.GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON
             });
             const latestRemoteCheck = remoteMeta.remoteChecksum || (remoteMeta.parsed && remoteMeta.parsed.sitesFingerprint) || '';
-            if (effectiveCfg.lastRemoteChecksum && latestRemoteCheck && latestRemoteCheck !== effectiveCfg.lastRemoteChecksum) {
+            if (excelCfg.lastRemoteChecksum && latestRemoteCheck && latestRemoteCheck !== excelCfg.lastRemoteChecksum) {
               remoteChanged = true;
-            } else if (remoteMeta.modifiedTime && effectiveCfg.lastRemoteModifiedAt && remoteMeta.modifiedTime !== effectiveCfg.lastRemoteModifiedAt) {
+            } else if (remoteMeta.modifiedTime && excelCfg.lastRemoteModifiedAt && remoteMeta.modifiedTime !== excelCfg.lastRemoteModifiedAt) {
               remoteChanged = true;
-            } else if (!effectiveCfg.lastSyncedAt && latestRemoteCheck) {
+            } else if (!excelCfg.lastSyncedAt && latestRemoteCheck) {
               remoteChanged = true;
             }
             excelCfg.lastCheckedAt = nowISO();
@@ -3619,6 +3634,9 @@ async function handleApi(req, res, url) {
           } catch (e) {
             remoteError = (e && (e.code || e.message)) || 'REMOTE_CHECK_FAILED';
           }
+        }
+        if (!remoteChanged && excelCfg.lastRemoteSeenChecksum && excelCfg.lastRemoteChecksum && excelCfg.lastRemoteSeenChecksum !== excelCfg.lastRemoteChecksum) {
+          remoteChanged = true;
         }
         dashboardChanged = Boolean(excelCfg.lastSyncedFingerprint && currentFingerprint !== excelCfg.lastSyncedFingerprint);
         if (remoteChanged) syncState = 'excel_ahead';
@@ -3631,21 +3649,33 @@ async function handleApi(req, res, url) {
       } else if (excelCfg.lastExportedAt) {
         syncState = 'exported';
       }
+      const writablePush = Boolean(process.env.GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON && String(process.env.GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON).trim());
+      const driveEditUrl = excelCfg.fileId
+        ? (excelCfg.sourceType === 'gsheet'
+          ? 'https://docs.google.com/spreadsheets/d/' + excelCfg.fileId + '/edit'
+          : 'https://drive.google.com/file/d/' + excelCfg.fileId + '/view')
+        : '';
       return {
         sites,
         siteMap,
         tasks,
         workEntries,
         auditLogs,
+        members,
         engineers,
         currentFingerprint,
         excelCfg,
         excelSync: {
-          configured: Boolean(excelCfg.fileId || envDriveId),
-          sourceType: excelCfg.sourceType || (envDriveId ? 'gdrive' : 'none'),
-          fileId: excelCfg.fileId || envDriveId,
+          configured: Boolean(excelCfg.fileId),
+          disconnected: Boolean(excelCfg.disconnected),
+          autoConnected: Boolean(excelCfg.autoConnected),
+          isDefaultDrive: Boolean(excelCfg.isDefaultDrive),
+          writablePush,
+          sourceType: excelCfg.sourceType || 'none',
+          fileId: excelCfg.fileId || '',
           fileName: excelCfg.fileName || excelCfg.lastRemoteName || '',
-          sourceUrl: excelCfg.sourceUrl || '',
+          sourceUrl: excelCfg.sourceUrl || driveEditUrl,
+          driveEditUrl,
           status: syncState,
           remoteChanged,
           dashboardChanged,
@@ -3653,6 +3683,7 @@ async function handleApi(req, res, url) {
           lastExportedAt: excelCfg.lastExportedAt || null,
           lastCheckedAt: excelCfg.lastCheckedAt || null,
           lastRemoteModifiedAt: excelCfg.lastRemoteModifiedAt || null,
+          lastRemoteChecksum: excelCfg.lastRemoteChecksum || '',
           lastSyncSummary: excelCfg.lastSyncSummary || '',
           errorHint: remoteError
         },
@@ -3660,65 +3691,48 @@ async function handleApi(req, res, url) {
       };
     }
 
-    function mergeLocalAmcSites(importedSites, sourceLabel) {
+    async function mergeLocalAmcBundle(parsed, sourceLabel, cfg = {}, members = []) {
+      const ex = await excelCatalogModule;
       const ts = nowISO();
-      const byCode = new Map();
-      const byNameLoc = new Map();
-      for (const r of (db.amc_contracts || [])) {
-        if (r.site_code) byCode.set(String(r.site_code).trim().toUpperCase(), r);
-        const k = (String(r.site_name || '').trim().toLowerCase() + '|' + String(r.location || '').trim().toLowerCase());
-        if (r.site_name) byNameLoc.set(k, r);
-      }
-      let added = 0, updated = 0;
-      for (const row of importedSites) {
-        const normCode = String(row.siteCode || '').trim().toUpperCase();
-        const k = (String(row.siteName || '').trim().toLowerCase() + '|' + String(row.location || '').trim().toLowerCase());
-        const existing = (normCode && byCode.get(normCode)) || byNameLoc.get(k) || null;
-        if (existing) {
-          const nextCustomer = row.customerName || existing.customer_name || '';
-          const nextSite = row.siteName || existing.site_name || '';
-          const nextPhone = row.phone || existing.phone || '';
-          const nextLoc = row.location || existing.location || '';
-          const nextKw = row.capacityKw || existing.capacity_kw || '';
-          const nextSub = (row.subsidy && row.subsidy !== 'Unknown') ? localNormalizeAmcSubsidy(row.subsidy) : (existing.subsidy || 'Non-subsidy');
-          const nextAmc = (row.amcStatus && row.amcStatus !== 'No AMC') || !existing.amc_status
-            ? localNormalizeAmcStatus(row.amcStatus || existing.amc_status)
-            : (row.amcStatus === 'No AMC' && existing.amc_status === 'No AMC' ? 'No AMC' : existing.amc_status);
-          const nextScope = (row.serviceScope && row.serviceScope !== 'Not confirmed') ? localNormalizeAmcScope(row.serviceScope) : (existing.service_scope || 'Not confirmed');
-          const nextFreq = (row.visitFreq && row.visitFreq !== 'Not set') ? localNormalizeAmcFreq(row.visitFreq) : (existing.visit_freq || 'Not set');
-          const nextStart = row.startDate || existing.start_date || null;
-          const nextEnd = row.endDate || existing.end_date || null;
-          const nextVisit = row.nextServiceAt || existing.next_service_at || null;
-          const nextRemarks = row.remarks || existing.remarks || '';
-          const nextStatus = statusCodeFromAmcLabel(nextAmc);
-          const changed = nextCustomer !== (existing.customer_name || '') ||
-            nextSite !== (existing.site_name || '') ||
-            nextPhone !== (existing.phone || '') ||
-            nextLoc !== (existing.location || '') ||
-            nextKw !== (existing.capacity_kw || '') ||
-            nextSub !== (existing.subsidy || '') ||
-            nextAmc !== (existing.amc_status || '') ||
-            nextScope !== (existing.service_scope || '') ||
-            nextFreq !== (existing.visit_freq || '') ||
-            nextStart !== (existing.start_date || null) ||
-            nextEnd !== (existing.end_date || null) ||
-            nextVisit !== (existing.next_service_at || null) ||
-            nextRemarks !== (existing.remarks || '');
-          if (changed) {
-            Object.assign(existing, {
-              customer_name: nextCustomer, site_name: nextSite, phone: nextPhone, location: nextLoc, capacity_kw: nextKw,
-              subsidy: nextSub, amc_status: nextAmc, service_scope: nextScope, visit_freq: nextFreq, status: nextStatus,
-              start_date: nextStart, end_date: nextEnd, next_service_at: nextVisit, remarks: nextRemarks, notes: nextRemarks,
-              source_label: row.sourceLabel || existing.source_label || sourceLabel, updated_by: user.name, updated_at: ts
-            });
-            updated += 1;
-          }
-        } else {
+      const remoteParsed = (parsed && Array.isArray(parsed.sites)) ? parsed : { sites: Array.isArray(parsed) ? parsed : [], tasks: [] };
+
+      if (ex && typeof ex.planAmcTwoWayMerge === 'function') {
+        const existingSites = (db.amc_contracts || []).map(publicAmc);
+        const existingTasks = (db.amc_tasks || []).map((t) => ({
+          id: t.id,
+          siteId: t.site_id,
+          type: t.task_type,
+          taskType: t.task_type,
+          scheduledDate: t.planned_date,
+          plannedDate: t.planned_date,
+          assigneeId: t.assignee_id || '',
+          assignedName: t.assignee_name || '',
+          status: String(t.status || 'Scheduled').toLowerCase(),
+          holdReason: t.hold_reason || '',
+          startedAt: t.started_at || '',
+          completedAt: t.completed_at || '',
+          notes: t.notes || '',
+          updatedAt: t.updated_at || t.created_at || '',
+          lastByName: t.updated_by_name || ''
+        }));
+        const plan = ex.planAmcTwoWayMerge({
+          existingSites,
+          existingTasks,
+          remoteParsed,
+          members,
+          config: cfg || {},
+          nowIso: ts
+        });
+
+        let added = 0, updated = 0, tasksAdded = 0, tasksUpdated = 0;
+        const byCodeToId = new Map((db.amc_contracts || []).map((r) => [String(r.site_code || '').trim().toUpperCase(), r.id]));
+        const byId = new Map((db.amc_contracts || []).map((r) => [r.id, r]));
+
+        for (const row of plan.sitesToInsert) {
+          const normCode = String(row.siteCode || '').trim().toUpperCase();
           const code = normCode || nextLocalAmcSiteCode(db);
           const amcLabel = localNormalizeAmcStatus(row.amcStatus);
-          const statusCode = statusCodeFromAmcLabel(amcLabel);
-          const id = (row.id && /^[a-z0-9_-]{3,60}$/i.test(row.id) && !(db.amc_contracts || []).some((x) => x.id === row.id))
-            ? row.id : uid('amc');
+          const id = (row.id && /^[a-z0-9_-]{3,60}$/i.test(row.id) && !byId.has(row.id)) ? row.id : uid('amc');
           const rec = {
             id, owner_id: user.id, proposal_id: null, site_code: code,
             customer_name: row.customerName || '', site_name: row.siteName || code,
@@ -3726,18 +3740,188 @@ async function handleApi(req, res, url) {
             subsidy: localNormalizeAmcSubsidy(row.subsidy), amc_status: amcLabel,
             service_scope: localNormalizeAmcScope(row.serviceScope), visit_freq: localNormalizeAmcFreq(row.visitFreq),
             plan_type: String(row.serviceScope || '').includes('Only visit') ? 'Preventive' : 'Comprehensive',
-            start_date: row.startDate || null, end_date: row.endDate || null, next_service_at: row.nextServiceAt || null,
-            last_service_at: null, assigned_to: null, assigned_name: row.assignedName || '',
-            status: statusCode, notes: row.remarks || '', remarks: row.remarks || '',
-            source_label: row.sourceLabel || sourceLabel, updated_by: user.name, visit_count: 0,
-            created_at: ts, updated_at: ts
+            start_date: row.startDate || null, end_date: row.endDate || null,
+            next_service_at: row.nextServiceAt || null, last_service_at: row.lastServiceAt || null,
+            assigned_to: row.assignedTo || null, assigned_name: row.assignedName || '',
+            status: row.statusCode || statusCodeFromAmcLabel(amcLabel),
+            notes: row.remarks || '', remarks: row.remarks || '',
+            source_label: row.sourceLabel || sourceLabel, updated_by: row.updatedBy || user.name,
+            visit_count: Math.max(0, Number(row.visitCount) || 0),
+            created_at: row.updatedAt || ts, updated_at: row.updatedAt || ts
           };
           db.amc_contracts.push(rec);
-          byCode.set(code, rec);
+          byId.set(id, rec);
+          byCodeToId.set(code, id);
           added += 1;
         }
+
+        for (const u of plan.sitesToUpdate) {
+          const existing = byId.get(u.id);
+          if (!existing) continue;
+          const nextScope = localNormalizeAmcScope(u.serviceScope);
+          Object.assign(existing, {
+            customer_name: u.customerName || '',
+            site_name: u.siteName || '',
+            phone: u.phone || '',
+            location: u.location || '',
+            capacity_kw: u.capacityKw || '',
+            subsidy: localNormalizeAmcSubsidy(u.subsidy),
+            amc_status: localNormalizeAmcStatus(u.amcStatus),
+            service_scope: nextScope,
+            visit_freq: localNormalizeAmcFreq(u.visitFreq),
+            plan_type: nextScope.includes('Only visit') ? 'Preventive' : 'Comprehensive',
+            status: u.statusCode || statusCodeFromAmcLabel(u.amcStatus),
+            start_date: u.startDate || null,
+            end_date: u.endDate || null,
+            last_service_at: u.lastServiceAt || null,
+            next_service_at: u.nextServiceAt || null,
+            visit_count: Math.max(0, Number(u.visitCount) || 0),
+            assigned_to: u.assignedTo !== undefined ? (u.assignedTo || null) : existing.assigned_to,
+            assigned_name: u.assignedName || '',
+            remarks: u.remarks || '',
+            notes: u.remarks || '',
+            source_label: u.sourceLabel || existing.source_label || sourceLabel,
+            updated_by: u.updatedBy || user.name,
+            updated_at: u.updatedAt || ts
+          });
+          updated += 1;
+        }
+
+        const resolveSiteIdForTask = (t) => {
+          if (t.siteId && byId.has(t.siteId)) return t.siteId;
+          const sc = String(t.siteCode || '').trim().toUpperCase();
+          if (sc && byCodeToId.has(sc)) return byCodeToId.get(sc);
+          const sn = String(t.siteName || '').trim().toLowerCase();
+          if (sn) {
+            for (const s of (db.amc_contracts || [])) {
+              if (String(s.site_name || '').trim().toLowerCase() === sn) return s.id;
+            }
+          }
+          return '';
+        };
+        const taskById = new Map((db.amc_tasks || []).map((t) => [t.id, t]));
+
+        for (const rt of plan.tasksToInsert) {
+          const targetSiteId = resolveSiteIdForTask(rt);
+          if (!targetSiteId) continue;
+          const tid = (rt.id && /^[a-z0-9_-]{3,80}$/i.test(rt.id) && !taskById.has(rt.id)) ? rt.id : uid('amct');
+          const statusLbl = rt.status === 'in_progress' ? 'In progress'
+            : rt.status === 'hold' ? 'Hold'
+            : rt.status === 'cancelled' ? 'Cancelled' : 'Scheduled';
+          const rec = {
+            id: tid, site_id: targetSiteId,
+            task_type: AMC_TASK_TYPES.has(rt.type) ? rt.type : 'Cleaning',
+            planned_date: rt.scheduledDate || ts.slice(0, 10),
+            assignee_id: rt.assigneeId || '', assignee_name: rt.assigneeName || 'Unassigned',
+            status: statusLbl, hold_reason: rt.holdReason || '',
+            started_at: rt.startedAt || null, completed_at: null, notes: rt.notes || '',
+            created_by_id: user.id, created_by_name: rt.updatedBy || user.name,
+            created_at: rt.updatedAt || ts, updated_by_name: rt.updatedBy || user.name, updated_at: rt.updatedAt || ts
+          };
+          db.amc_tasks.push(rec);
+          taskById.set(tid, rec);
+          tasksAdded += 1;
+        }
+
+        for (const ut of plan.tasksToUpdate) {
+          const existingTask = taskById.get(ut.id);
+          if (!existingTask) continue;
+          const statusLbl = ut.status === 'in_progress' ? 'In progress'
+            : ut.status === 'hold' ? 'Hold'
+            : ut.status === 'cancelled' ? 'Cancelled' : 'Scheduled';
+          existingTask.task_type = AMC_TASK_TYPES.has(ut.taskType) ? ut.taskType : existingTask.task_type;
+          existingTask.planned_date = ut.plannedDate || existingTask.planned_date;
+          existingTask.assignee_id = ut.assigneeId || '';
+          existingTask.assignee_name = ut.assigneeName || 'Unassigned';
+          existingTask.status = statusLbl;
+          existingTask.hold_reason = ut.holdReason || '';
+          existingTask.notes = ut.notes || '';
+          existingTask.updated_by_name = user.name;
+          existingTask.updated_at = ts;
+          tasksUpdated += 1;
+        }
+
+        return {
+          added,
+          updated,
+          deleted: 0,
+          tasksAdded,
+          tasksUpdated,
+          tasksDeleted: 0,
+          skippedDeletedSites: plan.skippedDeletedSites || 0
+        };
       }
-      return { added, updated };
+
+      return { added: 0, updated: 0, deleted: 0, tasksAdded: 0, tasksUpdated: 0, tasksDeleted: 0, skippedDeletedSites: 0 };
+    }
+
+    async function executeLocalAmcTwoWaySync(opts = {}) {
+      const ex = await excelCatalogModule;
+      const cfg = (ex && typeof ex.resolveEffectiveAmcExcelConfig === 'function')
+        ? ex.resolveEffectiveAmcExcelConfig(loadLocalAmcExcelConfig(db), process.env)
+        : loadLocalAmcExcelConfig(db);
+      if (opts.sourceUrl || opts.fileId) {
+        const src = ex.normalizeGoogleAmcSource(opts.sourceUrl || opts.fileId, opts.sourceType);
+        cfg.fileId = src.fileId; cfg.sourceType = src.sourceType; cfg.sourceUrl = src.sourceUrl;
+        cfg.disconnected = false; cfg.customOverride = src.fileId !== (ex.DEFAULT_AMC_DRIVE_FILE_ID || '');
+      }
+      if (!cfg.fileId) throw Object.assign(new Error('No AMC Google Sheet or Drive Excel file connected yet.'), { code: 'NOT_CONFIGURED' });
+      const fetchOpts = opts.fetchImpl ? { fetch: opts.fetchImpl } : {};
+      const pulled = await ex.fetchAmcRemoteWorkbook(cfg, process.env, fetchOpts);
+      const preBundle = await loadLocalAmcBundle();
+      const merged = await mergeLocalAmcBundle(pulled.parsed, pulled.fileName || 'AMC Google Sheet', cfg, preBundle.members);
+      const bundleAfterPull = await loadLocalAmcBundle();
+      const pushRes = await ex.pushAmcWorkbookToGoogle(cfg, {
+        sites: bundleAfterPull.sites,
+        tasks: bundleAfterPull.tasks,
+        workEntries: bundleAfterPull.workEntries,
+        auditLogs: bundleAfterPull.auditLogs,
+        members: bundleAfterPull.members
+      }, process.env, Object.assign({ templateBytes: pulled.bytes }, fetchOpts));
+      const ts = nowISO();
+      cfg.fileName = pulled.fileName || cfg.fileName || 'KTM-AMC-Sites-backend-system.xlsx';
+      cfg.lastSyncedAt = ts;
+      cfg.lastCheckedAt = ts;
+      cfg.lastSyncedFingerprint = bundleAfterPull.currentFingerprint;
+      cfg.lastRemoteChecksum = pushRes.remoteChecksum || pulled.remoteChecksum || pulled.parsed.sitesFingerprint || '';
+      cfg.lastRemoteSeenChecksum = cfg.lastRemoteChecksum;
+      cfg.lastRemoteModifiedAt = pushRes.modifiedTime || pulled.modifiedTime || '';
+      if (typeof ex.buildAmcSnapshotMap === 'function') {
+        const snaps = ex.buildAmcSnapshotMap({ sites: bundleAfterPull.sites, tasks: bundleAfterPull.tasks });
+        cfg.lastSyncedSiteSnapshot = snaps.siteSnapshot;
+        cfg.lastSyncedTaskSnapshot = snaps.taskSnapshot;
+      }
+      if (pushRes.pushed || opts.clearDeletesOnPull) {
+        cfg.deletedSiteKeys = [];
+        cfg.deletedTaskIds = [];
+      }
+      const partsSummary = [];
+      if (merged.added) partsSummary.push('+' + merged.added + ' sites');
+      if (merged.updated) partsSummary.push('~' + merged.updated + ' updated');
+      if (merged.tasksAdded || merged.tasksUpdated) {
+        partsSummary.push('tasks +' + merged.tasksAdded + '/~' + merged.tasksUpdated);
+      }
+      cfg.lastSyncSummary = (partsSummary.length ? ('Pulled ' + partsSummary.join(', ')) : 'All records aligned')
+        + (pushRes.pushed ? ' · Drive Excel updated' : ' · Pull complete');
+      saveLocalAmcExcelConfig(db, cfg);
+      recordLocalAmcAudit(db, user, opts.autoReason ? 'excel.auto_synced' : 'excel.synced', 'AMC Two-Way Sync', cfg.lastSyncSummary, cfg.fileName || cfg.fileId);
+      if (!opts.autoReason) {
+        logActivity(db, req, user, 'amc.excel_synced', 'amc', cfg.fileId, cfg.fileName || 'AMC Sheet', cfg.lastSyncSummary);
+      }
+      touchSyncState(db, 'amc');
+      saveDb(db);
+      return { merged, pushRes, cfg };
+    }
+
+    function scheduleLocalAmcAutoPush(reason) {
+      if (!process.env.GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON) return;
+      Promise.resolve().then(async () => {
+        const ex = await excelCatalogModule;
+        if (!ex || typeof ex.resolveEffectiveAmcExcelConfig !== 'function') return;
+        const cfg = ex.resolveEffectiveAmcExcelConfig(loadLocalAmcExcelConfig(db), process.env);
+        if (!cfg.fileId || cfg.disconnected) return;
+        await executeLocalAmcTwoWaySync({ autoReason: reason });
+      }).catch(() => {});
     }
 
     if (parts[0] === 'amc' && parts.length === 1 && method === 'GET') {
@@ -3831,11 +4015,24 @@ async function handleApi(req, res, url) {
       const ex = await excelCatalogModule;
       const body = await readBody(req);
       const current = loadLocalAmcExcelConfig(db);
+      if (body.reconnectDefault === true) {
+        const defCfg = (ex && typeof ex.resolveEffectiveAmcExcelConfig === 'function')
+          ? ex.resolveEffectiveAmcExcelConfig(Object.assign({}, current, { disconnected: false, fileId: '' }), process.env)
+          : Object.assign({}, current, { disconnected: false });
+        saveLocalAmcExcelConfig(db, Object.assign({}, defCfg, { lastCheckedAt: nowISO(), lastSyncSummary: 'Reconnected to default Google Drive workbook' }));
+        recordLocalAmcAudit(db, user, 'excel.connected', 'AMC Excel Sync', 'Reconnected default KTM AMC Google Drive workbook', defCfg.fileId || '');
+        touchSyncState(db, 'amc');
+        saveDb(db);
+        const bundle = await loadLocalAmcBundle({ checkRemote: body.checkNow !== false });
+        return sendJson(res, 200, { ok: true, excelSync: bundle.excelSync });
+      }
       if (body.clear === true || !String(body.sourceUrl || body.fileId || '').trim()) {
         saveLocalAmcExcelConfig(db, {
-          fileId: '', sourceType: 'none', sourceUrl: '', fileName: '',
+          fileId: '', sourceType: 'none', sourceUrl: '', fileName: '', disconnected: true,
           lastSyncedAt: '', lastExportedAt: current.lastExportedAt || '', lastCheckedAt: nowISO(),
-          lastSyncedFingerprint: '', lastRemoteChecksum: '', lastRemoteModifiedAt: '', lastSyncSummary: 'Disconnected'
+          lastSyncedFingerprint: '', lastRemoteChecksum: '', lastRemoteModifiedAt: '',
+          lastRemoteSnapshots: null, deletedSiteKeys: [], deletedTaskIds: [],
+          lastSyncSummary: 'Disconnected'
         });
         recordLocalAmcAudit(db, user, 'excel.disconnected', 'AMC Excel Sync', 'Disconnected external AMC Excel / Google Sheet', '');
         saveDb(db);
@@ -3854,6 +4051,7 @@ async function handleApi(req, res, url) {
       }
       saveLocalAmcExcelConfig(db, Object.assign({}, current, {
         fileId: src.fileId, sourceType: src.sourceType, sourceUrl: src.sourceUrl,
+        disconnected: false, isDefaultDrive: false, autoConnected: false,
         fileName: String(body.fileName || current.fileName || '').trim().slice(0, 140),
         lastCheckedAt: nowISO()
       }));
@@ -3868,15 +4066,18 @@ async function handleApi(req, res, url) {
       const bundle = await loadLocalAmcBundle();
       const ex = await excelCatalogModule;
       const ts = nowISO();
-      const cfg = loadLocalAmcExcelConfig(db);
+      const cfg = (ex && typeof ex.resolveEffectiveAmcExcelConfig === 'function')
+        ? ex.resolveEffectiveAmcExcelConfig(loadLocalAmcExcelConfig(db), process.env)
+        : loadLocalAmcExcelConfig(db);
       cfg.lastExportedAt = ts;
       cfg.lastSyncedFingerprint = bundle.currentFingerprint;
       saveLocalAmcExcelConfig(db, cfg);
-      recordLocalAmcAudit(db, user, 'excel.exported', 'AMC Excel Backup', 'Downloaded 4-sheet AMC Excel workbook (' + bundle.sites.length + ' sites)', '');
+      recordLocalAmcAudit(db, user, 'excel.exported', 'AMC Excel Backup', 'Downloaded 6-sheet AMC Excel workbook (' + bundle.sites.length + ' sites)', '');
       saveDb(db);
       if (ex && typeof ex.buildAmcWorkbookBytes === 'function') {
         const bytes = ex.buildAmcWorkbookBytes({
-          sites: bundle.sites, tasks: bundle.tasks, workEntries: bundle.workEntries, auditLogs: bundle.auditLogs
+          sites: bundle.sites, tasks: bundle.tasks, workEntries: bundle.workEntries,
+          auditLogs: bundle.auditLogs, members: bundle.members
         });
         res.writeHead(200, {
           'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
@@ -3914,21 +4115,31 @@ async function handleApi(req, res, url) {
       let parsed;
       try { parsed = ex.parseAmcWorkbook(inputBytes); }
       catch (_) { return sendJson(res, 400, { error: 'Could not read Excel sheet. Make sure it has Site Name / Site / Customer columns.' }); }
-      const merged = mergeLocalAmcSites(parsed.sites, 'Excel upload: ' + fileName);
+      const cfg = (ex && typeof ex.resolveEffectiveAmcExcelConfig === 'function')
+        ? ex.resolveEffectiveAmcExcelConfig(loadLocalAmcExcelConfig(db), process.env)
+        : loadLocalAmcExcelConfig(db);
+      const bundleBefore = await loadLocalAmcBundle();
+      const merged = await mergeLocalAmcBundle(parsed, 'Excel upload: ' + fileName, cfg, bundleBefore.members);
       const bundleAfter = await loadLocalAmcBundle();
-      const cfg = loadLocalAmcExcelConfig(db);
       cfg.lastSyncedAt = nowISO();
       cfg.lastSyncedFingerprint = bundleAfter.currentFingerprint;
+      if (typeof ex.buildAmcSnapshotMap === 'function') {
+        const snaps = ex.buildAmcSnapshotMap({ sites: bundleAfter.sites, tasks: bundleAfter.tasks });
+        cfg.lastSyncedSiteSnapshot = snaps.siteSnapshot;
+        cfg.lastSyncedTaskSnapshot = snaps.taskSnapshot;
+      }
       cfg.lastSyncSummary = 'Imported ' + fileName + ': +' + merged.added + ' added, ~' + merged.updated + ' updated';
       saveLocalAmcExcelConfig(db, cfg);
       recordLocalAmcAudit(db, user, 'excel.imported', 'AMC Excel Import', cfg.lastSyncSummary, parsed.sheetName || '');
       logActivity(db, req, user, 'amc.excel_imported', 'amc', 'excel', fileName, cfg.lastSyncSummary);
       touchSyncState(db, 'amc');
       saveDb(db);
+      scheduleLocalAmcAutoPush('excel.imported');
       const bundle = await loadLocalAmcBundle();
       return sendJson(res, 200, {
-        ok: true, added: merged.added, updated: merged.updated, parsedCount: parsed.sites.length,
-        sites: bundle.sites, summary: bundle.summary, excelSync: bundle.excelSync
+        ok: true, added: merged.added, updated: merged.updated, deleted: merged.deleted,
+        tasksAdded: merged.tasksAdded, tasksUpdated: merged.tasksUpdated, parsedCount: parsed.sites.length,
+        sites: bundle.sites, tasks: bundle.tasks, summary: bundle.summary, excelSync: bundle.excelSync
       });
     }
 
@@ -3940,45 +4151,34 @@ async function handleApi(req, res, url) {
         return sendJson(res, 503, { error: 'Excel sync library (@e965/xlsx) is not installed.' });
       }
       const body = await readBody(req).catch(() => ({}));
-      const cfg = loadLocalAmcExcelConfig(db);
-      if (body.sourceUrl || body.fileId) {
-        try {
-          const src = ex.normalizeGoogleAmcSource(body.sourceUrl || body.fileId, body.sourceType);
-          cfg.fileId = src.fileId; cfg.sourceType = src.sourceType; cfg.sourceUrl = src.sourceUrl;
-        } catch (_) { return sendJson(res, 400, { error: 'Invalid Google Sheet / Drive link.' }); }
+      try {
+        const resSync = await executeLocalAmcTwoWaySync({
+          sourceUrl: body.sourceUrl,
+          fileId: body.fileId,
+          sourceType: body.sourceType
+        });
+        const finalBundle = await loadLocalAmcBundle();
+        return sendJson(res, 200, {
+          ok: true,
+          added: resSync.merged.added,
+          updated: resSync.merged.updated,
+          deleted: resSync.merged.deleted,
+          tasksAdded: resSync.merged.tasksAdded,
+          tasksUpdated: resSync.merged.tasksUpdated,
+          tasksDeleted: resSync.merged.tasksDeleted,
+          pushed: Boolean(resSync.pushRes.pushed),
+          pushMode: resSync.pushRes.mode || resSync.pushRes.reason || '',
+          sites: finalBundle.sites,
+          tasks: finalBundle.tasks,
+          workEntries: finalBundle.workEntries,
+          auditLogs: finalBundle.auditLogs,
+          summary: finalBundle.summary,
+          excelSync: finalBundle.excelSync
+        });
+      } catch (err) {
+        if (err && err.code === 'NOT_CONFIGURED') return sendJson(res, 400, { error: err.message });
+        return sendJson(res, 502, { error: 'Could not reach the connected Google Sheet/Drive file. Ensure the file is shared or link-readable.' });
       }
-      const envDriveId = String(process.env.GOOGLE_DRIVE_AMC_FILE_ID || '').trim();
-      const effectiveCfg = Object.assign({}, cfg, {
-        fileId: cfg.fileId || envDriveId,
-        sourceType: cfg.fileId ? cfg.sourceType : 'gdrive'
-      });
-      if (!effectiveCfg.fileId) return sendJson(res, 400, { error: 'No separate AMC Google Sheet or Drive Excel file connected yet.' });
-      let pulled;
-      try { pulled = await ex.fetchAmcRemoteWorkbook(effectiveCfg, process.env); }
-      catch (_) { return sendJson(res, 502, { error: 'Could not reach the connected Google Sheet/Drive file. Ensure the sheet is shared with the service account or link-readable.' }); }
-      const merged = mergeLocalAmcSites(pulled.parsed.sites, pulled.fileName || 'AMC Google Sheet');
-      const bundleAfterPull = await loadLocalAmcBundle();
-      const pushRes = await ex.pushAmcWorkbookToGoogle(effectiveCfg, {
-        sites: bundleAfterPull.sites, tasks: bundleAfterPull.tasks, workEntries: bundleAfterPull.workEntries, auditLogs: bundleAfterPull.auditLogs
-      }, process.env);
-      const ts = nowISO();
-      cfg.fileId = effectiveCfg.fileId; cfg.sourceType = effectiveCfg.sourceType;
-      cfg.fileName = pulled.fileName || cfg.fileName;
-      cfg.lastSyncedAt = ts; cfg.lastCheckedAt = ts;
-      cfg.lastSyncedFingerprint = bundleAfterPull.currentFingerprint;
-      cfg.lastRemoteChecksum = pushRes.remoteChecksum || pulled.remoteChecksum || pulled.parsed.sitesFingerprint || '';
-      cfg.lastRemoteModifiedAt = pushRes.modifiedTime || pulled.modifiedTime || '';
-      cfg.lastSyncSummary = 'Pulled +' + merged.added + ' / ~' + merged.updated + (pushRes.pushed ? ' & pushed back to Google Sheet/Drive' : ' (download .xlsx to update local copy)');
-      saveLocalAmcExcelConfig(db, cfg);
-      recordLocalAmcAudit(db, user, 'excel.synced', 'AMC Two-Way Sync', cfg.lastSyncSummary, cfg.fileName || effectiveCfg.fileId);
-      logActivity(db, req, user, 'amc.excel_synced', 'amc', effectiveCfg.fileId, cfg.fileName || 'AMC Sheet', cfg.lastSyncSummary);
-      touchSyncState(db, 'amc');
-      saveDb(db);
-      const finalBundle = await loadLocalAmcBundle();
-      return sendJson(res, 200, {
-        ok: true, added: merged.added, updated: merged.updated, pushed: Boolean(pushRes.pushed),
-        pushMode: pushRes.mode || pushRes.reason || '', sites: finalBundle.sites, summary: finalBundle.summary, excelSync: finalBundle.excelSync
-      });
     }
 
     if (parts[0] === 'amc' && parts[1] === 'tasks' && parts.length === 2 && method === 'POST') {
@@ -4011,14 +4211,22 @@ async function handleApi(req, res, url) {
         started_at: null, completed_at: null, notes, created_by_id: user.id, created_by_name: user.name,
         created_at: ts, updated_by_name: user.name, updated_at: ts
       });
+      let siteTouched = false;
       if (assigneeId && !site.assigned_to) {
-        site.assigned_to = assigneeId; site.assigned_name = assigneeName; site.updated_at = ts; site.updated_by = user.name;
+        site.assigned_to = assigneeId; site.assigned_name = assigneeName; siteTouched = true;
+      }
+      if (!site.next_service_at) {
+        site.next_service_at = plannedDate; siteTouched = true;
+      }
+      if (siteTouched) {
+        site.updated_at = ts; site.updated_by = user.name;
       }
       recordLocalAmcAudit(db, user, 'task.created', (site.site_code ? site.site_code + ' ' : '') + (site.site_name || site.customer_name),
         'Assigned ' + taskType + ' on ' + plannedDate + ' to ' + assigneeName, notes, site.id, taskId);
       logActivity(db, req, user, 'amc.task_assigned', 'amc_task', taskId, site.site_name || site.customer_name, taskType + ' → ' + assigneeName + ' (' + plannedDate + ')');
       touchSyncState(db, 'amc');
       saveDb(db);
+      scheduleLocalAmcAutoPush('task.created');
       const bundle = await loadLocalAmcBundle();
       return sendJson(res, 201, {
         task: bundle.tasks.find((t) => t.id === taskId),
@@ -4054,6 +4262,7 @@ async function handleApi(req, res, url) {
         'Updated ' + taskType + ' (' + plannedDate + ', ' + t.assignee_name + ')', t.notes, t.site_id, t.id);
       touchSyncState(db, 'amc');
       saveDb(db);
+      scheduleLocalAmcAutoPush('task.updated');
       const bundle = await loadLocalAmcBundle();
       return sendJson(res, 200, {
         task: bundle.tasks.find((x) => x.id === t.id),
@@ -4072,9 +4281,16 @@ async function handleApi(req, res, url) {
       }
       const site = (db.amc_contracts || []).find((s) => s.id === t.site_id);
       db.amc_tasks.splice(idx, 1);
+      const cfgDelT = loadLocalAmcExcelConfig(db);
+      if (cfgDelT.lastSyncedAt) {
+        if (!Array.isArray(cfgDelT.deletedTaskIds)) cfgDelT.deletedTaskIds = [];
+        if (!cfgDelT.deletedTaskIds.includes(t.id)) cfgDelT.deletedTaskIds.push(t.id);
+        saveLocalAmcExcelConfig(db, cfgDelT);
+      }
       recordLocalAmcAudit(db, user, 'task.deleted', (site && site.site_name) || t.site_id, 'Deleted unstarted ' + t.task_type + ' task (' + t.planned_date + ')', '', t.site_id, t.id);
       touchSyncState(db, 'amc');
       saveDb(db);
+      scheduleLocalAmcAutoPush('task.deleted');
       const bundle = await loadLocalAmcBundle();
       return sendJson(res, 200, { ok: true, tasks: bundle.tasks, summary: bundle.summary, auditLogs: bundle.auditLogs });
     }
@@ -4163,6 +4379,7 @@ async function handleApi(req, res, url) {
       logActivity(db, req, user, 'amc.work_' + kind, 'amc_task', task.id, site.site_name || site.customer_name, actLabel);
       touchSyncState(db, 'amc');
       saveDb(db);
+      scheduleLocalAmcAutoPush('work.' + kind);
       const bundle = await loadLocalAmcBundle();
       return sendJson(res, 201, {
         ok: true, entry: bundle.workEntries.find((w) => w.id === entryId),
@@ -4185,7 +4402,9 @@ async function handleApi(req, res, url) {
       const siteName = String(body.siteName || customerName || '').trim().slice(0, 160);
       if (!siteName && !customerName) return sendJson(res, 400, { error: 'Site name or customer name is required.' });
       const amcStatus = body.amcStatus ? localNormalizeAmcStatus(body.amcStatus) : (body.status ? amcLabelFromStatusCode(String(body.status).trim()) : 'Active');
-      const status = body.status && AMC_STATUSES.has(String(body.status).trim()) ? String(body.status).trim() : statusCodeFromAmcLabel(amcStatus);
+      const status = body.amcStatus != null && body.status == null
+        ? statusCodeFromAmcLabel(amcStatus)
+        : (body.status && AMC_STATUSES.has(String(body.status).trim()) ? String(body.status).trim() : statusCodeFromAmcLabel(amcStatus));
       const serviceScope = body.serviceScope ? localNormalizeAmcScope(body.serviceScope) : (body.planType === 'Preventive' ? 'Only visit – No cleaning' : 'Cleaning + Visit');
       const planType = body.planType && AMC_PLANS.has(String(body.planType).trim()) ? String(body.planType).trim()
         : (serviceScope.includes('Only visit') ? 'Preventive' : 'Comprehensive');
@@ -4215,6 +4434,7 @@ async function handleApi(req, res, url) {
       logActivity(db, req, user, 'amc.created', 'amc', row.id, row.site_name || row.customer_name, row.plan_type + (row.capacity_kw ? ' · ' + row.capacity_kw + ' kWp' : ''));
       touchSyncState(db, 'amc');
       saveDb(db);
+      scheduleLocalAmcAutoPush('site.created');
       const bundle = await loadLocalAmcBundle();
       return sendJson(res, 201, { contract: publicAmc(row), site: publicAmc(row), summary: bundle.summary, excelSync: bundle.excelSync });
     }
@@ -4273,6 +4493,7 @@ async function handleApi(req, res, url) {
         body.markVisitDone ? ('Visit #' + visitCount + (nextServiceAt ? ' · Next ' + nextServiceAt : '')) : row.amc_status);
       touchSyncState(db, 'amc');
       saveDb(db);
+      scheduleLocalAmcAutoPush(body.markVisitDone ? 'site.visit_logged' : 'site.updated');
       const bundle = await loadLocalAmcBundle();
       return sendJson(res, 200, { contract: publicAmc(row), site: publicAmc(row), summary: bundle.summary, excelSync: bundle.excelSync });
     }
@@ -4287,10 +4508,17 @@ async function handleApi(req, res, url) {
         return sendJson(res, 409, { error: 'Cannot delete a site that already has recorded field work/photos. Change its AMC Status to Expired or Paused instead.' });
       }
       db.amc_contracts.splice(idx, 1);
+      const cfgDelS = loadLocalAmcExcelConfig(db);
+      if (cfgDelS.lastSyncedAt) {
+        if (!Array.isArray(cfgDelS.deletedSiteKeys)) cfgDelS.deletedSiteKeys = [];
+        cfgDelS.deletedSiteKeys.push({ id: gone.id, siteCode: gone.site_code || '' });
+        saveLocalAmcExcelConfig(db, cfgDelS);
+      }
       recordLocalAmcAudit(db, user, 'site.deleted', (gone.site_code ? gone.site_code + ' ' : '') + (gone.site_name || gone.customer_name), 'Deleted site record', '', gone.id, '');
       logActivity(db, req, user, 'amc.deleted', 'amc', gone.id, gone.site_name || gone.customer_name, '');
       touchSyncState(db, 'amc');
       saveDb(db);
+      scheduleLocalAmcAutoPush('site.deleted');
       const bundle = await loadLocalAmcBundle();
       return sendJson(res, 200, { ok: true, summary: bundle.summary, excelSync: bundle.excelSync });
     }

@@ -4,9 +4,18 @@ import { createRequire } from 'node:module';
 import { generateKeyPairSync } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import {
+  DEFAULT_AMC_DRIVE_FILE_ID,
   MODULE_CATALOG_MAX_BYTES,
+  buildAmcSnapshotMap,
+  buildAmcWorkbookBytes,
+  fetchAmcRemoteWorkbook,
+  parseAmcWorkbook,
   parseModuleCatalogWorkbook,
   parseProductCatalogWorkbook,
+  patchAmcWorkbookBytes,
+  planAmcTwoWayMerge,
+  pushAmcWorkbookToGoogle,
+  resolveEffectiveAmcExcelConfig,
   syncModuleCatalogFromDrive
 } from '../platform/cloudflare/src/excel-module-catalog.mjs';
 
@@ -293,4 +302,198 @@ test('invalid Drive settings do not make network requests', async () => {
   await assert.rejects(syncModuleCatalogFromDrive({ GOOGLE_DRIVE_MODULE_CATALOG_FILE_ID: 'bad' }, {
     fetch: async () => { throw new Error('must not be called'); }
   }), error => error.code === 'EXCEL_DRIVE_CONFIG_INVALID');
+});
+
+test('AMC Drive config auto-connects KTM-AMC-Sites-backend-system.xlsx unless disconnected', () => {
+  const def = resolveEffectiveAmcExcelConfig({}, {});
+  assert.equal(def.fileId, DEFAULT_AMC_DRIVE_FILE_ID);
+  assert.equal(def.sourceType, 'gdrive');
+  assert.equal(def.isDefaultDrive, true);
+  assert.equal(def.autoConnected, true);
+  assert.equal(def.disconnected, false);
+
+  const dis = resolveEffectiveAmcExcelConfig({ disconnected: true }, {});
+  assert.equal(dis.fileId, '');
+  assert.equal(dis.disconnected, true);
+
+  const customEnv = resolveEffectiveAmcExcelConfig({}, { GOOGLE_DRIVE_AMC_FILE_ID: 'customDriveFileId_12345' });
+  assert.equal(customEnv.fileId, 'customDriveFileId_12345');
+  assert.equal(customEnv.sourceType, 'gdrive');
+});
+
+test('AMC OOXML patcher preserves multi-sheet Overview formulas, dates, and mixed capacity formats', () => {
+  const sites = [
+    {
+      id: 'amc-1', siteCode: 'S-001', siteName: 'Alpha Dairy', customerName: 'Alpha Foods',
+      phone: '9822000001', location: 'Pune', capacityKw: '20', subsidy: 'Non-subsidy',
+      amcStatus: 'Active', startDate: '2026-01-01', endDate: '2026-12-31',
+      serviceScope: 'Cleaning + Visit', visitFreq: 'Quarterly', lastServiceAt: '2026-09-01',
+      nextServiceAt: '2026-12-01', visitCount: 3, assignedName: 'Neha Engineer',
+      remarks: 'Normal', sourceLabel: 'Dashboard', updatedAt: '2026-11-20T10:00:00Z', updatedBy: 'Admin'
+    },
+    {
+      id: 'amc-2', siteCode: 'S-002', siteName: 'Beta Spinning', customerName: 'Beta Mills',
+      phone: '9822000002', location: 'Nashik', capacityKw: '10 + 10 kWp', subsidy: 'Subsidy',
+      amcStatus: 'Needs verification', startDate: '2026-02-01', endDate: '2027-01-31',
+      serviceScope: 'Only visit – No cleaning', visitFreq: 'Monthly', lastServiceAt: '',
+      nextServiceAt: '2026-11-30', visitCount: 0, assignedName: 'Rohan Field',
+      remarks: 'Split array', sourceLabel: 'Dashboard', updatedAt: '2026-11-20T10:00:00Z', updatedBy: 'Admin'
+    }
+  ];
+  const tasks = [
+    {
+      id: 'amct-1', siteId: 'amc-1', siteCode: 'S-001', siteName: 'Alpha Dairy',
+      location: 'Pune', customerName: 'Alpha Foods', type: 'Cleaning',
+      scheduledDate: '2026-12-01', assignedName: 'Neha Engineer', status: 'Scheduled',
+      updatedAt: '2026-11-20T10:00:00Z', lastByName: 'Admin', notes: 'Quarterly wash'
+    }
+  ];
+  const members = [
+    { id: 'u-1', name: 'Neha Engineer', role: 'sales', department: 'Engineer', email: 'neha@ktm.test', phone: '9800000001', active: true }
+  ];
+  const rawBook = buildAmcWorkbookBytes({ sites, tasks, workEntries: [], auditLogs: [], members });
+  const parsedBook = XLSX.read(rawBook, { type: 'buffer' });
+  parsedBook.Sheets['Overview'].C2 = { t: 'n', f: "COUNTA('Sites Master'!B2:B100)" };
+  parsedBook.Sheets['Overview']['!ref'] = 'A1:C20';
+  const templateWithFormula = new Uint8Array(XLSX.write(parsedBook, { type: 'buffer', bookType: 'xlsx' }));
+  const patchedBytes = patchAmcWorkbookBytes(templateWithFormula, { sites, tasks, workEntries: [], auditLogs: [], members });
+  assert.ok(patchedBytes instanceof Uint8Array && patchedBytes.byteLength > 2000);
+
+  const wb = XLSX.read(patchedBytes, { type: 'buffer' });
+  assert.deepEqual(wb.SheetNames, ['Overview', 'Sites Master', 'Team Members', 'Visits & Cleaning', 'Work & Photo Log', 'Audit Trail']);
+  assert.equal(wb.Sheets['Overview'].C2 && wb.Sheets['Overview'].C2.f, "COUNTA('Sites Master'!B2:B100)");
+
+  const parsed = parseAmcWorkbook(patchedBytes);
+  assert.equal(parsed.sites.length, 2);
+  assert.equal(parsed.sites[0].capacityKw, '20');
+  assert.equal(parsed.sites[1].capacityKw, '10 + 10 kWp', 'alphanumeric capacity must remain exact string');
+  assert.equal(parsed.sites[0].nextServiceAt, '2026-12-01');
+  assert.equal(parsed.tasks.length, 1);
+  assert.equal(parsed.tasks[0].id, 'amct-1');
+  assert.equal(parsed.tasks[0].scheduledDate, '2026-12-01');
+  assert.equal(parsed.members.length, 1);
+});
+
+test('AMC two-way merge planner resolves timestamps, propagates deletions, and syncs tasks', () => {
+  const baseSite = {
+    id: 'amc-1', siteCode: 'S-001', siteName: 'Site One', customerName: 'Cust One',
+    phone: '999', location: 'Pune', capacityKw: '50', subsidy: 'Non-subsidy', amcStatus: 'Active',
+    startDate: '2026-01-01', endDate: '2026-12-31', serviceScope: 'Cleaning + Visit',
+    visitFreq: 'Quarterly', lastServiceAt: '', nextServiceAt: '2026-12-10',
+    visitCount: 1, assignedName: 'Neha', remarks: 'Initial', updatedAt: '2026-11-10T10:00:00Z'
+  };
+  const remoteOnlyDeletedSite = {
+    id: 'amc-2', siteCode: 'S-002', siteName: 'Deleted Dashboard Site', customerName: 'Cust Two',
+    amcStatus: 'Active', updatedAt: '2026-11-10T10:00:00Z'
+  };
+  const localEditedNewer = Object.assign({}, baseSite, { remarks: 'Dashboard newer edit', updatedAt: '2026-11-21T12:00:00Z' });
+  const snaps = buildAmcSnapshotMap({ sites: [baseSite, remoteOnlyDeletedSite], tasks: [] });
+
+  const plan = planAmcTwoWayMerge({
+    existingSites: [localEditedNewer],
+    existingTasks: [],
+    remoteParsed: {
+      sites: [
+        Object.assign({}, baseSite, { remarks: 'Drive older edit', updatedAt: '2026-11-15T12:00:00Z' }),
+        remoteOnlyDeletedSite,
+        { id: '', siteCode: 'S-003', siteName: 'Drive Added Site', customerName: 'Cust Three', amcStatus: 'Active', updatedAt: '2026-11-21T11:00:00Z' }
+      ],
+      tasks: [
+        { id: 'amct-9', siteCode: 'S-001', siteName: 'Site One', type: 'Visit', scheduledDate: '2026-12-15', assignedName: 'Neha', status: 'Scheduled', updatedAt: '2026-11-21T11:00:00Z' }
+      ]
+    },
+    members: [],
+    config: {
+      lastSyncedAt: '2026-11-12T10:00:00Z',
+      lastSyncedSiteSnapshot: snaps.siteSnapshot,
+      lastSyncedTaskSnapshot: snaps.taskSnapshot,
+      deletedSiteKeys: [{ id: 'amc-2', siteCode: 'S-002' }],
+      deletedTaskIds: []
+    }
+  });
+  assert.equal(plan.sitesToUpdate.length, 0, 'newer dashboard edit must not be overwritten by older Drive edit');
+  assert.equal(plan.sitesToInsert.length, 1);
+  assert.equal(plan.sitesToInsert[0].siteCode, 'S-003');
+  assert.equal(plan.skippedDeletedSites, 1, 'dashboard-deleted site present in stale Drive sheet must not re-insert');
+  assert.equal(plan.tasksToInsert.length, 1);
+  assert.equal(plan.tasksToInsert[0].id, 'amct-9');
+});
+
+test('AMC Drive fetch & template-preserving push handle redirect allowlist and multipart PATCH', async () => {
+  const { privateKey } = generateKeyPairSync('rsa', {
+    modulusLength: 2048,
+    privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+    publicKeyEncoding: { type: 'spki', format: 'pem' }
+  });
+  const sites = [{
+    id: 'amc-1', siteCode: 'S-001', siteName: 'Solar Park', customerName: 'Solar Park',
+    amcStatus: 'Active', serviceScope: 'Cleaning + Visit', visitFreq: 'Quarterly', updatedAt: '2026-11-20T10:00:00Z'
+  }];
+  const templateBytes = buildAmcWorkbookBytes({ sites, tasks: [], workEntries: [], auditLogs: [], members: [] });
+  const env = {
+    GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON: JSON.stringify({
+      client_email: 'amc-sync@ktm-solar.iam.gserviceaccount.com',
+      private_key: privateKey
+    })
+  };
+  let uploadBodySeen = false;
+  const fetchImpl = async (input, init = {}) => {
+    const url = new URL(String(input));
+    if (url.hostname === 'oauth2.googleapis.com') {
+      return new Response(JSON.stringify({ access_token: 'amc-rw-token', expires_in: 3600 }), {
+        status: 200, headers: { 'Content-Type': 'application/json' }
+      });
+    }
+    if (url.hostname === 'drive.google.com') {
+      return new Response('', {
+        status: 302,
+        headers: { Location: 'https://drive.usercontent.google.com/download?id=1Zd1lzpiBqCLzHmOsLlibMVrLXcTLktc4&confirm=t' }
+      });
+    }
+    if (url.hostname === 'drive.usercontent.google.com') {
+      return new Response(templateBytes, { status: 200, headers: { 'Content-Type': 'application/octet-stream' } });
+    }
+    if (url.pathname.startsWith('/drive/v3/files/')) {
+      return new Response(JSON.stringify({
+        id: '1Zd1lzpiBqCLzHmOsLlibMVrLXcTLktc4',
+        name: 'KTM-AMC-Sites-backend-system.xlsx',
+        mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        modifiedTime: '2026-11-20T10:00:00.000Z',
+        md5Checksum: 'oldmd5'
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    if (url.pathname.startsWith('/upload/drive/v3/files/')) {
+      assert.equal(init.method, 'PATCH');
+      assert.equal(url.searchParams.get('uploadType'), 'media');
+      const uploadedParsed = parseAmcWorkbook(new Uint8Array(init.body));
+      assert.equal(uploadedParsed.sites.length, 1);
+      uploadBodySeen = true;
+      return new Response(JSON.stringify({
+        id: '1Zd1lzpiBqCLzHmOsLlibMVrLXcTLktc4',
+        name: 'KTM-AMC-Sites-backend-system.xlsx',
+        modifiedTime: '2026-11-21T12:00:00.000Z',
+        md5Checksum: 'abc123md5'
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    throw new Error('Unexpected fetch: ' + url.toString());
+  };
+
+  const pulled = await fetchAmcRemoteWorkbook(
+    { fileId: DEFAULT_AMC_DRIVE_FILE_ID, sourceType: 'gdrive' },
+    {},
+    { fetch: fetchImpl }
+  );
+  assert.equal(pulled.parsed.sites.length, 1);
+  assert.ok(pulled.remoteChecksum);
+
+  const pushed = await pushAmcWorkbookToGoogle(
+    { fileId: DEFAULT_AMC_DRIVE_FILE_ID, sourceType: 'gdrive' },
+    { sites, tasks: [], workEntries: [], auditLogs: [], members: [] },
+    env,
+    { fetch: fetchImpl, templateBytes }
+  );
+  assert.equal(uploadBodySeen, true);
+  assert.equal(pushed.pushed, true);
+  assert.equal(pushed.mode, 'drive_media');
+  assert.equal(pushed.remoteChecksum, 'abc123md5');
 });

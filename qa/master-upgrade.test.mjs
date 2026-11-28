@@ -183,7 +183,38 @@ async function runWorkerSuite() {
 
   const xlsxReq = new Request('https://master-upgrade.example.test/api/amc/excel/export', { method: 'GET', headers: { Authorization: 'Bearer tok-u-admin' } });
   const xlsxRes = await worker.fetch(xlsxReq, { DB });
-  check('worker exports 4-sheet AMC .xlsx workbook', xlsxRes.status === 200 && (await xlsxRes.arrayBuffer()).byteLength > 2000);
+  const exportedBytes = new Uint8Array(await xlsxRes.arrayBuffer());
+  check('worker exports 6-sheet AMC .xlsx workbook', xlsxRes.status === 200 && exportedBytes.byteLength > 2000);
+
+  // Default Google Drive auto-connect, disconnect + reconnectDefault, task nextServiceAt auto-fill & end-to-end two-way sync
+  const amcState = await callWorker(DB, 'tok-u-admin', 'GET', 'amc');
+  check('worker auto-connects KTM-AMC-Sites-backend-system.xlsx on Google Drive by default', amcState.data.excelSync?.configured === true && amcState.data.excelSync?.isDefaultDrive === true && amcState.data.excelSync?.fileId === '1Zd1lzpiBqCLzHmOsLlibMVrLXcTLktc4');
+
+  const noNextSite = await callWorker(DB, 'tok-u-admin', 'POST', 'amc', {
+    customerName: 'AutoNext Dairy', siteName: 'Satara Plant', amcStatus: 'Active', serviceScope: 'Cleaning + Visit', visitFreq: 'Quarterly'
+  });
+  check('worker aligns AMC status lifecycle code automatically on create', noNextSite.status === 201 && noNextSite.data.contract?.status === 'active');
+  const autoNextTask = await callWorker(DB, 'tok-u-admin', 'POST', 'amc/tasks', {
+    siteId: noNextSite.data.contract.id, taskType: 'Visit', plannedDate: '2026-12-22', assignedTo: 'u-eng', assignedName: 'Neha Engineer'
+  });
+  check('assigning visit auto-fills blank site nextServiceAt', autoNextTask.status === 201 && (await callWorker(DB, 'tok-u-admin', 'GET', 'amc')).data.sites.find((s) => s.id === noNextSite.data.contract.id)?.nextServiceAt === '2026-12-22');
+  await callWorker(DB, 'tok-u-admin', 'DELETE', 'amc/tasks/' + autoNextTask.data.task.id);
+  await callWorker(DB, 'tok-u-admin', 'DELETE', 'amc/' + noNextSite.data.contract.id);
+
+  // Two-way Drive sync pull via mocked AMC_SYNC_FETCH + disconnect/reconnect cycle
+  const syncRes = await worker.fetch(new Request('https://master-upgrade.example.test/api/amc/excel/sync', {
+    method: 'POST', headers: { Authorization: 'Bearer tok-u-admin', 'Content-Type': 'application/json' }, body: '{}'
+  }), {
+    DB,
+    AMC_SYNC_FETCH: async () => new Response(exportedBytes, { status: 200, headers: { 'Content-Type': 'application/octet-stream' } })
+  });
+  const syncJson = await syncRes.json();
+  check('worker two-way AMC sync pulls & aligns cleanly without duplicating sites', syncRes.status === 200 && syncJson.ok === true && syncJson.sites.length === 82);
+
+  const disCfg = await callWorker(DB, 'tok-u-admin', 'PUT', 'amc/excel/config', { clear: true });
+  check('disconnecting AMC Drive clears configured state', disCfg.status === 200 && disCfg.data.excelSync?.configured === false && disCfg.data.excelSync?.disconnected === true);
+  const reconCfg = await callWorker(DB, 'tok-u-admin', 'PUT', 'amc/excel/config', { reconnectDefault: true, checkNow: false });
+  check('reconnectDefault restores default KTM Drive workbook', reconCfg.status === 200 && reconCfg.data.excelSync?.configured === true && reconCfg.data.excelSync?.fileId === '1Zd1lzpiBqCLzHmOsLlibMVrLXcTLktc4');
 
   const sync1 = await callWorker(DB, 'tok-u-admin', 'GET', 'sync-state');
   check('sync-state amc token advances after AMC write', sync1.data.scopes.amc !== sync0.data.scopes.amc);
@@ -308,9 +339,16 @@ async function runLocalApiSuite(origin) {
 
   const c1 = await hit('tok-u-admin', 'POST', 'amc', { customerName: 'Apex Spinning Mills', siteName: 'Chakan', capacityKw: '250', planType: 'Comprehensive', status: 'active' });
   check('local server creates AMC contract', c1.status === 201);
+  check('local server auto-connects default Drive file on AMC endpoints', c1.data.excelSync?.configured === true && c1.data.excelSync?.fileId === '1Zd1lzpiBqCLzHmOsLlibMVrLXcTLktc4');
+  const lt = await hit('tok-u-admin', 'POST', 'amc/tasks', { siteId: c1.data.contract.id, taskType: 'Visit', plannedDate: '2026-12-20', assignedTo: 'u-eng', assignedName: 'Neha Engineer' });
+  check('local server task assignment auto-fills blank site nextServiceAt', lt.status === 201 && (await hit('tok-u-admin', 'GET', 'amc')).data.sites.find((s) => s.id === c1.data.contract.id)?.nextServiceAt === '2026-12-20');
+  await hit('tok-u-admin', 'DELETE', 'amc/tasks/' + lt.data.task.id);
   const v1 = await hit('tok-u-admin', 'PUT', 'amc/' + c1.data.contract.id, { markVisitDone: true });
   check('local server logs AMC service visit', v1.status === 200 && v1.data.contract.visitCount === 1);
   await hit('tok-u-admin', 'DELETE', 'amc/' + c1.data.contract.id);
+  const lDis = await hit('tok-u-admin', 'PUT', 'amc/excel/config', { clear: true });
+  const lRec = await hit('tok-u-admin', 'PUT', 'amc/excel/config', { reconnectDefault: true, checkNow: false });
+  check('local server disconnect + reconnectDefault Drive parity', lDis.data.excelSync?.configured === false && lRec.data.excelSync?.fileId === '1Zd1lzpiBqCLzHmOsLlibMVrLXcTLktc4');
 }
 
 async function runBrowserSuite(origin) {
@@ -403,9 +441,21 @@ async function runBrowserSuite(origin) {
     await page.waitForSelector('#amcTableBody tr[data-amc-id]');
     const seededRowCount = await page.locator('#amcTableBody tr[data-amc-id]').count();
     check('AMC Site Master auto-seeds all 81 KTM sites on first load', seededRowCount === 81, String(seededRowCount));
+    check('Default Google Drive banner + Sync Drive button auto-shown without paste-link setup prompt',
+      await page.locator('#amcExcelBanner').isVisible() &&
+      await page.locator('#btnAmcQuickSync').isVisible() &&
+      (await page.locator('#amcExcelDriveLink').getAttribute('href') || '').includes('1Zd1lzpiBqCLzHmOsLlibMVrLXcTLktc4'));
 
     await page.click('#btnAmcAdd');
     await page.waitForSelector('#amcDialog[open]');
+    // Verify smart dialog field sync before creating site
+    await page.selectOption('#amcAmcStatus', 'Expired');
+    const syncedLifecycle = await page.locator('#amcStatus').inputValue();
+    await page.selectOption('#amcAmcStatus', 'Active');
+    await page.selectOption('#amcServiceScope', 'Only visit – No cleaning');
+    const syncedPlan = await page.locator('#amcPlan').inputValue();
+    await page.selectOption('#amcServiceScope', 'Cleaning + Visit');
+    check('+ Add AMC contract auto-syncs AMC Status<->Lifecycle and Scope<->Plan', syncedLifecycle === 'expired' && syncedPlan === 'Preventive');
     await page.fill('#amcCustomer', 'Orion Cold Storage');
     await page.fill('#amcSite', 'Nashik Ambad');
     await page.fill('#amcCapacity', '180');
@@ -424,10 +474,12 @@ async function runBrowserSuite(origin) {
     await page.waitForFunction(() => (document.getElementById('amcTableBody')?.textContent || '').includes('Nashik Satpur Unit 2'));
     check('Editing AMC site updates name in Site Master', true);
 
-    // Assign Cleaning Task -> Start -> Hold -> Resume -> Complete with 4-point Checklist -> Customer Report
+    // Assign Cleaning Task -> verifies site default engineer auto-preselected -> Start -> Hold -> Resume -> Complete -> Customer Report
     const editedRow = page.locator('#amcTableBody tr[data-amc-id]').filter({ hasText: 'Orion Cold Storage' }).first();
     await editedRow.locator('button[data-amc-act="assign"]').click();
     await page.waitForSelector('#amcTaskDialog[open]');
+    const preselectedEng = await page.locator('#amcTaskAssignee').inputValue();
+    check('+ Assign Visit / Cleaning auto-preselects site default engineer', preselectedEng === 'u-eng', preselectedEng);
     await page.selectOption('#amcTaskType', 'Cleaning');
     await page.selectOption('#amcTaskAssignee', 'u-eng');
     await page.click('#amcTaskSave');
@@ -487,7 +539,10 @@ async function runBrowserSuite(origin) {
     // Dedicated AMC Excel Sync modal check
     await page.click('#btnAmcExcelSync');
     await page.waitForSelector('#amcExcelDialog[open]');
-    check('Dedicated AMC Excel Sync modal opens cleanly', (await page.locator('#amcExcelDialog').textContent()).includes('separate from the Quotation Equipment Catalogue'));
+    const manualCollapsed = await page.evaluate(() => !document.getElementById('amcExcelManualDetails')?.open);
+    check('Dedicated AMC Excel Sync modal opens cleanly with Drive auto-connected & manual URL collapsed',
+      (await page.locator('#amcExcelDialog').textContent()).includes('separate from the Quotation Equipment Catalogue') && manualCollapsed);
+    await snap(page, 'amc-excel-dialog-1440.png');
     await page.click('#amcExcelClose');
 
     // Reports & Audit tab shows audit log entry
@@ -501,8 +556,14 @@ async function runBrowserSuite(origin) {
     await page.waitForSelector('#amcTableBody tr[data-amc-id]');
     check('AMC site edits & completions persist across reload', (await page.locator('#amcTableBody').textContent()).includes('Nashik Satpur Unit 2'));
 
+    // Tablet/narrow desktop viewport check (1180x800) for AMC top-actions wrapping
+    await page.setViewportSize({ width: 1180, height: 800 });
+    check('Tablet/Desktop 1180x800 AMC zero horizontal overflow', !(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)));
+    await snap(page, 'amc-1180.png');
+
     // Laptop viewport & sidebar vertical fit check (1568x710)
     await page.setViewportSize({ width: 1568, height: 710 });
+    await snap(page, 'amc-1568.png');
     check('Laptop 1568x710 zero horizontal overflow', !(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)));
     const sidebarFitsLaptop = await page.evaluate(() => {
       const items = Array.from(document.querySelectorAll('.side-nav > .nav-item')).filter((el) => !el.hidden);

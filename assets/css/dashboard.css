@@ -4970,8 +4970,8 @@ html[data-theme="dark"] .team-subtab.on {
 }
 .amc-excel-banner.is-warn { border-color: #d9770666; background: #fef3c718; }
 .amc-excel-banner.is-info { border-color: #2563eb55; background: #eff6ff18; }
-.amc-excel-banner-copy { display: flex; flex-direction: column; gap: 2px; min-width: 220px; }
-.amc-excel-banner-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.amc-excel-banner-copy { display: flex; flex-direction: column; gap: 2px; flex: 1 1 320px; min-width: 0; }
+.amc-excel-banner-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; flex-shrink: 0; }
 .amc-subtabs {
   display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
   padding: 5px; margin: 0 0 14px; border-radius: 12px;
@@ -5066,6 +5066,24 @@ html[data-theme="dark"] .team-subtab.on {
 .amc-timeline-item:last-child { border-bottom: 0; padding-bottom: 0; }
 .amc-excel-status-box {
   padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface-soft);
+}
+.amc-excel-status-row {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+}
+.amc-excel-status-row > div {
+  flex: 1 1 280px; min-width: 0;
+}
+.amc-excel-status-row > a {
+  flex-shrink: 0;
+}
+.amc-excel-details {
+  margin-top: 12px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface-soft);
+}
+.amc-excel-details summary {
+  cursor: pointer; font-size: 12px; font-weight: 600; color: var(--muted); user-select: none;
+}
+.amc-excel-details[open] summary {
+  color: var(--text); margin-bottom: 4px;
 }
 
 /* Printable Customer Service Report (A4 white card) */
@@ -5523,6 +5541,19 @@ html[data-theme="dark"] .sec-pw-rules li.ok::before { border-color: #4ade80; bac
     flex: 1 1 100%;
     min-width: 0;
   }
+  .amc-toolbar .search-field {
+    flex: 1 1 100%;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .amc-toolbar .library-select {
+    flex: 1 1 130px;
+    min-width: 0;
+  }
+  .amc-toolbar .library-select select {
+    width: 100%;
+    min-width: 0;
+  }
 }
 
 .sales-back-link {
@@ -5579,7 +5610,7 @@ html[data-theme="dark"] .task-reminder.overdue {
   color: #fca5a5;
 }
 
-@media (min-width: 1180px) {
+@media (min-width: 1340px) {
   #panel-amc .page-heading {
     gap: 18px;
   }
@@ -5593,7 +5624,7 @@ html[data-theme="dark"] .task-reminder.overdue {
   }
   #panel-amc .amc-top-actions .btn {
     white-space: nowrap;
-    padding: 9px 13px;
+    padding: 9px 12px;
     font-size: 12px;
   }
 }
