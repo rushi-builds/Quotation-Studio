@@ -660,7 +660,11 @@
     state.geo = null;
     state.geoNote = '';
     $('#sheetTitle').textContent = siteNameOf(task);
-    $('#sheetSub').textContent = [task.siteCode, task.type, task.status].filter(Boolean).join(' · ');
+    var stTone = /done/i.test(task.status) ? 'done' : (/hold/i.test(task.status) ? 'hold' : (task.status ? 'prog' : ''));
+    $('#sheetSub').innerHTML =
+      (task.siteCode ? '<span class="meta-code">' + esc(task.siteCode) + '</span><span class="meta-dot">·</span>' : '') +
+      (task.type ? '<span class="meta-plain">' + esc(task.type) + '</span><span class="meta-dot">·</span>' : '') +
+      (task.status ? '<span class="meta-status st-' + stTone + '">' + esc(task.status) + '</span>' : '');
     renderSheet();
     $('#sheet').hidden = false;
     document.body.style.overflow = 'hidden';
@@ -879,54 +883,77 @@
     ['earthing', 'Earthing & structure']
   ];
 
+  var CHECK_OPTIONS = [
+    ['Checked – OK', 'Checked'],
+    ['Cleaned', 'Cleaned'],
+    ['Under review', 'Under review'],
+    ['Issue found', 'Issue found']
+  ];
+  var CHK_TONE = {
+    'Checked – OK': 'ok', 'Cleaned': 'ok', 'Under review': 'rev', 'Issue found': 'issue', 'N/A (Visit only)': 'na'
+  };
+  var TICK_ICON = '<svg class="chk-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.6 4.4 4.4L19 7"/></svg>';
+  var CARET_ICON = '<svg class="chk-car" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9.5 6 6 6-6"/></svg>';
+
+  function chkRow(key, label, disabled) {
+    var opts = disabled
+      ? '<option value="N/A (Visit only)">N/A (Visit only)</option>'
+      : CHECK_OPTIONS.map(function (o) {
+          return '<option value="' + o[0] + '">' + o[1] + '</option>';
+        }).join('');
+    var tone = disabled ? 'na' : 'ok';
+    return '<div class="check-row"><span class="chk-label">' + esc(label) + '</span>' +
+      '<span class="chk chk-' + tone + '">' + TICK_ICON +
+        '<select data-chk="' + key + '" aria-label="' + esc(label) + '"' + (disabled ? ' disabled' : '') + '>' + opts + '</select>' +
+        CARET_ICON +
+      '</span></div>';
+  }
+  function syncChk(select) {
+    var wrap = select.closest('.chk');
+    if (wrap) wrap.className = 'chk chk-' + (CHK_TONE[select.value] || 'na');
+  }
+
   function renderCompleteForm() {
     var t = state.current;
     var cleaning = t.type === 'Cleaning' && !String(t.serviceScope || '').includes('Only visit');
     var rows = CHECK_ITEMS.map(function (item) {
-      var key = item[0];
-      var disabled = key === 'modules' && !cleaning;
-      var value = disabled ? 'N/A (Visit only)' : 'Checked – OK';
-      var opts = disabled
-        ? '<option>N/A (Visit only)</option>'
-        : ['Checked – OK', 'Cleaned', 'Under review', 'Issue found'].map(function (o) {
-            return '<option>' + o + '</option>';
-          }).join('');
-      return '<div class="check-row"><span>' + esc(item[1]) + '</span>' +
-        '<select data-chk="' + key + '"' + (disabled ? ' disabled' : '') + '>' + opts + '</select></div>';
+      return chkRow(item[0], item[1], item[0] === 'modules' && !cleaning);
     }).join('');
 
     $('#sheetBody').innerHTML =
-      '<div class="field"><span>Site checklist</span><div class="check-grid">' + rows + '</div></div>' +
-      '<div class="field"><span>Clean photos · required</span>' +
-        '<div class="geo-line" id="geoLine">Getting the site location…</div>' +
+      '<div class="field"><span>Site checklist</span><div class="check-card">' + rows + '</div></div>' +
+      '<div class="field"><div class="fld-head"><span>Clean photos</span><em class="chip-req">Required</em></div>' +
+        '<div class="geo-line" id="geoLine"></div>' +
         '<div class="photos" id="photoGrid"></div>' +
-        '<div class="photo-btns">' +
-          '<label class="btn ghost small shot-btn">Take photo<input id="photoCam" type="file" accept="image/*" capture="environment" hidden></label>' +
-          '<label class="btn ghost small shot-btn">Gallery<input id="photoGal" type="file" accept="image/*" hidden></label>' +
-        '</div>' +
-        '<p class="hint">1 photo needed · GPS and time are added automatically.</p>' +
+        '<p class="hint">1 photo needed · GPS &amp; timestamp added automatically</p>' +
       '</div>' +
       '<div class="field"><span>Work note <em class="opt">(optional)</em></span>' +
-      '<textarea id="workNote" placeholder="Any note…"></textarea></div>';
+        '<textarea id="workNote" placeholder="Add any observations, panel condition, or remarks..."></textarea></div>';
 
+    Array.prototype.forEach.call(document.querySelectorAll('[data-chk]'), function (s) {
+      s.addEventListener('change', function () { syncChk(s); });
+    });
     renderPhotos();
     setGeoLine(state.geoNote || 'Getting the site location…');
     if (!state.geo) primeGeo();
-    var cam = $('#photoCam');
-    var gal = $('#photoGal');
-    if (cam) cam.addEventListener('change', onPhotoPicked);
-    if (gal) gal.addEventListener('change', onPhotoPicked);
 
     $('#sheetActions').innerHTML =
-      '<button class="btn primary" data-act="submit-complete" type="button">Submit as cleaned</button>' +
-      '<button class="btn ghost" data-act="back" type="button">Back</button>';
+      '<button class="btn primary" data-act="submit-complete" type="button">' +
+        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.6 4.4 4.4L19 7"/></svg>' +
+        'Submit as cleaned</button>' +
+      '<button class="btn-plain" data-act="back" type="button">Back</button>';
   }
+
+  var PIN_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s7-6.2 7-11a7 7 0 1 0-14 0c0 4.8 7 11 7 11Z"/><circle cx="12" cy="10" r="2.6"/></svg>';
+  var PIN_OFF = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s7-6.2 7-11a7 7 0 0 0-11.4-5.3"/><path d="M5.6 6.3A7 7 0 0 0 5 10c0 4.8 7 11 7 11"/><path d="m3.5 3.5 17 17"/></svg>';
 
   function setGeoLine(text) {
     var el = $('#geoLine');
     if (!el) return;
-    el.textContent = text;
-    el.className = 'geo-line' + (state.geo ? ' ok' : (state.geoNote && /unavailable|denied|blocked/i.test(state.geoNote) ? ' off' : ''));
+    var off = !state.geo && state.geoNote && /unavailable|denied|blocked/i.test(state.geoNote);
+    el.className = 'geo-line' + (state.geo ? ' ok' : (off ? ' off' : ''));
+    el.innerHTML = (off ? PIN_OFF : PIN_ICON) + '<span></span>';
+    el.lastChild.textContent = text;
   }
 
   function primeGeo() {
@@ -956,12 +983,33 @@
     }, { enableHighAccuracy: true, timeout: 9000, maximumAge: 60000 });
   }
 
+  var CAM_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5h3l1.4-2.2h9.2L18 8.5h3v10.2a1.3 1.3 0 0 1-1.3 1.3H4.3A1.3 1.3 0 0 1 3 18.7Z"/><circle cx="12" cy="13.6" r="3.4"/></svg>';
+  var GAL_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3.4" y="4.6" width="17.2" height="14.8" rx="2.6"/><circle cx="9" cy="10" r="1.5"/><path d="m4 17.6 5-4.4 3.4 2.9 3-2.4 4.6 3.9"/></svg>';
+
   function renderPhotos() {
     var grid = $('#photoGrid');
     if (!grid) return;
     var empty = state.photos.length
       ? ''
-      : '<div class="shot-empty"><b>No photo yet</b><span>Tap “Take photo” to photograph the cleaned panels.</span></div>';
+      : '<div class="shot-empty">' +
+          '<i class="shot-ico">' + CAM_ICON + '</i>' +
+          '<b>No photo yet</b>' +
+          '<small>Tap “Take photo” to photograph the cleaned panels.</small>' +
+          '<div class="photo-btns">' +
+            '<label class="btn dark small shot-btn">' + CAM_ICON + 'Take photo' +
+              '<input id="photoCam" type="file" accept="image/*" capture="environment" hidden></label>' +
+            '<label class="btn ghost small shot-btn">' + GAL_ICON + 'Gallery' +
+              '<input id="photoGal" type="file" accept="image/*" multiple hidden></label>' +
+          '</div>' +
+        '</div>';
+    var adders = state.photos.length
+      ? '<div class="shot-add-row">' +
+          '<label class="shot-add">' + CAM_ICON + '<span>Add photo</span>' +
+            '<input id="photoCam" type="file" accept="image/*" capture="environment" hidden></label>' +
+          '<label class="shot-add">' + GAL_ICON + '<span>From gallery</span>' +
+            '<input id="photoGal" type="file" accept="image/*" multiple hidden></label>' +
+        '</div>'
+      : '';
     grid.innerHTML = empty + state.photos.map(function (p, i) {
       var labels = ['After', 'Before', 'Site', 'Issue'].map(function (l) {
         return '<option' + (p.label === l ? ' selected' : '') + '>' + l + '</option>';
@@ -973,21 +1021,33 @@
         '<button type="button" class="shot-x" data-drop-photo="' + i + '" aria-label="Remove photo">✕</button>' +
         '<span class="shot-geo' + (p.geo ? '' : ' off') + '">' + (p.geo ? 'GPS' : 'No GPS') + '</span>' +
         '</div>';
-    }).join('');
+    }).join('') + adders;
+    var cam = $('#photoCam');
+    var gal = $('#photoGal');
+    if (cam) cam.addEventListener('change', onPhotoPicked);
+    if (gal) gal.addEventListener('change', onPhotoPicked);
   }
 
   function onPhotoPicked(ev) {
     var input = ev.target;
-    var file = input.files && input.files[0];
-    if (file) {
-      toast('Preparing photo…');
+    var files = Array.prototype.slice.call(input.files || []);
+    if (files.length) {
+      toast(files.length > 1 ? 'Adding ' + files.length + ' photos…' : 'Preparing photo…');
       var geo = state.geo;
-      compress(file, geo).then(function (dataUrl) {
-        state.photos.push({ label: 'After', caption: '', dataUrl: dataUrl, geo: geo || null });
+      var added = 0;
+      var chain = Promise.resolve();
+      files.forEach(function (file) {
+        chain = chain.then(function () {
+          return compress(file, geo).then(function (dataUrl) {
+            state.photos.push({ label: 'After', caption: '', dataUrl: dataUrl, geo: geo || null });
+            added++;
+          }).catch(function () {});
+        });
+      });
+      chain.then(function () {
         renderPhotos();
-        toast('Photo added', 'good');
-      }).catch(function () {
-        toast('That photo could not be read.', 'bad');
+        if (added) toast(added > 1 ? added + ' photos added' : 'Photo added', 'good');
+        else toast('That photo could not be read.', 'bad');
       });
     }
     try { input.value = ''; } catch (_) {}
