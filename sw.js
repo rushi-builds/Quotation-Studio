@@ -7,11 +7,11 @@
    next time they open the app (or come back to it), and the cache is only the
    offline fallback. A new worker activates immediately and the page reloads
    itself once, so nobody is ever left on an old build. */
-var CACHE = 'ktm-field-v5';
+var CACHE = 'ktm-field-v7';
 var SHELL = [
   '/field.html',
-  '/assets/css/field.css',
-  '/assets/js/field.js',
+  '/assets/css/field.css?v=7',
+  '/assets/js/field.js?v=7',
   '/manifest.webmanifest',
   '/assets/images/ktm-logo-field-trim.png',
   '/assets/images/app-icon-192.png',
@@ -60,8 +60,8 @@ self.addEventListener('fetch', function (event) {
       }
       return response;
     }).catch(function () {
-      return caches.match(request).then(function (hit) {
-        return hit || caches.match('/field.html');
+      return caches.match(request, { ignoreSearch: true }).then(function (hit) {
+        return hit || caches.match('/field.html', { ignoreSearch: true });
       });
     })
   );
