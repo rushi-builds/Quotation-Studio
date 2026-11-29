@@ -273,6 +273,15 @@ const AMC_MIGRATE_COLS = [
   ['amc_audit_logs', 'summary', "TEXT NOT NULL DEFAULT ''"],
   ['amc_audit_logs', 'details', "TEXT NOT NULL DEFAULT ''"]
 ];
+/* An AMC visit may only be assigned to a real, active team member who is allowed to do field work.
+   The name always comes from the users table, never from what the browser sent. */
+async function amcResolveAssignee(db, env, assigneeId) {
+  const u = await one(db, 'SELECT * FROM users WHERE id = ?', assigneeId);
+  if (!u) return { ok: false, error: 'The selected team member was not found.' };
+  if (Number(u.disabled || 0) === 1) return { ok: false, error: u.name + ' is deactivated and cannot be assigned work.' };
+  if (roleRank(permissionRole(u, env)) < roleRank('sales')) return { ok: false, error: u.name + ' has view-only access, so field work cannot be assigned to them.' };
+  return { ok: true, name: u.name };
+}
 const amcSchemas = new WeakMap();
 async function ensureAmcSchema(db) {
   let pending = amcSchemas.get(db);
@@ -748,7 +757,11 @@ function publicAmcTask(t, siteLookup, workByTask, todayStr) {
     updatedAt: t.updated_at,
     isOverdue,
     photosCount,
-    entries
+    /* The same entries already travel in the photo-free work list; keep this copy light too. */
+    entries: entries.map((e) => Object.assign({}, e, {
+      photos: [],
+      photoCount: Array.isArray(e.photos) ? e.photos.length : 0
+    }))
   };
 }
 function publicAmcAudit(a) {
@@ -4595,11 +4608,18 @@ async function handleApi(request, env, url, ctx) {
         }
         return true;
       });
+      /* Photos stay out of the list payload: they dominate the response once entries
+         accumulate. Each entry keeps its count, and the timeline loads images on
+         demand from GET /api/amc/work. */
+      const listWorkEntries = bundle.workEntries.map((e) => Object.assign({}, e, {
+        photos: [],
+        photoCount: Array.isArray(e.photos) ? e.photos.length : 0
+      }));
       return json({
         contracts,
         sites: contracts,
         tasks: bundle.tasks,
-        workEntries: bundle.workEntries,
+        workEntries: listWorkEntries,
         auditLogs: bundle.auditLogs,
         engineers: bundle.engineers,
         summary: bundle.summary,
@@ -4837,9 +4857,10 @@ async function handleApi(request, env, url, ctx) {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(plannedDate)) return json({ error: 'Enter a valid planned date (YYYY-MM-DD).' }, 400);
       const assigneeId = String(body.assigneeId || body.assignedTo || '').trim().slice(0, 80);
       let assigneeName = String(body.assigneeName || body.assignedName || '').trim().slice(0, 120);
-      if (assigneeId && !assigneeName) {
-        const eng = await one(db, 'SELECT name FROM users WHERE id = ?', assigneeId);
-        if (eng && eng.name) assigneeName = eng.name;
+      if (assigneeId) {
+        const a = await amcResolveAssignee(db, env, assigneeId);
+        if (!a.ok) return json({ error: a.error }, 400);
+        assigneeName = a.name;
       }
       if (!assigneeName) assigneeName = 'Unassigned';
       const ts = nowISO();
@@ -4902,7 +4923,11 @@ async function handleApi(request, env, url, ctx) {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(plannedDate)) return json({ error: 'Enter a valid planned date (YYYY-MM-DD).' }, 400);
       const assigneeId = body.assigneeId !== undefined ? String(body.assigneeId || '').trim().slice(0, 80) : t.assignee_id;
       let assigneeName = body.assigneeName !== undefined ? String(body.assigneeName || '').trim().slice(0, 120) : t.assignee_name;
-      if (assigneeId && !assigneeName) {
+      if (assigneeId && assigneeId !== t.assignee_id) {
+        const a = await amcResolveAssignee(db, env, assigneeId);
+        if (!a.ok) return json({ error: a.error }, 400);
+        assigneeName = a.name;
+      } else if (assigneeId && !assigneeName) {
         const eng = await one(db, 'SELECT name FROM users WHERE id = ?', assigneeId);
         if (eng && eng.name) assigneeName = eng.name;
       }
@@ -4951,6 +4976,28 @@ async function handleApi(request, env, url, ctx) {
       return json({ ok: true, tasks: bundle.tasks, summary: bundle.summary, auditLogs: bundle.auditLogs });
     }
 
+    /* Work photos load on demand per task or entryIds so GET /api/amc stays lean. */
+    if (parts[0] === 'amc' && parts[1] === 'work' && parts.length === 2 && method === 'GET') {
+      await ensureAmcSeeded(db, user.name);
+      const taskId = String(url.searchParams.get('taskId') || '').trim();
+      const entryIds = String(url.searchParams.get('entryIds') || '')
+        .split(',').map((s) => s.trim()).filter(Boolean).slice(0, 40);
+      if (!taskId && !entryIds.length) return json({ error: 'Pass taskId or entryIds to load work photos.' }, 400);
+      let rows = [];
+      if (taskId) {
+        rows = await all(db, 'SELECT * FROM amc_work_entries WHERE task_id = ? ORDER BY at ASC', taskId);
+      } else {
+        rows = await all(
+          db,
+          `SELECT * FROM amc_work_entries WHERE id IN (${entryIds.map(() => '?').join(',')}) ORDER BY at DESC`,
+          ...entryIds
+        );
+      }
+      const siteRows = await all(db, 'SELECT * FROM amc_contracts');
+      const siteLookup = new Map(siteRows.map((r) => { const s = publicAmc(r); return [s.id, s]; }));
+      return json({ workEntries: rows.map((w) => publicAmcWorkEntry(w, siteLookup)) });
+    }
+
     if (parts[0] === 'amc' && parts[1] === 'work' && parts.length === 2 && method === 'POST') {
       if (!canAmcWorkRecord && !canAmcTasksAssign) return json({ error: 'Your role or ARS policy cannot record field work updates.' }, 403);
       await ensureAmcSeeded(db, user.name);
@@ -4979,12 +5026,17 @@ async function handleApi(request, env, url, ctx) {
       if (kind === 'resume' && task.status !== 'Hold') {
         return json({ error: 'Only a Hold task can be resumed.' }, 400);
       }
+      if (kind === 'complete' && task.status !== 'In progress') {
+        return json({ error: task.status === 'Hold' ? 'Resume the work first, then mark it completed.' : 'Start the work first, then mark it completed.' }, 400);
+      }
       const holdReason = String(body.holdReason || '').trim().slice(0, 400);
       if (kind === 'hold' && !holdReason) {
         return json({ error: 'Please specify a reason when placing a site visit on Hold.' }, 400);
       }
       const workDate = String(body.workDate || nowISO().slice(0, 10)).slice(0, 20);
       if (!/^\d{4}-\d{2}-\d{2}$/.test(workDate)) return json({ error: 'Invalid work date (YYYY-MM-DD).' }, 400);
+      /* 36 hours of slack so an IST date that is already "tomorrow" in UTC is still accepted. */
+      if (workDate > new Date(Date.now() + 36 * 3600e3).toISOString().slice(0, 10)) return json({ error: 'Work date cannot be in the future.' }, 400);
       const note = String(body.note || '').trim().slice(0, 1500);
 
       let checklist = {};
@@ -5009,12 +5061,12 @@ async function handleApi(request, env, url, ctx) {
         if (!/^data:image\/(?:jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(dUrl)) {
           return json({ error: 'Site photos must be valid PNG, JPG, or WebP images.' }, 400);
         }
-        if (dUrl.length > 650000) {
-          return json({ error: 'Each compressed site photo must stay under ~450 KB.' }, 413);
+        if (dUrl.length > 480000) {
+          return json({ error: 'Each compressed site photo must stay under ~350 KB.' }, 413);
         }
         totalPhotoChars += dUrl.length;
-        if (totalPhotoChars > 2200000) {
-          return json({ error: 'Total photo attachment size per entry must stay under 1.6 MB.' }, 413);
+        if (totalPhotoChars > 1500000) {
+          return json({ error: 'Total photo attachment size per entry must stay under about 1.1 MB.' }, 413);
         }
         cleanPhotos.push({
           label: ['Before', 'After', 'Issue', 'Site'].includes(p.label) ? p.label : 'Site',
@@ -5025,21 +5077,6 @@ async function handleApi(request, env, url, ctx) {
 
       const ts = nowISO();
       const entryId = uid('work');
-      try {
-        await run(
-          db,
-          `INSERT INTO amc_work_entries (id, uid, task_id, site_id, kind, work_date, at, by_name, note, hold_reason, checklist_json, photos_json)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          entryId, user.id, task.id, site.id, kind, workDate, ts, user.name, note, holdReason,
-          JSON.stringify(checklist), JSON.stringify(cleanPhotos)
-        );
-      } catch (e) {
-        if (String(e && e.message || '').includes('one_complete_per_amc_task') || String(e && e.message || '').includes('UNIQUE')) {
-          return json({ error: 'This task already has a recorded completion entry.' }, 409);
-        }
-        throw e;
-      }
-
       let nextStatus = task.status;
       let nextHoldReason = task.hold_reason || '';
       let startedAt = task.started_at || null;
@@ -5061,11 +5098,24 @@ async function handleApi(request, env, url, ctx) {
         nextHoldReason = '';
       }
 
-      await run(
-        db,
-        'UPDATE amc_tasks SET status=?, hold_reason=?, started_at=?, completed_at=?, updated_by_name=?, updated_at=? WHERE id=?',
-        nextStatus, nextHoldReason, startedAt, completedAt, user.name, ts, task.id
-      );
+      /* One atomic batch: the status change only applies if the task is still in the state we read (so two
+         simultaneous taps cannot both succeed), and the immutable entry is written only if that change landed. */
+      try {
+        const batchRes = await db.batch([
+          db.prepare('UPDATE amc_tasks SET status=?, hold_reason=?, started_at=?, completed_at=?, updated_by_name=?, updated_at=? WHERE id=? AND status=?')
+            .bind(nextStatus, nextHoldReason, startedAt, completedAt, user.name, ts, task.id, task.status),
+          db.prepare(`INSERT INTO amc_work_entries (id, uid, task_id, site_id, kind, work_date, at, by_name, note, hold_reason, checklist_json, photos_json)
+                      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE changes() > 0`)
+            .bind(entryId, user.id, task.id, site.id, kind, workDate, ts, user.name, note, holdReason, JSON.stringify(checklist), JSON.stringify(cleanPhotos))
+        ]);
+        const changed = batchRes && batchRes[0] && batchRes[0].meta ? Number(batchRes[0].meta.changes || 0) : 0;
+        if (!changed) return json({ error: 'This task was just updated by someone else. Please refresh and try again.' }, 409);
+      } catch (e) {
+        if (String(e && e.message || '').includes('one_complete_per_amc_task') || String(e && e.message || '').includes('UNIQUE')) {
+          return json({ error: 'This task already has a recorded completion entry.' }, 409);
+        }
+        throw e;
+      }
 
       let autoNextDate = site.next_service_at || null;
       if (kind === 'complete') {
@@ -7498,6 +7548,7 @@ async function serve(request, env, ctx) {
       };
       let path = url.pathname;
       if (path === '/dashboard') path = '/dashboard.html';
+      if (path === '/field') path = '/field.html';
       let res = await follow(await get(path));
       if (res.status === 404 && path === '/') {
         res = await follow(await get('/index.html'));

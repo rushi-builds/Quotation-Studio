@@ -30,8 +30,14 @@ const DEFAULT_ORIGIN = 'https://qs-studio-rushi.ktmenergyexperts.workers.dev';
    files will be deleted the first time it is slow. */
 const FILES = [
   'index.html',
+  'dashboard.html',
+  'field.html',
   'gallery.html',
   'quotation.html',
+  'assets/js/dashboard.js',
+  'assets/css/dashboard.css',
+  'assets/js/field.js',
+  'assets/css/field.css',
   'assets/js/estimate-calculator.js',
   'assets/js/equipment.js',
   'assets/js/finance.js',

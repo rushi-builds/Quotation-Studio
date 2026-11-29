@@ -100,6 +100,39 @@ const FEEDBACK_LOOP_PATHS = new Set([
   'scripts/build-gallery-catalog.cjs'
 ]);
 
+/* Field Engineer App & PWA (2026-11-21, PR #101 consolidation): installable
+   /field PWA inside Studio plus the separate proxy-only ktm-field-app Worker
+   under platform/field-app/ (verified by qa/field-app.test.mjs to own zero D1
+   databases or secrets). Exact filenames only — zero wildcards. */
+const FIELD_APP_PATHS = new Set([
+  'field.html',
+  'assets/css/field.css',
+  'assets/js/field.js',
+  'manifest.webmanifest',
+  'sw.js',
+  'assets/images/app-icon-192.png',
+  'assets/images/app-icon-512.png',
+  'assets/images/app-icon-maskable-512.png',
+  'assets/images/apple-touch-icon.png',
+  'assets/images/favicon-48.png',
+  'assets/images/field-icon.jpg',
+  'assets/images/ktm-logo-field-trim.png',
+  'assets/images/ktm-logo-field.webp',
+  'platform/cloudflare/sync-public.js',
+  'platform/field-app/README.md',
+  'platform/field-app/package.json',
+  'platform/field-app/wrangler.toml',
+  'platform/field-app/src/worker.js',
+  'platform/field-app/public/app.js',
+  'platform/field-app/public/icon.svg',
+  'platform/field-app/public/index.html',
+  'platform/field-app/public/manifest.webmanifest',
+  'platform/field-app/public/style.css'
+]);
+const FIELD_APP_DEPLOY_ALLOWANCE = new Set([
+  'platform/field-app/wrangler.toml'
+]);
+
 /* Owner-approved corrections that HAD to edit the frozen family (2026-11-02).
 
    Why: the Power Proposal refused to export a proposal that fitted.
@@ -409,14 +442,14 @@ function frozenTouches(files) {
 }
 
 function deployConfigTouches(files) {
-  return files.filter((f) => DEPLOY_CONFIG_RE.test(f));
+  return files.filter((f) => DEPLOY_CONFIG_RE.test(f) && !FIELD_APP_DEPLOY_ALLOWANCE.has(f));
 }
 
 // The new ACL migration may be added, never edited/deleted as an old migration.
 function newAccessMigration(file,status){return file==='platform/migrations/011-workspace-access.sql'&&status==='A';}
 
 function scopeOffenders(files) {
-  return files.filter((f) => !ALLOWED_SCOPE_RE.test(f) && !WORKSPACE_PRESENTATION_PATHS.has(f) && !WORKSPACE_ACCESS_PATHS.has(f) && !OWNER_IMAGE_PATHS.has(f) && !REENCODED_IMAGE_PATHS.has(f) && !EQUIPMENT_PHOTO_PATHS.test(f) && !EQUIPMENT_CARD_PATHS.test(f) && !BRAND_LOGO_PATHS.test(f) && !PAGE56_PATHS.has(f) && !FROZEN_EDIT_ALLOWANCE.has(f) && !GALLERY_PAGE_PATHS.has(f) && !FEEDBACK_LOOP_PATHS.has(f) && !CALCULATOR_FILES.has(f));
+  return files.filter((f) => !ALLOWED_SCOPE_RE.test(f) && !WORKSPACE_PRESENTATION_PATHS.has(f) && !WORKSPACE_ACCESS_PATHS.has(f) && !OWNER_IMAGE_PATHS.has(f) && !REENCODED_IMAGE_PATHS.has(f) && !EQUIPMENT_PHOTO_PATHS.test(f) && !EQUIPMENT_CARD_PATHS.test(f) && !BRAND_LOGO_PATHS.test(f) && !PAGE56_PATHS.has(f) && !FROZEN_EDIT_ALLOWANCE.has(f) && !GALLERY_PAGE_PATHS.has(f) && !FEEDBACK_LOOP_PATHS.has(f) && !CALCULATOR_FILES.has(f) && !FIELD_APP_PATHS.has(f));
 }
 
 /* The explicit golden baseline: HEAD's blob for every frozen file must

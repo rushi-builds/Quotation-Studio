@@ -1,0 +1,30 @@
+# KTM Field — the app handed to site engineers / field workers.
+# ---------------------------------------------------------------------------
+# This is a SEPARATE Worker from quotation-studio. It stores nothing: no D1
+# binding, no schema of its own. Every read and write goes through
+# quotation-studio's /api/amc* endpoints, which already enforce roles,
+# assignee scoping, the status machine and the photo size caps.
+#
+# Why separate:
+#   * a bad field release can be rolled back without touching the studio app
+#   * the studio's sync-public.js copies a fixed file list, so nothing here can
+#     ever leak into the quotation-studio bundle
+#
+# Deploy:
+#   1) set CORE_ORIGIN below to the deployed quotation-studio Worker origin
+#   2) cd platform/field-app && npx wrangler deploy
+name = "ktm-field-app"
+main = "src/worker.js"
+compatibility_date = "2024-11-12"
+compatibility_flags = ["nodejs_compat"]
+
+[vars]
+# Public origin of the studio Worker that owns the data. Change this for a
+# company deployment; it is a URL, never a secret.
+CORE_ORIGIN = "https://qs-studio-rushi.ktmenergyexperts.workers.dev"
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = true
+not_found_handling = "single-page-application"
