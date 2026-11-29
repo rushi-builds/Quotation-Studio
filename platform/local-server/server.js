@@ -3866,23 +3866,30 @@ async function handleApi(req, res, url) {
         cfg.disconnected = false; cfg.customOverride = src.fileId !== (ex.DEFAULT_AMC_DRIVE_FILE_ID || '');
       }
       if (!cfg.fileId) throw Object.assign(new Error('No AMC Google Sheet or Drive Excel file connected yet.'), { code: 'NOT_CONFIGURED' });
+      const syncMode = String(opts.mode || 'two_way').toLowerCase();
       const fetchOpts = opts.fetchImpl ? { fetch: opts.fetchImpl } : {};
       const pulled = await ex.fetchAmcRemoteWorkbook(cfg, process.env, fetchOpts);
       const preBundle = await loadLocalAmcBundle();
+      const hadLocalChanges = Boolean(cfg.lastSyncedFingerprint && preBundle.currentFingerprint !== cfg.lastSyncedFingerprint)
+        || Boolean((cfg.deletedSiteKeys || []).length || (cfg.deletedTaskIds || []).length);
       const merged = await mergeLocalAmcBundle(pulled.parsed, pulled.fileName || 'AMC Google Sheet', cfg, preBundle.members);
       const bundleAfterPull = await loadLocalAmcBundle();
-      const pushRes = await ex.pushAmcWorkbookToGoogle(cfg, {
-        sites: bundleAfterPull.sites,
-        tasks: bundleAfterPull.tasks,
-        workEntries: bundleAfterPull.workEntries,
-        auditLogs: bundleAfterPull.auditLogs,
-        members: bundleAfterPull.members
-      }, process.env, Object.assign({ templateBytes: pulled.bytes }, fetchOpts));
+      const pushRes = syncMode === 'pull'
+        ? { pushed: false, mode: 'pull_only' }
+        : await ex.pushAmcWorkbookToGoogle(cfg, {
+            sites: bundleAfterPull.sites,
+            tasks: bundleAfterPull.tasks,
+            workEntries: bundleAfterPull.workEntries,
+            auditLogs: bundleAfterPull.auditLogs,
+            members: bundleAfterPull.members
+          }, process.env, Object.assign({ templateBytes: pulled.bytes }, fetchOpts));
       const ts = nowISO();
       cfg.fileName = pulled.fileName || cfg.fileName || 'KTM-AMC-Sites-backend-system.xlsx';
       cfg.lastSyncedAt = ts;
       cfg.lastCheckedAt = ts;
-      cfg.lastSyncedFingerprint = bundleAfterPull.currentFingerprint;
+      if (syncMode !== 'pull' || !hadLocalChanges) {
+        cfg.lastSyncedFingerprint = bundleAfterPull.currentFingerprint;
+      }
       cfg.lastRemoteChecksum = pushRes.remoteChecksum || pulled.remoteChecksum || pulled.parsed.sitesFingerprint || '';
       cfg.lastRemoteSeenChecksum = cfg.lastRemoteChecksum;
       cfg.lastRemoteModifiedAt = pushRes.modifiedTime || pulled.modifiedTime || '';
@@ -3891,7 +3898,7 @@ async function handleApi(req, res, url) {
         cfg.lastSyncedSiteSnapshot = snaps.siteSnapshot;
         cfg.lastSyncedTaskSnapshot = snaps.taskSnapshot;
       }
-      if (pushRes.pushed || opts.clearDeletesOnPull) {
+      if ((syncMode !== 'pull' && (pushRes.pushed || opts.clearDeletesOnPull)) || !hadLocalChanges) {
         cfg.deletedSiteKeys = [];
         cfg.deletedTaskIds = [];
       }
@@ -3902,7 +3909,7 @@ async function handleApi(req, res, url) {
         partsSummary.push('tasks +' + merged.tasksAdded + '/~' + merged.tasksUpdated);
       }
       cfg.lastSyncSummary = (partsSummary.length ? ('Pulled ' + partsSummary.join(', ')) : 'All records aligned')
-        + (pushRes.pushed ? ' · Drive Excel updated' : ' · Pull complete');
+        + (pushRes.pushed ? ' · Drive Excel updated' : ' · Pulled into Dashboard');
       saveLocalAmcExcelConfig(db, cfg);
       recordLocalAmcAudit(db, user, opts.autoReason ? 'excel.auto_synced' : 'excel.synced', 'AMC Two-Way Sync', cfg.lastSyncSummary, cfg.fileName || cfg.fileId);
       if (!opts.autoReason) {
@@ -4155,7 +4162,8 @@ async function handleApi(req, res, url) {
         const resSync = await executeLocalAmcTwoWaySync({
           sourceUrl: body.sourceUrl,
           fileId: body.fileId,
-          sourceType: body.sourceType
+          sourceType: body.sourceType,
+          mode: body.mode
         });
         const finalBundle = await loadLocalAmcBundle();
         return sendJson(res, 200, {

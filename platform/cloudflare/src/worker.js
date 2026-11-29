@@ -4248,7 +4248,7 @@ async function handleApi(request, env, url, ctx) {
         lastSeen: u.last_seen || ''
       }));
       const engineers = members.filter((m) => String(m.role || '').toLowerCase() !== 'viewer');
-      const currentFingerprint = computeAmcFingerprint({ sites, tasks, workEntries, auditLogs });
+      const currentFingerprint = computeAmcFingerprint({ sites, tasks, workEntries });
       let syncState = 'unconfigured';
       let remoteChanged = false;
       let dashboardChanged = false;
@@ -4483,6 +4483,7 @@ async function handleApi(request, env, url, ctx) {
         err.status = 400;
         throw err;
       }
+      const syncMode = String(opts.mode || 'two_way').toLowerCase();
       const syncStartIso = nowISO();
       let pulled;
       try {
@@ -4492,15 +4493,20 @@ async function handleApi(request, env, url, ctx) {
         err.status = 502;
         throw err;
       }
+      const bundleBeforePull = await loadAmcBundle();
+      const hadLocalChanges = Boolean(cfg.lastSyncedFingerprint && bundleBeforePull.currentFingerprint !== cfg.lastSyncedFingerprint)
+        || Boolean((cfg.deletedSiteKeys || []).length || (cfg.deletedTaskIds || []).length);
       const merged = await mergeImportedAmcBundle(pulled.parsed, pulled.fileName || DEFAULT_AMC_DRIVE_FILE_NAME, cfg);
       const bundleAfterPull = await loadAmcBundle();
-      const pushRes = await pushAmcWorkbookToGoogle(cfg, {
-        sites: bundleAfterPull.sites,
-        members: bundleAfterPull.members,
-        tasks: bundleAfterPull.tasks,
-        workEntries: bundleAfterPull.workEntries,
-        auditLogs: bundleAfterPull.auditLogs
-      }, env, { fetch: fetchImpl, templateBytes: pulled.bytes });
+      const pushRes = syncMode === 'pull'
+        ? { pushed: false, mode: 'pull_only' }
+        : await pushAmcWorkbookToGoogle(cfg, {
+            sites: bundleAfterPull.sites,
+            members: bundleAfterPull.members,
+            tasks: bundleAfterPull.tasks,
+            workEntries: bundleAfterPull.workEntries,
+            auditLogs: bundleAfterPull.auditLogs
+          }, env, { fetch: fetchImpl, templateBytes: pulled.bytes });
 
       const ts = nowISO();
       const latestCfg = await loadAmcExcelConfig(db, env);
@@ -4511,7 +4517,7 @@ async function handleApi(request, env, url, ctx) {
         merged.tasksAdded ? ('+' + merged.tasksAdded + ' tasks') : '',
         merged.tasksUpdated ? ('~' + merged.tasksUpdated + ' tasks') : ''
       ].filter(Boolean).join(', ') || 'All records aligned';
-      const summaryText = partsSummary + (pushRes.pushed ? ' · Drive Excel updated' : ' · Pulled from Drive');
+      const summaryText = partsSummary + (pushRes.pushed ? ' · Drive Excel updated' : ' · Pulled into Dashboard');
 
       latestCfg.fileId = cfg.fileId;
       latestCfg.sourceType = cfg.sourceType;
@@ -4520,14 +4526,18 @@ async function handleApi(request, env, url, ctx) {
       latestCfg.fileName = pulled.fileName || latestCfg.fileName || DEFAULT_AMC_DRIVE_FILE_NAME;
       latestCfg.lastSyncedAt = ts;
       latestCfg.lastCheckedAt = ts;
-      latestCfg.lastSyncedFingerprint = bundleAfterPull.currentFingerprint;
+      if (syncMode !== 'pull' || !hadLocalChanges) {
+        latestCfg.lastSyncedFingerprint = bundleAfterPull.currentFingerprint;
+      }
       latestCfg.lastRemoteChecksum = pushRes.remoteChecksum || pulled.remoteChecksum || pulled.parsed.sitesFingerprint || '';
       latestCfg.lastRemoteSeenChecksum = latestCfg.lastRemoteChecksum;
       latestCfg.lastRemoteModifiedAt = pushRes.modifiedTime || pulled.modifiedTime || '';
       latestCfg.lastSyncedSiteSnapshot = snaps.siteSnapshot;
       latestCfg.lastSyncedTaskSnapshot = snaps.taskSnapshot;
-      latestCfg.deletedSiteKeys = [];
-      latestCfg.deletedTaskIds = [];
+      if (syncMode !== 'pull' || !hadLocalChanges) {
+        latestCfg.deletedSiteKeys = [];
+        latestCfg.deletedTaskIds = [];
+      }
       latestCfg.lastSyncSummary = summaryText;
       latestCfg.lastError = '';
       if (!opts.skipSaveIfNewer || !latestCfg.lastSyncedAt || latestCfg.lastSyncedAt <= ts || syncStartIso <= ts) {
@@ -4802,7 +4812,8 @@ async function handleApi(request, env, url, ctx) {
         const res = await executeAmcTwoWaySync({
           sourceUrl: body.sourceUrl,
           fileId: body.fileId,
-          sourceType: body.sourceType
+          sourceType: body.sourceType,
+          mode: body.mode
         });
         return json(res);
       } catch (err) {

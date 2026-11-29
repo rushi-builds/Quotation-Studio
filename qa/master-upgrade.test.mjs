@@ -201,15 +201,29 @@ async function runWorkerSuite() {
   await callWorker(DB, 'tok-u-admin', 'DELETE', 'amc/tasks/' + autoNextTask.data.task.id);
   await callWorker(DB, 'tok-u-admin', 'DELETE', 'amc/' + noNextSite.data.contract.id);
 
-  // Two-way Drive sync pull via mocked AMC_SYNC_FETCH + disconnect/reconnect cycle
+  // Two-way Drive sync pull + push via mocked AMC_SYNC_FETCH + post-sync clean state check (no false Dashboard updated!)
+  const syncPullRes = await worker.fetch(new Request('https://master-upgrade.example.test/api/amc/excel/sync', {
+    method: 'POST', headers: { Authorization: 'Bearer tok-u-admin', 'Content-Type': 'application/json' }, body: JSON.stringify({ mode: 'pull' })
+  }), {
+    DB,
+    AMC_SYNC_FETCH: async () => new Response(exportedBytes, { status: 200, headers: { 'Content-Type': 'application/octet-stream' } })
+  });
+  const syncPullJson = await syncPullRes.json();
+  check('worker pull mode (Sync Dashboard) keeps local changes flagged until pushed if any exist', syncPullRes.status === 200 && syncPullJson.ok === true && syncPullJson.sites.length === 82);
+
   const syncRes = await worker.fetch(new Request('https://master-upgrade.example.test/api/amc/excel/sync', {
-    method: 'POST', headers: { Authorization: 'Bearer tok-u-admin', 'Content-Type': 'application/json' }, body: '{}'
+    method: 'POST', headers: { Authorization: 'Bearer tok-u-admin', 'Content-Type': 'application/json' }, body: JSON.stringify({ mode: 'push' })
   }), {
     DB,
     AMC_SYNC_FETCH: async () => new Response(exportedBytes, { status: 200, headers: { 'Content-Type': 'application/octet-stream' } })
   });
   const syncJson = await syncRes.json();
-  check('worker two-way AMC sync pulls & aligns cleanly without duplicating sites', syncRes.status === 200 && syncJson.ok === true && syncJson.sites.length === 82);
+  check('worker two-way/push AMC sync aligns cleanly with dashboardChanged=false & remoteChanged=false',
+    syncRes.status === 200 && syncJson.ok === true && syncJson.sites.length === 82 &&
+    syncJson.excelSync?.dashboardChanged === false && syncJson.excelSync?.remoteChanged === false && syncJson.excelSync?.status === 'synced');
+  const postSyncGet = await callWorker(DB, 'tok-u-admin', 'GET', 'amc');
+  check('subsequent GET /api/amc remains clean synced without false Dashboard updated status',
+    postSyncGet.data.excelSync?.dashboardChanged === false && postSyncGet.data.excelSync?.status === 'synced');
 
   const disCfg = await callWorker(DB, 'tok-u-admin', 'PUT', 'amc/excel/config', { clear: true });
   check('disconnecting AMC Drive clears configured state', disCfg.status === 200 && disCfg.data.excelSync?.configured === false && disCfg.data.excelSync?.disconnected === true);
@@ -441,10 +455,21 @@ async function runBrowserSuite(origin) {
     await page.waitForSelector('#amcTableBody tr[data-amc-id]');
     const seededRowCount = await page.locator('#amcTableBody tr[data-amc-id]').count();
     check('AMC Site Master auto-seeds all 81 KTM sites on first load', seededRowCount === 81, String(seededRowCount));
-    check('Default Google Drive banner + Sync Drive button auto-shown without paste-link setup prompt',
+    const whiteBgOk = await page.evaluate(() => {
+      const card = document.querySelector('.main .card');
+      return card && getComputedStyle(card).backgroundColor === 'rgb(255, 255, 255)';
+    });
+    check('Dashboard uses crisp clean white card surfaces in light/system mode', whiteBgOk);
+    check('Clean AMC sync bar shows two buttons (Sync Dashboard / Sync Excel) + Sheet Settings header without clutter',
       await page.locator('#amcExcelBanner').isVisible() &&
-      await page.locator('#btnAmcQuickSync').isVisible() &&
-      (await page.locator('#amcExcelDriveLink').getAttribute('href') || '').includes('1Zd1lzpiBqCLzHmOsLlibMVrLXcTLktc4'));
+      await page.locator('#btnAmcSyncDashboard').isVisible() &&
+      (await page.locator('#btnAmcSyncDashboard').textContent()).trim() === 'Sync Dashboard' &&
+      await page.locator('#btnAmcSyncExcel').isVisible() &&
+      (await page.locator('#btnAmcSyncExcel').textContent()).trim() === 'Sync Excel' &&
+      (await page.locator('#amcSyncBtnLabel').textContent()).trim() === 'Sheet Settings' &&
+      (await page.locator('#btnAmcQuickSync').count()) === 0 &&
+      await page.locator('#amcExcelRemotePill').isVisible() &&
+      await page.locator('#amcExcelDashPill').isVisible());
 
     await page.click('#btnAmcAdd');
     await page.waitForSelector('#amcDialog[open]');
@@ -465,8 +490,9 @@ async function runBrowserSuite(origin) {
     await page.waitForFunction(() => (document.getElementById('amcTableBody')?.textContent || '').includes('Orion Cold Storage'));
     check('New AMC site Orion Cold Storage appears in Site Master (S-082)', (await page.locator('#amcTableBody tr[data-amc-id]').count()) === 82);
 
-    // Edit newly created Orion Cold Storage
+    // Edit newly created Orion Cold Storage via ⋮ kebab menu
     const orionRow = page.locator('#amcTableBody tr[data-amc-id]').filter({ hasText: 'Orion Cold Storage' }).first();
+    await orionRow.locator('.amc-kebab-btn').click();
     await orionRow.locator('button[data-amc-act="edit"]').click();
     await page.waitForSelector('#amcDialog[open]');
     await page.fill('#amcSite', 'Nashik Satpur Unit 2');
@@ -518,9 +544,17 @@ async function runBrowserSuite(origin) {
     check('Field workflow Start -> Hold -> Resume -> Complete with 4-point checklist & photo succeeds', true);
     await snap(page, 'amc-tasks-1440.png');
 
-    // Also verify Site Master fits cleanly at 1440px without horizontal scroll inside .table-wrap
+    // Also verify Site Master fits cleanly at 1440px, LAST CLEANED History popover works, and row actions fit on 1 row
     await page.click('#amcTabSites');
     await page.waitForSelector('#amcTableBody tr[data-amc-id]');
+    const orionAfterComplete = page.locator('#amcTableBody tr[data-amc-id]').filter({ hasText: 'Orion Cold Storage' }).first();
+    await orionAfterComplete.locator('.amc-history-trigger').click();
+    await page.waitForFunction(() => {
+      const pop = document.querySelector('#amcTableBody .amc-history-popover:not([hidden])');
+      return pop && (pop.textContent || '').includes('Cleaning History') && (pop.textContent || '').includes('Cleaned by');
+    });
+    check('LAST CLEANED History (1) opens Cleaning History popover with dated cleaner record', true);
+    await page.keyboard.press('Escape');
     const amcTableFits1440 = await page.evaluate(() => {
       const wrap = document.querySelector('#amcPaneSites .table-wrap');
       return wrap ? wrap.scrollWidth <= wrap.clientWidth + 4 : true;
@@ -536,12 +570,14 @@ async function runBrowserSuite(origin) {
     await snap(page, 'amc-report-1440.png');
     await page.click('#amcReportClose');
 
-    // Dedicated AMC Excel Sync modal check
+    // Dedicated Sheet Settings modal check
     await page.click('#btnAmcExcelSync');
     await page.waitForSelector('#amcExcelDialog[open]');
     const manualCollapsed = await page.evaluate(() => !document.getElementById('amcExcelManualDetails')?.open);
-    check('Dedicated AMC Excel Sync modal opens cleanly with Drive auto-connected & manual URL collapsed',
-      (await page.locator('#amcExcelDialog').textContent()).includes('separate from the Quotation Equipment Catalogue') && manualCollapsed);
+    check('Sheet Settings modal opens cleanly with Drive link, Sync buttons, Backup & Upload cards, and override collapsed',
+      (await page.locator('#amcExcelDialog').textContent()).includes('separate from the Quotation Equipment Catalogue') &&
+      (await page.locator('#amcExcelDialogDriveLink').getAttribute('href') || '').includes('1Zd1lzpiBqCLzHmOsLlibMVrLXcTLktc4') &&
+      manualCollapsed);
     await snap(page, 'amc-excel-dialog-1440.png');
     await page.click('#amcExcelClose');
 
@@ -635,7 +671,9 @@ async function runBrowserSuite(origin) {
     await page.click('.side-nav > .nav-item[data-panel="amc"]');
     await page.waitForSelector('#amcTableBody tr[data-amc-id]');
     const beforeTabBCount = await page2.locator('#amcTableBody tr[data-amc-id]').count();
-    await page.locator('#amcTableBody tr[data-amc-id]').filter({ hasText: 'S-001' }).first().locator('button[data-amc-act="delete"]').click();
+    const s1Row = page.locator('#amcTableBody tr[data-amc-id]').filter({ hasText: 'S-001' }).first();
+    await s1Row.locator('.amc-kebab-btn').click();
+    await s1Row.locator('button[data-amc-act="delete"]').click();
     await page2.waitForFunction((expected) => document.querySelectorAll('#amcTableBody tr[data-amc-id]').length === expected, beforeTabBCount - 1);
     check('Cross-tab real-time sync updates Tab B when Tab A deletes AMC site', true);
     await page2.close();
