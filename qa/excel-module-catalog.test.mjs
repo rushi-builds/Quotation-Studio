@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { generateKeyPairSync } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
+import { inflateRawSync } from 'node:zlib';
 import {
   DEFAULT_AMC_DRIVE_FILE_ID,
   MODULE_CATALOG_MAX_BYTES,
@@ -497,3 +498,121 @@ test('AMC Drive fetch & template-preserving push handle redirect allowlist and m
   assert.equal(pushed.mode, 'drive_media');
   assert.equal(pushed.remoteChecksum, 'abc123md5');
 });
+
+test('AMC sync preserves Non-subsidy, ignores omitted remote columns via presentSiteFields, honors push mode, and refreshes Overview cached KPIs & core.xml', async () => {
+  // 1. Minimal workbook missing Phone/Location/Capacity/Remarks columns must not wipe existing Dashboard fields
+  const minimalRows = [
+    ['Site Code', 'Site Name', 'Customer Name', 'Subsidy', 'AMC Status'],
+    ['S-001', 'Alpha Plant (Renamed in Sheet)', 'Alpha Foods', 'non-subsidy', 'Active']
+  ];
+  const minWb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(minWb, XLSX.utils.aoa_to_sheet(minimalRows), 'Sites Master');
+  const minBytes = new Uint8Array(XLSX.write(minWb, { type: 'buffer', bookType: 'xlsx' }));
+  const parsedMin = parseAmcWorkbook(minBytes);
+  assert.equal(parsedMin.sites.length, 1);
+  assert.equal(parsedMin.sites[0].subsidy, 'Non-subsidy', 'non-subsidy must normalize to Non-subsidy, not Subsidy');
+  assert.equal(Array.isArray(parsedMin.presentSiteFields), true);
+  assert.equal(parsedMin.presentSiteFields.includes('phone'), false);
+  assert.equal(parsedMin.presentSiteFields.includes('location'), false);
+
+  const existingSite = {
+    id: 'amc-1', siteCode: 'S-001', siteName: 'Alpha Plant', customerName: 'Alpha Foods',
+    phone: '9822000001', location: 'Pune MIDC', capacityKw: '50', subsidy: 'Non-subsidy',
+    amcStatus: 'Active', startDate: '2026-01-01', endDate: '2026-12-31',
+    serviceScope: 'Cleaning + Visit', visitFreq: 'Quarterly', lastServiceAt: '2026-09-01',
+    nextServiceAt: '2026-12-01', visitCount: 2, assignedName: 'Neha Engineer',
+    remarks: 'Important inverter note', updatedAt: '2026-11-10T10:00:00Z'
+  };
+  const snaps = buildAmcSnapshotMap({ sites: [existingSite], tasks: [] });
+  const mergePlan = planAmcTwoWayMerge({
+    existingSites: [existingSite],
+    existingTasks: [],
+    remoteParsed: parsedMin,
+    members: [],
+    config: {
+      lastSyncedAt: '2026-11-10T10:00:00Z',
+      remoteModifiedTime: '2026-11-25T10:00:00Z',
+      lastSyncedSiteSnapshot: snaps.siteSnapshot,
+      lastSyncedTaskSnapshot: snaps.taskSnapshot
+    }
+  });
+  assert.equal(mergePlan.sitesToUpdate.length, 1);
+  const patched = mergePlan.sitesToUpdate[0];
+  assert.equal(patched.siteName, 'Alpha Plant (Renamed in Sheet)');
+  assert.equal(patched.phone, '9822000001', 'omitted remote phone must stay preserved');
+  assert.equal(patched.location, 'Pune MIDC', 'omitted remote location must stay preserved');
+  assert.equal(patched.capacityKw, '50', 'omitted remote capacityKw must stay preserved');
+  assert.equal(patched.remarks, 'Important inverter note', 'omitted remote remarks must stay preserved');
+
+  // 2. Push mode must skip importing/overwriting Dashboard rows
+  const pushPlan = planAmcTwoWayMerge({
+    mode: 'push',
+    existingSites: [existingSite],
+    existingTasks: [],
+    remoteParsed: {
+      sites: [Object.assign({}, existingSite, { siteName: 'Old Drive Name' }), { siteCode: 'S-999', siteName: 'Stale Sheet Row' }],
+      tasks: [{ id: 'amct-stale', siteCode: 'S-001', siteName: 'Alpha Plant', type: 'Visit', status: 'Scheduled' }]
+    },
+    members: [],
+    config: { lastSyncedAt: '2026-11-10T10:00:00Z' }
+  });
+  assert.equal(pushPlan.sitesToUpdate.length, 0);
+  assert.equal(pushPlan.sitesToInsert.length, 0);
+  assert.equal(pushPlan.tasksToInsert.length, 0);
+
+  // 3. OOXML patcher updates cached Overview KPI <v> values and docProps/core.xml modified timestamp
+  const baseBytes = buildAmcWorkbookBytes({ sites: [existingSite], tasks: [], workEntries: [], auditLogs: [], members: [] });
+  const baseBook = XLSX.read(baseBytes, { type: 'buffer' });
+  baseBook.Sheets['Overview'].B7 = { t: 'n', f: "COUNTA('Sites Master'!B2:B100)", v: 0 };
+  baseBook.Sheets['Overview'].D7 = { t: 'n', f: "COUNTIF('Sites Master'!I2:I100,\"Active\")", v: 0 };
+  baseBook.Sheets['Overview']['!ref'] = 'A1:I20';
+  baseBook.Props = Object.assign({}, baseBook.Props, { ModifiedDate: new Date('2026-11-27T19:21:17Z') });
+  const tplBytes = new Uint8Array(XLSX.write(baseBook, { type: 'buffer', bookType: 'xlsx' }));
+  const updatedBytes = patchAmcWorkbookBytes(tplBytes, {
+    sites: [
+      Object.assign({}, existingSite, { amcStatus: 'Active', visitFreq: 'Quarterly' }),
+      { id: 'amc-2', siteCode: 'S-002', siteName: 'Beta Plant', customerName: 'Beta', amcStatus: 'No AMC', visitFreq: 'Monthly', updatedAt: '2026-11-21T10:00:00Z' }
+    ],
+    tasks: [
+      { id: 't1', siteCode: 'S-001', siteName: 'Alpha Plant', type: 'Cleaning', scheduledDate: '2026-12-01', assignedName: 'Neha', status: 'Scheduled', updatedAt: '2026-11-21T10:00:00Z' }
+    ],
+    workEntries: [],
+    auditLogs: [],
+    members: []
+  });
+  function readZipTextEntry(buf, entryName) {
+    let eocdOff = -1;
+    for (let i = buf.length - 22; i >= Math.max(0, buf.length - 65558); i--) {
+      if (buf[i] === 0x50 && buf[i + 1] === 0x4b && buf[i + 2] === 0x05 && buf[i + 3] === 0x06) { eocdOff = i; break; }
+    }
+    const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+    const count = dv.getUint16(eocdOff + 10, true);
+    let off = dv.getUint32(eocdOff + 16, true);
+    for (let idx = 0; idx < count; idx++) {
+      const comp = dv.getUint16(off + 10, true);
+      const compSize = dv.getUint32(off + 20, true);
+      const fnLen = dv.getUint16(off + 28, true);
+      const exLen = dv.getUint16(off + 30, true);
+      const cmLen = dv.getUint16(off + 32, true);
+      const lfhOff = dv.getUint32(off + 42, true);
+      const name = Buffer.from(buf.subarray(off + 46, off + 46 + fnLen)).toString('utf8');
+      if (name === entryName) {
+        const lFn = dv.getUint16(lfhOff + 26, true);
+        const lEx = dv.getUint16(lfhOff + 28, true);
+        const payload = buf.subarray(lfhOff + 30 + lFn + lEx, lfhOff + 30 + lFn + lEx + compSize);
+        return (comp === 8 ? inflateRawSync(payload) : Buffer.from(payload)).toString('utf8');
+      }
+      off += 46 + fnLen + exLen + cmLen;
+    }
+    return '';
+  }
+  const overviewXml = readZipTextEntry(updatedBytes, 'xl/worksheets/sheet1.xml');
+  const coreXml = readZipTextEntry(updatedBytes, 'docProps/core.xml');
+  assert.ok(overviewXml && overviewXml.includes('<c r="B7"') && overviewXml.includes('<v>2</v>'), 'Overview B7 total sites cached value must update to 2');
+  assert.ok(overviewXml.includes('<c r="D7"') && overviewXml.includes('<v>1</v>'), 'Overview D7 active AMC cached value must update to 1');
+  if (coreXml) {
+    const modMatch = coreXml.match(/<dcterms:modified[^>]*>([^<]+)<\/dcterms:modified>/);
+    assert.ok(modMatch && modMatch[1] && modMatch[1] !== '2026-11-27T19:21:17Z', 'docProps/core.xml dcterms:modified timestamp must refresh on push');
+  }
+});
+
