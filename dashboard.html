@@ -848,13 +848,9 @@
                 <p class="sub">Central 81-site master, cleaning &amp; visit tracking, field photo logs, PDF customer reports, and separate AMC Excel sync.</p>
               </div>
               <div class="topbar-actions amc-top-actions">
-                <button type="button" id="btnAmcQuickSync" class="btn btn-secondary" hidden>
-                  <span class="amc-sync-dot is-ok" id="amcQuickSyncDot" aria-hidden="true"></span>
-                  <span>Sync Drive</span>
-                </button>
                 <button type="button" id="btnAmcExcelSync" class="btn btn-secondary">
                   <span class="amc-sync-dot" id="amcSyncDot" aria-hidden="true"></span>
-                  <span id="amcSyncBtnLabel">AMC Excel Sync</span>
+                  <span id="amcSyncBtnLabel">Sheet Settings</span>
                 </button>
                 <button type="button" id="btnAmcAssignTask" class="btn btn-secondary">+ Assign Visit / Cleaning</button>
                 <button type="button" id="btnAmcAdd" class="btn btn-primary">+ Add AMC contract</button>
@@ -862,14 +858,15 @@
             </div>
             <div id="amcExcelBanner" class="amc-excel-banner" hidden>
               <div class="amc-excel-banner-copy">
-                <strong id="amcExcelBannerTitle">Google Drive connected: KTM-AMC-Sites-backend-system.xlsx</strong>
-                <span id="amcExcelBannerSub" class="micro muted"></span>
+                <div class="amc-sync-pills">
+                  <span id="amcExcelRemotePill" class="amc-status-pill is-ok"><i class="amc-pill-dot" aria-hidden="true"></i><span id="amcExcelRemoteText">Excel up to date</span></span>
+                  <span id="amcExcelDashPill" class="amc-status-pill is-ok"><i class="amc-pill-dot" aria-hidden="true"></i><span id="amcExcelDashText">Dashboard up to date</span></span>
+                </div>
+                <span id="amcExcelBannerSub" class="micro muted">KTM-AMC-Sites-backend-system.xlsx</span>
               </div>
               <div class="amc-excel-banner-actions">
-                <button type="button" id="btnAmcBannerSync" class="btn btn-primary btn-sm">Sync Now</button>
-                <a id="amcExcelDriveLink" class="btn btn-ghost btn-sm" href="#" target="_blank" rel="noopener" hidden>Open in Drive ↗</a>
-                <button type="button" id="btnAmcBannerExport" class="btn btn-secondary btn-sm">Download .xlsx</button>
-                <button type="button" id="btnAmcBannerConfig" class="btn btn-ghost btn-sm">Sheet settings</button>
+                <button type="button" id="btnAmcSyncDashboard" class="btn btn-secondary btn-sm">Sync Dashboard</button>
+                <button type="button" id="btnAmcSyncExcel" class="btn btn-primary btn-sm">Sync Excel</button>
               </div>
             </div>
             <div id="amcKpis" class="amc-kpis">
@@ -924,7 +921,7 @@
                 <button type="button" id="btnAmcExportSitesCsv" class="btn btn-secondary btn-sm">CSV</button>
                 <button type="button" id="btnAmcRefresh" class="btn btn-secondary btn-sm">Refresh</button>
               </div>
-              <div class="table-wrap">
+              <div class="table-wrap amc-table-wrap">
                 <table class="data amc-table">
                   <thead>
                     <tr>
@@ -934,7 +931,7 @@
                       <th>FREQ / TERM</th>
                       <th>NEXT SERVICE</th>
                       <th>ASSIGNED</th>
-                      <th>STATUS</th>
+                      <th>LAST CLEANED</th>
                       <th>ACTIONS</th>
                     </tr>
                   </thead>
@@ -2201,32 +2198,57 @@
       <div id="amcPrintableReport" class="amc-printable-sheet"></div>
     </dialog>
 
-    <!-- Separate AMC Excel / Google Sheet Sync dialog -->
-    <dialog id="amcExcelDialog" class="member-dialog amc-wide-dialog" aria-label="AMC Excel and Google Sheet Sync">
+    <!-- Separate AMC Sheet Settings & Two-Way Sync dialog -->
+    <dialog id="amcExcelDialog" class="member-dialog amc-wide-dialog" aria-label="Sheet Settings">
       <button type="button" class="dlg-close" id="amcExcelClose" aria-label="Close">×</button>
-      <h2>AMC Excel &amp; Google Sheet Sync</h2>
+      <h2>Sheet Settings</h2>
       <p class="sub">Dedicated workbook sync strictly for AMC Sites, Visits &amp; Field Logs — kept completely separate from the Quotation Equipment Catalogue.</p>
+
       <div class="amc-excel-status-box" id="amcExcelStatusBox">
         <div class="amc-excel-status-row">
           <div>
-            <strong id="amcExcelStatusState">Checking sync state…</strong>
-            <div class="micro muted" id="amcExcelStatusMeta"></div>
+            <strong id="amcExcelStatusState">KTM-AMC-Sites-backend-system.xlsx</strong>
+            <div class="amc-sync-pills" style="margin-top:8px;">
+              <span id="amcExcelModalRemotePill" class="amc-status-pill is-ok"><i class="amc-pill-dot" aria-hidden="true"></i><span id="amcExcelModalRemoteText">Excel up to date</span></span>
+              <span id="amcExcelModalDashPill" class="amc-status-pill is-ok"><i class="amc-pill-dot" aria-hidden="true"></i><span id="amcExcelModalDashText">Dashboard up to date</span></span>
+            </div>
+            <div class="micro muted" id="amcExcelStatusMeta" style="margin-top:8px;"></div>
           </div>
-          <a id="amcExcelDialogDriveLink" class="btn btn-secondary btn-sm" href="#" target="_blank" rel="noopener" hidden>Open Workbook ↗</a>
+          <div class="amc-modal-head-links">
+            <a id="amcExcelDialogDriveLink" class="btn btn-secondary btn-sm" href="#" target="_blank" rel="noopener" hidden>Open in Drive ↗</a>
+            <button type="button" id="btnAmcExcelCheck" class="btn btn-secondary btn-sm">Check Updates</button>
+          </div>
+        </div>
+        <div class="amc-modal-sync-actions">
+          <button type="button" id="btnAmcModalSyncDash" class="btn btn-secondary">Sync Dashboard</button>
+          <button type="button" id="btnAmcExcelSyncNow" class="btn btn-primary">Sync Excel</button>
         </div>
       </div>
-      <div class="dc-actions" style="justify-content:flex-start;flex-wrap:wrap;gap:8px;margin-top:12px;">
-        <button type="button" id="btnAmcExcelSyncNow" class="btn btn-primary">Two-Way Sync Now</button>
-        <button type="button" id="btnAmcExcelCheck" class="btn btn-secondary">Check Updates</button>
-        <button type="button" id="btnAmcExcelDownload" class="btn btn-secondary">Download .xlsx Backup</button>
-        <label class="btn btn-secondary" style="margin:0;cursor:pointer;">
-          Upload Updated .xlsx / .csv
-          <input type="file" id="amcExcelUploadFile" accept=".xlsx,.xlsm,.xls,.csv" hidden />
-        </label>
-        <button type="button" id="btnAmcExcelReconnectDefault" class="btn btn-secondary" hidden>Reconnect Default Drive</button>
+
+      <div class="amc-sheet-cards">
+        <section class="amc-sheet-card">
+          <h3>Download Backup</h3>
+          <p class="micro muted">Export full 6-sheet Excel workbook (.xlsx) or CSV snapshots anytime.</p>
+          <div class="amc-sheet-card-actions">
+            <button type="button" id="btnAmcExcelDownload" class="btn btn-secondary btn-sm">Download .xlsx Backup</button>
+            <button type="button" id="btnAmcModalSitesCsv" class="btn btn-ghost btn-sm">Sites CSV</button>
+            <button type="button" id="btnAmcModalTasksCsv" class="btn btn-ghost btn-sm">Tasks CSV</button>
+          </div>
+        </section>
+        <section class="amc-sheet-card">
+          <h3>Upload Workbook</h3>
+          <p class="micro muted">Import an updated local .xlsx or .csv file to merge directly into AMC.</p>
+          <div class="amc-sheet-card-actions">
+            <label class="btn btn-secondary btn-sm" style="margin:0;cursor:pointer;">
+              Upload .xlsx / .csv
+              <input type="file" id="amcExcelUploadFile" accept=".xlsx,.xlsm,.xls,.csv" hidden />
+            </label>
+          </div>
+        </section>
       </div>
+
       <details id="amcExcelManualDetails" class="amc-excel-details">
-        <summary>Custom Google Sheet / Drive File Override (Optional)</summary>
+        <summary>Google Sheet / Drive File Override (Optional)</summary>
         <div class="amc-form-grid" style="margin-top:10px;">
           <label style="grid-column:1 / -1;">Google Sheet Link or Google Drive File ID (Separate AMC Workbook)
             <input type="text" id="amcExcelUrl" class="input" placeholder="https://drive.google.com/file/d/... or Drive File ID" />
@@ -2236,7 +2258,8 @@
           </label>
         </div>
         <div class="dc-actions" style="justify-content:flex-start;flex-wrap:wrap;gap:8px;margin-top:10px;">
-          <button type="button" id="btnAmcExcelSaveCfg" class="btn btn-secondary btn-sm">Use Custom Link</button>
+          <button type="button" id="btnAmcExcelSaveCfg" class="btn btn-secondary btn-sm">Save &amp; Connect</button>
+          <button type="button" id="btnAmcExcelReconnectDefault" class="btn btn-secondary btn-sm" hidden>Reconnect Default Drive</button>
           <button type="button" id="btnAmcExcelDisconnect" class="btn btn-ghost btn-sm">Disconnect</button>
         </div>
       </details>

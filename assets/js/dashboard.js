@@ -4122,48 +4122,99 @@
     const raw = String(code || '').trim();
     if (!raw) return '';
     if (raw === 'EXCEL_DRIVE_FILE_UNAVAILABLE' || raw === 'REMOTE_CHECK_FAILED' || /fetch failed|enotfound|etimedout/i.test(raw)) {
-      return 'Remote check skipped (offline or Drive check pending — click Sync Now to sync)';
+      return 'Remote check skipped (offline or Drive check pending — click Check Updates or Sync Dashboard)';
     }
     if (raw === 'NOT_CONFIGURED') return 'No workbook connected yet';
     return raw;
   }
 
+  function amcFormatShortDate(val, longYear) {
+    const raw = String(val || '').trim().slice(0, 10);
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw);
+    if (!m) return raw || 'Not cleaned yet';
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const mon = months[Math.max(0, Math.min(11, Number(m[2]) - 1))] || m[2];
+    const yr = longYear ? m[1] : m[1].slice(-2);
+    return Number(m[3]) + ' ' + mon + ' ' + yr;
+  }
+
+  function amcSiteHistoryEntries(site) {
+    if (!site) return [];
+    const seen = new Set();
+    const out = [];
+    const taskMap = new Map();
+    amcTasks.forEach((t) => { if (t && t.id) taskMap.set(t.id, t); });
+    const entries = amcWorkEntries.filter((e) => e && e.siteId === site.id && (e.kind === 'complete' || e.action === 'complete'));
+    entries.sort((a, b) => String(b.workDate || b.createdAt || '').localeCompare(String(a.workDate || a.createdAt || '')));
+    entries.forEach((e) => {
+      const dateIso = String(e.workDate || e.createdAt || '').slice(0, 10);
+      const t = e.taskId ? taskMap.get(e.taskId) : null;
+      const tType = (t && (t.type || t.taskType)) || '';
+      const verb = /visit/i.test(tType) ? 'Serviced' : 'Cleaned';
+      const by = e.byName || e.createdByName || (t && t.assignedName) || site.assignedName || 'KTM Field Engineer';
+      const key = dateIso + '|' + verb + '|' + by;
+      if (dateIso && !seen.has(key)) {
+        seen.add(key);
+        out.push({ dateIso, dateLabel: amcFormatShortDate(dateIso, true), verb, by });
+      }
+    });
+    amcTasks
+      .filter((t) => t && t.siteId === site.id && t.status === 'Done')
+      .sort((a, b) => String(b.completedAt || b.scheduledDate || '').localeCompare(String(a.completedAt || a.scheduledDate || '')))
+      .forEach((t) => {
+        const dateIso = String(t.completedAt || t.scheduledDate || t.plannedDate || '').slice(0, 10);
+        const verb = /visit/i.test(t.type || t.taskType || '') ? 'Serviced' : 'Cleaned';
+        const by = t.assignedName || site.assignedName || 'KTM Field Engineer';
+        const key = dateIso + '|' + verb + '|' + by;
+        if (dateIso && !seen.has(key)) {
+          seen.add(key);
+          out.push({ dateIso, dateLabel: amcFormatShortDate(dateIso, true), verb, by });
+        }
+      });
+    if (!out.length && site.lastServiceAt) {
+      const dateIso = String(site.lastServiceAt).slice(0, 10);
+      out.push({
+        dateIso,
+        dateLabel: amcFormatShortDate(dateIso, true),
+        verb: amcSiteIsOnlyVisit(site) ? 'Serviced' : 'Cleaned',
+        by: site.assignedName || 'KTM Field Engineer'
+      });
+    }
+    return out;
+  }
+
+  function closeAmcPopovers(exceptEl) {
+    document.querySelectorAll('#amcTableBody .amc-history-popover:not([hidden])').forEach((pop) => {
+      if (exceptEl && pop === exceptEl) return;
+      pop.hidden = true;
+      const trg = pop.parentElement && pop.parentElement.querySelector('.amc-history-trigger');
+      if (trg) trg.setAttribute('aria-expanded', 'false');
+    });
+    document.querySelectorAll('#amcTableBody .amc-kebab-menu:not([hidden])').forEach((menu) => {
+      if (exceptEl && menu === exceptEl) return;
+      menu.hidden = true;
+      const btn = menu.parentElement && menu.parentElement.querySelector('.amc-kebab-btn');
+      if (btn) btn.setAttribute('aria-expanded', 'false');
+    });
+    document.querySelectorAll('#amcTableBody tr.is-popover-open').forEach((tr) => {
+      if (exceptEl && tr.contains(exceptEl)) return;
+      tr.classList.remove('is-popover-open');
+    });
+  }
+
   function renderAmcExcelState() {
     const sync = amcExcelSync || {};
     const dot = $('amcSyncDot');
-    const quickDot = $('amcQuickSyncDot');
     const lbl = $('amcSyncBtnLabel');
-    const quickBtn = $('btnAmcQuickSync');
-    const quickTxt = quickBtn && quickBtn.querySelector('span:last-child');
     const banner = $('amcExcelBanner');
-    const title = $('amcExcelBannerTitle');
     const sub = $('amcExcelBannerSub');
     const wbName = sync.fileName || sync.workbookName || 'KTM-AMC-Sites-backend-system.xlsx';
     const wbUrl = sync.driveEditUrl || sync.sourceUrl || sync.workbookUrl || '';
-    const isSyncedClean = Boolean(sync.configured && sync.lastSyncedAt && !sync.remoteChanged && !sync.dashboardChanged && sync.status === 'synced');
-    const dotClass = 'amc-sync-dot ' + (sync.remoteChanged ? 'is-warn' : sync.dashboardChanged ? 'is-info' : sync.configured ? 'is-ok' : '');
+    const hasChanges = Boolean(sync.remoteChanged || sync.dashboardChanged);
+    const dotClass = 'amc-sync-dot ' + (hasChanges ? 'is-warn' : sync.configured ? 'is-ok' : '');
     if (dot) dot.className = dotClass;
-    if (quickDot) quickDot.className = dotClass;
-    if (quickBtn) {
-      quickBtn.hidden = !sync.configured || !canAmcSitesWrite();
-      quickBtn.disabled = amcSyncInFlight;
-    }
-    if (quickTxt) {
-      quickTxt.textContent = amcSyncInFlight ? 'Syncing…'
-        : amcExcelCheckInFlight ? 'Checking…'
-        : sync.remoteChanged ? 'Sync Updates'
-        : sync.dashboardChanged ? 'Push Updates'
-        : 'Sync Drive';
-    }
-    if (lbl) {
-      lbl.textContent = amcSyncInFlight ? 'Syncing…'
-        : amcExcelCheckInFlight ? 'Checking…'
-        : sync.remoteChanged ? 'Excel updated · Sync now'
-        : sync.dashboardChanged ? 'Dashboard updated · Sync now'
-        : isSyncedClean ? 'System up to date'
-        : sync.configured ? 'Sync needed'
-        : 'AMC Excel Sync';
-    }
+    if (lbl) lbl.textContent = 'Sheet Settings';
+
     const setDriveLink = (el) => {
       if (!el) return;
       if (sync.configured && wbUrl) {
@@ -4176,61 +4227,62 @@
     };
     setDriveLink($('amcExcelDriveLink'));
     setDriveLink($('amcExcelDialogDriveLink'));
+
+    const applyStatusPill = (pillEl, textEl, isDirty, okText, dirtyText) => {
+      if (pillEl) {
+        pillEl.classList.remove('is-ok', 'is-dirty', 'is-warn', 'is-info');
+        pillEl.classList.add(isDirty ? 'is-dirty' : 'is-ok');
+      }
+      if (textEl) textEl.textContent = isDirty ? dirtyText : okText;
+    };
+
+    const remoteLabel = !sync.configured ? 'Excel disconnected'
+      : sync.remoteChanged ? 'Excel updated · Please sync'
+      : 'Excel up to date';
+    const dashLabel = !sync.configured ? 'Dashboard local only'
+      : sync.dashboardChanged ? 'Dashboard updated · Please sync'
+      : 'Dashboard up to date';
+
+    applyStatusPill($('amcExcelRemotePill'), $('amcExcelRemoteText'), !sync.configured || !!sync.remoteChanged, 'Excel up to date', remoteLabel);
+    applyStatusPill($('amcExcelDashPill'), $('amcExcelDashText'), !sync.configured || !!sync.dashboardChanged, 'Dashboard up to date', dashLabel);
+    applyStatusPill($('amcExcelModalRemotePill'), $('amcExcelModalRemoteText'), !sync.configured || !!sync.remoteChanged, 'Excel up to date', remoteLabel);
+    applyStatusPill($('amcExcelModalDashPill'), $('amcExcelModalDashText'), !sync.configured || !!sync.dashboardChanged, 'Dashboard up to date', dashLabel);
+
+    const metaParts = [wbName];
+    if (sync.lastSyncedAt) metaParts.push('Last sync: ' + sync.lastSyncedAt.replace('T', ' ').slice(0, 16));
+    else if (sync.isDefaultDrive) metaParts.push('Auto-connected KTM AMC Master');
+    if (sync.lastSyncSummary) metaParts.push(sync.lastSyncSummary);
+    const hint = formatAmcSyncHint(sync.errorHint || sync.lastError);
+    if (hint) metaParts.push(hint);
+    const metaText = metaParts.filter(Boolean).join(' · ');
+
     if (banner) {
-      const showBanner = !!(sync.configured || sync.remoteChanged || sync.dashboardChanged);
-      banner.hidden = !showBanner;
-      banner.classList.toggle('is-warn', !!sync.remoteChanged);
-      banner.classList.toggle('is-info', !sync.remoteChanged && !!sync.dashboardChanged);
-      if (title) {
-        title.textContent = amcSyncInFlight
-          ? 'Syncing two-way with ' + wbName + '…'
-          : amcExcelCheckInFlight
-            ? 'Checking Google Drive workbook (' + wbName + ')…'
-            : sync.remoteChanged
-              ? 'Excel updated · Sync now (' + wbName + ')'
-              : sync.dashboardChanged
-                ? 'Dashboard updated · Ready to sync two-way (' + wbName + ')'
-                : isSyncedClean
-                  ? 'System up to date · ' + wbName
-                  : 'Sync needed · Connected to ' + wbName;
-      }
-      if (sub) {
-        const parts = [];
-        if (sync.lastSyncedAt) parts.push('Last sync: ' + sync.lastSyncedAt.replace('T', ' ').slice(0, 16));
-        else if (sync.isDefaultDrive) parts.push('Auto-connected KTM AMC Master');
-        if (sync.lastSyncSummary) parts.push(sync.lastSyncSummary);
-        const hint = formatAmcSyncHint(sync.errorHint || sync.lastError);
-        if (hint) parts.push(hint);
-        sub.textContent = parts.join(' · ') || 'Dedicated to AMC Sites & Visits only (separate from Quotation Catalogue).';
-      }
-      if ($('btnAmcBannerSync')) {
-        $('btnAmcBannerSync').hidden = !sync.configured || !canAmcSitesWrite();
-        $('btnAmcBannerSync').disabled = amcSyncInFlight;
-        $('btnAmcBannerSync').textContent = amcSyncInFlight ? 'Syncing…'
-          : sync.remoteChanged ? 'Sync Updates'
-          : sync.dashboardChanged ? 'Push Now'
-          : 'Sync Now';
-      }
+      banner.hidden = !(sync.configured || hasChanges);
+      banner.classList.toggle('is-warn', hasChanges);
+      banner.classList.remove('is-info');
+      if (sub) sub.textContent = metaText || 'Dedicated to AMC Sites & Visits only.';
     }
+
+    const canSync = Boolean(sync.configured && !amcSyncInFlight && canAmcSitesWrite());
+    const setSyncBtns = (dashBtn, excelBtn) => {
+      if (dashBtn) {
+        dashBtn.disabled = !canSync;
+        dashBtn.textContent = amcSyncInFlight === 'pull' ? 'Syncing…' : 'Sync Dashboard';
+      }
+      if (excelBtn) {
+        excelBtn.disabled = !canSync;
+        excelBtn.textContent = amcSyncInFlight === 'push' ? 'Syncing…' : 'Sync Excel';
+      }
+    };
+    setSyncBtns($('btnAmcSyncDashboard'), $('btnAmcSyncExcel'));
+    setSyncBtns($('btnAmcModalSyncDash'), $('btnAmcExcelSyncNow'));
+
     const modalState = $('amcExcelStatusState');
     const modalMeta = $('amcExcelStatusMeta');
     if (modalState) {
-      modalState.textContent = amcSyncInFlight
-        ? 'Syncing two-way with ' + wbName + '…'
-        : amcExcelCheckInFlight
-          ? 'Checking ' + wbName + ' for updates…'
-          : sync.remoteChanged
-            ? 'Excel updated · Click Two-Way Sync Now to pull & align'
-            : sync.dashboardChanged
-              ? 'Dashboard updated · Click Two-Way Sync Now to push'
-              : isSyncedClean
-                ? 'System up to date with ' + wbName
-                : sync.configured
-                  ? 'Sync needed — connected to ' + wbName
-                  : 'Disconnected (Download .xlsx backup or Reconnect Default Drive anytime)';
+      modalState.textContent = sync.configured ? wbName : 'Disconnected from Google Drive';
     }
     if (modalMeta) {
-      const hint = formatAmcSyncHint(sync.errorHint || sync.lastError);
       modalMeta.textContent = [
         sync.lastSyncedAt ? 'Last Synced: ' + sync.lastSyncedAt.replace('T', ' ').slice(0, 19) : '',
         sync.lastExportedAt ? 'Last Exported: ' + sync.lastExportedAt.replace('T', ' ').slice(0, 19) : '',
@@ -4238,10 +4290,6 @@
         sync.configured && !sync.writablePush ? 'Two-way pull active · Download .xlsx or share file with Service Account for direct Drive push' : '',
         hint
       ].filter(Boolean).join(' · ') || 'Ready to sync two-way with Google Drive or export/import Excel (.xlsx).';
-    }
-    if ($('btnAmcExcelSyncNow')) {
-      $('btnAmcExcelSyncNow').disabled = !sync.configured || amcSyncInFlight || !canAmcSitesWrite();
-      $('btnAmcExcelSyncNow').textContent = amcSyncInFlight ? 'Syncing…' : 'Two-Way Sync Now';
     }
     if ($('btnAmcExcelReconnectDefault')) {
       $('btnAmcExcelReconnectDefault').hidden = !(sync.disconnected || (!sync.isDefaultDrive && canAmcSitesWrite()));
@@ -4299,49 +4347,101 @@
     const canSiteWrite = canAmcSitesWrite();
     const canAssign = canAmcTasksAssign();
     const canDel = canAmcDelete();
+    const docIcon = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>';
+    const histIcon = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#2563eb" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.9 4.2L18 9l-4.1 1.8L12 15l-1.9-4.2L6 9l4.1-1.8L12 3z"/><path d="M5 17l.9 2 .1.1 2 .9-2 .9-.1.1L5 23l-.9-2-.1-.1L2 20l2-.9.1-.1L5 17z"/></svg>';
+    const chevronIcon = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>';
+    const kebabIcon = '<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="8" cy="3" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="8" cy="13" r="1.4"/></svg>';
+
     body.innerHTML = filtered.map((c) => {
       const isOverdue = (c.status === 'active' || c.status === 'pending_renewal') && c.nextServiceAt && c.nextServiceAt < todayIso;
       const cap = c.capacityKw ? (/kw/i.test(c.capacityKw) ? c.capacityKw : c.capacityKw + ' kWp') : '—';
       const amcLbl = c.amcStatus || (c.status === 'active' ? 'Active' : 'No AMC');
-      const amcCls = amcLbl === 'Active' ? 'accepted' : amcLbl === 'Needs verification' ? 'ready' : amcLbl === 'Expired' ? 'rejected' : '';
+      const statusBadgeCls = amcLbl === 'Active' ? 'is-active'
+        : amcLbl === 'Needs verification' ? 'is-verify'
+        : amcLbl === 'Expired' ? 'is-expired'
+        : 'is-none';
       const scopeHtml = amcSiteIsOnlyVisit(c)
         ? '<div class="amc-scope-pill is-visit-only">Only visit – No cleaning</div>'
         : (c.serviceScope ? '<div class="muted micro">' + escapeHtml(c.serviceScope) + '</div>' : '');
       const freqText = c.visitFreq && c.visitFreq !== 'Not set' ? c.visitFreq : (c.planType || '—');
-      const term = [c.startDate || '—', c.endDate || 'Ongoing'].join(' → ');
+      const term = (c.startDate || c.endDate)
+        ? [c.startDate || '—', c.endDate || 'Ongoing'].join(' → ')
+        : '— Ongoing';
       const nextService = c.nextServiceAt
         ? ('<span class="' + (isOverdue ? 'amc-overdue' : '') + '">' + escapeHtml(c.nextServiceAt) + (isOverdue ? ' · Overdue' : '') + '</span>')
         : '<span class="muted">Not scheduled</span>';
-      const lastInfo = '<div class="muted micro">' +
-        (c.lastServiceAt ? 'Last: ' + escapeHtml(c.lastServiceAt) + ' · ' : '') +
-        escapeHtml(String(c.visitCount || 0)) + ' done</div>';
-      const codeBadge = c.siteCode ? '<span class="amc-code-chip">' + escapeHtml(c.siteCode) + '</span> ' : '';
+      const codeBadge = c.siteCode ? '<div><span class="amc-code-chip">' + escapeHtml(c.siteCode) + '</span></div>' : '';
       const missingTag = c.missingDetails ? ' <span class="amc-missing-pill">Missing details</span>' : '';
-      const phoneLoc = [c.location, c.phone].filter(Boolean).join(' · ');
+      const locSub = c.location || c.subsidy || '';
+
+      const histList = amcSiteHistoryEntries(c);
+      const histCount = Math.max(histList.length, Number(c.visitCount || 0));
+      const lastCleanedIso = (histList[0] && histList[0].dateIso) || c.lastServiceAt || '';
+      const lastCleanedHtml = lastCleanedIso
+        ? '<div class="amc-last-date">' + escapeHtml(amcFormatShortDate(lastCleanedIso, false)) + '</div>'
+        : '<div class="muted micro">Not cleaned yet</div>';
+      const histRows = histList.length
+        ? histList.map((h) => '<li><span class="amc-history-dot" aria-hidden="true"></span><span><strong>' + escapeHtml(h.dateLabel) + '</strong> — ' + escapeHtml(h.verb + ' by ' + h.by) + '</span></li>').join('')
+        : '<li><span class="muted micro">No cleaning records yet</span></li>';
+      const histBtn = '<button type="button" class="amc-history-trigger" data-amc-hist="' + escapeHtml(c.id) + '" aria-expanded="false"' + (histCount === 0 ? ' disabled' : '') + '><span>History (' + histCount + ')</span>' + (histCount > 0 ? chevronIcon : '') + '</button>';
+      const histPopover = histCount > 0
+        ? '<div class="amc-history-popover" hidden><div class="amc-history-popover-head">' + histIcon + '<span>Cleaning History</span></div><ul class="amc-history-popover-list">' + histRows + '</ul></div>'
+        : '';
+
       const actBtns = [];
       if (canAssign) actBtns.push('<button type="button" class="btn btn-primary btn-sm" data-amc-act="assign" data-id="' + escapeHtml(c.id) + '">Assign</button>');
-      actBtns.push('<button type="button" class="btn btn-secondary btn-sm" data-amc-act="report" data-id="' + escapeHtml(c.id) + '">Report</button>');
-      if (canSiteWrite) {
-        actBtns.push('<button type="button" class="btn btn-secondary btn-sm" data-amc-act="edit" data-id="' + escapeHtml(c.id) + '">Edit</button>');
-      }
-      if (canDel) {
-        actBtns.push('<button type="button" class="btn btn-danger-soft btn-sm" data-amc-act="delete" data-id="' + escapeHtml(c.id) + '">Delete</button>');
+      actBtns.push('<button type="button" class="btn btn-secondary btn-sm amc-report-btn" data-amc-act="report" data-id="' + escapeHtml(c.id) + '">' + docIcon + '<span>Report</span></button>');
+      if (canSiteWrite || canDel) {
+        const menuItems = [];
+        if (canSiteWrite) menuItems.push('<button type="button" class="amc-kebab-item" data-amc-act="edit" data-id="' + escapeHtml(c.id) + '">Edit</button>');
+        if (canDel) menuItems.push('<button type="button" class="amc-kebab-item is-danger" data-amc-act="delete" data-id="' + escapeHtml(c.id) + '">Delete</button>');
+        actBtns.push(
+          '<div class="amc-kebab-wrap">' +
+            '<button type="button" class="amc-kebab-btn" aria-label="More actions" aria-expanded="false">' + kebabIcon + '</button>' +
+            '<div class="amc-kebab-menu" hidden>' + menuItems.join('') + '</div>' +
+          '</div>'
+        );
       }
       return '<tr data-amc-id="' + escapeHtml(c.id) + '">' +
-        '<td><div>' + codeBadge + '<strong>' + escapeHtml(c.siteName || c.customerName) + '</strong>' + missingTag + '</div>' +
+        '<td>' + codeBadge + '<div><strong>' + escapeHtml(c.siteName || c.customerName) + '</strong>' + missingTag + '</div>' +
           (c.customerName && c.siteName && c.customerName !== c.siteName ? '<div class="muted micro">' + escapeHtml(c.customerName) + '</div>' : '') +
           (c.phone ? '<div class="muted micro"><a href="tel:' + escapeHtml(c.phone) + '">' + escapeHtml(c.phone) + '</a></div>' : '') +
         '</td>' +
-        '<td><div>' + escapeHtml(cap) + '</div>' + (phoneLoc ? '<div class="muted micro">' + escapeHtml(c.location || c.subsidy || '') + '</div>' : '') + '</td>' +
-        '<td><span class="badge ' + amcCls + '">' + escapeHtml(amcLbl) + '</span>' + scopeHtml + '</td>' +
-        '<td class="micro"><div>' + escapeHtml(freqText) + '</div><div class="muted">' + escapeHtml(term) + '</div></td>' +
-        '<td>' + nextService + lastInfo + '</td>' +
-        '<td>' + escapeHtml(c.assignedName || 'Unassigned') + '</td>' +
-        '<td><span class="badge ' + escapeHtml(c.status === 'active' ? 'accepted' : c.status === 'expired' ? 'rejected' : 'ready') + '">' + escapeHtml(AMC_STATUS_LABELS[c.status] || c.status) + '</span></td>' +
-        '<td><div class="row-actions">' + actBtns.join('') + '</div></td>' +
+        '<td><div><strong>' + escapeHtml(cap) + '</strong></div>' + (locSub ? '<div class="muted micro">' + escapeHtml(locSub) + '</div>' : '') + '</td>' +
+        '<td><span class="amc-status-badge ' + statusBadgeCls + '"><i class="amc-badge-dot" aria-hidden="true"></i>' + escapeHtml(amcLbl) + '</span>' + scopeHtml + '</td>' +
+        '<td class="micro"><div><strong>' + escapeHtml(freqText) + '</strong></div><div class="muted">' + escapeHtml(term) + '</div></td>' +
+        '<td>' + nextService + '</td>' +
+        '<td>' + (c.assignedName ? escapeHtml(c.assignedName) : '<span class="muted" style="font-style:italic;">Unassigned</span>') + '</td>' +
+        '<td class="amc-last-cleaned-cell">' + lastCleanedHtml + histBtn + histPopover + '</td>' +
+        '<td><div class="amc-row-actions">' + actBtns.join('') + '</div></td>' +
       '</tr>';
     }).join('');
-    body.querySelectorAll('[data-amc-act]').forEach((btn) => btn.addEventListener('click', onAmcAction));
+    body.querySelectorAll('[data-amc-act]').forEach((btn) => btn.addEventListener('click', (ev) => {
+      closeAmcPopovers();
+      onAmcAction(ev);
+    }));
+    body.querySelectorAll('.amc-history-trigger').forEach((btn) => btn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      const pop = btn.parentElement && btn.parentElement.querySelector('.amc-history-popover');
+      if (!pop) return;
+      const wasHidden = pop.hidden;
+      closeAmcPopovers(wasHidden ? pop : null);
+      pop.hidden = !wasHidden;
+      btn.setAttribute('aria-expanded', String(wasHidden));
+      const tr = btn.closest('tr');
+      if (tr) tr.classList.toggle('is-popover-open', wasHidden);
+    }));
+    body.querySelectorAll('.amc-kebab-btn').forEach((btn) => btn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      const menu = btn.parentElement && btn.parentElement.querySelector('.amc-kebab-menu');
+      if (!menu) return;
+      const wasHidden = menu.hidden;
+      closeAmcPopovers(wasHidden ? menu : null);
+      menu.hidden = !wasHidden;
+      btn.setAttribute('aria-expanded', String(wasHidden));
+      const tr = btn.closest('tr');
+      if (tr) tr.classList.toggle('is-popover-open', wasHidden);
+    }));
   }
 
   function amcCanActOnTask(t) {
@@ -5193,16 +5293,17 @@
         refreshAmcPanel();
       } catch (err) { toast(err.message || 'Excel export failed', 'err'); }
     };
-    const doExcelSync = async () => {
+    const doExcelSync = async (mode = 'two_way') => {
       if (amcSyncInFlight) return;
-      amcSyncInFlight = true;
+      amcSyncInFlight = mode === 'pull' ? 'pull' : 'push';
       renderAmcExcelState();
       try {
-        if ($('amcExcelMsg')) $('amcExcelMsg').textContent = 'Syncing two-way with Google Drive…';
-        const res = await api.syncAmcExcel({});
+        const statusMsg = mode === 'pull' ? 'Syncing updates from Google Drive into Dashboard…' : 'Syncing Dashboard changes to Google Drive Excel…';
+        if ($('amcExcelMsg')) $('amcExcelMsg').textContent = statusMsg;
+        const res = await api.syncAmcExcel({ mode });
         amcLastRemoteCheckAt = Date.now();
         if (res && res.excelSync) amcExcelSync = res.excelSync;
-        const rawSummary = (res && res.excelSync && res.excelSync.lastSyncSummary) || 'AMC Google Drive sync complete';
+        const rawSummary = (res && res.excelSync && res.excelSync.lastSyncSummary) || 'AMC sync complete';
         const isClean = amcExcelSync && !amcExcelSync.remoteChanged && !amcExcelSync.dashboardChanged && amcExcelSync.status === 'synced';
         const msg = isClean ? ('System up to date · ' + rawSummary) : rawSummary;
         toast(msg, 'ok');
@@ -5219,7 +5320,6 @@
     const markDriveReturnPending = () => {
       amcWorkbookReturnPending = true;
     };
-    $('amcExcelDriveLink')?.addEventListener('click', markDriveReturnPending);
     $('amcExcelDialogDriveLink')?.addEventListener('click', markDriveReturnPending);
     const checkOnReturn = () => {
       if (document.hidden) return;
@@ -5232,14 +5332,22 @@
     };
     window.addEventListener('focus', checkOnReturn);
     document.addEventListener('visibilitychange', checkOnReturn);
+    document.addEventListener('click', (ev) => {
+      if (!ev.target || !ev.target.closest('#amcTableBody')) closeAmcPopovers();
+    });
+    document.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Escape') closeAmcPopovers();
+    });
     $('btnAmcExportSitesCsv')?.addEventListener('click', () => doDownloadCsv('sites', 'ktm-amc-sites.csv'));
     $('btnAmcExportTasksCsv')?.addEventListener('click', () => doDownloadCsv('tasks', 'ktm-amc-tasks.csv'));
+    $('btnAmcModalSitesCsv')?.addEventListener('click', () => doDownloadCsv('sites', 'ktm-amc-sites.csv'));
+    $('btnAmcModalTasksCsv')?.addEventListener('click', () => doDownloadCsv('tasks', 'ktm-amc-tasks.csv'));
     $('btnAmcDownloadXlsx')?.addEventListener('click', doDownloadXlsx);
-    $('btnAmcBannerExport')?.addEventListener('click', doDownloadXlsx);
     $('btnAmcExcelDownload')?.addEventListener('click', doDownloadXlsx);
-    $('btnAmcQuickSync')?.addEventListener('click', doExcelSync);
-    $('btnAmcBannerSync')?.addEventListener('click', doExcelSync);
-    $('btnAmcExcelSyncNow')?.addEventListener('click', doExcelSync);
+    $('btnAmcSyncDashboard')?.addEventListener('click', () => doExcelSync('pull'));
+    $('btnAmcSyncExcel')?.addEventListener('click', () => doExcelSync('push'));
+    $('btnAmcModalSyncDash')?.addEventListener('click', () => doExcelSync('pull'));
+    $('btnAmcExcelSyncNow')?.addEventListener('click', () => doExcelSync('push'));
     $('amcExcelClose')?.addEventListener('click', () => closeDialog('amcExcelDialog'));
     $('btnAmcExcelReconnectDefault')?.addEventListener('click', async () => {
       try {
@@ -5272,9 +5380,9 @@
       try {
         const sync = await checkAmcExcelStatus(true);
         const msg = !sync ? 'Could not reach Google Drive right now'
-          : sync.remoteChanged ? 'Excel updated · Click Two-Way Sync Now'
-          : sync.dashboardChanged ? 'Dashboard updated · Click Two-Way Sync Now to push'
-          : sync.status === 'synced' ? 'System up to date with remote workbook'
+          : sync.remoteChanged ? 'Excel updated · Click Sync Dashboard to pull'
+          : sync.dashboardChanged ? 'Dashboard updated · Click Sync Excel to push'
+          : sync.status === 'synced' ? 'Excel & Dashboard are up to date'
           : 'Sync needed';
         toast(msg, sync && !sync.remoteChanged && !sync.dashboardChanged && sync.status === 'synced' ? 'ok' : 'info');
         if ($('amcExcelMsg')) $('amcExcelMsg').textContent = msg;
