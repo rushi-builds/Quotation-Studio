@@ -5021,11 +5021,23 @@ html[data-theme="dark"] .amc-status-pill.is-info { background: rgba(37, 99, 235,
 .amc-subtab.active {
   background: var(--surface); color: var(--text); box-shadow: 0 1px 2px rgba(0,0,0,0.08);
 }
+.amc-code-row {
+  display: inline-flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-bottom: 4px;
+}
 .amc-code-chip {
   display: inline-block; padding: 2px 7px; border-radius: 6px; font-size: 10.5px; font-weight: 700;
   background: var(--surface-soft); border: 1px solid var(--line); color: var(--text); letter-spacing: 0.02em;
-  margin-bottom: 3px;
 }
+.amc-sub-chip {
+  display: inline-block; padding: 2px 7px; border-radius: 999px; font-size: 10px; font-weight: 700;
+  letter-spacing: 0.01em; white-space: nowrap;
+}
+.amc-sub-chip.is-subsidy { background: #dcfce7; color: #15803d; }
+.amc-sub-chip.is-nonsubsidy { background: #e2e8f0; color: #334155; }
+.amc-sub-chip.is-unknown { background: #fef3c7; color: #b45309; }
+html[data-theme="dark"] .amc-sub-chip.is-subsidy { background: rgba(22, 163, 74, 0.22); color: #4ade80; }
+html[data-theme="dark"] .amc-sub-chip.is-nonsubsidy { background: rgba(148, 163, 184, 0.18); color: #cbd5e1; }
+html[data-theme="dark"] .amc-sub-chip.is-unknown { background: rgba(245, 158, 11, 0.2); color: #fbbf24; }
 .amc-missing-pill {
   display: inline-block; padding: 1px 6px; border-radius: 999px; font-size: 10px; font-weight: 600;
   background: #f59e0b22; color: #b45309; margin-left: 4px;

@@ -4603,15 +4603,17 @@ async function handleApi(request, env, url, ctx) {
       const statusQ = String(url.searchParams.get('status') || '').trim();
       const amcQ = String(url.searchParams.get('amc') || '').trim();
       const planQ = String(url.searchParams.get('plan') || '').trim();
+      const subsidyQ = String(url.searchParams.get('subsidy') || '').trim();
       const missingQ = url.searchParams.get('missing') === '1';
       const searchQ = String(url.searchParams.get('search') || '').trim().toLowerCase();
       const contracts = bundle.sites.filter((c) => {
         if (statusQ && c.status !== statusQ) return false;
         if (amcQ && c.amcStatus !== amcQ) return false;
         if (planQ && c.planType !== planQ) return false;
+        if (subsidyQ && String(c.subsidy || 'Unknown') !== subsidyQ) return false;
         if (missingQ && !amcSiteMissingDetails(c)) return false;
         if (searchQ) {
-          const hay = (c.siteCode + ' ' + c.customerName + ' ' + c.siteName + ' ' + c.location + ' ' + c.phone + ' ' + c.capacityKw + ' ' + c.assignedName + ' ' + c.remarks).toLowerCase();
+          const hay = (c.siteCode + ' ' + c.customerName + ' ' + c.siteName + ' ' + c.location + ' ' + c.phone + ' ' + c.capacityKw + ' ' + (c.subsidy || '') + ' ' + c.assignedName + ' ' + c.remarks).toLowerCase();
           if (!hay.includes(searchQ)) return false;
         }
         return true;
