@@ -5053,9 +5053,16 @@ html[data-theme="dark"] .amc-status-badge.is-active { background: rgba(22, 163, 
 html[data-theme="dark"] .amc-status-badge.is-verify { background: rgba(245, 158, 11, 0.2); color: #fbbf24; }
 html[data-theme="dark"] .amc-status-badge.is-expired { background: rgba(220, 38, 38, 0.2); color: #f87171; }
 html[data-theme="dark"] .amc-status-badge.is-none { background: rgba(148, 163, 184, 0.16); color: #cbd5e1; }
+.amc-scope-cell {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 4px;
+}
 .amc-scope-pill {
-  display: inline-block; margin-top: 3px; padding: 2px 7px; border-radius: 999px;
-  font-size: 10px; font-weight: 600; background: #2563eb1a; color: var(--blue);
+  display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px;
+  font-size: 10.5px; font-weight: 600; line-height: 1.35; white-space: nowrap;
+  background: #eff6ff; color: #1d4ed8; border: 1px solid #dbeafe;
+}
+html[data-theme="dark"] .amc-scope-pill {
+  background: rgba(37, 99, 235, 0.18); color: #93c5fd; border-color: rgba(59, 130, 246, 0.3);
 }
 .amc-overdue-pill {
   display: inline-block; padding: 2px 7px; border-radius: 999px; font-size: 10px; font-weight: 700;
