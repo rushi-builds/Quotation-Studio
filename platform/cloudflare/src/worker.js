@@ -282,34 +282,26 @@ async function amcResolveAssignee(db, env, assigneeId) {
   if (roleRank(permissionRole(u, env)) < roleRank('sales')) return { ok: false, error: u.name + ' has view-only access, so field work cannot be assigned to them.' };
   return { ok: true, name: u.name };
 }
-const amcSchemas = new WeakMap();
+const amcSchemasReady = new WeakSet();
 async function ensureAmcSchema(db) {
-  let pending = amcSchemas.get(db);
-  if (!pending) {
-    pending = (async () => {
-      await run(db, AMC_TABLE_DDL);
-      await run(db, AMC_TASKS_DDL);
-      await run(db, AMC_WORK_DDL);
-      await run(db, AMC_AUDIT_DDL);
-      const colCache = {};
-      for (const [tbl, col, ddl] of AMC_MIGRATE_COLS) {
-        if (!colCache[tbl]) {
-          const info = await all(db, 'PRAGMA table_info(' + tbl + ')');
-          colCache[tbl] = new Set((info || []).map((r) => r.name));
-        }
-        if (!colCache[tbl].has(col)) {
-          try { await run(db, 'ALTER TABLE ' + tbl + ' ADD COLUMN ' + col + ' ' + ddl); } catch (_) {}
-          colCache[tbl].add(col);
-        }
-      }
-      for (const idx of AMC_INDEXES) await run(db, idx);
-    })().catch((err) => {
-      amcSchemas.delete(db);
-      throw err;
-    });
-    amcSchemas.set(db, pending);
+  if (amcSchemasReady.has(db)) return;
+  await run(db, AMC_TABLE_DDL);
+  await run(db, AMC_TASKS_DDL);
+  await run(db, AMC_WORK_DDL);
+  await run(db, AMC_AUDIT_DDL);
+  const colCache = {};
+  for (const [tbl, col, ddl] of AMC_MIGRATE_COLS) {
+    if (!colCache[tbl]) {
+      const info = await all(db, 'PRAGMA table_info(' + tbl + ')');
+      colCache[tbl] = new Set((info || []).map((r) => r.name));
+    }
+    if (!colCache[tbl].has(col)) {
+      try { await run(db, 'ALTER TABLE ' + tbl + ' ADD COLUMN ' + col + ' ' + ddl); } catch (_) {}
+      colCache[tbl].add(col);
+    }
   }
-  await pending;
+  for (const idx of AMC_INDEXES) await run(db, idx);
+  amcSchemasReady.add(db);
 }
 
 function statusCodeFromAmcLabel(label) {
@@ -984,51 +976,43 @@ const ACTIVITY_LOG_INDEXES = [
   'CREATE INDEX IF NOT EXISTS idx_activity_created ON activity_logs(created_at DESC)',
   'CREATE INDEX IF NOT EXISTS idx_activity_action ON activity_logs(action)'
 ];
-const activityLogSchemas = new WeakMap();
+const activityLogSchemasReady = new WeakSet();
 async function ensureActivityLogSchema(db) {
-  let pending = activityLogSchemas.get(db);
-  if (!pending) {
-    pending = (async () => {
-      await run(db, ACTIVITY_LOG_TABLE_DDL);
-      /* Repair legacy 016 schema whose `actor_id TEXT NOT NULL REFERENCES users(id) ON DELETE SET NULL`
-         breaks deleting a user with activity rows or inserting logs without a user row. */
-      try {
-        const meta = await one(db, "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'activity_logs'");
-        const sql = String((meta && meta.sql) || '');
-        if (/actor_id\s+TEXT[^,]*\bNOT\s+NULL\b[^,]*\bREFERENCES\b/i.test(sql) || /\bREFERENCES\s+["']?users_old["']?/i.test(sql)) {
-          await run(db, 'DROP TABLE IF EXISTS activity_logs_v2');
-          await run(db, `CREATE TABLE activity_logs_v2 (
-            id          TEXT PRIMARY KEY,
-            actor_id    TEXT NOT NULL DEFAULT '',
-            actor_name  TEXT NOT NULL DEFAULT '',
-            actor_email TEXT NOT NULL DEFAULT '',
-            action      TEXT NOT NULL,
-            target_type TEXT NOT NULL DEFAULT '',
-            target_id   TEXT NOT NULL DEFAULT '',
-            target_name TEXT NOT NULL DEFAULT '',
-            detail      TEXT NOT NULL DEFAULT '',
-            ip          TEXT NOT NULL DEFAULT '',
-            created_at  TEXT NOT NULL
-          )`);
-          await run(db, `INSERT INTO activity_logs_v2 (id, actor_id, actor_name, actor_email, action, target_type, target_id, target_name, detail, ip, created_at)
-            SELECT id, COALESCE(actor_id, ''), COALESCE(actor_name, ''), COALESCE(actor_email, ''), action,
-              COALESCE(target_type, ''), COALESCE(target_id, ''), COALESCE(target_name, ''),
-              COALESCE(detail, ''), COALESCE(ip, ''), created_at
-            FROM activity_logs`);
-          await run(db, 'DROP TABLE activity_logs');
-          await run(db, 'ALTER TABLE activity_logs_v2 RENAME TO activity_logs');
-        }
-      } catch (_) {}
-      for (const idx of ACTIVITY_LOG_INDEXES) {
-        await run(db, idx);
-      }
-    })().catch((err) => {
-      activityLogSchemas.delete(db);
-      throw err;
-    });
-    activityLogSchemas.set(db, pending);
+  if (activityLogSchemasReady.has(db)) return;
+  await run(db, ACTIVITY_LOG_TABLE_DDL);
+  /* Repair legacy 016 schema whose `actor_id TEXT NOT NULL REFERENCES users(id) ON DELETE SET NULL`
+     breaks deleting a user with activity rows or inserting logs without a user row. */
+  try {
+    const meta = await one(db, "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'activity_logs'");
+    const sql = String((meta && meta.sql) || '');
+    if (/actor_id\s+TEXT[^,]*\bNOT\s+NULL\b[^,]*\bREFERENCES\b/i.test(sql) || /\bREFERENCES\s+["']?users_old["']?/i.test(sql)) {
+      await run(db, 'DROP TABLE IF EXISTS activity_logs_v2');
+      await run(db, `CREATE TABLE activity_logs_v2 (
+        id          TEXT PRIMARY KEY,
+        actor_id    TEXT NOT NULL DEFAULT '',
+        actor_name  TEXT NOT NULL DEFAULT '',
+        actor_email TEXT NOT NULL DEFAULT '',
+        action      TEXT NOT NULL,
+        target_type TEXT NOT NULL DEFAULT '',
+        target_id   TEXT NOT NULL DEFAULT '',
+        target_name TEXT NOT NULL DEFAULT '',
+        detail      TEXT NOT NULL DEFAULT '',
+        ip          TEXT NOT NULL DEFAULT '',
+        created_at  TEXT NOT NULL
+      )`);
+      await run(db, `INSERT INTO activity_logs_v2 (id, actor_id, actor_name, actor_email, action, target_type, target_id, target_name, detail, ip, created_at)
+        SELECT id, COALESCE(actor_id, ''), COALESCE(actor_name, ''), COALESCE(actor_email, ''), action,
+          COALESCE(target_type, ''), COALESCE(target_id, ''), COALESCE(target_name, ''),
+          COALESCE(detail, ''), COALESCE(ip, ''), created_at
+        FROM activity_logs`);
+      await run(db, 'DROP TABLE activity_logs');
+      await run(db, 'ALTER TABLE activity_logs_v2 RENAME TO activity_logs');
+    }
+  } catch (_) {}
+  for (const idx of ACTIVITY_LOG_INDEXES) {
+    await run(db, idx);
   }
-  await pending;
+  activityLogSchemasReady.add(db);
 }
 
 async function logActivity(db, request, actor, action, targetType, targetId, targetName, detail) {
@@ -1107,25 +1091,23 @@ const USER_EXTRA_COLUMNS = [
   ['disabled', 'INTEGER NOT NULL DEFAULT 0'],
   ['last_seen', "TEXT NOT NULL DEFAULT ''"]
 ];
-const usersSchemaReady = new WeakMap();
+const usersSchemaReadyDbs = new WeakSet();
 async function ensureUsersSchema(db) {
-  let pending = usersSchemaReady.get(db);
-  if (!pending) {
-    pending = (async () => {
-      try {
-        const cols = await all(db, 'PRAGMA table_info(users)');
-        if (!Array.isArray(cols) || !cols.some((c) => c && c.name)) return;
-        const have = new Set(cols.map((c) => String(c.name || '').toLowerCase()));
-        for (const [col, def] of USER_EXTRA_COLUMNS) {
-          if (!have.has(col)) {
-            await run(db, `ALTER TABLE users ADD COLUMN ${col} ${def}`);
-          }
-        }
-      } catch (_) { /* keep non-fatal on mock DBs or unsupported dialects */ }
-    })().catch(() => { usersSchemaReady.delete(db); });
-    usersSchemaReady.set(db, pending);
-  }
-  await pending;
+  if (usersSchemaReadyDbs.has(db)) return;
+  try {
+    const cols = await all(db, 'PRAGMA table_info(users)');
+    if (!Array.isArray(cols) || !cols.some((c) => c && c.name)) {
+      usersSchemaReadyDbs.add(db);
+      return;
+    }
+    const have = new Set(cols.map((c) => String(c.name || '').toLowerCase()));
+    for (const [col, def] of USER_EXTRA_COLUMNS) {
+      if (!have.has(col)) {
+        try { await run(db, `ALTER TABLE users ADD COLUMN ${col} ${def}`); } catch (_) {}
+      }
+    }
+    usersSchemaReadyDbs.add(db);
+  } catch (_) { /* keep non-fatal on mock DBs or unsupported dialects */ }
 }
 
 const SESSION_EXTRA_COLUMNS = [
@@ -1133,25 +1115,23 @@ const SESSION_EXTRA_COLUMNS = [
   ['ip', "TEXT NOT NULL DEFAULT ''"],
   ['last_seen', "TEXT NOT NULL DEFAULT ''"]
 ];
-const sessionsSchemaReady = new WeakMap();
+const sessionsSchemaReadyDbs = new WeakSet();
 async function ensureSessionsSchema(db) {
-  let pending = sessionsSchemaReady.get(db);
-  if (!pending) {
-    pending = (async () => {
-      try {
-        const cols = await all(db, 'PRAGMA table_info(sessions)');
-        if (!Array.isArray(cols) || !cols.some((c) => c && c.name)) return;
-        const have = new Set(cols.map((c) => String(c.name || '').toLowerCase()));
-        for (const [col, def] of SESSION_EXTRA_COLUMNS) {
-          if (!have.has(col)) {
-            await run(db, `ALTER TABLE sessions ADD COLUMN ${col} ${def}`);
-          }
-        }
-      } catch (_) {}
-    })().catch(() => { sessionsSchemaReady.delete(db); });
-    sessionsSchemaReady.set(db, pending);
-  }
-  await pending;
+  if (sessionsSchemaReadyDbs.has(db)) return;
+  try {
+    const cols = await all(db, 'PRAGMA table_info(sessions)');
+    if (!Array.isArray(cols) || !cols.some((c) => c && c.name)) {
+      sessionsSchemaReadyDbs.add(db);
+      return;
+    }
+    const have = new Set(cols.map((c) => String(c.name || '').toLowerCase()));
+    for (const [col, def] of SESSION_EXTRA_COLUMNS) {
+      if (!have.has(col)) {
+        try { await run(db, `ALTER TABLE sessions ADD COLUMN ${col} ${def}`); } catch (_) {}
+      }
+    }
+    sessionsSchemaReadyDbs.add(db);
+  } catch (_) {}
 }
 
 const ACCESS_REQUESTS_DDL = `CREATE TABLE IF NOT EXISTS access_requests (
@@ -1166,18 +1146,13 @@ const ACCESS_REQUESTS_DDL = `CREATE TABLE IF NOT EXISTS access_requests (
   note        TEXT NOT NULL DEFAULT '',
   created_at  TEXT NOT NULL
 )`;
-const accessRequestsSchemaReady = new WeakMap();
+const accessRequestsSchemaReadyDbs = new WeakSet();
 async function ensureAccessRequestsSchema(db) {
-  let pending = accessRequestsSchemaReady.get(db);
-  if (!pending) {
-    pending = (async () => {
-      await run(db, ACCESS_REQUESTS_DDL);
-      await run(db, 'CREATE INDEX IF NOT EXISTS idx_access_requests_user ON access_requests(user_id)');
-      await run(db, 'CREATE INDEX IF NOT EXISTS idx_access_requests_status ON access_requests(status)');
-    })().catch(() => { accessRequestsSchemaReady.delete(db); });
-    accessRequestsSchemaReady.set(db, pending);
-  }
-  await pending;
+  if (accessRequestsSchemaReadyDbs.has(db)) return;
+  await run(db, ACCESS_REQUESTS_DDL);
+  await run(db, 'CREATE INDEX IF NOT EXISTS idx_access_requests_user ON access_requests(user_id)');
+  await run(db, 'CREATE INDEX IF NOT EXISTS idx_access_requests_status ON access_requests(status)');
+  accessRequestsSchemaReadyDbs.add(db);
 }
 
 /* ---------- Transactional Staff Emails ---------- */
@@ -1943,17 +1918,14 @@ function parseExpiryDays(body) {
   return new Date(Date.now() + days * 864e5).toISOString();
 }
 
-const assistantSchemas = new WeakMap();
+const assistantSchemasReady = new WeakSet();
 async function ensureAssistantSchema(db) {
-  let pending = assistantSchemas.get(db);
-  if (!pending) {
-    pending = run(db, `CREATE TABLE IF NOT EXISTS assistant_usage (
-      scope TEXT NOT NULL, bucket TEXT NOT NULL, count INTEGER NOT NULL DEFAULT 0,
-      expires_at INTEGER NOT NULL, PRIMARY KEY(scope,bucket)
-    )`).catch(err => { assistantSchemas.delete(db); throw err; });
-    assistantSchemas.set(db, pending);
-  }
-  await pending;
+  if (assistantSchemasReady.has(db)) return;
+  await run(db, `CREATE TABLE IF NOT EXISTS assistant_usage (
+    scope TEXT NOT NULL, bucket TEXT NOT NULL, count INTEGER NOT NULL DEFAULT 0,
+    expires_at INTEGER NOT NULL, PRIMARY KEY(scope,bucket)
+  )`);
+  assistantSchemasReady.add(db);
 }
 
 /* ---------- D1 helpers ---------- */
@@ -1980,17 +1952,11 @@ const EXCEL_PRODUCT_CATALOG_DDL = `CREATE TABLE IF NOT EXISTS excel_product_cata
   rejected_rows INTEGER NOT NULL DEFAULT 0,
   products_json TEXT NOT NULL
 )`;
-const excelProductCatalogSchemas = new WeakMap();
+const excelProductCatalogSchemasReady = new WeakSet();
 async function ensureExcelProductCatalogSchema(db) {
-  let pending = excelProductCatalogSchemas.get(db);
-  if (!pending) {
-    pending = run(db, EXCEL_PRODUCT_CATALOG_DDL).catch(error => {
-      excelProductCatalogSchemas.delete(db);
-      throw error;
-    });
-    excelProductCatalogSchemas.set(db, pending);
-  }
-  await pending;
+  if (excelProductCatalogSchemasReady.has(db)) return;
+  await run(db, EXCEL_PRODUCT_CATALOG_DDL);
+  excelProductCatalogSchemasReady.add(db);
 }
 function excelProductCatalogBody(cache, stale, warning) {
   let products = {};
@@ -3000,17 +2966,11 @@ const GALLERY_LIKES_DDL = `CREATE TABLE IF NOT EXISTS gallery_likes (
   created_at TEXT NOT NULL,
   PRIMARY KEY (project_id, visitor_id)
 )`;
-const galleryLikesSchemas = new WeakMap();
+const galleryLikesSchemasReady = new WeakSet();
 async function ensureGalleryLikesSchema(db) {
-  let pending = galleryLikesSchemas.get(db);
-  if (!pending) {
-    pending = run(db, GALLERY_LIKES_DDL).catch(error => {
-      galleryLikesSchemas.delete(db);
-      throw error;
-    });
-    galleryLikesSchemas.set(db, pending);
-  }
-  await pending;
+  if (galleryLikesSchemasReady.has(db)) return;
+  await run(db, GALLERY_LIKES_DDL);
+  galleryLikesSchemasReady.add(db);
 }
 /* Project ids are slugs built by the page (name + capacity); anything else is
    not a project we publish, so it is rejected instead of creating rows. */
@@ -3083,17 +3043,11 @@ const GALLERY_FEEDBACK_DDL = `CREATE TABLE IF NOT EXISTS gallery_feedback (
   message TEXT NOT NULL,
   created_at TEXT NOT NULL
 )`;
-const galleryFeedbackSchemas = new WeakMap();
+const galleryFeedbackSchemasReady = new WeakSet();
 async function ensureGalleryFeedbackSchema(db) {
-  let pending = galleryFeedbackSchemas.get(db);
-  if (!pending) {
-    pending = run(db, GALLERY_FEEDBACK_DDL).catch(error => {
-      galleryFeedbackSchemas.delete(db);
-      throw error;
-    });
-    galleryFeedbackSchemas.set(db, pending);
-  }
-  await pending;
+  if (galleryFeedbackSchemasReady.has(db)) return;
+  await run(db, GALLERY_FEEDBACK_DDL);
+  galleryFeedbackSchemasReady.add(db);
 }
 const GALLERY_FEEDBACK_MAX = 1000;
 const GALLERY_FEEDBACK_PER_HOUR = 5;
@@ -3134,17 +3088,11 @@ const FEEDBACK_STATE_DDL = `CREATE TABLE IF NOT EXISTS feedback_state (
   handled_by TEXT,
   PRIMARY KEY (source, item_id)
 )`;
-const feedbackStateSchemas = new WeakMap();
+const feedbackStateSchemasReady = new WeakSet();
 async function ensureFeedbackStateSchema(db) {
-  let pending = feedbackStateSchemas.get(db);
-  if (!pending) {
-    pending = run(db, FEEDBACK_STATE_DDL).catch(error => {
-      feedbackStateSchemas.delete(db);
-      throw error;
-    });
-    feedbackStateSchemas.set(db, pending);
-  }
-  await pending;
+  if (feedbackStateSchemasReady.has(db)) return;
+  await run(db, FEEDBACK_STATE_DDL);
+  feedbackStateSchemasReady.add(db);
 }
 
 /* Owner-sees-all applies to quotation feedback exactly as it does to the

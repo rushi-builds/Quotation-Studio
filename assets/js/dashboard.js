@@ -509,7 +509,7 @@
     if ($('btnToggleGalleryUpload')) { $('btnToggleGalleryUpload').hidden = !canGalleryWrite(); }
     if ($('btnAmcAdd')) { $('btnAmcAdd').hidden = !canAmcSitesWrite(); }
     if ($('btnAmcAssignTask')) { $('btnAmcAssignTask').hidden = !canAmcTasksAssign(); }
-    if ($('amcSyncSplit')) { $('amcSyncSplit').hidden = !canAmcSitesWrite() || !(amcExcelSync && amcExcelSync.configured); }
+    if ($('amcSyncSplit')) { $('amcSyncSplit').hidden = !canAmcSitesWrite() || (amcExcelSync ? !amcExcelSync.configured : false); }
     if ($('navSales')) $('navSales').hidden = !canAnalytics();
     if ($('quoteSubtabReports')) $('quoteSubtabReports').hidden = !canAnalytics();
     if ($('quoteSubtabShare')) $('quoteSubtabShare').hidden = !canExportShare();

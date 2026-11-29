@@ -14,7 +14,6 @@ const error = code => Object.assign(new Error(code),{oauthCode:code});
    Never print client_secret, authorization codes, ID/access tokens, state,
    binding or verifier values; anything shaped like key=value is masked. */
 const redactLog = value => String(value ?? '').replace(/(client_secret|code|id_token|access_token|refresh_token|state|binding|verifier|password)["']?\s*[:=]\s*["']?[^,;&"'\s}]*/gi,'$1=<redacted>').slice(0,200);
-const keys = new Map();
 /* Granular setup diagnostics. configuration() stays fail-closed: any issue
    means unconfigured. Localhost http is allowed ONLY for local development
    (Google/Microsoft accept http://localhost callbacks; Apple requires https,
@@ -60,8 +59,7 @@ function cookie(provider,value,maxAge=600){return `__Host-qs-oauth-${provider}=$
 function readCookie(request,provider){const name='__Host-qs-oauth-'+provider+'=';return (request.headers.get('cookie')||'').split(';').map(x=>x.trim()).find(x=>x.startsWith(name))?.slice(name.length)||'';}
 export async function verifiedIdentity(c, token, nonce, keyResolver) {
  if(typeof token!=='string'||token.length>24000)throw error('INVALID_IDENTITY');
- let resolver=keyResolver;
- if(!resolver){if(!keys.has(c.jwks))keys.set(c.jwks,createRemoteJWKSet(new URL(c.jwks),{timeoutDuration:8000,cooldownDuration:30000,cacheMaxAge:300000}));resolver=keys.get(c.jwks);}
+ const resolver=keyResolver||createRemoteJWKSet(new URL(c.jwks),{timeoutDuration:8000,cooldownDuration:30000,cacheMaxAge:300000});
  const issuer=c.provider==='google'?['https://accounts.google.com','accounts.google.com']:c.provider==='apple'?'https://appleid.apple.com':undefined;
  const {payload:p}=await jwtVerify(token,resolver,{algorithms:['RS256'],audience:c.clientId,...(issuer?{issuer}:{}),requiredClaims:['sub','iss','aud','exp','iat','nonce'],maxTokenAge:'10m',clockTolerance:30});
  if(p.nonce!==nonce||typeof p.sub!=='string'||!p.sub||p.sub.length>512)throw error('INVALID_IDENTITY');
