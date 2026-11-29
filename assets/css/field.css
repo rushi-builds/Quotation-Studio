@@ -740,3 +740,13 @@ input[readonly] { background: #F6F8FC; color: var(--muted); }
 }
 .card { position: relative; padding-left: 17px; }
 .list-head .lh-right { font-size: 12px; }
+
+/* refresh sits at the start of the list header, as a bare icon */
+.refresh-ico {
+  width: 22px; height: 22px; padding: 0; border: 0; background: none;
+  color: #8A98AC; display: grid; place-items: center; flex: none;
+}
+.refresh-ico svg { width: 15px; height: 15px; }
+.refresh-ico:active { color: var(--brand); }
+.list-head { align-items: center; gap: 7px; }
+.list-head .lh-right { margin-left: auto; }

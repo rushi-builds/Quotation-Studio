@@ -473,12 +473,13 @@
     return Boolean(name && me.name && String(name).toLowerCase() === String(me.name).toLowerCase());
   }
   function listHead(text, extra, withRefresh) {
-    return '<div class="list-head"><b>' + esc(text) + '</b>' +
-      '<span class="lh-right">' + (extra ? '<span class="lh-extra">' + esc(extra) + '</span>' : '') +
-        (withRefresh ? '<button class="refresh-ico" type="button" data-refresh aria-label="Refresh jobs">' +
-          '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
-          '<path d="M20 11.5a8 8 0 1 0-2.6 6.2"/><path d="M20 4.5v7h-7"/></svg></button>' : '') +
-      '</span></div>';
+    return '<div class="list-head">' +
+      (withRefresh ? '<button class="refresh-ico" type="button" data-refresh aria-label="Refresh jobs">' +
+        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+        '<path d="M20 11.5a8 8 0 1 0-2.6 6.2"/><path d="M20 4.5v7h-7"/></svg></button>' : '') +
+      '<b>' + esc(text) + '</b>' +
+      (extra ? '<span class="lh-right"><span class="lh-extra">' + esc(extra) + '</span></span>' : '') +
+      '</div>';
   }
   function setEmpty(text) {
     $('#empty').hidden = !text;
