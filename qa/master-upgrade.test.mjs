@@ -653,18 +653,21 @@ async function runBrowserSuite(origin) {
       (await page.locator('#amcFilterAmc').inputValue()) === 'Active');
     await page.selectOption('#amcFilterAmc', 'all');
 
-    // Subsidy filter & badges replace Plan filter
+    // Subsidy column & filter replace Plan filter and FREQ/TERM column
     await page.selectOption('#amcFilterSubsidy', 'Subsidy');
     const subsidyCount = await page.locator('#amcTableBody tr[data-amc-id]').count();
     await page.selectOption('#amcFilterSubsidy', 'Non-subsidy');
     const nonSubsidyCount = await page.locator('#amcTableBody tr[data-amc-id]').count();
     await page.selectOption('#amcFilterSubsidy', 'all');
-    const freqUsesPlanWords = await page.evaluate(() => {
+    const col4LayoutOk = await page.evaluate(() => {
+      const th4 = (document.querySelector('#amcPaneSites thead th:nth-child(4)')?.textContent || '').trim();
+      const nameHasSub = !!document.querySelector('#amcTableBody tr[data-amc-id] td:first-child .amc-sub-chip');
       const cells = Array.from(document.querySelectorAll('#amcTableBody tr[data-amc-id] td:nth-child(4)'));
-      return cells.some((td) => /Comprehensive|Preventive/i.test(td.textContent || ''));
+      const allValid = cells.length > 0 && cells.every((td) => /^(Subsidy|Non-subsidy|Unknown)$/.test((td.textContent || '').trim()));
+      return th4 === 'SUBSIDY' && !nameHasSub && allValid;
     });
-    check('Subsidy filter & badges work cleanly and FREQ/TERM shows frequency instead of Plan labels',
-      subsidyCount === 29 && nonSubsidyCount === 51 && !freqUsesPlanWords);
+    check('SUBSIDY column & filter show Subsidy / Non-subsidy / Unknown cleanly without putting badges in Name column',
+      subsidyCount === 29 && nonSubsidyCount === 51 && col4LayoutOk);
 
     // Reports & Audit tab shows audit log entry
     await page.click('#amcTabReports');
