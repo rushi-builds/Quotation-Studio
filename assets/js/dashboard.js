@@ -4077,6 +4077,7 @@
       pane.hidden = !on;
       pane.classList.toggle('active', on);
     });
+    if ($('amcWorkspaceToolbar')) $('amcWorkspaceToolbar').hidden = amcActiveTab !== 'sites' && amcActiveTab !== 'tasks';
     if ($('amcSitesToolbarFilters')) $('amcSitesToolbarFilters').hidden = amcActiveTab !== 'sites';
     if ($('amcTasksToolbarFilters')) $('amcTasksToolbarFilters').hidden = amcActiveTab !== 'tasks';
     if ($('amcSyncDropdown') && !$('amcSyncDropdown').hidden) {
@@ -4117,6 +4118,14 @@
     }
     const overdueCount = Number(s.overdueVisits || 0);
     if ($('amcStatOverdue')) $('amcStatOverdue').textContent = String(overdueCount);
+    if ($('amcStatCardOverdue')) {
+      $('amcStatCardOverdue').classList.toggle('amc-kpi-danger', overdueCount > 0);
+      $('amcStatCardOverdue').classList.toggle('amc-kpi-warn', false);
+    }
+    if ($('amcStatOverdueIcon')) {
+      $('amcStatOverdueIcon').classList.toggle('is-red', overdueCount > 0);
+      $('amcStatOverdueIcon').classList.toggle('is-amber', overdueCount === 0);
+    }
     if ($('amcStatOverduePill')) {
       const pill = $('amcStatOverduePill');
       pill.classList.remove('is-red', 'is-green');
@@ -4259,30 +4268,36 @@
     const dotClass = 'amc-sync-dot ' + ((hasChanges || !sync.configured) ? 'is-warn' : 'is-ok');
     if (dot) dot.className = dotClass;
 
+    const hint = formatAmcSyncHint(sync.errorHint || sync.lastError);
+    const fullStatusLabel = amcSyncInFlight === 'pull' ? 'Pulling from Excel…'
+      : amcSyncInFlight === 'push' ? 'Pushing to Excel…'
+      : amcSyncInFlight ? 'Two-Way Syncing…'
+      : !sync.configured ? 'Excel Disconnected — click settings gear to connect'
+      : hasError ? (hint || 'Sync attention required')
+      : (sync.remoteChanged && sync.dashboardChanged) ? 'Both Excel & Dashboard updated — open Sync or Sheet Settings'
+      : sync.remoteChanged ? 'Excel updated on Google Drive — open Sync or Sheet Settings to pull'
+      : sync.dashboardChanged ? 'Dashboard updated locally — open Sync or Sheet Settings to push'
+      : ('Synced with ' + wbName + (sync.lastSyncedAt ? ' · ' + amcFormatRelativeSyncTime(sync.lastSyncedAt) : ''));
+
     if (card) {
       card.classList.toggle('is-warn', Boolean(!sync.configured || hasError || sync.remoteChanged || sync.dashboardChanged));
       card.classList.toggle('is-info', Boolean(amcSyncInFlight || amcExcelCheckInFlight));
+      card.title = fullStatusLabel;
     }
 
     if (statusTitle) {
-      statusTitle.textContent = amcSyncInFlight === 'pull' ? 'Pulling from Excel…'
-        : amcSyncInFlight === 'push' ? 'Pushing to Excel…'
-        : amcSyncInFlight ? 'Two-Way Syncing…'
-        : !sync.configured ? 'Excel Disconnected'
-        : hasError ? 'Sync Attention Required'
-        : (sync.remoteChanged && sync.dashboardChanged) ? 'Both Updated · Sync Needed'
-        : sync.remoteChanged ? 'Excel Updated · Pull Recommended'
-        : sync.dashboardChanged ? 'Dashboard Updated · Sync Pending'
-        : 'Connected to Excel';
+      statusTitle.textContent = amcSyncInFlight ? 'Syncing…'
+        : !sync.configured ? 'Offline'
+        : 'Excel';
     }
 
     if (driveLink) {
       if (sync.configured && wbUrl) {
         driveLink.href = wbUrl;
-        driveLink.title = 'Open ' + wbName + ' in Google Drive';
+        driveLink.title = fullStatusLabel;
       } else {
         driveLink.removeAttribute('href');
-        driveLink.removeAttribute('title');
+        driveLink.title = fullStatusLabel;
       }
     }
     const modalDriveLink = $('amcExcelDialogDriveLink');
@@ -4296,13 +4311,18 @@
       }
     }
 
-    const hint = formatAmcSyncHint(sync.errorHint || sync.lastError);
     if (lastSyncMeta) {
-      lastSyncMeta.textContent = hasError ? (hint || 'Sync check failed')
-        : sync.lastSyncedAt ? ('Last sync: ' + amcFormatRelativeSyncTime(sync.lastSyncedAt))
-        : sync.configured ? (wbName + ' · Ready')
-        : 'Click gear to connect workbook';
-      lastSyncMeta.title = [wbName, sync.lastSyncSummary || '', hint].filter(Boolean).join(' · ');
+      if (!sync.configured || hasChanges || amcSyncInFlight) {
+        lastSyncMeta.textContent = '';
+        lastSyncMeta.hidden = true;
+      } else if (sync.lastSyncedAt) {
+        lastSyncMeta.textContent = amcFormatRelativeSyncTime(sync.lastSyncedAt);
+        lastSyncMeta.hidden = false;
+      } else {
+        lastSyncMeta.textContent = '';
+        lastSyncMeta.hidden = true;
+      }
+      lastSyncMeta.title = fullStatusLabel;
     }
 
     const applyStatusPill = (pillEl, textEl, isDirty, okText, dirtyText) => {
@@ -4313,15 +4333,39 @@
       if (textEl) textEl.textContent = isDirty ? dirtyText : okText;
     };
 
-    const remoteLabel = !sync.configured ? 'Excel disconnected'
-      : sync.remoteChanged ? 'Excel updated · Please sync'
+    const remoteLabel = !sync.configured ? 'Disconnected'
+      : sync.remoteChanged ? 'Excel updated'
       : 'Excel up to date';
-    const dashLabel = !sync.configured ? 'Dashboard local only'
-      : sync.dashboardChanged ? 'Dashboard updated · Please sync'
+    const dashLabel = !sync.configured ? 'Local only'
+      : sync.dashboardChanged ? 'Dashboard updated'
       : 'Dashboard up to date';
 
     applyStatusPill($('amcExcelModalRemotePill'), $('amcExcelModalRemoteText'), !sync.configured || !!sync.remoteChanged, 'Excel up to date', remoteLabel);
     applyStatusPill($('amcExcelModalDashPill'), $('amcExcelModalDashText'), !sync.configured || !!sync.dashboardChanged || hasError, 'Dashboard up to date', hasError ? 'Push failed · Retry sync' : dashLabel);
+
+    if ($('amcExcelModalRemoteSub')) {
+      $('amcExcelModalRemoteSub').textContent = !sync.configured ? 'No Google Drive workbook connected.'
+        : sync.remoteChanged ? 'New changes detected in Google Drive Excel — click Sync Dashboard (Pull) or Two-Way Sync.'
+        : 'Drive workbook matches the last synced snapshot.';
+    }
+    if ($('amcExcelModalDashSub')) {
+      $('amcExcelModalDashSub').textContent = !sync.configured ? 'Site & visit edits are saved locally until connected.'
+        : hasError ? (hint || 'Last Drive push failed — retry Sync Excel (Push).')
+        : sync.dashboardChanged ? 'Local AMC site or visit edits are pending — click Sync Excel (Push) or Two-Way Sync.'
+        : 'All AMC site and task edits match the workbook.';
+    }
+
+    if ($('amcSyncDropdownDot')) {
+      $('amcSyncDropdownDot').classList.toggle('is-warn', Boolean(!sync.configured || hasChanges));
+    }
+    if ($('amcSyncDropdownStateText')) {
+      $('amcSyncDropdownStateText').textContent = !sync.configured ? 'Workbook disconnected'
+        : hasError ? 'Sync attention needed'
+        : (sync.remoteChanged && sync.dashboardChanged) ? 'Both Excel & Dashboard updated'
+        : sync.remoteChanged ? 'Excel updated · Pull ready'
+        : sync.dashboardChanged ? 'Dashboard updated · Push ready'
+        : 'Excel & Dashboard up to date';
+    }
 
     const canSync = Boolean(sync.configured && !amcSyncInFlight && canAmcSitesWrite());
     const syncSplit = $('amcSyncSplit');
@@ -4340,8 +4384,8 @@
           : 'Two-Way Sync: merge Google Drive Excel and Dashboard both ways';
     }
     if ($('btnAmcSyncMenuToggle')) $('btnAmcSyncMenuToggle').disabled = !canSync;
-    if ($('amcSyncModeLabel')) {
-      $('amcSyncModeLabel').textContent = amcSyncInFlight === 'pull' ? 'Pulling…'
+    if ($('amcSyncRunLabel')) {
+      $('amcSyncRunLabel').textContent = amcSyncInFlight === 'pull' ? 'Pulling…'
         : amcSyncInFlight === 'push' ? 'Pushing…'
         : amcSyncInFlight ? 'Syncing…'
         : amcSelectedSyncMode === 'pull' ? 'Sync Dashboard'
@@ -4352,17 +4396,23 @@
     $('btnAmcSyncExcel')?.classList.toggle('is-selected', amcSelectedSyncMode === 'push');
     $('btnAmcSyncDashboard')?.classList.toggle('is-selected', amcSelectedSyncMode === 'pull');
 
+    const setSyncBtnLabel = (btn, label) => {
+      if (!btn) return;
+      const sp = btn.querySelector('span');
+      if (sp) sp.textContent = label;
+      else btn.textContent = label;
+    };
     if ($('btnAmcModalSyncBoth')) {
       $('btnAmcModalSyncBoth').disabled = !canSync;
-      $('btnAmcModalSyncBoth').textContent = amcSyncInFlight === 'two_way' ? 'Syncing…' : 'Two-Way Sync (Both)';
+      setSyncBtnLabel($('btnAmcModalSyncBoth'), amcSyncInFlight === 'two_way' ? 'Syncing…' : 'Two-Way Sync (Both)');
     }
     if ($('btnAmcModalSyncDash')) {
       $('btnAmcModalSyncDash').disabled = !canSync;
-      $('btnAmcModalSyncDash').textContent = amcSyncInFlight === 'pull' ? 'Syncing…' : 'Sync Dashboard (Pull)';
+      setSyncBtnLabel($('btnAmcModalSyncDash'), amcSyncInFlight === 'pull' ? 'Syncing…' : 'Sync Dashboard (Pull)');
     }
     if ($('btnAmcExcelSyncNow')) {
       $('btnAmcExcelSyncNow').disabled = !canSync;
-      $('btnAmcExcelSyncNow').textContent = amcSyncInFlight === 'push' ? 'Syncing…' : 'Sync Excel (Push)';
+      setSyncBtnLabel($('btnAmcExcelSyncNow'), amcSyncInFlight === 'push' ? 'Syncing…' : 'Sync Excel (Push)');
     }
 
     const modalState = $('amcExcelStatusState');
@@ -4372,8 +4422,8 @@
     }
     if (modalMeta) {
       modalMeta.textContent = [
-        sync.lastSyncedAt ? 'Last Synced: ' + sync.lastSyncedAt.replace('T', ' ').slice(0, 19) : '',
-        sync.lastExportedAt ? 'Last Exported: ' + sync.lastExportedAt.replace('T', ' ').slice(0, 19) : '',
+        sync.lastSyncedAt ? 'Last Synced: ' + amcFormatRelativeSyncTime(sync.lastSyncedAt) + ' (' + sync.lastSyncedAt.replace('T', ' ').slice(0, 16) + ')' : '',
+        sync.lastExportedAt ? 'Last Exported: ' + amcFormatRelativeSyncTime(sync.lastExportedAt) : '',
         sync.lastSyncSummary || '',
         sync.configured && !sync.writablePush ? 'Two-way pull active · Download .xlsx or share file with Service Account for direct Drive push' : '',
         hint

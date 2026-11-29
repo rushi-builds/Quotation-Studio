@@ -854,88 +854,159 @@
                 <p class="sub" id="amcSubtitle">Central 81-site master, cleaning &amp; visit tracking, field photo logs, PDF customer reports, and separate AMC Excel sync.</p>
               </div>
               <div id="amcExcelCard" class="amc-excel-card is-ok">
-                <div class="amc-excel-card-info">
-                  <div class="amc-excel-status-line">
-                    <span class="amc-sync-dot is-ok" id="amcSyncDot" aria-hidden="true"></span>
-                    <a id="amcExcelDriveLink" class="amc-excel-status-link" href="#" target="_blank" rel="noopener" title="Open connected AMC Excel / Google Sheet">
-                      <strong id="amcExcelStatusTitle">Connected to Excel</strong>
-                    </a>
-                  </div>
-                  <span id="amcExcelLastSyncMeta" class="amc-excel-last-sync">Last sync: Checking…</span>
-                </div>
+                <a id="amcExcelDriveLink" class="amc-excel-status-link" href="#" target="_blank" rel="noopener" title="Open connected AMC Excel / Google Sheet">
+                  <span class="amc-excel-logo" aria-hidden="true">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="M8 13h8"/><path d="M8 17h8"/><path d="M12 13v8"/></svg>
+                  </span>
+                  <span class="amc-excel-chip-text">
+                    <strong id="amcExcelStatusTitle">Excel</strong>
+                    <span id="amcExcelLastSyncMeta" class="amc-excel-last-sync" hidden></span>
+                  </span>
+                  <span class="amc-sync-dot is-ok" id="amcSyncDot" aria-hidden="true"></span>
+                </a>
                 <span class="amc-excel-card-sep" aria-hidden="true"></span>
                 <button type="button" id="btnAmcExcelSync" class="amc-gear-btn" title="Sheet Settings" aria-label="Sheet Settings">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
                 </button>
               </div>
             </div>
 
             <div id="amcKpis" class="amc-kpis">
               <div id="amcStatCardActive" class="amc-kpi" data-amc-kpi="active" role="button" tabindex="0" title="Filter Sites Master to Active AMC sites">
-                <div class="amc-kpi-top">
-                  <span class="amc-kpi-icon is-green" aria-hidden="true">
-                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="12" rx="2"/><path d="M3 11h18M9 5v12M15 5v12M8 21h8M12 17v4"/></svg>
-                  </span>
-                  <span class="amc-kpi-pill is-green" id="amcStatActivePill">Active</span>
+                <span class="amc-kpi-icon is-green" aria-hidden="true">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="12" rx="2"/><path d="M3 11h18M9 5v12M15 5v12M8 21h8M12 17v4"/></svg>
+                </span>
+                <div class="amc-kpi-body">
+                  <div class="amc-kpi-top">
+                    <span class="amc-kpi-title">Active AMC sites</span>
+                    <span class="amc-kpi-pill is-green" id="amcStatActivePill">Active</span>
+                  </div>
+                  <strong id="amcStatActive">0</strong>
+                  <small id="amcStatActiveSub">Of 81 master sites</small>
                 </div>
-                <strong id="amcStatActive">0</strong>
-                <span class="amc-kpi-title">Active AMC sites</span>
-                <small id="amcStatActiveSub">Of 81 master sites</small>
               </div>
               <div id="amcStatCardDue" class="amc-kpi" data-amc-kpi="tasks" role="button" tabindex="0" title="Open Visits &amp; Cleaning schedule">
-                <div class="amc-kpi-top">
-                  <span class="amc-kpi-icon is-blue" aria-hidden="true">
-                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18M9 15l2 2 4-4"/></svg>
-                  </span>
-                  <span class="amc-kpi-pill is-blue" id="amcStatDuePill">Scheduled</span>
+                <span class="amc-kpi-icon is-blue" aria-hidden="true">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18M9 15l2 2 4-4"/></svg>
+                </span>
+                <div class="amc-kpi-body">
+                  <div class="amc-kpi-top">
+                    <span class="amc-kpi-title">Open visits</span>
+                    <span class="amc-kpi-pill is-blue" id="amcStatDuePill">Scheduled</span>
+                  </div>
+                  <strong id="amcStatDue">0</strong>
+                  <small id="amcStatDueSub">0 in progress · 0 done</small>
                 </div>
-                <strong id="amcStatDue">0</strong>
-                <span class="amc-kpi-title">Open / scheduled visits</span>
-                <small id="amcStatDueSub">0 in progress · 0 done</small>
               </div>
               <div id="amcStatCardOverdue" class="amc-kpi amc-kpi-warn" data-amc-kpi="overdue" role="button" tabindex="0" title="Filter Sites Master to overdue visits">
-                <div class="amc-kpi-top">
-                  <span class="amc-kpi-icon is-amber" id="amcStatOverdueIcon" aria-hidden="true">
-                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><path d="M12 9v4M12 17h.01"/></svg>
-                  </span>
-                  <span class="amc-kpi-pill is-green" id="amcStatOverduePill">On track</span>
+                <span class="amc-kpi-icon is-amber" id="amcStatOverdueIcon" aria-hidden="true">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><path d="M12 9v4M12 17h.01"/></svg>
+                </span>
+                <div class="amc-kpi-body">
+                  <div class="amc-kpi-top">
+                    <span class="amc-kpi-title">Overdue visits</span>
+                    <span class="amc-kpi-pill is-green" id="amcStatOverduePill">On track</span>
+                  </div>
+                  <strong id="amcStatOverdue">0</strong>
+                  <small id="amcStatOverdueSub">Past scheduled date</small>
                 </div>
-                <strong id="amcStatOverdue">0</strong>
-                <span class="amc-kpi-title">Overdue visits</span>
-                <small id="amcStatOverdueSub">Sites past scheduled next visit</small>
               </div>
               <div id="amcStatCardMissing" class="amc-kpi" data-amc-kpi="missing" role="button" tabindex="0" title="Filter Sites Master to missing details">
-                <div class="amc-kpi-top">
-                  <span class="amc-kpi-icon is-orange" aria-hidden="true">
-                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="1"/><path d="M9 12h6M9 16h4"/></svg>
-                  </span>
-                  <span class="amc-kpi-pill is-amber" id="amcStatExpiringPill">Verify</span>
+                <span class="amc-kpi-icon is-orange" aria-hidden="true">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="1"/><path d="M9 12h6M9 16h4"/></svg>
+                </span>
+                <div class="amc-kpi-body">
+                  <div class="amc-kpi-top">
+                    <span class="amc-kpi-title">Needs verify</span>
+                    <span class="amc-kpi-pill is-amber" id="amcStatExpiringPill">Verify</span>
+                  </div>
+                  <strong id="amcStatExpiring">0</strong>
+                  <small id="amcStatExpiringSub">Incomplete site details</small>
                 </div>
-                <strong id="amcStatExpiring">0</strong>
-                <span class="amc-kpi-title">Missing / needs verify</span>
-                <small id="amcStatExpiringSub">Incomplete site details</small>
               </div>
             </div>
 
             <div class="card amc-workspace-card">
               <div class="amc-tabs-bar">
                 <div class="amc-subtabs" id="amcSubtabs" role="tablist" aria-label="AMC workspace sections">
-                  <button type="button" class="amc-subtab active" data-amc-tab="sites" id="amcTabSites" role="tab" aria-selected="true">Site Master <span class="count-pill" id="amcSitesCountPill">0</span></button>
-                  <button type="button" class="amc-subtab" data-amc-tab="tasks" id="amcTabTasks" role="tab" aria-selected="false">Visits &amp; Cleaning <span class="count-pill" id="amcTasksCountPill">0</span></button>
-                  <button type="button" class="amc-subtab" data-amc-tab="overview" id="amcTabOverview" role="tab" aria-selected="false">Overview &amp; Queue</button>
-                  <button type="button" class="amc-subtab" data-amc-tab="reports" id="amcTabReports" role="tab" aria-selected="false">Reports &amp; Audit</button>
+                  <button type="button" class="amc-subtab active" data-amc-tab="sites" id="amcTabSites" role="tab" aria-selected="true">
+                    <span class="amc-tab-ico is-sites" aria-hidden="true">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M3 10h18M9 4v12M15 4v12M8 20h8M12 16v4"/></svg>
+                    </span>
+                    <span>Site Master</span>
+                    <span class="count-pill" id="amcSitesCountPill">0</span>
+                  </button>
+                  <button type="button" class="amc-subtab" data-amc-tab="tasks" id="amcTabTasks" role="tab" aria-selected="false">
+                    <span class="amc-tab-ico is-tasks" aria-hidden="true">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18M9 15l2 2 4-4"/></svg>
+                    </span>
+                    <span>Visits &amp; Cleaning</span>
+                    <span class="count-pill" id="amcTasksCountPill">0</span>
+                  </button>
+                  <button type="button" class="amc-subtab" data-amc-tab="overview" id="amcTabOverview" role="tab" aria-selected="false">
+                    <span class="amc-tab-ico is-overview" aria-hidden="true">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>
+                    </span>
+                    <span>Overview &amp; Queue</span>
+                  </button>
+                  <button type="button" class="amc-subtab" data-amc-tab="reports" id="amcTabReports" role="tab" aria-selected="false">
+                    <span class="amc-tab-ico is-reports" aria-hidden="true">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="m9 15 2 2 4-4"/></svg>
+                    </span>
+                    <span>Reports &amp; Audit</span>
+                  </button>
+                </div>
+
+                <div class="amc-workspace-actions">
+                  <div class="amc-sync-split" id="amcSyncSplit">
+                    <button type="button" id="btnAmcSyncRun" class="amc-sync-main" title="Sync AMC Excel & Dashboard">
+                      <svg class="amc-sync-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+                      <span id="amcSyncRunLabel">Sync</span>
+                      <i class="amc-sync-pending-dot" id="amcSyncPendingDot" hidden aria-hidden="true"></i>
+                    </button>
+                    <button type="button" id="btnAmcSyncMenuToggle" class="amc-sync-chevron" aria-expanded="false" aria-haspopup="menu" aria-label="Choose sync mode">
+                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+                    </button>
+                    <div id="amcSyncDropdown" class="amc-sync-dropdown" role="menu" hidden>
+                      <div class="amc-sync-dd-status" id="amcSyncDropdownMeta">
+                        <span class="amc-sync-dd-dot is-ok" id="amcSyncDropdownDot" aria-hidden="true"></span>
+                        <span id="amcSyncDropdownStateText">Excel &amp; Dashboard up to date</span>
+                      </div>
+                      <button type="button" id="btnAmcSyncTwoWay" class="amc-sync-option is-selected" data-sync-mode="two_way" role="menuitem">
+                        <span class="amc-sync-opt-title"><i class="amc-opt-dot" aria-hidden="true"></i>Two-Way Sync (Both)</span>
+                        <span class="amc-sync-opt-sub">Keep Dashboard &amp; Excel aligned</span>
+                      </button>
+                      <button type="button" id="btnAmcSyncExcel" class="amc-sync-option" data-sync-mode="push" role="menuitem">
+                        <span class="amc-sync-opt-title"><i class="amc-opt-dot" aria-hidden="true"></i>Sync Excel (Push)</span>
+                        <span class="amc-sync-opt-sub">Update Excel from Dashboard</span>
+                      </button>
+                      <button type="button" id="btnAmcSyncDashboard" class="amc-sync-option" data-sync-mode="pull" role="menuitem">
+                        <span class="amc-sync-opt-title"><i class="amc-opt-dot" aria-hidden="true"></i>Sync Dashboard (Pull)</span>
+                        <span class="amc-sync-opt-sub">Pull latest changes from Excel</span>
+                      </button>
+                    </div>
+                  </div>
+                  <button type="button" id="btnAmcAssignTask" class="btn btn-secondary amc-action-assign">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18M9 15l2 2 4-4"/></svg>
+                    <span>Assign Task</span>
+                  </button>
+                  <button type="button" id="btnAmcAdd" class="btn btn-primary amc-action-add">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+                    <span>Add AMC Contract</span>
+                  </button>
                 </div>
               </div>
 
-              <div class="amc-workspace-toolbar">
+              <div class="amc-workspace-toolbar" id="amcWorkspaceToolbar">
                 <div class="amc-toolbar-filters" id="amcSitesToolbarFilters">
                   <div class="search-field amc-search-box">
                     <span aria-hidden="true">
                       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
                     </span>
-                    <input type="search" id="amcSearch" placeholder="Code (S-001), site name, customer, city, phone…" aria-label="Search AMC sites" />
+                    <input type="search" id="amcSearch" placeholder="Search code (S-001), site, customer, city…" aria-label="Search AMC sites" />
                   </div>
                   <label class="amc-filter-chip">
+                    <i class="amc-filter-dot is-green" aria-hidden="true"></i>
                     <span>AMC:</span>
                     <select id="amcFilterAmc" aria-label="Filter by AMC status">
                       <option value="all">All sites</option>
@@ -947,6 +1018,7 @@
                     </select>
                   </label>
                   <label class="amc-filter-chip">
+                    <i class="amc-filter-dot is-blue" aria-hidden="true"></i>
                     <span>Plan:</span>
                     <select id="amcFilterPlan" aria-label="Filter by AMC plan">
                       <option value="all">All plans</option>
@@ -956,6 +1028,7 @@
                     </select>
                   </label>
                   <label class="amc-filter-chip">
+                    <i class="amc-filter-dot is-amber" aria-hidden="true"></i>
                     <span>Status:</span>
                     <select id="amcFilterStatus" aria-label="Filter by AMC lifecycle status">
                       <option value="all">All statuses</option>
@@ -975,9 +1048,10 @@
                     <span aria-hidden="true">
                       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
                     </span>
-                    <input type="search" id="amcTaskSearch" placeholder="Site, engineer, city, hold reason…" aria-label="Search visit and cleaning tasks" />
+                    <input type="search" id="amcTaskSearch" placeholder="Search site, engineer, city, hold reason…" aria-label="Search visit and cleaning tasks" />
                   </div>
                   <label class="amc-filter-chip">
+                    <i class="amc-filter-dot is-blue" aria-hidden="true"></i>
                     <span>Type:</span>
                     <select id="amcTaskFilterType" aria-label="Filter by task type">
                       <option value="all">Visit &amp; Cleaning</option>
@@ -986,6 +1060,7 @@
                     </select>
                   </label>
                   <label class="amc-filter-chip">
+                    <i class="amc-filter-dot is-amber" aria-hidden="true"></i>
                     <span>Status:</span>
                     <select id="amcTaskFilterStatus" aria-label="Filter by task status">
                       <option value="all">All statuses</option>
@@ -1001,38 +1076,6 @@
                     <input type="checkbox" id="amcTaskOnlyMine" />
                     <span>My assigned</span>
                   </label>
-                </div>
-
-                <div class="amc-workspace-actions">
-                  <div class="amc-sync-split" id="amcSyncSplit">
-                    <button type="button" id="btnAmcSyncRun" class="amc-sync-main" title="Sync AMC Excel & Dashboard">
-                      <svg class="amc-sync-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
-                      <span id="amcSyncRunLabel">Sync</span>
-                      <i class="amc-sync-pending-dot" id="amcSyncPendingDot" hidden aria-hidden="true"></i>
-                    </button>
-                    <button type="button" id="btnAmcSyncMenuToggle" class="amc-sync-chevron" aria-expanded="false" aria-haspopup="menu" aria-label="Choose sync mode">
-                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
-                    </button>
-                    <div id="amcSyncDropdown" class="amc-sync-dropdown" role="menu" hidden>
-                      <button type="button" id="btnAmcSyncTwoWay" class="amc-sync-option is-selected" data-sync-mode="two_way" role="menuitem">
-                        <span class="amc-sync-opt-title"><i class="amc-opt-dot" aria-hidden="true"></i>Two-Way Sync (Both)</span>
-                        <span class="amc-sync-opt-sub">Keep Dashboard &amp; Excel aligned</span>
-                      </button>
-                      <button type="button" id="btnAmcSyncExcel" class="amc-sync-option" data-sync-mode="push" role="menuitem">
-                        <span class="amc-sync-opt-title"><i class="amc-opt-dot" aria-hidden="true"></i>Sync Excel (Push)</span>
-                        <span class="amc-sync-opt-sub">Update Excel from Dashboard</span>
-                      </button>
-                      <button type="button" id="btnAmcSyncDashboard" class="amc-sync-option" data-sync-mode="pull" role="menuitem">
-                        <span class="amc-sync-opt-title"><i class="amc-opt-dot" aria-hidden="true"></i>Sync Dashboard (Pull)</span>
-                        <span class="amc-sync-opt-sub">Pull latest changes from Excel</span>
-                      </button>
-                    </div>
-                  </div>
-                  <button type="button" id="btnAmcAssignTask" class="btn btn-secondary amc-action-assign">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18M9 15l2 2 4-4"/></svg>
-                    <span>Assign Task</span>
-                  </button>
-                  <button type="button" id="btnAmcAdd" class="btn btn-primary amc-action-add">+ Add AMC Contract</button>
                 </div>
               </div>
 
@@ -1069,7 +1112,12 @@
                 <div class="amc-overview-grid">
                   <section class="card">
                     <div class="card-head">
-                      <h2>Priority Field Queue</h2>
+                      <h2 class="amc-card-title-with-ico">
+                        <span class="amc-mini-ico is-amber" aria-hidden="true">
+                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+                        </span>
+                        Priority Field Queue
+                      </h2>
                       <span class="count-pill" id="amcQueueCount">0 open</span>
                     </div>
                     <div id="amcOverviewQueue" class="amc-overview-list">
@@ -1078,7 +1126,12 @@
                   </section>
                   <section class="card">
                     <div class="card-head">
-                      <h2>Site Master Coverage</h2>
+                      <h2 class="amc-card-title-with-ico">
+                        <span class="amc-mini-ico is-green" aria-hidden="true">
+                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.21 15.89A10 10 0 1 1 8 2.83"/><path d="M22 12A10 10 0 0 0 12 2v10z"/></svg>
+                        </span>
+                        Site Master Coverage
+                      </h2>
                       <span class="count-pill" id="amcCoveragePill">81 sites</span>
                     </div>
                     <div id="amcOverviewCoverage" class="amc-coverage-list"></div>
@@ -1090,7 +1143,12 @@
                 <section class="card amc-report-launcher">
                   <div class="amc-report-bar">
                     <div>
-                      <h2>Customer Service Report (PDF) &amp; Exports</h2>
+                      <h2 class="amc-card-title-with-ico">
+                        <span class="amc-mini-ico is-teal" aria-hidden="true">
+                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="M16 13H8M16 17H8M10 9H8"/></svg>
+                        </span>
+                        Customer Service Report (PDF) &amp; Exports
+                      </h2>
                       <p class="micro muted">Generate a branded KTM Customer Service Report with 4-point checklist, photos and engineer sign-off for any site.</p>
                     </div>
                     <div class="amc-report-controls">
@@ -1102,10 +1160,15 @@
                     </div>
                   </div>
                 </section>
-                <div class="amc-overview-grid" style="margin-top:14px;">
+                <div class="amc-overview-grid" style="margin-top:16px;">
                   <section class="card">
                     <div class="card-head">
-                      <h2>Work &amp; Photo Log</h2>
+                      <h2 class="amc-card-title-with-ico">
+                        <span class="amc-mini-ico is-blue" aria-hidden="true">
+                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>
+                        </span>
+                        Work &amp; Photo Log
+                      </h2>
                       <span class="count-pill" id="amcWorkCountPill">0 entries</span>
                     </div>
                     <div id="amcWorkLogBody" class="amc-work-log-list">
@@ -1114,7 +1177,12 @@
                   </section>
                   <section class="card">
                     <div class="card-head">
-                      <h2>Who Did What (Immutable Audit)</h2>
+                      <h2 class="amc-card-title-with-ico">
+                        <span class="amc-mini-ico is-amber" aria-hidden="true">
+                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                        </span>
+                        Who Did What (Immutable Audit)
+                      </h2>
                       <span class="count-pill" id="amcAuditCountPill">0 events</span>
                     </div>
                     <div class="table-wrap" style="max-height:460px;overflow:auto;">
@@ -2290,36 +2358,81 @@
     </dialog>
 
     <!-- Separate AMC Sheet Settings & Two-Way Sync dialog -->
-    <dialog id="amcExcelDialog" class="member-dialog amc-wide-dialog" aria-label="Sheet Settings">
+    <dialog id="amcExcelDialog" class="member-dialog amc-wide-dialog amc-settings-dialog" aria-label="Sheet Settings">
       <button type="button" class="dlg-close" id="amcExcelClose" aria-label="Close">×</button>
-      <h2>Sheet Settings</h2>
-      <p class="sub">Dedicated workbook sync strictly for AMC Sites, Visits &amp; Field Logs — kept completely separate from the Quotation Equipment Catalogue.</p>
+      <div class="amc-dlg-hero">
+        <span class="amc-dlg-badge" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="M8 13h8"/><path d="M8 17h8"/><path d="M12 13v8"/></svg>
+        </span>
+        <div>
+          <h2>Sheet Settings</h2>
+          <p class="sub">Dedicated workbook sync strictly for AMC Sites, Visits &amp; Field Logs — separate from the Quotation Equipment Catalogue.</p>
+        </div>
+      </div>
 
       <div class="amc-excel-status-box" id="amcExcelStatusBox">
         <div class="amc-excel-status-row">
-          <div>
+          <div class="amc-wb-file-block">
+            <span class="amc-wb-kicker">Connected Workbook</span>
             <strong id="amcExcelStatusState">KTM-AMC-Sites-backend-system.xlsx</strong>
-            <div class="amc-sync-pills" style="margin-top:8px;">
-              <span id="amcExcelModalRemotePill" class="amc-status-pill is-ok"><i class="amc-pill-dot" aria-hidden="true"></i><span id="amcExcelModalRemoteText">Excel up to date</span></span>
-              <span id="amcExcelModalDashPill" class="amc-status-pill is-ok"><i class="amc-pill-dot" aria-hidden="true"></i><span id="amcExcelModalDashText">Dashboard up to date</span></span>
-            </div>
-            <div class="micro muted" id="amcExcelStatusMeta" style="margin-top:8px;"></div>
+            <div class="micro muted" id="amcExcelStatusMeta">Checking sync history…</div>
           </div>
           <div class="amc-modal-head-links">
             <a id="amcExcelDialogDriveLink" class="btn btn-secondary btn-sm" href="#" target="_blank" rel="noopener" hidden>Open in Drive ↗</a>
-            <button type="button" id="btnAmcExcelCheck" class="btn btn-secondary btn-sm">Check Updates</button>
+            <button type="button" id="btnAmcExcelCheck" class="btn btn-secondary btn-sm">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>
+              <span>Check Updates</span>
+            </button>
           </div>
         </div>
+
+        <div class="amc-sync-compare-grid">
+          <div class="amc-sync-side-card">
+            <div class="amc-sync-side-head">
+              <span class="amc-sync-side-label">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+                Google Drive Excel
+              </span>
+              <span id="amcExcelModalRemotePill" class="amc-status-pill is-ok"><i class="amc-pill-dot" aria-hidden="true"></i><span id="amcExcelModalRemoteText">Excel up to date</span></span>
+            </div>
+            <p class="amc-sync-side-desc" id="amcExcelModalRemoteSub">Matches the last synced workbook snapshot.</p>
+          </div>
+          <div class="amc-sync-side-card">
+            <div class="amc-sync-side-head">
+              <span class="amc-sync-side-label">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 21V9"/></svg>
+                Studio Dashboard
+              </span>
+              <span id="amcExcelModalDashPill" class="amc-status-pill is-ok"><i class="amc-pill-dot" aria-hidden="true"></i><span id="amcExcelModalDashText">Dashboard up to date</span></span>
+            </div>
+            <p class="amc-sync-side-desc" id="amcExcelModalDashSub">No unpushed AMC site or task edits.</p>
+          </div>
+        </div>
+
         <div class="amc-modal-sync-actions">
-          <button type="button" id="btnAmcModalSyncBoth" class="btn btn-primary">Two-Way Sync (Both)</button>
-          <button type="button" id="btnAmcModalSyncDash" class="btn btn-secondary">Sync Dashboard (Pull)</button>
-          <button type="button" id="btnAmcExcelSyncNow" class="btn btn-secondary">Sync Excel (Push)</button>
+          <button type="button" id="btnAmcModalSyncBoth" class="btn btn-primary">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>
+            <span>Two-Way Sync (Both)</span>
+          </button>
+          <button type="button" id="btnAmcModalSyncDash" class="btn btn-secondary">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            <span>Sync Dashboard (Pull)</span>
+          </button>
+          <button type="button" id="btnAmcExcelSyncNow" class="btn btn-secondary">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+            <span>Sync Excel (Push)</span>
+          </button>
         </div>
       </div>
 
       <div class="amc-sheet-cards">
         <section class="amc-sheet-card">
-          <h3>Download Backup</h3>
+          <h3>
+            <span class="amc-mini-ico is-green" aria-hidden="true">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            </span>
+            Download Backup
+          </h3>
           <p class="micro muted">Export full 6-sheet Excel workbook (.xlsx) or CSV snapshots anytime.</p>
           <div class="amc-sheet-card-actions">
             <button type="button" id="btnAmcExcelDownload" class="btn btn-secondary btn-sm">Download .xlsx Backup</button>
@@ -2328,7 +2441,12 @@
           </div>
         </section>
         <section class="amc-sheet-card">
-          <h3>Upload Workbook</h3>
+          <h3>
+            <span class="amc-mini-ico is-blue" aria-hidden="true">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+            </span>
+            Upload Workbook
+          </h3>
           <p class="micro muted">Import an updated local .xlsx or .csv file to merge directly into AMC.</p>
           <div class="amc-sheet-card-actions">
             <label class="btn btn-secondary btn-sm" style="margin:0;cursor:pointer;">
@@ -2341,7 +2459,7 @@
 
       <details id="amcExcelManualDetails" class="amc-excel-details">
         <summary>Google Sheet / Drive File Override (Optional)</summary>
-        <div class="amc-form-grid" style="margin-top:10px;">
+        <div class="amc-form-grid" style="margin-top:12px;">
           <label style="grid-column:1 / -1;">Google Sheet Link or Google Drive File ID (Separate AMC Workbook)
             <input type="text" id="amcExcelUrl" class="input" placeholder="https://drive.google.com/file/d/... or Drive File ID" />
           </label>
@@ -2349,7 +2467,7 @@
             <input type="text" id="amcExcelName" class="input" placeholder="e.g. KTM-AMC-Sites-backend-system.xlsx" />
           </label>
         </div>
-        <div class="dc-actions" style="justify-content:flex-start;flex-wrap:wrap;gap:8px;margin-top:10px;">
+        <div class="dc-actions" style="justify-content:flex-start;flex-wrap:wrap;gap:8px;margin-top:12px;">
           <button type="button" id="btnAmcExcelSaveCfg" class="btn btn-secondary btn-sm">Save &amp; Connect</button>
           <button type="button" id="btnAmcExcelReconnectDefault" class="btn btn-secondary btn-sm" hidden>Reconnect Default Drive</button>
           <button type="button" id="btnAmcExcelDisconnect" class="btn btn-ghost btn-sm">Disconnect</button>
