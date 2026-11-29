@@ -51,9 +51,12 @@
       <span class="logo-orb"><img src="/assets/images/ktm-logo-field-trim.png" alt="KTM Energy Experts"></span>
       <span class="brand-sub">Field</span>
     </div>
-    <button id="userChip" class="user-chip" type="button" aria-label="Profile and settings">
-      <span class="avatar" id="userAvatar">–</span>
-    </button>
+    <div class="topbar-right">
+      <span class="topbar-date" id="topDate"></span>
+      <button id="userChip" class="user-chip" type="button" aria-label="Profile and settings">
+        <span class="avatar" id="userAvatar">–</span>
+      </button>
+    </div>
   </header>
 
   <div id="netbar" class="netbar" hidden></div>
@@ -62,6 +65,7 @@
     <button class="tab on" data-tab="today" role="tab">Today</button>
     <button class="tab" data-tab="open" role="tab">Open</button>
     <button class="tab" data-tab="done" role="tab">Done</button>
+    <button class="tab" data-tab="sites" role="tab">Sites</button>
   </nav>
 
   <section id="installCard" class="install" hidden>
@@ -75,6 +79,10 @@
     </div>
     <button id="installClose" class="install-x" type="button" aria-label="Dismiss">✕</button>
   </section>
+
+  <div id="sitesBar" class="sites-bar" hidden>
+    <input id="siteSearch" type="search" placeholder="Search site, customer, city" autocomplete="off">
+  </div>
 
   <main id="list" class="list"></main>
   <p id="empty" class="empty" hidden></p>
@@ -98,6 +106,21 @@
     </header>
     <div id="sheetBody" class="sheet-body"></div>
     <footer id="sheetActions" class="sheet-actions"></footer>
+  </div>
+</div>
+
+<div id="siteSheet" class="sheet" hidden>
+  <div class="sheet-bg" data-close></div>
+  <div class="sheet-card" role="dialog" aria-modal="true" aria-labelledby="siteTitle">
+    <header class="sheet-head">
+      <div>
+        <h2 id="siteTitle">Site</h2>
+        <p id="siteSub" class="muted"></p>
+      </div>
+      <button class="icon-btn" type="button" data-close aria-label="Close">✕</button>
+    </header>
+    <div id="siteBody" class="sheet-body"></div>
+    <footer id="siteActions" class="sheet-actions"></footer>
   </div>
 </div>
 

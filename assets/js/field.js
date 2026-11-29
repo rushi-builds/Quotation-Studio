@@ -10,6 +10,18 @@
   var QUEUE_KEY = 'ktmFieldQueue.v1';
   var MAX_PHOTOS = 6;
   var THEME_KEY = 'ktmFieldTheme';
+
+  /* Chrome can hand the install offer over before the rest of the page is wired
+     up; catching it at parse time is what makes the first tap install in one go
+     instead of showing a how-to. */
+  window.addEventListener('beforeinstallprompt', function (ev) {
+    ev.preventDefault();
+    deferredInstall = ev;
+    /* An offer to install means it is not installed, so a stale "installed"
+       flag from another phone profile must not hide the button. */
+    try { localStorage.removeItem('ktmFieldInstalled'); } catch (_) {}
+    syncInstallCard();
+  });
   /* One colour per person, picked from their name, so the avatar in the header
      is stable without storing anything: RD is always the same red for Rushikesh. */
   var AVATAR_COLORS = ['#F2811D', '#2E6FD9', '#7B3FE4', '#0E9F6E', '#D9455F', '#0B8AA8', '#B8791A', '#5B5BD6'];
@@ -65,6 +77,17 @@
     img.onerror = function () { el.textContent = initialsOf(name); };
     el.appendChild(img);
   }
+  function renderDate() {
+    var el = $('#topDate');
+    if (!el) return;
+    try {
+      var d = new Date();
+      var weekday = d.toLocaleDateString(undefined, { weekday: 'short' });
+      var month = d.toLocaleDateString(undefined, { month: 'short' });
+      el.textContent = weekday + ', ' + d.getDate() + ' ' + month;
+    } catch (_) { el.textContent = ''; }
+  }
+
   function paintUser() {
     var u = state.user || {};
     paintAvatar($('#userAvatar'), u);
@@ -79,6 +102,8 @@
     permissions: {},
     tab: 'today',
     current: null,
+    siteQuery: '',
+    currentSite: null,
     photos: [],
     busy: false
   };
@@ -199,6 +224,7 @@
 
   function boot() {
     applyTheme(readThemePref());
+    renderDate();
     registerSW();
     wireStatic();
 
@@ -228,6 +254,7 @@
     $('#app').hidden = false;
     closeInstallHelp();
     paintUser();
+    renderDate();
     renderQueue();
   }
   function showLogin() {
@@ -290,7 +317,55 @@
   }
 
   /* ---------- rendering ---------- */
+  /* The full AMC list, so the app is never a blank screen on a day with no
+     scheduled visit: every site the engineer may see, soonest service first. */
+  function sitesForList() {
+    var q = String(state.siteQuery || '').trim().toLowerCase();
+    var all = Object.keys(state.sites).map(function (id) { return state.sites[id]; });
+    return all.filter(function (s) {
+      if (!q) return true;
+      return [s.siteCode, s.customerName, s.siteName, s.location, s.phone, s.assignedName]
+        .join(' ').toLowerCase().indexOf(q) >= 0;
+    }).sort(function (a, b) {
+      var na = a.nextServiceAt || '9999-99-99';
+      var nb = b.nextServiceAt || '9999-99-99';
+      if (na !== nb) return String(na).localeCompare(String(nb));
+      return String(a.customerName || a.siteName || '').localeCompare(String(b.customerName || b.siteName || ''));
+    });
+  }
+  function lastVisitFor(siteId) {
+    var mine = state.entries.filter(function (e) { return e.siteId === siteId && e.at; });
+    mine.sort(function (a, b) { return String(b.at).localeCompare(String(a.at)); });
+    return mine[0] || null;
+  }
+  function renderSites() {
+    var items = sitesForList();
+    $('#list').innerHTML = items.slice(0, 150).map(function (s) {
+      var last = lastVisitFor(s.id);
+      var meta = [s.siteName && s.customerName ? s.siteName : '', s.location,
+        s.capacityKw ? s.capacityKw + ' kWp' : ''].filter(Boolean).join(' · ');
+      return '<button class="card" data-site="' + esc(s.id) + '" type="button">' +
+        '<div class="card-top"><div>' +
+          '<div class="site-code">' + esc(s.siteCode || 'Site') + '</div>' +
+          '<h3>' + esc(s.customerName || s.siteName || 'Site') + '</h3>' +
+          (meta ? '<div class="site-meta-line">' + esc(meta) + '</div>' : '') +
+        '</div><span class="chip ' + (s.amcStatus === 'Active' ? 'done' : 'scheduled') + '">' +
+          esc(s.amcStatus || 'AMC') + '</span></div>' +
+        '<div class="card-meta">' +
+          (s.nextServiceAt ? '<span>Next ' + esc(dayLabel(String(s.nextServiceAt).slice(0, 10))) + '</span>' : '') +
+          (last ? '<span>Last visit ' + esc(dayLabel(String(last.at).slice(0, 10))) + '</span>' : '<span>No visit logged</span>') +
+        '</div></button>';
+    }).join('');
+    $('#empty').hidden = items.length > 0;
+    if (!items.length) {
+      $('#empty').textContent = state.siteQuery ? 'No site matches that search.' : 'No AMC sites yet.';
+    }
+  }
+
   function render() {
+    var sitesBar = $('#sitesBar');
+    if (sitesBar) sitesBar.hidden = state.tab !== 'sites';
+    if (state.tab === 'sites') { renderSites(); return; }
     var list = $('#list');
     var items = tasksForTab();
     var pending = readQueue();
@@ -321,7 +396,7 @@
     if (!items.length) {
       $('#empty').textContent = state.tab === 'done'
         ? 'No completed visits yet.'
-        : state.tab === 'today' ? 'Nothing due today. Open the “Open” tab for later visits.' : 'No open visits.';
+        : state.tab === 'today' ? 'Nothing scheduled today. Tap Sites to see every AMC site.' : 'No open visits — every site is in the Sites tab.';
     }
   }
 
@@ -439,6 +514,76 @@
         esc(t.completedAt ? timeOf(t.completedAt) + ' · ' + new Date(t.completedAt).toLocaleDateString() : '') + '</p>';
     }
     $('#sheetActions').innerHTML = actions;
+  }
+
+  /* A site on its own, without a scheduled visit: the engineer can still see
+     everything and, if their role allows it, put a visit on today. */
+  function openSite(siteId) {
+    var s = state.sites[siteId];
+    if (!s) return;
+    state.currentSite = siteId;
+    $('#siteTitle').textContent = s.customerName || s.siteName || 'Site';
+    $('#siteSub').textContent = [s.siteCode, s.siteName !== s.customerName ? s.siteName : '', s.location]
+      .filter(Boolean).join(' · ');
+    var phone = s.phone || '';
+    var maps = 'https://www.google.com/maps/search/?api=1&query=' +
+      encodeURIComponent([s.siteName, s.location].filter(Boolean).join(', '));
+    var visits = state.entries.filter(function (e) { return e.siteId === siteId && e.at; })
+      .sort(function (a, b) { return String(b.at).localeCompare(String(a.at)); }).slice(0, 6);
+
+    var body = '<div class="facts">' +
+      '<div><span class="k">Capacity</span><span class="v">' + esc(s.capacityKw ? s.capacityKw + ' kWp' : '—') + '</span></div>' +
+      '<div><span class="k">AMC</span><span class="v">' + esc([s.amcStatus, s.planType].filter(Boolean).join(' · ') || '—') + '</span></div>' +
+      '<div><span class="k">Next service</span><span class="v">' + esc(s.nextServiceAt ? dayLabel(String(s.nextServiceAt).slice(0, 10)) : '—') + '</span></div>' +
+      '<div><span class="k">Engineer</span><span class="v">' + esc(s.assignedName || 'Unassigned') + '</span></div>' +
+      '<div><span class="k">Phone</span><span class="v">' + esc(phone || '—') + '</span></div>' +
+      '<div><span class="k">Scope</span><span class="v">' + esc(s.serviceScope || '—') + '</span></div>' +
+      '</div>';
+    body += '<div class="actions-line">' +
+      (phone ? '<a class="link-btn" href="tel:' + esc(phone) + '">Call customer</a>' : '') +
+      '<a class="link-btn" href="' + esc(maps) + '" target="_blank" rel="noopener">Open in Maps</a></div>';
+    if (s.remarks) body += '<p class="site-note">' + esc(s.remarks) + '</p>';
+    if (visits.length) {
+      body += '<p class="label-sm">Recent visits</p><ul class="visit-list">' + visits.map(function (e) {
+        return '<li><span>' + esc(kindLabel(e.kind)) + '</span><span>' +
+          esc(dayLabel(String(e.at).slice(0, 10))) + '</span></li>';
+      }).join('') + '</ul>';
+    }
+    $('#siteBody').innerHTML = body;
+
+    if (state.permissions && state.permissions.canTasksAssign) {
+      $('#siteActions').innerHTML = '<button class="btn primary" data-act="schedule-site" type="button">Schedule a visit today</button>';
+    } else {
+      $('#siteActions').innerHTML = '<p class="muted" style="text-align:center">The office assigns visits — call them if this site needs one today.</p>';
+    }
+    $('#siteSheet').hidden = false;
+  }
+  function closeSite() {
+    $('#siteSheet').hidden = true;
+    state.currentSite = null;
+  }
+
+  function scheduleSiteVisit() {
+    var siteId = state.currentSite;
+    if (!siteId) return;
+    var me = state.user || {};
+    var btn = $('#siteActions [data-act="schedule-site"]');
+    if (btn) { btn.disabled = true; btn.textContent = 'Scheduling…'; }
+    api('/amc/tasks', {
+      method: 'POST',
+      body: { siteId: siteId, taskType: 'Visit', plannedDate: todayISO(), assigneeId: me.id, assigneeName: me.name }
+    }).then(function () {
+      closeSite();
+      state.tab = 'today';
+      Array.prototype.forEach.call(document.querySelectorAll('.tab'), function (t) {
+        t.classList.toggle('on', t.getAttribute('data-tab') === 'today');
+      });
+      toast('Visit scheduled for today', 'good');
+      return load();
+    }).catch(function (err) {
+      if (btn) { btn.disabled = false; btn.textContent = 'Schedule a visit today'; }
+      toast((err && err.message) || 'Could not schedule the visit', 'bad');
+    });
   }
 
   function kindLabel(kind) {
@@ -688,7 +833,20 @@
       });
     });
 
+    $('#siteSearch').addEventListener('input', function (ev) {
+      state.siteQuery = ev.target.value || '';
+      renderSites();
+    });
+    $('#siteSheet').addEventListener('click', function (ev) {
+      if (ev.target.closest('[data-close]')) closeSite();
+    });
+    $('#siteActions').addEventListener('click', function (ev) {
+      if (ev.target.closest('[data-act="schedule-site"]')) scheduleSiteVisit();
+    });
+
     $('#list').addEventListener('click', function (ev) {
+      var siteCard = ev.target.closest('[data-site]');
+      if (siteCard) { openSite(siteCard.getAttribute('data-site')); return; }
       var card = ev.target.closest('[data-task]');
       if (!card) return;
       var task = state.tasks.find(function (t) { return t.id === card.getAttribute('data-task'); });
@@ -716,16 +874,18 @@
     });
 
     syncInstallCard();
-    window.addEventListener('beforeinstallprompt', function (ev) {
-      ev.preventDefault();
-      deferredInstall = ev;
-      syncInstallCard();
-    });
     window.addEventListener('appinstalled', function () {
       deferredInstall = null;
-      $('#installCard').hidden = true;
       try { localStorage.setItem('ktmFieldInstalled', '1'); } catch (_) {}
+      syncInstallCard();
+      toast('KTM Field installed — open it from your home screen', 'good');
     });
+    if (window.matchMedia) {
+      var standaloneQuery = window.matchMedia('(display-mode: standalone)');
+      var onStandalone = function () { syncInstallCard(); };
+      if (standaloneQuery.addEventListener) standaloneQuery.addEventListener('change', onStandalone);
+      else if (standaloneQuery.addListener) standaloneQuery.addListener(onStandalone);
+    }
     $('#installBtn').addEventListener('click', promptInstall);
     $('#copyLinkBtn').addEventListener('click', copyAppLink);
     $('#loginInstall').addEventListener('click', openInstallHelp);
@@ -746,6 +906,7 @@
     window.addEventListener('online', function () { updateNet(); flushQueue(); });
     window.addEventListener('offline', function () { updateNet(); });
     document.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Escape' && !$('#siteSheet').hidden) { closeSite(); return; }
       if (ev.key === 'Escape' && !$('#profile').hidden) { closeProfile(); return; }
       if (ev.key === 'Escape' && !$('#installHelp').hidden) { closeInstallHelp(); return; }
       if (ev.key === 'Escape' && !$('#sheet').hidden) closeSheet();
@@ -761,10 +922,21 @@
   }
   function isIos() { return /iphone|ipad|ipod/i.test(navigator.userAgent); }
 
+  /* Every install affordance disappears once the app is on the home screen;
+     nothing nags an engineer who already installed it. */
+  function wasInstalled() {
+    try { return localStorage.getItem('ktmFieldInstalled') === '1'; } catch (_) { return false; }
+  }
+
   function syncInstallCard() {
     var card = $('#installCard');
+    var installed = isStandalone() || (wasInstalled() && !deferredInstall);
+    var loginLink = $('#loginInstall');
+    if (loginLink) loginLink.hidden = installed;
+    var pfRow = $('#pfInstall');
+    if (pfRow) pfRow.hidden = installed;
     if (!card) return;
-    if (isStandalone()) { card.hidden = true; return; }
+    if (installed) { card.hidden = true; return; }
     try {
       /* Hiding the card is not forever: it comes back after three days, so a
          phone that skipped it once still gets a chance to install. */
@@ -808,7 +980,10 @@
         '</ol>' +
         '<p class="muted">Already installed? The KTM Field icon is on your home screen — open it from there.</p>';
     }
-    return steps +
+    return (deferredInstall
+      ? '<button id="helpInstall" class="btn primary" type="button">Install now</button>'
+      : '') +
+      steps +
       '<div class="link-box"><span>' + appLink() + '</span></div>' +
       '<button id="helpCopy" class="btn ghost small" type="button">Copy link for your team</button>';
   }
@@ -818,20 +993,28 @@
     body.innerHTML = installHelpHtml();
     var copy = $('#helpCopy');
     if (copy) copy.addEventListener('click', copyAppLink);
+    var go = $('#helpInstall');
+    if (go) go.addEventListener('click', function () { closeInstallHelp(); promptInstall(); });
     $('#installHelp').hidden = false;
   }
   function closeInstallHelp() { $('#installHelp').hidden = true; }
 
   function promptInstall() {
+    if (isStandalone() || wasInstalled()) {
+      toast('Already installed — open KTM Field from your home screen');
+      return;
+    }
     if (deferredInstall) {
-      /* Android/Chrome: the system install dialog. If the engineer cancels it,
-         the steps stay one tap away behind the card. */
+      /* Android/Chrome: one tap, the system install dialog, no instructions. */
       var prompt = deferredInstall;
       deferredInstall = null;
       prompt.prompt();
       if (prompt.userChoice) {
         prompt.userChoice.then(function (res) {
-          if (res && res.outcome === 'accepted') $('#installCard').hidden = true;
+          if (res && res.outcome === 'accepted') {
+            $('#installCard').hidden = true;
+            syncInstallCard();
+          }
         }).catch(function () {});
       }
       return;
