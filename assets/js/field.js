@@ -341,6 +341,7 @@
   }
 
   function load() {
+    state.lastLoad = Date.now();
     return api('/amc').then(function (bundle) {
       applyBundle(bundle);
       saveCache(bundle);
@@ -504,7 +505,14 @@
     var html = listHead(open.length + ' scheduled', late ? late + ' late' : 'all on time');
     if (!open.length) {
       $('#list').innerHTML = html;
-      setEmpty('No visit is scheduled right now. The office assigns jobs from the dashboard.');
+      $('#empty').hidden = false;
+      $('#empty').innerHTML = 'No visit is scheduled right now. The office assigns jobs from the dashboard.' +
+        '<button class="btn ghost small refresh-btn" type="button" data-refresh>Refresh jobs</button>';
+      var refresh = $('#empty').querySelector('[data-refresh]');
+      if (refresh) refresh.addEventListener('click', function () {
+        refresh.textContent = 'Refreshing…';
+        load().then(function () { toast('Up to date', 'good'); }).catch(function () {});
+      });
       return;
     }
     var groups = {};
@@ -1259,6 +1267,11 @@
         state.tab = tab.getAttribute('data-tab');
         closeNotifs();
         render();
+        /* Switching tabs is also a quiet refresh: a job the office just assigned
+           shows up without waiting for the next cold start. */
+        if (state.user && navigator.onLine !== false && Date.now() - (state.lastLoad || 0) > 8000) {
+          load().catch(function () {});
+        }
       });
     });
 
