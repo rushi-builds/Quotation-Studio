@@ -664,7 +664,13 @@ async function runBrowserSuite(origin) {
       const nameHasSub = !!document.querySelector('#amcTableBody tr[data-amc-id] td:first-child .amc-sub-chip');
       const cells = Array.from(document.querySelectorAll('#amcTableBody tr[data-amc-id] td:nth-child(4)'));
       const allValid = cells.length > 0 && cells.every((td) => /^(Subsidy|Non-subsidy|Unknown)$/.test((td.textContent || '').trim()));
-      return th4 === 'SUBSIDY' && !nameHasSub && allValid;
+      const scopeCells = Array.from(document.querySelectorAll('#amcTableBody tr[data-amc-id] .amc-scope-cell'));
+      const visitPillsStacked = scopeCells.filter((el) => el.querySelector('.amc-scope-pill')).every((el) => {
+        const b = el.querySelector('.amc-status-badge')?.getBoundingClientRect();
+        const p = el.querySelector('.amc-scope-pill')?.getBoundingClientRect();
+        return b && p && p.top >= b.bottom - 0.5;
+      });
+      return th4 === 'SUBSIDY' && !nameHasSub && allValid && visitPillsStacked;
     });
     check('SUBSIDY column & filter show Subsidy / Non-subsidy / Unknown cleanly without putting badges in Name column',
       subsidyCount === 29 && nonSubsidyCount === 51 && col4LayoutOk);

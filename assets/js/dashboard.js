@@ -4499,8 +4499,8 @@
         : amcLbl === 'Expired' ? 'is-expired'
         : 'is-none';
       const scopeHtml = amcSiteIsOnlyVisit(c)
-        ? '<div class="amc-scope-pill is-visit-only">Only visit – No cleaning</div>'
-        : (c.serviceScope ? '<div class="muted micro">' + escapeHtml(c.serviceScope) + '</div>' : '');
+        ? '<span class="amc-scope-pill is-visit-only">Only visit – No cleaning</span>'
+        : (c.serviceScope ? '<span class="muted micro">' + escapeHtml(c.serviceScope) + '</span>' : '');
       const subLabel = c.subsidy === 'Subsidy' ? 'Subsidy' : (c.subsidy === 'Non-subsidy' ? 'Non-subsidy' : 'Unknown');
       const subCls = subLabel === 'Subsidy' ? 'is-subsidy' : (subLabel === 'Non-subsidy' ? 'is-nonsubsidy' : 'is-unknown');
       const subsidyHtml = '<span class="amc-sub-chip ' + subCls + '">' + escapeHtml(subLabel) + '</span>';
@@ -4545,7 +4545,7 @@
           (c.phone ? '<div class="muted micro"><a href="tel:' + escapeHtml(c.phone) + '">' + escapeHtml(c.phone) + '</a></div>' : '') +
         '</td>' +
         '<td><div><strong>' + escapeHtml(cap) + '</strong></div>' + (locSub ? '<div class="muted micro">' + escapeHtml(locSub) + '</div>' : '') + '</td>' +
-        '<td><span class="amc-status-badge ' + statusBadgeCls + '"><i class="amc-badge-dot" aria-hidden="true"></i>' + escapeHtml(amcLbl) + '</span>' + scopeHtml + '</td>' +
+        '<td><div class="amc-scope-cell"><span class="amc-status-badge ' + statusBadgeCls + '"><i class="amc-badge-dot" aria-hidden="true"></i>' + escapeHtml(amcLbl) + '</span>' + scopeHtml + '</div></td>' +
         '<td>' + subsidyHtml + '</td>' +
         '<td>' + nextService + '</td>' +
         '<td>' + (c.assignedName ? escapeHtml(c.assignedName) : '<span class="muted" style="font-style:italic;">Unassigned</span>') + '</td>' +
