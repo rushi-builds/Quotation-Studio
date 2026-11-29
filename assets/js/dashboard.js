@@ -4291,10 +4291,12 @@
           '</div>' +
         '</div>' +
         '<div class="amc-task-meta">' +
-          '<span>Planned: <strong>' + escapeHtml(plannedDate || '—') + '</strong></span>' +
+          '<span>Planned: <strong>' + escapeHtml(plannedDate || '—') + (t.scheduledTime ? ' · ' + escapeHtml(t.scheduledTime) : '') + '</strong></span>' +
           '<span>Engineer: <strong>' + escapeHtml(t.assignedName || 'Unassigned') + '</strong></span>' +
+          (t.createdByName ? '<span>Scheduled by <strong>' + escapeHtml(t.createdByName) + '</strong></span>' : '') +
           (t.phone ? '<span>Phone: <a href="tel:' + escapeHtml(t.phone) + '">' + escapeHtml(t.phone) + '</a></span>' : '') +
-          (t.completedAt ? '<span>Completed: <strong>' + escapeHtml(t.completedAt.slice(0, 10)) + '</strong></span>' : '') +
+          (t.completedAt ? '<span>Cleaned: <strong>' + escapeHtml(new Date(t.completedAt).toLocaleString([], { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })) + '</strong>' +
+            (t.completedByName ? ' by ' + escapeHtml(t.completedByName) : '') + '</span>' : '') +
         '</div>' +
         (t.holdReason ? '<div class="amc-hold-banner">Hold reason: ' + escapeHtml(t.holdReason) + '</div>' : '') +
         (t.notes ? '<p class="micro muted" style="margin:6px 0 0;">' + escapeHtml(t.notes) + '</p>' : '') +
@@ -4387,6 +4389,7 @@
           '<div class="micro muted">' + escapeHtml((w.workDate || String(w.at || '').slice(0, 10)) + ' · By ' + (w.byName || w.createdByName || 'Engineer')) + '</div>' +
           (w.note ? '<div class="micro" style="margin-top:4px;">' + escapeHtml(w.note) + '</div>' : '') +
           photosHtml +
+          amcPhotoGeoLinks(w.photos) +
         '</div>';
       }).join('') : '<p class="muted micro">No field work logged yet.</p>';
       workEl.querySelectorAll('[data-work-photos]').forEach((b) => b.addEventListener('click', async () => {
@@ -4619,6 +4622,7 @@
     };
     if ($('amcTaskType')) $('amcTaskType').value = (task && (task.type || task.taskType)) || 'Cleaning';
     if ($('amcTaskDate')) $('amcTaskDate').value = (task && (task.scheduledDate || task.plannedDate)) || new Date().toISOString().slice(0, 10);
+    if ($('amcTaskTime')) $('amcTaskTime').value = (task && task.scheduledTime) || '';
     await fillMemberDropdown($('amcTaskAssignee'), task ? task.assignedTo : '', task ? task.assignedName : '');
     if ($('amcTaskNotes')) $('amcTaskNotes').value = (task && task.notes) || '';
     if ($('amcTaskMsg')) $('amcTaskMsg').textContent = '';
@@ -4644,6 +4648,7 @@
       type: ($('amcTaskType') && $('amcTaskType').value) || 'Cleaning',
       plannedDate: ($('amcTaskDate') && $('amcTaskDate').value) || new Date().toISOString().slice(0, 10),
       scheduledDate: ($('amcTaskDate') && $('amcTaskDate').value) || new Date().toISOString().slice(0, 10),
+      plannedTime: ($('amcTaskTime') && $('amcTaskTime').value) || '',
       assignedTo,
       assignedName,
       notes: ($('amcTaskNotes') && $('amcTaskNotes').value || '').trim()
@@ -4707,6 +4712,18 @@
     return Array.isArray(entry.photos) ? entry.photos.length : 0;
   }
 
+  /* The field phone stamps every photo with the spot it was taken at; the office
+     gets one tap from the picture to the exact place on the map. */
+  function amcPhotoGeoLinks(photos) {
+    const withGeo = (Array.isArray(photos) ? photos : []).filter((p) => p && p.geo && Number.isFinite(Number(p.geo.lat)));
+    if (!withGeo.length) return '';
+    return '<div class="micro amc-photo-geo">Photo location: ' + withGeo.map((p, i) => {
+      const when = p.geo.at ? new Date(p.geo.at).toLocaleString([], { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
+      return '<a href="https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(p.geo.lat + ',' + p.geo.lng) +
+        '" target="_blank" rel="noopener">Photo ' + (i + 1) + (when ? ' · ' + escapeHtml(when) : '') + '</a>';
+    }).join(' · ') + '</div>';
+  }
+
   async function openAmcWorkDialog(task, mode) {
     const dlg = $('amcWorkDialog');
     if (!dlg || !task) return;
@@ -4753,7 +4770,7 @@
           (chkList.length ? '<div class="micro muted">Checklist: ' + chkList.map((c) => c.item + ': ' + c.status).join(' | ') + '</div>' : '') +
           (e.photos && e.photos.length ? '<div class="amc-log-photos">' + e.photos.map((p) => (
             '<a href="' + escapeHtml(p.dataUrl) + '" target="_blank" rel="noopener"><img src="' + escapeHtml(p.dataUrl) + '" alt="' + escapeHtml(p.label || 'Photo') + '" /></a>'
-          )).join('') + '</div>' : '') +
+          )).join('') + '</div>' + amcPhotoGeoLinks(e.photos) : '') +
         '</div>';
       }).join('') : '<p class="muted micro">No work entries logged for this task yet.</p>';
     }
@@ -4788,6 +4805,13 @@
 
   async function saveAmcWorkDialog() {
     if (!workingTaskId) return;
+    /* A cleaning is only closed with proof: the field app enforces it, and so
+       does the office dialog, so no task is ever marked done from an empty box. */
+    if (workingMode === 'complete' && !workingPhotos.length) {
+      if ($('amcWorkMsg')) $('amcWorkMsg').textContent = 'Attach at least one site photo before completing this visit.';
+      toast('Attach at least one site photo before completing', 'err');
+      return;
+    }
     const holdReason = ($('amcHoldReason') && $('amcHoldReason').value || '').trim();
     if (workingMode === 'hold' && !holdReason) {
       if ($('amcWorkMsg')) $('amcWorkMsg').textContent = 'Hold reason is required.';

@@ -187,6 +187,7 @@ const AMC_TASKS_DDL = `CREATE TABLE IF NOT EXISTS amc_tasks (
   site_id         TEXT NOT NULL REFERENCES amc_contracts(id) ON DELETE CASCADE,
   task_type       TEXT NOT NULL DEFAULT 'Visit' CHECK (task_type IN ('Visit', 'Cleaning')),
   planned_date    TEXT NOT NULL,
+  planned_time    TEXT NOT NULL DEFAULT '',
   assignee_id     TEXT NOT NULL DEFAULT '',
   assignee_name   TEXT NOT NULL DEFAULT '',
   status          TEXT NOT NULL DEFAULT 'Scheduled' CHECK (status IN ('Scheduled', 'In progress', 'Hold', 'Done')),
@@ -257,6 +258,7 @@ const AMC_MIGRATE_COLS = [
   ['amc_contracts', 'source_label', "TEXT NOT NULL DEFAULT ''"],
   ['amc_contracts', 'updated_by', "TEXT NOT NULL DEFAULT ''"],
   ['amc_tasks', 'status', "TEXT NOT NULL DEFAULT 'Scheduled'"],
+  ['amc_tasks', 'planned_time', "TEXT NOT NULL DEFAULT ''"],
   ['amc_tasks', 'hold_reason', "TEXT NOT NULL DEFAULT ''"],
   ['amc_tasks', 'started_at', 'TEXT'],
   ['amc_tasks', 'completed_at', 'TEXT'],
@@ -714,6 +716,22 @@ function publicAmc(r) {
     updatedAt: r.updated_at
   };
 }
+/* A phone photo carries the spot it was taken at. Only a sane pair of
+   coordinates is kept, so a spoofed body cannot put a pin in the ocean. */
+function cleanPhotoGeo(g) {
+  if (!g || typeof g !== 'object') return null;
+  const lat = Number(g.lat);
+  const lng = Number(g.lng);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  if (Math.abs(lat) > 90 || Math.abs(lng) > 180) return null;
+  const acc = Number(g.accuracy);
+  return {
+    lat: Math.round(lat * 1e6) / 1e6,
+    lng: Math.round(lng * 1e6) / 1e6,
+    accuracy: Number.isFinite(acc) ? Math.min(100000, Math.round(acc)) : null,
+    at: String(g.at || nowISO()).slice(0, 40)
+  };
+}
 function publicAmcWorkEntry(w, siteLookup) {
   let checklist = {}, photos = [];
   try { checklist = JSON.parse(w.checklist_json || '{}'); } catch (_) {}
@@ -736,7 +754,8 @@ function publicAmcWorkEntry(w, siteLookup) {
     summary: w.note || (w.hold_reason ? 'Hold: ' + w.hold_reason : actionLabel),
     holdReason: w.hold_reason || '',
     checklist,
-    photos: Array.isArray(photos) ? photos : []
+    photos: Array.isArray(photos) ? photos : [],
+    location: (Array.isArray(photos) && photos[0] && photos[0].geo) || null
   };
 }
 function publicAmcTask(t, siteLookup, workByTask, todayStr) {
@@ -747,6 +766,7 @@ function publicAmcTask(t, siteLookup, workByTask, todayStr) {
   const planned = String(t.planned_date || '');
   const isOverdue = Boolean(planned && planned < todayStr && status !== 'Done');
   const photosCount = entries.reduce((sum, e) => sum + ((e.photos && e.photos.length) || 0), 0);
+  const doneEntry = entries.slice().reverse().find((e) => e.kind === 'complete') || null;
   return {
     id: t.id,
     siteId: t.site_id,
@@ -760,12 +780,15 @@ function publicAmcTask(t, siteLookup, workByTask, todayStr) {
     visitFreq: site.visitFreq || 'Not set',
     type: t.task_type || 'Visit',
     scheduledDate: planned,
+    scheduledTime: t.planned_time || '',
     assignedTo: t.assignee_id || '',
     assignedName: t.assignee_name || '',
     status,
     holdReason: t.hold_reason || '',
     startedAt: t.started_at || null,
     completedAt: t.completed_at || null,
+    completedByName: (doneEntry && doneEntry.byName) || '',
+    updatedByName: t.updated_by_name || '',
     notes: t.notes || '',
     createdById: t.created_by_id || '',
     createdByName: t.created_by_name || '',
@@ -4770,6 +4793,8 @@ async function handleApi(request, env, url, ctx) {
       }
       const plannedDate = String(body.plannedDate || body.scheduledDate || nowISO().slice(0, 10)).slice(0, 20);
       if (!/^\d{4}-\d{2}-\d{2}$/.test(plannedDate)) return json({ error: 'Enter a valid planned date (YYYY-MM-DD).' }, 400);
+      const plannedTime = String(body.plannedTime || body.scheduledTime || '').trim().slice(0, 5);
+      if (plannedTime && !/^\d{2}:\d{2}$/.test(plannedTime)) return json({ error: 'Enter the visit time as HH:MM (24-hour).' }, 400);
       const assigneeId = String(body.assigneeId || body.assignedTo || '').trim().slice(0, 80);
       let assigneeName = String(body.assigneeName || body.assignedName || '').trim().slice(0, 120);
       if (assigneeId) {
@@ -4784,11 +4809,11 @@ async function handleApi(request, env, url, ctx) {
       await run(
         db,
         `INSERT INTO amc_tasks (
-          id, site_id, task_type, planned_date, assignee_id, assignee_name,
+          id, site_id, task_type, planned_date, planned_time, assignee_id, assignee_name,
           status, hold_reason, started_at, completed_at, notes,
           created_by_id, created_by_name, created_at, updated_by_name, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, 'Scheduled', '', NULL, NULL, ?, ?, ?, ?, ?, ?)`,
-        taskId, site.id, taskType, plannedDate, assigneeId, assigneeName,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'Scheduled', '', NULL, NULL, ?, ?, ?, ?, ?, ?)`,
+        taskId, site.id, taskType, plannedDate, plannedTime, assigneeId, assigneeName,
         notes, user.id, user.name, ts, user.name, ts
       );
       if (assigneeId && !site.assigned_to) {
@@ -4796,8 +4821,8 @@ async function handleApi(request, env, url, ctx) {
           assigneeId, assigneeName, ts, user.name, site.id);
       }
       await recordAmcAudit(db, user, 'task.created', (site.site_code ? site.site_code + ' ' : '') + (site.site_name || site.customer_name),
-        'Assigned ' + taskType + ' on ' + plannedDate + ' to ' + assigneeName, notes, site.id, taskId);
-      await logActivity(db, request, user, 'amc.task_assigned', 'amc_task', taskId, site.site_name || site.customer_name, taskType + ' → ' + assigneeName + ' (' + plannedDate + ')');
+        'Assigned ' + taskType + ' on ' + plannedDate + (plannedTime ? ' at ' + plannedTime : '') + ' to ' + assigneeName, notes, site.id, taskId);
+      await logActivity(db, request, user, 'amc.task_assigned', 'amc_task', taskId, site.site_name || site.customer_name, taskType + ' → ' + assigneeName + ' (' + plannedDate + (plannedTime ? ' ' + plannedTime : '') + ')');
       await touchSyncState(db, 'amc');
       scheduleAmcSheetPush(ctx, db, env);
       const bundle = await loadAmcBundle();
@@ -4825,6 +4850,10 @@ async function handleApi(request, env, url, ctx) {
       }
       const plannedDate = body.plannedDate != null ? String(body.plannedDate).slice(0, 20) : (body.scheduledDate != null ? String(body.scheduledDate).slice(0, 20) : t.planned_date);
       if (!/^\d{4}-\d{2}-\d{2}$/.test(plannedDate)) return json({ error: 'Enter a valid planned date (YYYY-MM-DD).' }, 400);
+      const plannedTime = body.plannedTime !== undefined || body.scheduledTime !== undefined
+        ? String(body.plannedTime != null ? body.plannedTime : body.scheduledTime || '').trim().slice(0, 5)
+        : (t.planned_time || '');
+      if (plannedTime && !/^\d{2}:\d{2}$/.test(plannedTime)) return json({ error: 'Enter the visit time as HH:MM (24-hour).' }, 400);
       const assigneeId = body.assigneeId !== undefined ? String(body.assigneeId || '').trim().slice(0, 80) : t.assignee_id;
       let assigneeName = body.assigneeName !== undefined ? String(body.assigneeName || '').trim().slice(0, 120) : t.assignee_name;
       if (assigneeId && assigneeId !== t.assignee_id) {
@@ -4839,11 +4868,11 @@ async function handleApi(request, env, url, ctx) {
       const ts = nowISO();
       await run(
         db,
-        'UPDATE amc_tasks SET task_type=?, planned_date=?, assignee_id=?, assignee_name=?, notes=?, updated_by_name=?, updated_at=? WHERE id=?',
-        taskType, plannedDate, assigneeId, assigneeName || 'Unassigned', notes, user.name, ts, t.id
+        'UPDATE amc_tasks SET task_type=?, planned_date=?, planned_time=?, assignee_id=?, assignee_name=?, notes=?, updated_by_name=?, updated_at=? WHERE id=?',
+        taskType, plannedDate, plannedTime, assigneeId, assigneeName || 'Unassigned', notes, user.name, ts, t.id
       );
       await recordAmcAudit(db, user, 'task.updated', (site && site.site_name) || t.site_id,
-        'Updated ' + taskType + ' (' + plannedDate + ', ' + (assigneeName || 'Unassigned') + ')', notes, t.site_id, t.id);
+        'Updated ' + taskType + ' (' + plannedDate + (plannedTime ? ' ' + plannedTime : '') + ', ' + (assigneeName || 'Unassigned') + ')', notes, t.site_id, t.id);
       await touchSyncState(db, 'amc');
       const bundle = await loadAmcBundle();
       return json({
@@ -4968,8 +4997,15 @@ async function handleApi(request, env, url, ctx) {
         cleanPhotos.push({
           label: ['Before', 'After', 'Issue', 'Site'].includes(p.label) ? p.label : 'Site',
           caption: String(p.caption || '').trim().slice(0, 120),
+          geo: cleanPhotoGeo(p.geo),
           dataUrl: dUrl
         });
+      }
+      const entryGeo = cleanPhotoGeo(body.geo);
+      if (entryGeo) cleanPhotos.forEach((p) => { if (!p.geo) p.geo = entryGeo; });
+      /* Proof of work: a cleaning is not closed from an empty gallery. */
+      if (kind === 'complete' && !cleanPhotos.length) {
+        return json({ error: 'Attach at least one photo of the cleaned site before completing this visit.' }, 400);
       }
 
       const ts = nowISO();

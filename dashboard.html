@@ -2131,6 +2131,9 @@
         <label>Planned Date
           <input type="date" id="amcTaskDate" class="input">
         </label>
+        <label>Visit Time <span class="micro muted">(optional)</span>
+          <input type="time" id="amcTaskTime" class="input">
+        </label>
         <label style="grid-column:1 / -1;">Assign Engineer
           <select id="amcTaskAssignee" class="input"></select>
         </label>
@@ -2208,7 +2211,7 @@
         </div>
         <div id="amcPhotoGroup" class="amc-photo-box" style="margin-top:10px;">
           <div class="amc-photo-head">
-            <span>Site Photos (Auto-compressed, up to 6)</span>
+            <span>Site Photos · required to complete (auto-compressed, up to 6)</span>
             <label class="btn btn-secondary btn-sm amc-photo-pick">
               + Add / Camera Photo
               <input type="file" id="amcWorkPhotoFile" accept="image/*" multiple hidden />

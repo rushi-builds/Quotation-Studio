@@ -1,6 +1,8 @@
 /* KTM Field — the engineer's phone view of the AMC module.
    Same account, same API as the office dashboard, so nothing is a copy: a visit
    closed here is closed for the dashboard, the Excel log and the sheet sync.
+   The office schedules, the engineer cleans: this app never edits a schedule,
+   it only starts, photographs and closes the work assigned to the phone.
    Everything works offline: actions wait in a queue and replay in order. */
 (function () {
   'use strict';
@@ -8,6 +10,7 @@
   var $ = function (sel, root) { return (root || document).querySelector(sel); };
   var CACHE_KEY = 'ktmFieldCache.v1';
   var QUEUE_KEY = 'ktmFieldQueue.v1';
+  var SEEN_KEY = 'ktmFieldNotifSeen.v1';
   var MAX_PHOTOS = 6;
   var THEME_KEY = 'ktmFieldTheme';
 
@@ -105,13 +108,20 @@
     siteQuery: '',
     currentSite: null,
     photos: [],
+    geo: null,
+    geoNote: '',
     busy: false
   };
 
   function pad(n) { return String(n).padStart(2, '0'); }
-  function todayISO() {
-    var d = new Date();
+  function isoLocal(d) {
     return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+  }
+  function todayISO() { return isoLocal(new Date()); }
+  function localDateOf(iso) {
+    if (!iso) return '';
+    var d = new Date(iso);
+    return isNaN(d.getTime()) ? String(iso).slice(0, 10) : isoLocal(d);
   }
   function esc(v) {
     return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) {
@@ -124,16 +134,62 @@
     if (isNaN(d.getTime())) return String(iso).slice(0, 10);
     return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   }
+  /* A schedule can carry a time ("09:30"); phones should never show 24h if the
+     person's own clock does not. */
+  function time12(hhmm) {
+    var m = String(hhmm || '').match(/^(\d{1,2}):(\d{2})$/);
+    if (!m) return '';
+    var h = Number(m[1]), min = m[2];
+    var ampm = h >= 12 ? 'pm' : 'am';
+    var h12 = h % 12 === 0 ? 12 : h % 12;
+    return h12 + ':' + min + ' ' + ampm;
+  }
   function dayLabel(iso) {
     if (!iso) return 'No date';
+    var day = String(iso).slice(0, 10);
     var today = todayISO();
-    if (iso === today) return 'Today';
+    if (day === today) return 'Today';
     var t = new Date(today + 'T00:00:00');
     t.setDate(t.getDate() + 1);
-    if (iso === t.toISOString().slice(0, 10)) return 'Tomorrow';
-    var d = new Date(iso + 'T00:00:00');
-    if (isNaN(d.getTime())) return iso;
+    if (day === isoLocal(t)) return 'Tomorrow';
+    t.setDate(t.getDate() + 1);
+    if (day === isoLocal(t)) return 'Day after';
+    var d = new Date(day + 'T00:00:00');
+    if (isNaN(d.getTime())) return day;
+    return d.toLocaleDateString([], { weekday: 'short', day: '2-digit', month: 'short' });
+  }
+  function dayMonth(iso) {
+    var d = new Date(String(iso).slice(0, 10) + 'T00:00:00');
+    if (isNaN(d.getTime())) return String(iso || '').slice(0, 10);
     return d.toLocaleDateString([], { day: '2-digit', month: 'short' });
+  }
+  function scheduledWhen(t) {
+    if (!t.scheduledDate) return 'Not dated';
+    var bits = [dayLabel(t.scheduledDate)];
+    var tm = time12(t.scheduledTime);
+    if (tm) bits.push(tm);
+    return bits.join(' · ');
+  }
+  function daysBetween(a, b) {
+    var t1 = new Date(String(a).slice(0, 10) + 'T00:00:00');
+    var t2 = new Date(String(b).slice(0, 10) + 'T00:00:00');
+    if (isNaN(t1.getTime()) || isNaN(t2.getTime())) return null;
+    return Math.round((t1 - t2) / 86400000);
+  }
+  /* The one colour code the whole app uses: red is late, amber is today, blue is
+     soon, grey is still ahead, green is done. */
+  function dueInfo(t) {
+    if (t.status === 'Done') return { label: 'Cleaned', tone: 'done', days: null };
+    var diff = t.scheduledDate ? daysBetween(t.scheduledDate, todayISO()) : null;
+    if (diff === null) return { label: 'No date', tone: 'later', days: null };
+    if (diff < 0) {
+      var late = Math.abs(diff);
+      return { label: late === 1 ? '1 day late' : late + ' days late', tone: 'overdue', days: diff };
+    }
+    if (diff === 0) return { label: 'Due today', tone: 'today', days: 0 };
+    if (diff === 1) return { label: 'Due tomorrow', tone: 'soon', days: 1 };
+    if (diff <= 3) return { label: 'In ' + diff + ' days', tone: 'soon', days: diff };
+    return { label: 'In ' + diff + ' days', tone: 'later', days: diff };
   }
 
   /* ---------- api ---------- */
@@ -178,6 +234,15 @@
   function writeQueue(items) {
     try { localStorage.setItem(QUEUE_KEY, JSON.stringify(items)); } catch (_) {}
     renderQueue();
+  }
+  function seenKeys() {
+    try { return JSON.parse(localStorage.getItem(SEEN_KEY) || '[]'); } catch (_) { return []; }
+  }
+  function markSeen(keys) {
+    try {
+      var merged = seenKeys().concat(keys);
+      localStorage.setItem(SEEN_KEY, JSON.stringify(merged.slice(-400)));
+    } catch (_) {}
   }
 
   /* ---------- boot ---------- */
@@ -272,6 +337,7 @@
     (bundle.sites || bundle.contracts || []).forEach(function (s) { sites[s.id] = s; });
     state.sites = sites;
     render();
+    renderNotifications();
   }
 
   function load() {
@@ -292,28 +358,38 @@
   }
 
   /* Engineers see their own visits; managers and admins see everything. */
+  function canManage() {
+    return Boolean(state.permissions && (state.permissions.canTasksAssign || state.permissions.isBoss));
+  }
   function visibleTasks() {
-    var canManage = state.permissions && (state.permissions.canTasksAssign || state.permissions.isBoss);
-    if (canManage) return state.tasks;
+    if (canManage()) return state.tasks;
     var myId = state.user && state.user.id;
     return state.tasks.filter(function (t) { return !t.assignedTo || t.assignedTo === myId; });
   }
-
-  function tasksForTab() {
-    var list = visibleTasks();
-    var today = todayISO();
-    if (state.tab === 'done') {
-      return list.filter(function (t) { return t.status === 'Done'; })
-        .sort(function (a, b) { return String(b.completedAt || '').localeCompare(String(a.completedAt || '')); })
-        .slice(0, 40);
-    }
-    var open = list.filter(function (t) { return t.status !== 'Done'; });
-    if (state.tab === 'today') {
-      open = open.filter(function (t) { return !t.scheduledDate || t.scheduledDate <= today; });
-    }
-    return open.sort(function (a, b) {
-      return String(a.scheduledDate || '').localeCompare(String(b.scheduledDate || ''));
+  function isMine(t) {
+    var me = state.user || {};
+    return !t.assignedTo || t.assignedTo === me.id || (t.assignedName && t.assignedName === me.name);
+  }
+  function byDate(a, b) {
+    var da = String(a.scheduledDate || '9999-99-99') + (a.scheduledTime || '');
+    var db = String(b.scheduledDate || '9999-99-99') + (b.scheduledTime || '');
+    return da.localeCompare(db);
+  }
+  function siteNameOf(t) { return t.customerName || t.siteName || 'Site'; }
+  function siteLineOf(t) {
+    return [t.siteName && t.siteName !== t.customerName ? t.siteName : '', t.location,
+      t.capacityKw ? t.capacityKw + ' kWp' : ''].filter(Boolean).join(' · ');
+  }
+  function photosFor(taskId) {
+    var out = [];
+    state.entries.forEach(function (e) {
+      if (e.taskId !== taskId || !e.photos) return;
+      e.photos.forEach(function (p) { out.push(Object.assign({}, p, { entry: e })); });
     });
+    return out;
+  }
+  function completedOn(task) {
+    return task.completedAt ? localDateOf(task.completedAt) : '';
   }
 
   /* ---------- rendering ---------- */
@@ -340,20 +416,23 @@
   }
   function renderSites() {
     var items = sitesForList();
-    $('#list').innerHTML = items.slice(0, 150).map(function (s) {
+    $('#list').innerHTML = items.slice(0, 200).map(function (s) {
       var last = lastVisitFor(s.id);
       var meta = [s.siteName && s.customerName ? s.siteName : '', s.location,
         s.capacityKw ? s.capacityKw + ' kWp' : ''].filter(Boolean).join(' · ');
+      var next = s.nextServiceAt ? daysBetween(String(s.nextServiceAt).slice(0, 10), todayISO()) : null;
+      var tone = next === null ? 'later' : next < 0 ? 'overdue' : next === 0 ? 'today' : next <= 7 ? 'soon' : 'later';
       return '<button class="card" data-site="' + esc(s.id) + '" type="button">' +
         '<div class="card-top"><div>' +
           '<div class="site-code">' + esc(s.siteCode || 'Site') + '</div>' +
           '<h3>' + esc(s.customerName || s.siteName || 'Site') + '</h3>' +
           (meta ? '<div class="site-meta-line">' + esc(meta) + '</div>' : '') +
-        '</div><span class="chip ' + (s.amcStatus === 'Active' ? 'done' : 'scheduled') + '">' +
-          esc(s.amcStatus || 'AMC') + '</span></div>' +
+        '</div><span class="due due-' + tone + '">' +
+          (s.nextServiceAt ? 'Next ' + esc(dayMonth(s.nextServiceAt)) : esc(s.amcStatus || 'AMC')) +
+        '</span></div>' +
         '<div class="card-meta">' +
-          (s.nextServiceAt ? '<span>Next ' + esc(dayLabel(String(s.nextServiceAt).slice(0, 10))) + '</span>' : '') +
-          (last ? '<span>Last visit ' + esc(dayLabel(String(last.at).slice(0, 10))) + '</span>' : '<span>No visit logged</span>') +
+          (s.amcStatus ? '<span>' + esc(s.amcStatus) + '</span>' : '') +
+          (last ? '<span>Last visit ' + esc(dayLabel(localDateOf(last.at))) + '</span>' : '<span>No visit logged</span>') +
         '</div></button>';
     }).join('');
     $('#empty').hidden = items.length > 0;
@@ -362,54 +441,109 @@
     }
   }
 
+  function cardHtml(t) {
+    var d = dueInfo(t);
+    var done = t.status === 'Done';
+    var chips = ['<span class="chip type">' + esc(t.type) + '</span>'];
+    chips.push('<span class="chip ' + (done ? 'done' : 'sched') + '">' + esc(scheduledWhen(t)) + '</span>');
+    if (t.status === 'In progress') chips.push('<span class="chip progress">In progress</span>');
+    if (t.status === 'Hold') chips.push('<span class="chip hold">On hold</span>');
+    if (t.createdByName) {
+      chips.push('<span class="chip by">Scheduled by ' + esc(isMeName(t.createdByName) ? 'you' : t.createdByName) + '</span>');
+    }
+    var photos = t.photosCount || photosFor(t.id).length;
+    return '<button class="card' + (d.tone === 'overdue' ? ' is-late' : '') + '" data-task="' + esc(t.id) + '" type="button">' +
+      '<div class="card-top"><div>' +
+        '<div class="site-code">' + esc(t.siteCode || 'Site') + '</div>' +
+        '<h3>' + esc(siteNameOf(t)) + '</h3>' +
+        (siteLineOf(t) ? '<div class="site-meta-line">' + esc(siteLineOf(t)) + '</div>' : '') +
+      '</div><span class="due due-' + d.tone + '">' + esc(d.label) + '</span></div>' +
+      '<div class="chips">' + chips.join('') + '</div>' +
+      '<div class="card-meta">' +
+        '<span>' + (done ? 'Cleaned by <b>' + esc(t.completedByName || t.lastByName || 'engineer') + '</b>'
+          : 'Engineer <b>' + esc(t.assignedName ? (isMeName(t.assignedName) ? 'you' : t.assignedName) : 'unassigned') + '</b>') + '</span>' +
+        (done && t.completedAt ? '<span>' + esc(timeOf(t.completedAt)) + '</span>' : '') +
+        (photos ? '<span>' + photos + ' photo' + (photos > 1 ? 's' : '') + '</span>' : '') +
+      '</div></button>';
+  }
+  function isMeName(name) {
+    var me = state.user || {};
+    return Boolean(name && me.name && String(name).toLowerCase() === String(me.name).toLowerCase());
+  }
+  function listHead(text, extra) {
+    return '<div class="list-head"><b>' + esc(text) + '</b>' + (extra ? '<span>' + esc(extra) + '</span>' : '') + '</div>';
+  }
+  function setEmpty(text) {
+    $('#empty').hidden = !text;
+    if (text) $('#empty').textContent = text;
+  }
+
+  function renderToday() {
+    var today = todayISO();
+    var open = visibleTasks().filter(function (t) {
+      return t.status !== 'Done' && (!t.scheduledDate || String(t.scheduledDate) <= today);
+    }).sort(byDate);
+    var cleaned = visibleTasks().filter(function (t) {
+      return t.status === 'Done' && completedOn(t) === today;
+    }).sort(function (a, b) { return String(b.completedAt || '').localeCompare(String(a.completedAt || '')); });
+    var late = open.filter(function (t) { return dueInfo(t).tone === 'overdue'; }).length;
+    var html = listHead(open.length + ' to do today', late ? late + ' late' : (cleaned.length ? cleaned.length + ' cleaned' : ''));
+    html += open.map(cardHtml).join('');
+    if (!open.length) html += '<p class="list-note">Nothing is due today. Tap <b>Scheduled</b> to see what is coming, or <b>All sites</b> to look up any customer.</p>';
+    if (cleaned.length) {
+      html += listHead('Cleaned today · ' + cleaned.length, 'done');
+      html += cleaned.map(cardHtml).join('');
+    }
+    $('#list').innerHTML = html;
+    setEmpty('');
+  }
+
+  function renderScheduled() {
+    var open = visibleTasks().filter(function (t) { return t.status !== 'Done'; }).sort(byDate);
+    var late = open.filter(function (t) { return dueInfo(t).tone === 'overdue'; }).length;
+    var html = listHead(open.length + ' scheduled', late ? late + ' late' : 'all on time');
+    if (!open.length) {
+      $('#list').innerHTML = html;
+      setEmpty('No visit is scheduled right now. The office assigns jobs from the dashboard.');
+      return;
+    }
+    var groups = {};
+    open.forEach(function (t) { (groups[t.scheduledDate || ''] = groups[t.scheduledDate || ''] || []).push(t); });
+    Object.keys(groups).forEach(function (day) {
+      html += listHead(day ? dayLabel(day) + ' · ' + dayMonth(day) : 'No date yet', groups[day].length + ' job' + (groups[day].length > 1 ? 's' : ''));
+      html += groups[day].map(cardHtml).join('');
+    });
+    $('#list').innerHTML = html;
+    setEmpty('');
+  }
+
+  function renderCleaned() {
+    var done = visibleTasks().filter(function (t) { return t.status === 'Done'; })
+      .sort(function (a, b) { return String(b.completedAt || '').localeCompare(String(a.completedAt || '')); })
+      .slice(0, 80);
+    var html = listHead(done.length + ' cleaned', 'photos kept in the dashboard');
+    if (!done.length) {
+      $('#list').innerHTML = html;
+      setEmpty('No cleaning is closed yet. Finish a visit with photos and it lands here.');
+      return;
+    }
+    $('#list').innerHTML = html + done.map(cardHtml).join('');
+    setEmpty('');
+  }
+
   function render() {
     var sitesBar = $('#sitesBar');
     if (sitesBar) sitesBar.hidden = state.tab !== 'sites';
     if (state.tab === 'sites') { renderSites(); return; }
-    var list = $('#list');
-    var items = tasksForTab();
-    var pending = readQueue();
-    var today = todayISO();
-    list.innerHTML = items.map(function (t) {
-      var queued = pending.some(function (q) { return q.payload && q.payload.taskId === t.id; });
-      var chips = [];
-      chips.push('<span class="chip type">' + esc(t.type) + '</span>');
-      chips.push('<span class="chip ' + statusClass(t.status) + '">' + esc(t.status) + '</span>');
-      if (t.isOverdue) chips.push('<span class="chip overdue">Overdue</span>');
-      if (queued) chips.push('<span class="chip progress">Waiting to sync</span>');
-      if (t.photosCount) chips.push('<span class="chip">' + t.photosCount + ' photo' + (t.photosCount > 1 ? 's' : '') + '</span>');
-      return '<button class="card" data-task="' + esc(t.id) + '" type="button">' +
-        '<div class="card-top"><div>' +
-          '<div class="site-code">' + esc(t.siteCode || 'Site') + '</div>' +
-          '<h3>' + esc(t.siteName || t.customerName || 'Site visit') + '</h3>' +
-        '</div><span class="chip ' + (t.status === 'Done' ? 'done' : 'scheduled') + '">' +
-          esc(dayLabel(t.scheduledDate)) + '</span></div>' +
-        '<div class="chips">' + chips.join('') + '</div>' +
-        '<div class="card-meta">' +
-          (t.location ? '<span>' + esc(t.location) + '</span>' : '') +
-          (t.capacityKw ? '<span><b>' + esc(t.capacityKw) + ' kWp</b></span>' : '') +
-          (t.assignedName ? '<span>' + esc(t.assignedName) + '</span>' : '') +
-        '</div></button>';
-    }).join('');
-
-    $('#empty').hidden = items.length > 0;
-    if (!items.length) {
-      $('#empty').textContent = state.tab === 'done'
-        ? 'No completed visits yet.'
-        : state.tab === 'today' ? 'Nothing scheduled today. Tap Sites to see every AMC site.' : 'No open visits — every site is in the Sites tab.';
-    }
-  }
-
-  function statusClass(status) {
-    if (status === 'Done') return 'done';
-    if (status === 'In progress') return 'progress';
-    if (status === 'Hold') return 'hold';
-    return 'scheduled';
+    if (state.tab === 'scheduled') { renderScheduled(); return; }
+    if (state.tab === 'cleaned') { renderCleaned(); return; }
+    renderToday();
   }
 
   function renderQueue() {
     var items = readQueue();
     var box = $('#queueBox');
+    if (!box) return;
     box.hidden = !items.length;
     $('#queueCount').textContent = String(items.length);
     $('#queueList').innerHTML = items.map(function (q) {
@@ -420,6 +554,83 @@
     }).join('');
     render();
   }
+
+  /* ---------- notifications ---------- */
+  /* Nothing here is a server push: the phone already holds the schedule and the
+     work log, so due dates, new jobs and other people's cleanings are derived
+     from the same bundle for a calm, offline-safe bell. */
+  function notifItems() {
+    var items = [];
+    var today = todayISO();
+    visibleTasks().forEach(function (t) {
+      var site = siteNameOf(t);
+      var when = scheduledWhen(t);
+      var by = t.createdByName ? ' · scheduled by ' + (isMeName(t.createdByName) ? 'you' : t.createdByName) : '';
+      var who = t.assignedName ? (isMeName(t.assignedName) ? 'you' : t.assignedName) : 'unassigned';
+      if (t.status === 'Done') {
+        if (t.completedAt && Date.now() - Date.parse(t.completedAt) < 3 * 864e5 && !isMeName(t.completedByName || t.lastByName)) {
+          items.push({ key: 'done:' + t.id, tone: 'done', at: t.completedAt, task: t,
+            title: 'Cleaned · ' + site,
+            body: (t.completedByName || t.lastByName || 'A teammate') + ' · ' + dayLabel(localDateOf(t.completedAt)) + ' ' + timeOf(t.completedAt) });
+        }
+        return;
+      }
+      var d = dueInfo(t);
+      if (d.tone === 'overdue') {
+        items.push({ key: 'late:' + t.id, tone: 'overdue', at: t.scheduledDate, task: t,
+          title: d.label + ' · ' + site, body: when + by + ' · for ' + who });
+      } else if (d.tone === 'today') {
+        items.push({ key: 'today:' + t.id, tone: 'today', at: t.scheduledDate, task: t,
+          title: 'Due today · ' + site, body: when + by + ' · for ' + who });
+      } else if (d.tone === 'soon') {
+        items.push({ key: 'soon:' + t.id, tone: 'soon', at: t.scheduledDate, task: t,
+          title: d.label + ' · ' + site, body: when + by + ' · for ' + who });
+      }
+      if (t.status === 'Hold') {
+        items.push({ key: 'hold:' + t.id, tone: 'hold', at: t.updatedAt || t.scheduledDate, task: t,
+          title: 'On hold · ' + site, body: (t.holdReason || 'Waiting on the office') });
+      }
+      if (t.createdAt && Date.now() - Date.parse(t.createdAt) < 3 * 864e5) {
+        items.push({ key: 'new:' + t.id, tone: 'new', at: t.createdAt, task: t,
+          title: 'New job · ' + site, body: when + by + ' · for ' + who });
+      }
+    });
+    var rank = { overdue: 0, today: 1, hold: 2, soon: 3, new: 4, done: 5 };
+    items.sort(function (a, b) {
+      var ra = rank[a.tone] - rank[b.tone];
+      if (ra !== 0) return ra;
+      return String(b.at || '').localeCompare(String(a.at || ''));
+    });
+    return items;
+  }
+
+  function renderNotifications() {
+    var items = notifItems();
+    var seen = seenKeys();
+    var fresh = items.filter(function (i) { return seen.indexOf(i.key) < 0; }).length;
+    var badge = $('#notifBadge');
+    if (badge) {
+      badge.hidden = !fresh;
+      badge.textContent = fresh > 9 ? '9+' : String(fresh);
+    }
+    var body = $('#notifBody');
+    if (!body) return;
+    body.innerHTML = items.length ? items.map(function (i) {
+      return '<button class="notif tone-' + i.tone + '" type="button" data-notif-task="' + esc(i.task.id) + '">' +
+        '<span class="notif-dot"></span><span class="notif-txt"><b>' + esc(i.title) + '</b><small>' + esc(i.body) + '</small></span>' +
+        '</button>';
+    }).join('') : '<p class="list-note">All clear — no overdue visit, nothing new assigned.</p>';
+    var sub = $('#notifSub');
+    if (sub) sub.textContent = items.length ? items.length + ' update' + (items.length > 1 ? 's' : '') + ' · ' + fresh + ' new' : 'Due dates, new jobs and cleanings';
+  }
+
+  function openNotifs() {
+    renderNotifications();
+    $('#notif').hidden = false;
+    markSeen(notifItems().map(function (i) { return i.key; }));
+    renderNotifications();
+  }
+  function closeNotifs() { $('#notif').hidden = true; }
 
   /* ---------- network state ---------- */
   function setOffline(offline) {
@@ -443,22 +654,56 @@
   function openSheet(task) {
     state.current = task;
     state.photos = [];
-    $('#sheetTitle').textContent = task.siteName || task.customerName || 'Site';
-    $('#sheetSub').textContent = [task.siteCode, task.type, dayLabel(task.scheduledDate)].filter(Boolean).join(' · ');
+    state.geo = null;
+    state.geoNote = '';
+    $('#sheetTitle').textContent = siteNameOf(task);
+    $('#sheetSub').textContent = [task.siteCode, task.type, task.status].filter(Boolean).join(' · ');
     renderSheet();
     $('#sheet').hidden = false;
     document.body.style.overflow = 'hidden';
+    ensurePhotos(task);
+  }
+
+  /* The list arrives without picture bytes (hundreds of photos would make the
+     app slow to open), so the photos for the visit being read are fetched once
+     and merged into the local entries. */
+  function ensurePhotos(task) {
+    if (!task || !task.photosCount || task._photosLoading) return Promise.resolve();
+    if (photosFor(task.id).length) return Promise.resolve();
+    task._photosLoading = true;
+    return api('/amc/work?taskId=' + encodeURIComponent(task.id)).then(function (res) {
+      var list = (res && res.workEntries) || [];
+      var byId = {};
+      list.forEach(function (e) { byId[e.id] = e; });
+      var merged = state.entries.map(function (e) { return byId[e.id] || e; });
+      list.forEach(function (e) {
+        if (!state.entries.some(function (x) { return x.id === e.id; })) merged.push(e);
+      });
+      state.entries = merged;
+      if (state.current && state.current.id === task.id) renderSheet();
+    }).catch(function () {}).then(function () { task._photosLoading = false; });
   }
   function closeSheet() {
     $('#sheet').hidden = true;
     state.current = null;
     state.photos = [];
+    state.geo = null;
     document.body.style.overflow = '';
+  }
+  function openTaskById(id) {
+    var task = state.tasks.find(function (t) { return t.id === id; });
+    if (task) openSheet(task);
   }
 
   function entriesFor(taskId) {
     return state.entries.filter(function (e) { return e.taskId === taskId; })
       .sort(function (a, b) { return String(a.at || '').localeCompare(String(b.at || '')); });
+  }
+  function kindLabel(kind) {
+    return { start: 'Started', hold: 'On hold', resume: 'Resumed', complete: 'Cleaned' }[kind] || kind;
+  }
+  function fact(k, v) {
+    return '<div><span class="k">' + esc(k) + '</span><span class="v">' + esc(v) + '</span></div>';
   }
 
   function renderSheet() {
@@ -466,35 +711,55 @@
     if (!t) return;
     var site = state.sites[t.siteId] || {};
     var phone = t.phone || site.phone || '';
-    var maps = 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent([t.siteName, t.location, site.city].filter(Boolean).join(', '));
+    var maps = 'https://www.google.com/maps/search/?api=1&query=' +
+      encodeURIComponent([t.siteName, t.location, site.city].filter(Boolean).join(', '));
     var entries = entriesFor(t.id);
+    var photos = photosFor(t.id);
+    var d = dueInfo(t);
 
     var body = '<div class="facts">' +
-      '<div><span class="k">Scheduled</span><span class="v">' + esc(dayLabel(t.scheduledDate)) + '</span></div>' +
-      '<div><span class="k">Status</span><span class="v">' + esc(t.status) + '</span></div>' +
-      '<div><span class="k">Visit type</span><span class="v">' + esc(t.type) + '</span></div>' +
-      '<div><span class="k">Frequency</span><span class="v">' + esc(t.visitFreq || 'Not set') + '</span></div>' +
-      '<div><span class="k">Capacity</span><span class="v">' + esc(t.capacityKw ? t.capacityKw + ' kWp' : '—') + '</span></div>' +
-      '<div><span class="k">Engineer</span><span class="v">' + esc(t.assignedName || 'Unassigned') + '</span></div>' +
+      fact('Scheduled', scheduledWhen(t)) +
+      fact('Status', t.status) +
+      fact('Scheduled by', (t.createdByName || 'Office') + (t.createdAt ? ' · ' + dayMonth(localDateOf(t.createdAt)) : '')) +
+      fact('Engineer', t.assignedName || 'Unassigned') +
+      fact('Visit type', t.type) +
+      fact('Frequency', t.visitFreq || 'Not set') +
+      fact('Capacity', t.capacityKw ? t.capacityKw + ' kWp' : '—') +
+      fact('Phone', phone || '—') +
       '</div>';
 
     body += '<div class="actions-line">' +
       (phone ? '<a class="link-btn" href="tel:' + esc(phone) + '">Call customer</a>' : '') +
       '<a class="link-btn" href="' + esc(maps) + '" target="_blank" rel="noopener">Open in Maps</a></div>';
 
+    if (t.status !== 'Done') body += '<p class="due-note due-' + d.tone + '">' + esc(d.label) + '</p>';
+
     if (t.serviceScope && t.serviceScope !== 'Not confirmed') {
       body += '<p class="muted">Scope: ' + esc(t.serviceScope) + '</p>';
     }
     if (t.notes) body += '<p class="muted">Office note: ' + esc(t.notes) + '</p>';
-    if (t.holdReason) body += '<p class="muted">On hold: ' + esc(t.holdReason) + '</p>';
+    if (t.holdReason) body += '<p class="due-note due-hold">On hold: ' + esc(t.holdReason) + '</p>';
+
+    if (photos.length) {
+      body += '<div class="field"><span>Work photos · ' + photos.length + '</span>' +
+        '<div class="proof-grid">' + photos.map(function (p, i) {
+          var geo = p.geo;
+          return '<button class="proof" type="button" data-view-photo="' + i + '">' +
+            '<img src="' + p.dataUrl + '" alt="' + esc((p.label || 'Site') + ' photo') + '">' +
+            '<span>' + esc(p.label || 'Photo') + '</span>' +
+            (geo ? '<em>GPS</em>' : '') +
+            '</button>';
+        }).join('') + '</div></div>';
+    }
 
     if (entries.length) {
       body += '<ul class="timeline">' + entries.map(function (e) {
         var bits = [];
         if (e.note) bits.push(esc(e.note));
         if (e.holdReason) bits.push('Reason: ' + esc(e.holdReason));
-        if (e.photoCount) bits.push(e.photoCount + ' photo' + (e.photoCount > 1 ? 's' : ''));
-        return '<li><div><b>' + esc(kindLabel(e.kind)) + ' · ' + esc(e.byName || '') + ' · ' + esc(timeOf(e.at)) +
+        if (e.photos && e.photos.length) bits.push(e.photos.length + ' photo' + (e.photos.length > 1 ? 's' : ''));
+        return '<li><div><b>' + esc(kindLabel(e.kind)) + ' · ' + esc(e.byName || '') + ' · ' +
+          esc(dayMonth(e.workDate || localDateOf(e.at))) + ' ' + esc(timeOf(e.at)) +
           '</b><p>' + (bits.join(' · ') || '—') + '</p></div></li>';
       }).join('') + '</ul>';
     }
@@ -505,16 +770,33 @@
     if (t.status === 'Scheduled') {
       actions = '<button class="btn primary" data-act="start" type="button">Start work</button>';
     } else if (t.status === 'In progress') {
-      actions = '<button class="btn primary" data-act="complete" type="button">Complete visit</button>' +
+      actions = '<button class="btn primary" data-act="complete" type="button">Mark cleaned · photos</button>' +
         '<button class="btn warn" data-act="hold" type="button">Put on hold</button>';
     } else if (t.status === 'Hold') {
       actions = '<button class="btn primary" data-act="resume" type="button">Resume work</button>';
     } else {
-      actions = '<p class="muted" style="text-align:center">Completed ' +
-        esc(t.completedAt ? timeOf(t.completedAt) + ' · ' + new Date(t.completedAt).toLocaleDateString() : '') + '</p>';
+      actions = '<p class="done-line">Cleaned ' +
+        esc(dayLabel(localDateOf(t.completedAt)) + (t.completedAt ? ' · ' + timeOf(t.completedAt) : '')) +
+        ' by ' + esc(t.completedByName || 'engineer') + '</p>';
     }
     $('#sheetActions').innerHTML = actions;
   }
+
+  function openPhotoView(dataUrl, caption, geo) {
+    $('#photoViewImg').src = dataUrl;
+    $('#photoViewCap').textContent = caption || '';
+    var map = $('#photoViewMap');
+    if (geo && Number.isFinite(Number(geo.lat))) {
+      map.hidden = false;
+      map.href = 'https://www.google.com/maps/search/?api=1&query=' + geo.lat + ',' + geo.lng +
+        ' (taken ' + encodeURIComponent(new Date(geo.at || Date.now()).toLocaleString()) + ')';
+    } else {
+      map.hidden = true;
+      map.removeAttribute('href');
+    }
+    $('#photoView').hidden = false;
+  }
+  function closePhotoView() { $('#photoView').hidden = true; }
 
   /* A site on its own, without a scheduled visit: the engineer can still see
      everything and, if their role allows it, put a visit on today. */
@@ -532,12 +814,12 @@
       .sort(function (a, b) { return String(b.at).localeCompare(String(a.at)); }).slice(0, 6);
 
     var body = '<div class="facts">' +
-      '<div><span class="k">Capacity</span><span class="v">' + esc(s.capacityKw ? s.capacityKw + ' kWp' : '—') + '</span></div>' +
-      '<div><span class="k">AMC</span><span class="v">' + esc([s.amcStatus, s.planType].filter(Boolean).join(' · ') || '—') + '</span></div>' +
-      '<div><span class="k">Next service</span><span class="v">' + esc(s.nextServiceAt ? dayLabel(String(s.nextServiceAt).slice(0, 10)) : '—') + '</span></div>' +
-      '<div><span class="k">Engineer</span><span class="v">' + esc(s.assignedName || 'Unassigned') + '</span></div>' +
-      '<div><span class="k">Phone</span><span class="v">' + esc(phone || '—') + '</span></div>' +
-      '<div><span class="k">Scope</span><span class="v">' + esc(s.serviceScope || '—') + '</span></div>' +
+      fact('Capacity', s.capacityKw ? s.capacityKw + ' kWp' : '—') +
+      fact('AMC', [s.amcStatus, s.planType].filter(Boolean).join(' · ') || '—') +
+      fact('Next service', s.nextServiceAt ? dayMonth(s.nextServiceAt) : '—') +
+      fact('Engineer', s.assignedName || 'Unassigned') +
+      fact('Phone', phone || '—') +
+      fact('Scope', s.serviceScope || '—') +
       '</div>';
     body += '<div class="actions-line">' +
       (phone ? '<a class="link-btn" href="tel:' + esc(phone) + '">Call customer</a>' : '') +
@@ -546,15 +828,15 @@
     if (visits.length) {
       body += '<p class="label-sm">Recent visits</p><ul class="visit-list">' + visits.map(function (e) {
         return '<li><span>' + esc(kindLabel(e.kind)) + '</span><span>' +
-          esc(dayLabel(String(e.at).slice(0, 10))) + '</span></li>';
+          esc(dayLabel(e.workDate || localDateOf(e.at))) + '</span></li>';
       }).join('') + '</ul>';
     }
     $('#siteBody').innerHTML = body;
 
-    if (state.permissions && state.permissions.canTasksAssign) {
+    if (canManage()) {
       $('#siteActions').innerHTML = '<button class="btn primary" data-act="schedule-site" type="button">Schedule a visit today</button>';
     } else {
-      $('#siteActions').innerHTML = '<p class="muted" style="text-align:center">The office assigns visits — call them if this site needs one today.</p>';
+      $('#siteActions').innerHTML = '<p class="muted" style="text-align:center">The office schedules visits. Call them if this site needs one today.</p>';
     }
     $('#siteSheet').hidden = false;
   }
@@ -586,10 +868,6 @@
     });
   }
 
-  function kindLabel(kind) {
-    return { start: 'Started', hold: 'On hold', resume: 'Resumed', complete: 'Completed' }[kind] || kind;
-  }
-
   /* ---------- complete form ---------- */
   var CHECK_ITEMS = [
     ['modules', 'Module cleaning'],
@@ -616,43 +894,103 @@
 
     $('#sheetBody').innerHTML =
       '<div class="field"><span>Site checklist</span><div class="check-grid">' + rows + '</div></div>' +
-      '<div class="field"><span>Photos</span><div class="photos" id="photoGrid"></div>' +
-      '<p class="muted">Up to ' + MAX_PHOTOS + ' photos. They are compressed on the phone first.</p></div>' +
+      '<div class="field"><span>Clean photos · required</span>' +
+        '<div class="geo-line" id="geoLine">Getting the site location…</div>' +
+        '<div class="photos" id="photoGrid"></div>' +
+        '<div class="photo-btns">' +
+          '<label class="btn ghost small shot-btn">Take photo<input id="photoCam" type="file" accept="image/*" capture="environment" hidden></label>' +
+          '<label class="btn ghost small shot-btn">Gallery<input id="photoGal" type="file" accept="image/*" hidden></label>' +
+        '</div>' +
+        '<p class="muted">At least one photo of the cleaned panels is needed to close the visit. The phone location and time are stamped on the picture, and the dashboard keeps both.</p>' +
+      '</div>' +
       '<div class="field"><span>Work note</span>' +
-      '<textarea id="workNote" placeholder="What was done, parts used, anything the office should know"></textarea></div>';
+      '<textarea id="workNote" placeholder="What was cleaned, water used, parts changed, anything the office should know"></textarea></div>';
 
     renderPhotos();
+    setGeoLine(state.geoNote || 'Getting the site location…');
+    if (!state.geo) primeGeo();
+    var cam = $('#photoCam');
+    var gal = $('#photoGal');
+    if (cam) cam.addEventListener('change', onPhotoPicked);
+    if (gal) gal.addEventListener('change', onPhotoPicked);
+
     $('#sheetActions').innerHTML =
-      '<button class="btn primary" data-act="submit-complete" type="button">Submit completion</button>' +
+      '<button class="btn primary" data-act="submit-complete" type="button">Submit as cleaned</button>' +
       '<button class="btn ghost" data-act="back" type="button">Back</button>';
+  }
+
+  function setGeoLine(text) {
+    var el = $('#geoLine');
+    if (!el) return;
+    el.textContent = text;
+    el.className = 'geo-line' + (state.geo ? ' ok' : (state.geoNote && /unavailable|denied|blocked/i.test(state.geoNote) ? ' off' : ''));
+  }
+
+  function primeGeo() {
+    if (state.geo) return;
+    if (!navigator.geolocation) {
+      state.geoNote = 'This phone cannot share its location — photos go without a geotag.';
+      setGeoLine(state.geoNote);
+      return;
+    }
+    state.geoNote = 'Getting the site location…';
+    setGeoLine(state.geoNote);
+    navigator.geolocation.getCurrentPosition(function (pos) {
+      state.geo = {
+        lat: pos.coords.latitude,
+        lng: pos.coords.longitude,
+        accuracy: pos.coords.accuracy,
+        at: new Date().toISOString()
+      };
+      state.geoNote = '';
+      setGeoLine('Location ' + state.geo.lat.toFixed(5) + ', ' + state.geo.lng.toFixed(5) +
+        (pos.coords.accuracy ? ' · ±' + Math.round(pos.coords.accuracy) + ' m' : ''));
+    }, function (err) {
+      state.geoNote = err && err.code === 1
+        ? 'Location is blocked — allow it in the browser to geotag photos.'
+        : 'Location unavailable — photos upload without a geotag.';
+      setGeoLine(state.geoNote);
+    }, { enableHighAccuracy: true, timeout: 9000, maximumAge: 60000 });
   }
 
   function renderPhotos() {
     var grid = $('#photoGrid');
     if (!grid) return;
-    grid.innerHTML = state.photos.map(function (p, i) {
-      return '<div class="photo"><img alt="Site photo ' + (i + 1) + '" src="' + p.dataUrl + '">' +
-        '<button type="button" data-drop-photo="' + i + '" aria-label="Remove photo">✕</button></div>';
-    }).join('') + (state.photos.length < MAX_PHOTOS
-      ? '<label class="photo-add">Add<input id="photoInput" type="file" accept="image/*" capture="environment" hidden></label>'
-      : '');
-    var input = $('#photoInput');
-    if (input) input.addEventListener('change', onPhotoPicked);
+    var empty = state.photos.length
+      ? ''
+      : '<div class="shot-empty"><b>No photo yet</b><span>Tap “Take photo” to photograph the cleaned panels.</span></div>';
+    grid.innerHTML = empty + state.photos.map(function (p, i) {
+      var labels = ['After', 'Before', 'Site', 'Issue'].map(function (l) {
+        return '<option' + (p.label === l ? ' selected' : '') + '>' + l + '</option>';
+      }).join('');
+      return '<div class="shot">' +
+        '<button type="button" class="shot-img" data-view-photo="' + i + '" aria-label="View photo">' +
+          '<img alt="Site photo ' + (i + 1) + '" src="' + p.dataUrl + '"></button>' +
+        '<select data-photo-label="' + i + '" aria-label="Photo type">' + labels + '</select>' +
+        '<button type="button" class="shot-x" data-drop-photo="' + i + '" aria-label="Remove photo">✕</button>' +
+        '<span class="shot-geo' + (p.geo ? '' : ' off') + '">' + (p.geo ? 'GPS' : 'No GPS') + '</span>' +
+        '</div>';
+    }).join('');
   }
 
   function onPhotoPicked(ev) {
-    var file = ev.target.files && ev.target.files[0];
-    if (!file) return;
-    toast('Preparing photo…');
-    compress(file).then(function (dataUrl) {
-      state.photos.push({ label: 'Site', caption: '', dataUrl: dataUrl });
-      renderPhotos();
-    }).catch(function () {
-      toast('That photo could not be read.', 'bad');
-    });
+    var input = ev.target;
+    var file = input.files && input.files[0];
+    if (file) {
+      toast('Preparing photo…');
+      var geo = state.geo;
+      compress(file, geo).then(function (dataUrl) {
+        state.photos.push({ label: 'After', caption: '', dataUrl: dataUrl, geo: geo || null });
+        renderPhotos();
+        toast('Photo added', 'good');
+      }).catch(function () {
+        toast('That photo could not be read.', 'bad');
+      });
+    }
+    try { input.value = ''; } catch (_) {}
   }
 
-  function compress(file) {
+  function compress(file, geo) {
     return new Promise(function (resolve, reject) {
       var url = URL.createObjectURL(file);
       var img = new Image();
@@ -662,7 +1000,9 @@
         var canvas = document.createElement('canvas');
         canvas.width = Math.round(img.width * scale);
         canvas.height = Math.round(img.height * scale);
-        canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+        var ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        stampPhoto(canvas, geo);
         var quality = 0.72;
         var out = canvas.toDataURL('image/jpeg', quality);
         while (out.length > 320000 && quality > 0.3) {
@@ -676,6 +1016,30 @@
       img.onerror = function () { URL.revokeObjectURL(url); reject(new Error('unreadable')); };
       img.src = url;
     });
+  }
+
+  /* The geotag lives in the pixels, not only in the database: the photo that
+     reaches the office already says where and when it was taken. */
+  function stampPhoto(canvas, geo) {
+    try {
+      var ctx = canvas.getContext('2d');
+      var w = canvas.width;
+      var fs = Math.max(11, Math.round(w * 0.026));
+      var lines = ['KTM FIELD · ' + new Date().toLocaleString()];
+      lines.push(geo
+        ? 'GPS ' + geo.lat.toFixed(5) + ', ' + geo.lng.toFixed(5) + (geo.accuracy ? '  ±' + Math.round(geo.accuracy) + ' m' : '')
+        : 'GPS not available');
+      var pad = Math.round(fs * 0.7);
+      var lineH = Math.round(fs * 1.4);
+      var boxH = lineH * lines.length + pad * 2;
+      ctx.fillStyle = 'rgba(6, 12, 24, 0.62)';
+      ctx.fillRect(0, canvas.height - boxH, w, boxH);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '700 ' + fs + 'px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+      lines.forEach(function (line, i) {
+        ctx.fillText(line, pad, canvas.height - boxH + pad + fs + i * lineH);
+      });
+    } catch (_) { /* a browser without canvas text still keeps the raw photo */ }
   }
 
   function renderHoldForm() {
@@ -697,7 +1061,7 @@
       return Promise.resolve();
     }
     return api('/amc/work', { method: 'POST', body: payload }).then(function () {
-      toast('Saved', 'good');
+      toast(payload.kind === 'complete' ? 'Cleaned — saved for the office' : 'Saved', 'good');
       closeSheet();
       return load();
     }).catch(function (err) {
@@ -747,7 +1111,7 @@
 
   function startOrResume(kind) {
     var t = state.current;
-    submitWork({ taskId: t.id, kind: kind, workDate: todayISO() }, kind === 'start' ? 'Started ' + t.siteName : 'Resumed ' + t.siteName)
+    submitWork({ taskId: t.id, kind: kind, workDate: todayISO() }, kind === 'start' ? 'Started ' + siteNameOf(t) : 'Resumed ' + siteNameOf(t))
       .catch(function () {});
   }
 
@@ -758,8 +1122,8 @@
       checklist[sel.getAttribute('data-chk')] = sel.value;
     });
     var note = ($('#workNote') && $('#workNote').value || '').trim();
-    if (state.photos.length === 0 && !note) {
-      toast('Add a photo or a short note before closing the visit.', 'bad');
+    if (!state.photos.length) {
+      toast('Take at least one photo of the cleaned site before closing it.', 'bad');
       return;
     }
     submitWork({
@@ -768,15 +1132,16 @@
       workDate: todayISO(),
       note: note,
       checklist: checklist,
+      geo: state.geo || null,
       photos: state.photos
-    }, 'Completed ' + t.siteName).catch(function () {});
+    }, 'Cleaned ' + siteNameOf(t)).catch(function () {});
   }
 
   function submitHold() {
     var t = state.current;
     var reason = ($('#holdReason') && $('#holdReason').value || '').trim();
     if (!reason) { toast('Write why the visit is on hold.', 'bad'); return; }
-    submitWork({ taskId: t.id, kind: 'hold', workDate: todayISO(), holdReason: reason }, 'On hold · ' + t.siteName)
+    submitWork({ taskId: t.id, kind: 'hold', workDate: todayISO(), holdReason: reason }, 'On hold · ' + siteNameOf(t))
       .catch(function () {});
   }
 
@@ -833,6 +1198,16 @@
       });
     });
 
+    $('#notifBtn').addEventListener('click', openNotifs);
+    $('#notif').addEventListener('click', function (ev) {
+      if (ev.target.closest('[data-close]')) { closeNotifs(); return; }
+      var row = ev.target.closest('[data-notif-task]');
+      if (!row) return;
+      var id = row.getAttribute('data-notif-task');
+      closeNotifs();
+      openTaskById(id);
+    });
+
     $('#siteSearch').addEventListener('input', function (ev) {
       state.siteQuery = ev.target.value || '';
       renderSites();
@@ -849,12 +1224,27 @@
       if (siteCard) { openSite(siteCard.getAttribute('data-site')); return; }
       var card = ev.target.closest('[data-task]');
       if (!card) return;
-      var task = state.tasks.find(function (t) { return t.id === card.getAttribute('data-task'); });
-      if (task) openSheet(task);
+      openTaskById(card.getAttribute('data-task'));
     });
 
     $('#sheet').addEventListener('click', function (ev) {
       if (ev.target.closest('[data-close]')) { closeSheet(); return; }
+      var shot = ev.target.closest('[data-view-photo]');
+      if (shot) {
+        var idx = Number(shot.getAttribute('data-view-photo'));
+        var inForm = shot.closest('#photoGrid');
+        if (inForm) {
+          var p = state.photos[idx];
+          if (p) openPhotoView(p.dataUrl, (p.label || 'Site') + ' · ' + (p.geo ? 'geotagged' : 'no geotag'), p.geo);
+        } else if (state.current) {
+          var photo = photosFor(state.current.id)[idx];
+          if (photo) {
+            openPhotoView(photo.dataUrl, (photo.label || 'Photo') + ' · ' + kindLabel(photo.entry.kind) + ' · ' +
+              (photo.entry.byName || '') + ' · ' + dayMonth(photo.entry.workDate || localDateOf(photo.entry.at)), photo.geo);
+          }
+        }
+        return;
+      }
       var drop = ev.target.closest('[data-drop-photo]');
       if (drop) {
         state.photos.splice(Number(drop.getAttribute('data-drop-photo')), 1);
@@ -871,6 +1261,16 @@
       else if (act === 'complete') renderCompleteForm();
       else if (act === 'submit-complete') submitComplete();
       else if (act === 'submit-hold') submitHold();
+    });
+    $('#sheet').addEventListener('change', function (ev) {
+      var sel = ev.target.closest('[data-photo-label]');
+      if (!sel) return;
+      var i = Number(sel.getAttribute('data-photo-label'));
+      if (state.photos[i]) state.photos[i].label = sel.value;
+    });
+
+    $('#photoView').addEventListener('click', function (ev) {
+      if (ev.target.closest('[data-photo-close]')) closePhotoView();
     });
 
     syncInstallCard();
@@ -906,10 +1306,13 @@
     window.addEventListener('online', function () { updateNet(); flushQueue(); });
     window.addEventListener('offline', function () { updateNet(); });
     document.addEventListener('keydown', function (ev) {
-      if (ev.key === 'Escape' && !$('#siteSheet').hidden) { closeSite(); return; }
-      if (ev.key === 'Escape' && !$('#profile').hidden) { closeProfile(); return; }
-      if (ev.key === 'Escape' && !$('#installHelp').hidden) { closeInstallHelp(); return; }
-      if (ev.key === 'Escape' && !$('#sheet').hidden) closeSheet();
+      if (ev.key !== 'Escape') return;
+      if (!$('#photoView').hidden) { closePhotoView(); return; }
+      if (!$('#notif').hidden) { closeNotifs(); return; }
+      if (!$('#siteSheet').hidden) { closeSite(); return; }
+      if (!$('#profile').hidden) { closeProfile(); return; }
+      if (!$('#installHelp').hidden) { closeInstallHelp(); return; }
+      if (!$('#sheet').hidden) closeSheet();
     });
   }
 

@@ -439,6 +439,7 @@ CREATE TABLE IF NOT EXISTS amc_tasks (
   site_id         TEXT NOT NULL REFERENCES amc_contracts(id) ON DELETE CASCADE,
   task_type       TEXT NOT NULL DEFAULT 'Visit' CHECK (task_type IN ('Visit', 'Cleaning')),
   planned_date    TEXT NOT NULL,
+  planned_time    TEXT NOT NULL DEFAULT '',
   assignee_id     TEXT NOT NULL DEFAULT '',
   assignee_name   TEXT NOT NULL DEFAULT '',
   status          TEXT NOT NULL DEFAULT 'Scheduled' CHECK (status IN ('Scheduled', 'In progress', 'Hold', 'Done')),
