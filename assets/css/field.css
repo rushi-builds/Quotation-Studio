@@ -109,14 +109,14 @@ input:focus, select:focus, textarea:focus {
   background: var(--ink); color: #fff;
 }
 .topbar .brand-sub { color: #C9D5E8; }
+/* Just the person's circle in the bar; the name lives in the card it opens. */
 .user-chip {
-  display: flex; align-items: center; gap: 8px; max-width: 58%;
-  background: rgba(255, 255, 255, .1); border: 1px solid rgba(255, 255, 255, .16);
-  color: #fff; border-radius: 999px; padding: 4px 12px 4px 4px; font-size: 13px;
+  display: flex; align-items: center; justify-content: center; flex: none;
+  background: rgba(255, 255, 255, .1); border: 1px solid rgba(255, 255, 255, .2);
+  color: #fff; border-radius: 50%; padding: 3px;
 }
-.user-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .avatar {
-  width: 30px; height: 30px; flex: none; border-radius: 50%; overflow: hidden;
+  width: 32px; height: 32px; flex: none; border-radius: 50%; overflow: hidden;
   display: grid; place-items: center; background: var(--av, #F2811D); color: #fff;
   font-size: 12px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase;
 }

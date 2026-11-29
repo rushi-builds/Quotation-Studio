@@ -67,8 +67,8 @@
   }
   function paintUser() {
     var u = state.user || {};
-    $('#userName').textContent = u.name || 'Signed in';
     paintAvatar($('#userAvatar'), u);
+    $('#userChip').setAttribute('aria-label', (u.name || 'Signed in') + ' — profile and settings');
   }
 
   var state = {
