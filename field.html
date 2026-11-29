@@ -72,6 +72,17 @@
     <button class="tab" data-tab="sites" role="tab">All sites</button>
   </nav>
 
+  <section id="notif" class="notif-panel" hidden aria-label="Notifications">
+    <header class="notif-head">
+      <div>
+        <b>Notifications</b>
+        <span id="notifSub" class="muted">Due dates, new jobs and cleanings</span>
+      </div>
+      <button class="icon-btn" type="button" data-close aria-label="Close notifications">✕</button>
+    </header>
+    <div id="notifBody" class="notif-list"></div>
+  </section>
+
   <section id="installCard" class="install" hidden>
     <div class="install-txt">
       <b>Install KTM Field</b>
@@ -125,20 +136,6 @@
     </header>
     <div id="siteBody" class="sheet-body"></div>
     <footer id="siteActions" class="sheet-actions"></footer>
-  </div>
-</div>
-
-<div id="notif" class="sheet" hidden>
-  <div class="sheet-bg" data-close></div>
-  <div class="sheet-card" role="dialog" aria-modal="true" aria-labelledby="notifTitle">
-    <header class="sheet-head">
-      <div>
-        <h2 id="notifTitle">Notifications</h2>
-        <p id="notifSub" class="muted">Due dates, new jobs and cleanings</p>
-      </div>
-      <button class="icon-btn" type="button" data-close aria-label="Close">✕</button>
-    </header>
-    <div id="notifBody" class="sheet-body"></div>
   </div>
 </div>
 

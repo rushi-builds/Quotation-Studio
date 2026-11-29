@@ -626,11 +626,14 @@
 
   function openNotifs() {
     renderNotifications();
-    $('#notif').hidden = false;
+    var panel = $('#notif');
+    panel.hidden = false;
     markSeen(notifItems().map(function (i) { return i.key; }));
     renderNotifications();
+    try { panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); } catch (_) {}
   }
   function closeNotifs() { $('#notif').hidden = true; }
+  function toggleNotifs() { if ($('#notif').hidden) openNotifs(); else closeNotifs(); }
 
   /* ---------- network state ---------- */
   function setOffline(offline) {
@@ -885,7 +888,7 @@
       var value = disabled ? 'N/A (Visit only)' : 'Checked – OK';
       var opts = disabled
         ? '<option>N/A (Visit only)</option>'
-        : ['Checked – OK', 'Cleaned', 'Issue found'].map(function (o) {
+        : ['Checked – OK', 'Cleaned', 'Under review', 'Issue found'].map(function (o) {
             return '<option>' + o + '</option>';
           }).join('');
       return '<div class="check-row"><span>' + esc(item[1]) + '</span>' +
@@ -901,10 +904,10 @@
           '<label class="btn ghost small shot-btn">Take photo<input id="photoCam" type="file" accept="image/*" capture="environment" hidden></label>' +
           '<label class="btn ghost small shot-btn">Gallery<input id="photoGal" type="file" accept="image/*" hidden></label>' +
         '</div>' +
-        '<p class="muted">At least one photo of the cleaned panels is needed to close the visit. The phone location and time are stamped on the picture, and the dashboard keeps both.</p>' +
+        '<p class="hint">1 photo needed · GPS and time are added automatically.</p>' +
       '</div>' +
-      '<div class="field"><span>Work note</span>' +
-      '<textarea id="workNote" placeholder="What was cleaned, water used, parts changed, anything the office should know"></textarea></div>';
+      '<div class="field"><span>Work note <em class="opt">(optional)</em></span>' +
+      '<textarea id="workNote" placeholder="Any note…"></textarea></div>';
 
     renderPhotos();
     setGeoLine(state.geoNote || 'Getting the site location…');
@@ -1194,11 +1197,12 @@
         document.querySelectorAll('.tab').forEach(function (t) { t.classList.remove('on'); });
         tab.classList.add('on');
         state.tab = tab.getAttribute('data-tab');
+        closeNotifs();
         render();
       });
     });
 
-    $('#notifBtn').addEventListener('click', openNotifs);
+    $('#notifBtn').addEventListener('click', toggleNotifs);
     $('#notif').addEventListener('click', function (ev) {
       if (ev.target.closest('[data-close]')) { closeNotifs(); return; }
       var row = ev.target.closest('[data-notif-task]');

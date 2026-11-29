@@ -427,17 +427,35 @@ input[readonly] { background: #F6F8FC; color: var(--muted); }
 .due-note.due-soon { background: var(--info-bg); color: #24508F; }
 .done-line { text-align: center; font-size: 13px; color: var(--good); font-weight: 700; }
 
-/* bell in the bar */
+/* bell in the bar: just the icon, no ring behind it */
 .bell {
-  position: relative; width: 40px; height: 40px; flex: none; border-radius: 50%;
-  border: 1px solid rgba(255, 255, 255, .2); background: rgba(255, 255, 255, .1);
-  color: #fff; display: grid; place-items: center; padding: 0;
+  position: relative; width: 30px; height: 40px; flex: none; border: 0; padding: 0;
+  background: none; color: #EAF0F9; display: grid; place-items: center;
 }
+.bell svg { width: 21px; height: 21px; display: block; }
 .bell-badge {
-  position: absolute; top: -2px; right: -2px; min-width: 18px; height: 18px;
-  border-radius: 999px; background: var(--brand); color: #fff; font-size: 10px;
-  font-weight: 800; display: grid; place-items: center; padding: 0 4px;
-  border: 2px solid var(--ink);
+  position: absolute; top: 1px; right: -3px; min-width: 16px; height: 16px;
+  border-radius: 999px; background: var(--brand); color: #fff; font-size: 9.5px;
+  font-weight: 800; display: grid; place-items: center; padding: 0 3px;
+  line-height: 1;
+}
+
+/* notifications open in place, under the tabs, not over the whole screen */
+.notif-panel {
+  margin: 12px 16px 0; max-width: 620px; padding: 14px;
+  background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
+  box-shadow: var(--shadow); display: grid; gap: 10px;
+}
+@media (min-width: 720px) { .notif-panel { margin-inline: auto; } }
+.notif-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.notif-head b { display: block; font-size: 15px; }
+.notif-head .muted { font-size: 12px; }
+.notif-head .icon-btn { width: 30px; height: 30px; font-size: 12px; }
+.notif-list { display: grid; gap: 8px; }
+.hint { font-size: 12px; color: var(--muted); }
+.field > span em.opt {
+  font-style: normal; font-weight: 600; text-transform: none;
+  letter-spacing: 0; color: var(--muted);
 }
 
 /* notification rows */
