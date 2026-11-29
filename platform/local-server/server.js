@@ -27,6 +27,26 @@ const DATA_DIR = process.env.QS_DATA_DIR
 const DB_PATH = path.join(DATA_DIR, 'db.json');
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || '0.0.0.0';
+/* Google write access is set up once by dropping a service-account JSON into
+   platform/local-server/secrets/ (gitignored). Reading it at boot keeps the
+   sheet push working after a restart without exporting env vars by hand. */
+(function loadServiceAccountFile() {
+  if (process.env.GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON) return;
+  const candidates = [
+    process.env.GOOGLE_DRIVE_SERVICE_ACCOUNT_FILE,
+    path.join(__dirname, 'secrets', 'google-service-account.json')
+  ].filter(Boolean);
+  for (const file of candidates) {
+    try {
+      const raw = fs.readFileSync(file, 'utf8');
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.client_email && parsed.private_key) {
+        process.env.GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON = raw;
+        return;
+      }
+    } catch (_) { /* no file, or not a service-account key yet */ }
+  }
+})();
 const assistantModule = import('../gemini.mjs');
 const workspaceModule = import('../workspace-access.mjs');
 const feedbackModule = import('../proposal-feedback.mjs');
@@ -1227,6 +1247,7 @@ const MIME = {
   '.js': 'application/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
@@ -1722,7 +1743,10 @@ function publicAmcTask(t, siteLookup, workByTask, todayStr) {
     updatedAt: t.updated_at,
     isOverdue,
     photosCount,
-    entries
+    entries: entries.map((e) => Object.assign({}, e, {
+      photos: [],
+      photoCount: Array.isArray(e.photos) ? e.photos.length : 0
+    }))
   };
 }
 function publicAmcAudit(a) {
@@ -2475,6 +2499,10 @@ function safePath(urlPath) {
 const PUBLIC_HTML = new Set([
   'index.html', 'dashboard.html', 'quotation.html', 'portal.html',
   'share.html', 'gallery.html', 'oauth-complete.html',
+  /* Field app for site engineers: same session and API as the dashboard, made
+     to be installed on a phone. Its manifest and service worker are root files
+     because a PWA may only control the origin it is served from. */
+  'field.html', 'manifest.webmanifest', 'sw.js',
   /* Design preview of the customer feedback form. Noindex, inert (its own
      script mounts it with preview: true) and mounted on the static hosts, so
      the local server serves it too - otherwise the only way to look at the
@@ -2490,7 +2518,7 @@ function devRoutesEnabled() {
 }
 function isPublicPath(urlPath) {
   const clean = String(urlPath || '').split('?')[0];
-  if (clean === '/' || clean === '/dashboard') return true;
+  if (clean === '/' || clean === '/dashboard' || clean === '/field') return true;
   if (clean.startsWith('/assets/')) return true;
   if (clean.startsWith('/platform/data/gallery/')) return false;
   if (clean.startsWith('/tmp/bag-reference/')) return devRoutesEnabled();
@@ -3949,11 +3977,16 @@ async function handleApi(req, res, url) {
         }
         return true;
       });
+      /* Photos stay out of the list payload (see the Worker); the timeline loads them per task. */
+      const listWorkEntries = bundle.workEntries.map((e) => Object.assign({}, e, {
+        photos: [],
+        photoCount: Array.isArray(e.photos) ? e.photos.length : 0
+      }));
       return sendJson(res, 200, {
         contracts,
         sites: contracts,
         tasks: bundle.tasks,
-        workEntries: bundle.workEntries,
+        workEntries: listWorkEntries,
         auditLogs: bundle.auditLogs,
         engineers: bundle.engineers,
         summary: bundle.summary,
@@ -4205,9 +4238,13 @@ async function handleApi(req, res, url) {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(plannedDate)) return sendJson(res, 400, { error: 'Enter a valid planned date (YYYY-MM-DD).' });
       const assigneeId = String(body.assigneeId || body.assignedTo || '').trim().slice(0, 80);
       let assigneeName = String(body.assigneeName || body.assignedName || '').trim().slice(0, 120);
-      if (assigneeId && !assigneeName) {
+      if (assigneeId) {
+        /* The name always comes from the users table; the browser cannot nominate someone else. */
         const eng = (db.users || []).find((u) => u.id === assigneeId);
-        if (eng && eng.name) assigneeName = eng.name;
+        if (!eng) return sendJson(res, 400, { error: 'The selected team member was not found.' });
+        if (Number(eng.disabled || 0) === 1) return sendJson(res, 400, { error: eng.name + ' is deactivated and cannot be assigned work.' });
+        if (roleRank(permissionRole(eng)) < roleRank('sales')) return sendJson(res, 400, { error: eng.name + ' has view-only access, so field work cannot be assigned to them.' });
+        assigneeName = eng.name;
       }
       if (!assigneeName) assigneeName = 'Unassigned';
       const ts = nowISO();
@@ -4259,7 +4296,13 @@ async function handleApi(req, res, url) {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(plannedDate)) return sendJson(res, 400, { error: 'Enter a valid planned date (YYYY-MM-DD).' });
       const assigneeId = body.assigneeId !== undefined ? String(body.assigneeId || '').trim().slice(0, 80) : t.assignee_id;
       let assigneeName = body.assigneeName !== undefined ? String(body.assigneeName || '').trim().slice(0, 120) : t.assignee_name;
-      if (assigneeId && !assigneeName) {
+      if (assigneeId && assigneeId !== t.assignee_id) {
+        const eng = (db.users || []).find((u) => u.id === assigneeId);
+        if (!eng) return sendJson(res, 400, { error: 'The selected team member was not found.' });
+        if (Number(eng.disabled || 0) === 1) return sendJson(res, 400, { error: eng.name + ' is deactivated and cannot be assigned work.' });
+        if (roleRank(permissionRole(eng)) < roleRank('sales')) return sendJson(res, 400, { error: eng.name + ' has view-only access, so field work cannot be assigned to them.' });
+        assigneeName = eng.name;
+      } else if (assigneeId && !assigneeName) {
         const eng = (db.users || []).find((u) => u.id === assigneeId);
         if (eng && eng.name) assigneeName = eng.name;
       }
@@ -4303,6 +4346,20 @@ async function handleApi(req, res, url) {
       return sendJson(res, 200, { ok: true, tasks: bundle.tasks, summary: bundle.summary, auditLogs: bundle.auditLogs });
     }
 
+    if (parts[0] === 'amc' && parts[1] === 'work' && parts.length === 2 && method === 'GET') {
+      await ensureLocalAmcSeeded(db);
+      const taskId = String(url.searchParams.get('taskId') || '').trim();
+      const entryIds = String(url.searchParams.get('entryIds') || '')
+        .split(',').map((s) => s.trim()).filter(Boolean).slice(0, 40);
+      if (!taskId && !entryIds.length) return sendJson(res, 400, { error: 'Pass taskId or entryIds to load work photos.' });
+      const allEntries = db.amc_work_entries || [];
+      const picked = taskId
+        ? allEntries.filter((w) => w.task_id === taskId).sort((a, b) => String(a.at).localeCompare(String(b.at)))
+        : allEntries.filter((w) => entryIds.includes(w.id));
+      const siteMap = new Map((db.amc_contracts || []).map((r) => { const s = publicAmc(r); return [s.id, s]; }));
+      return sendJson(res, 200, { workEntries: picked.map((w) => publicAmcWorkEntry(w, siteMap)) });
+    }
+
     if (parts[0] === 'amc' && parts[1] === 'work' && parts.length === 2 && method === 'POST') {
       if (!canAmcWorkRecord && !canAmcTasksAssign) return sendJson(res, 403, { error: 'Your role or ARS policy cannot record field work updates.' });
       await ensureLocalAmcSeeded(db);
@@ -4323,10 +4380,15 @@ async function handleApi(req, res, url) {
       if (kind === 'start' && task.status !== 'Scheduled') return sendJson(res, 400, { error: 'Task can only be started from Scheduled state.' });
       if (kind === 'hold' && task.status !== 'In progress') return sendJson(res, 400, { error: 'Only an In progress task can be placed on Hold.' });
       if (kind === 'resume' && task.status !== 'Hold') return sendJson(res, 400, { error: 'Only a Hold task can be resumed.' });
+      if (kind === 'complete' && task.status !== 'In progress') {
+        return sendJson(res, 400, { error: task.status === 'Hold' ? 'Resume the work first, then mark it completed.' : 'Start the work first, then mark it completed.' });
+      }
       const holdReason = String(body.holdReason || '').trim().slice(0, 400);
       if (kind === 'hold' && !holdReason) return sendJson(res, 400, { error: 'Please specify a reason when placing a site visit on Hold.' });
       const workDate = String(body.workDate || nowISO().slice(0, 10)).slice(0, 20);
       if (!/^\d{4}-\d{2}-\d{2}$/.test(workDate)) return sendJson(res, 400, { error: 'Invalid work date (YYYY-MM-DD).' });
+      /* 36 hours of slack so an IST date that is already "tomorrow" in UTC is still accepted. */
+      if (workDate > new Date(Date.now() + 36 * 3600e3).toISOString().slice(0, 10)) return sendJson(res, 400, { error: 'Work date cannot be in the future.' });
       const note = String(body.note || '').trim().slice(0, 1500);
       let checklist = {};
       if (kind === 'complete') {
@@ -4352,9 +4414,9 @@ async function handleApi(req, res, url) {
         if (!/^data:image\/(?:jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(dUrl)) {
           return sendJson(res, 400, { error: 'Site photos must be valid PNG, JPG, or WebP images.' });
         }
-        if (dUrl.length > 650000) return sendJson(res, 413, { error: 'Each compressed site photo must stay under ~450 KB.' });
+        if (dUrl.length > 480000) return sendJson(res, 413, { error: 'Each compressed site photo must stay under ~350 KB.' });
         totalPhotoChars += dUrl.length;
-        if (totalPhotoChars > 2200000) return sendJson(res, 413, { error: 'Total photo attachment size per entry must stay under 1.6 MB.' });
+        if (totalPhotoChars > 1500000) return sendJson(res, 413, { error: 'Total photo attachment size per entry must stay under about 1.1 MB.' });
         cleanPhotos.push({
           label: ['Before', 'After', 'Issue', 'Site'].includes(p.label) ? p.label : 'Site',
           caption: String(p.caption || '').trim().slice(0, 120),
@@ -6509,8 +6571,9 @@ function serveStatic(req, res, urlPath) {
     return send(res, 404, 'Not found', { 'Content-Type': 'text/plain; charset=utf-8' });
   }
   let rel = urlPath === '/' ? '/index.html' : urlPath;
-  /* dashboard pretty path */
+  /* dashboard & field app pretty paths */
   if (rel === '/dashboard') rel = '/dashboard.html';
+  if (rel === '/field') rel = '/field.html';
   const full = safePath(rel);
   if (!full) return send(res, 400, 'Bad path');
   fs.stat(full, (err, st) => {

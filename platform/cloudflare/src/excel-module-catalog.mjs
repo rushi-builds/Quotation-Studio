@@ -898,14 +898,18 @@ export function parseAmcWorkbook(input) {
 
   const h = headerMap(rows[headerIdx]);
   const cols = {
+    /* "Sr No" is only a row number. Treating it as a site code gave new records codes like "1". */
     code: column(h, "SITE CODE", ["CODE", "SITE ID"]),
     name: column(h, "SITE NAME", ["SITE", "NAME", "PLANT NAME", "PROJECT"]),
     customer: column(h, "CUSTOMER", ["CUSTOMER NAME", "CLIENT", "CLIENT NAME", "CONTACT PERSON"]),
     phone: column(h, "PHONE", ["MOBILE", "CONTACT", "PHONE NO", "MOBILE NO"]),
     location: column(h, "LOCATION", ["CITY", "ADDRESS", "AREA"]),
     kw: column(h, "CAPACITY (KWP)", ["CAPACITY KW", "CAPACITY", "KW", "KWP", "SYSTEM KW"]),
-    subsidy: column(h, "SUBSIDY", ["SUBSIDY TYPE"]),
+    subsidy: column(h, "SUBSIDY", ["SUBSIDY TYPE", "SUBSIDY NON SUBSIDY", "SUBSIDY/NON SUBSIDY"]),
     amc: column(h, "AMC STATUS", ["AMC", "CONTRACT STATUS", "STATUS"]),
+    /* The office's own sheet marks AMC with two tick columns, not a dedicated status cell. */
+    onlyVisit: column(h, "AMC ONLY VISIT", ["ONLY VISIT", "AMC ONLY VISITS"]),
+    cleaning: column(h, "AMC MODULE CLEANING", ["MODULE CLEANING", "AMC CLEANING"]),
     start: column(h, "AMC START", ["START DATE", "AMC START DATE"]),
     end: column(h, "AMC END", ["END DATE", "AMC END DATE"]),
     scope: column(h, "SERVICE SCOPE", ["SCOPE", "PLAN", "PLAN TYPE"]),
@@ -932,6 +936,11 @@ export function parseAmcWorkbook(input) {
     const capKw = typeof rawKw === "number" && Number.isFinite(rawKw)
       ? String(Math.round(rawKw * 1000) / 1000)
       : textCell(rawKw);
+    /* "AMC (Only Visit)" / "AMC (Module Cleaning)" ticks provide AMC evidence when
+       an explicit AMC Status / Service Scope column is absent or blank. */
+    const markOnlyVisit = cols.onlyVisit >= 0 && textCell(r[cols.onlyVisit]) !== "";
+    const markCleaning = cols.cleaning >= 0 && textCell(r[cols.cleaning]) !== "";
+    const amcMark = markOnlyVisit || markCleaning;
     sites.push({
       id: cols.id >= 0 ? textCell(r[cols.id]) : "",
       siteCode: cols.code >= 0 ? textCell(r[cols.code]).toUpperCase() : "",
@@ -940,11 +949,14 @@ export function parseAmcWorkbook(input) {
       phone: cols.phone >= 0 ? textCell(r[cols.phone]).slice(0, 40) : "",
       location: cols.location >= 0 ? textCell(r[cols.location]).slice(0, 120) : "",
       capacityKw: capKw.slice(0, 40),
-      subsidy: cols.subsidy >= 0 ? normalizeAmcSubsidy(r[cols.subsidy]) : "Non-subsidy",
-      amcStatus: cols.amc >= 0 ? normalizeAmcStatusLabel(r[cols.amc]) : "No AMC",
+      /* Keep blank subsidy cells blank so an import never overwrites a known value with "Non-subsidy". */
+      subsidy: cols.subsidy >= 0 && textCell(r[cols.subsidy]) ? normalizeAmcSubsidy(r[cols.subsidy]) : "",
+      amcStatus: cols.amc >= 0 && textCell(r[cols.amc]) ? normalizeAmcStatusLabel(r[cols.amc])
+        : (amcMark ? "Active" : "No AMC"),
       startDate: cols.start >= 0 ? cleanDateCell(r[cols.start]) : "",
       endDate: cols.end >= 0 ? cleanDateCell(r[cols.end]) : "",
-      serviceScope: cols.scope >= 0 ? normalizeAmcScope(r[cols.scope]) : "Not confirmed",
+      serviceScope: cols.scope >= 0 && textCell(r[cols.scope]) ? normalizeAmcScope(r[cols.scope])
+        : (markCleaning ? "Cleaning + Visit" : markOnlyVisit ? "Only visit – No cleaning" : "Not confirmed"),
       visitFreq: cols.freq >= 0 ? normalizeAmcFreq(r[cols.freq]) : "Not set",
       lastServiceAt: cols.lastVisit >= 0 ? cleanDateCell(r[cols.lastVisit]) : "",
       nextServiceAt: cols.nextVisit >= 0 ? cleanDateCell(r[cols.nextVisit]) : "",

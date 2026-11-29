@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="KTM Field">
+  <rect width="128" height="128" rx="28" fill="#0f1b2d"/>
+  <path d="M22 44v40M22 64l18-20M22 64l18 20" stroke="#ecb34d" stroke-width="8" stroke-linecap="round" fill="none"/>
+  <path d="M56 84V44l10 14 10-14v40" stroke="#ffffff" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  <path d="M92 44h16M100 44v40" stroke="#ffffff" stroke-width="8" stroke-linecap="round"/>
+</svg>
