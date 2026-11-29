@@ -5790,4 +5790,75 @@ html[data-theme="dark"] #settingsConnections .sc-availability {
   box-sizing: border-box;
 }
 
+/* Clean pure white System appearance override (kept inside dashboard.css so dashboard-pearl.css stays untouched) */
+html[data-appearance="system"] body.dashboard-concept {
+  --bg: #f8fafc;
+  --surface: #ffffff;
+  --surface-soft: #f8fafc;
+  --text: #0f172a;
+  --muted: #64748b;
+  --line: #e2e8f0;
+  --blue: #2563eb;
+  --radius: 18px;
+}
+html[data-appearance="system"] body.dashboard-concept .main {
+  --bg: #f8fafc;
+  --surface: #ffffff;
+  --surface-soft: #f8fafc;
+  --muted: #64748b;
+  --line: #e2e8f0;
+  --studio-glass: #ffffff;
+  --studio-glass-border: #e2e8f0;
+  --studio-glass-shadow: 0 1px 3px rgba(15, 23, 42, 0.04), 0 8px 24px rgba(15, 23, 42, 0.03);
+}
+html[data-appearance="system"] body.dashboard-concept .main::before {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.996) 0%, rgba(248, 250, 252, 0.996) 100%), url("../images/dash-hero-bg.jpg") right bottom / cover no-repeat;
+}
+html[data-appearance="system"] body.dashboard-concept .main::after {
+  display: none;
+  background: none;
+  animation: none;
+}
+html[data-appearance="system"] body.dashboard-concept .gbar {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+  -webkit-backdrop-filter: blur(1px);
+  backdrop-filter: blur(1px);
+}
+html[data-appearance="system"] body.dashboard-concept :is(.gsearch, .search-field) {
+  background: #f8fafc;
+  border-color: #e2e8f0;
+  box-shadow: none;
+}
+html[data-appearance="system"] body.dashboard-concept .main :is(.card, .hc, .kpis, .report-metric, .solar-hero) {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04), 0 8px 24px rgba(15, 23, 42, 0.03);
+  -webkit-backdrop-filter: blur(1px);
+  backdrop-filter: blur(1px);
+}
+html[data-appearance="system"] body.dashboard-concept .main .solar-hero {
+  border-radius: 22px;
+}
+html[data-appearance="system"] body.dashboard-concept .solar-hero::after {
+  display: none;
+}
+html[data-appearance="system"] body.dashboard-concept .solar-hero .sub,
+html[data-appearance="system"] body.dashboard-concept .datechip {
+  color: #64748b;
+}
+html[data-appearance="system"] body.dashboard-concept .hero-kicker {
+  background: #f8fafc;
+  color: #64748b;
+  border-color: #e2e8f0;
+}
+html[data-appearance="system"] body.dashboard-concept .main #panel-sales .gh-card,
+html[data-appearance="system"] body.dashboard-concept .main #panel-settings .sc-service {
+  background: #ffffff;
+  border-color: #e2e8f0;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
 
