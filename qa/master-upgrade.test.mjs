@@ -653,6 +653,19 @@ async function runBrowserSuite(origin) {
       (await page.locator('#amcFilterAmc').inputValue()) === 'Active');
     await page.selectOption('#amcFilterAmc', 'all');
 
+    // Subsidy filter & badges replace Plan filter
+    await page.selectOption('#amcFilterSubsidy', 'Subsidy');
+    const subsidyCount = await page.locator('#amcTableBody tr[data-amc-id]').count();
+    await page.selectOption('#amcFilterSubsidy', 'Non-subsidy');
+    const nonSubsidyCount = await page.locator('#amcTableBody tr[data-amc-id]').count();
+    await page.selectOption('#amcFilterSubsidy', 'all');
+    const freqUsesPlanWords = await page.evaluate(() => {
+      const cells = Array.from(document.querySelectorAll('#amcTableBody tr[data-amc-id] td:nth-child(4)'));
+      return cells.some((td) => /Comprehensive|Preventive/i.test(td.textContent || ''));
+    });
+    check('Subsidy filter & badges work cleanly and FREQ/TERM shows frequency instead of Plan labels',
+      subsidyCount === 29 && nonSubsidyCount === 51 && !freqUsesPlanWords);
+
     // Reports & Audit tab shows audit log entry
     await page.click('#amcTabReports');
     await page.waitForFunction(() => (document.getElementById('amcAuditBody')?.textContent || '').includes('Complete'));

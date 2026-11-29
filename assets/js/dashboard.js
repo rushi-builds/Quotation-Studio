@@ -4448,7 +4448,7 @@
     if (!body) return;
     const amcQ = ($('amcFilterAmc') && $('amcFilterAmc').value) || 'all';
     const statusQ = ($('amcFilterStatus') && $('amcFilterStatus').value) || '';
-    const planQ = ($('amcFilterPlan') && $('amcFilterPlan').value) || '';
+    const subsidyQ = ($('amcFilterSubsidy') && $('amcFilterSubsidy').value) || 'all';
     const q = (($('amcSearch') && $('amcSearch').value) || '').trim().toLowerCase();
     const filtered = amcContracts.filter((c) => {
       if (amcQ && amcQ !== 'all') {
@@ -4467,9 +4467,9 @@
           return false;
         }
       }
-      if (planQ && planQ !== 'all' && c.planType !== planQ) return false;
+      if (subsidyQ && subsidyQ !== 'all' && String(c.subsidy || 'Unknown') !== subsidyQ) return false;
       if (q) {
-        const hay = [c.siteCode, c.customerName, c.siteName, c.location, c.phone, c.capacityKw, c.assignedName, c.amcStatus, c.serviceScope, c.notes].join(' ').toLowerCase();
+        const hay = [c.siteCode, c.customerName, c.siteName, c.location, c.phone, c.capacityKw, c.subsidy, c.assignedName, c.amcStatus, c.serviceScope, c.notes].join(' ').toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -4501,16 +4501,24 @@
       const scopeHtml = amcSiteIsOnlyVisit(c)
         ? '<div class="amc-scope-pill is-visit-only">Only visit – No cleaning</div>'
         : (c.serviceScope ? '<div class="muted micro">' + escapeHtml(c.serviceScope) + '</div>' : '');
-      const freqText = c.visitFreq && c.visitFreq !== 'Not set' ? c.visitFreq : (c.planType || '—');
+      const freqSet = c.visitFreq && c.visitFreq !== 'Not set';
+      const freqHtml = freqSet
+        ? '<strong>' + escapeHtml(c.visitFreq) + '</strong>'
+        : '<span class="muted">Not set</span>';
       const term = (c.startDate || c.endDate)
         ? [c.startDate || '—', c.endDate || 'Ongoing'].join(' → ')
         : '— Ongoing';
       const nextService = c.nextServiceAt
         ? ('<span class="' + (isOverdue ? 'amc-overdue' : '') + '">' + escapeHtml(c.nextServiceAt) + (isOverdue ? ' · Overdue' : '') + '</span>')
         : '<span class="muted">Not scheduled</span>';
-      const codeBadge = c.siteCode ? '<div><span class="amc-code-chip">' + escapeHtml(c.siteCode) + '</span></div>' : '';
+      const subLabel = c.subsidy === 'Subsidy' ? 'Subsidy' : (c.subsidy === 'Non-subsidy' ? 'Non-subsidy' : 'Unknown');
+      const subCls = subLabel === 'Subsidy' ? 'is-subsidy' : (subLabel === 'Non-subsidy' ? 'is-nonsubsidy' : 'is-unknown');
+      const codeBadge = '<div class="amc-code-row">' +
+        (c.siteCode ? '<span class="amc-code-chip">' + escapeHtml(c.siteCode) + '</span>' : '') +
+        '<span class="amc-sub-chip ' + subCls + '">' + escapeHtml(subLabel) + '</span>' +
+        '</div>';
       const missingTag = c.missingDetails ? ' <span class="amc-missing-pill">Missing details</span>' : '';
-      const locSub = c.location || c.subsidy || '';
+      const locSub = c.location || '';
 
       const histList = amcSiteHistoryEntries(c);
       const histCount = Math.max(histList.length, Number(c.visitCount || 0));
@@ -4547,7 +4555,7 @@
         '</td>' +
         '<td><div><strong>' + escapeHtml(cap) + '</strong></div>' + (locSub ? '<div class="muted micro">' + escapeHtml(locSub) + '</div>' : '') + '</td>' +
         '<td><span class="amc-status-badge ' + statusBadgeCls + '"><i class="amc-badge-dot" aria-hidden="true"></i>' + escapeHtml(amcLbl) + '</span>' + scopeHtml + '</td>' +
-        '<td class="micro"><div><strong>' + escapeHtml(freqText) + '</strong></div><div class="muted">' + escapeHtml(term) + '</div></td>' +
+        '<td class="micro"><div>' + freqHtml + '</div><div class="muted">' + escapeHtml(term) + '</div></td>' +
         '<td>' + nextService + '</td>' +
         '<td>' + (c.assignedName ? escapeHtml(c.assignedName) : '<span class="muted" style="font-style:italic;">Unassigned</span>') + '</td>' +
         '<td class="amc-last-cleaned-cell">' + lastCleanedHtml + histBtn + histPopover + '</td>' +
@@ -5404,7 +5412,7 @@
       if ($('amcSearch')) $('amcSearch').value = '';
       if ($('amcFilterAmc')) $('amcFilterAmc').value = 'all';
       if ($('amcFilterStatus')) $('amcFilterStatus').value = 'all';
-      if ($('amcFilterPlan')) $('amcFilterPlan').value = 'all';
+      if ($('amcFilterSubsidy')) $('amcFilterSubsidy').value = 'all';
     };
     const bindKpiCard = (id, fn) => {
       const el = $(id);
@@ -5443,7 +5451,7 @@
     $('amcSave')?.addEventListener('click', saveAmcDialog);
     $('amcSearch')?.addEventListener('input', renderAmcTable);
     $('amcFilterAmc')?.addEventListener('change', renderAmcTable);
-    $('amcFilterPlan')?.addEventListener('change', renderAmcTable);
+    $('amcFilterSubsidy')?.addEventListener('change', renderAmcTable);
     $('amcFilterStatus')?.addEventListener('change', renderAmcTable);
     $('amcTaskSearch')?.addEventListener('input', renderAmcTasks);
     $('amcTaskFilterType')?.addEventListener('change', renderAmcTasks);
