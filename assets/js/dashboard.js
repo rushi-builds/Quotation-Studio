@@ -4501,22 +4501,13 @@
       const scopeHtml = amcSiteIsOnlyVisit(c)
         ? '<div class="amc-scope-pill is-visit-only">Only visit – No cleaning</div>'
         : (c.serviceScope ? '<div class="muted micro">' + escapeHtml(c.serviceScope) + '</div>' : '');
-      const freqSet = c.visitFreq && c.visitFreq !== 'Not set';
-      const freqHtml = freqSet
-        ? '<strong>' + escapeHtml(c.visitFreq) + '</strong>'
-        : '<span class="muted">Not set</span>';
-      const term = (c.startDate || c.endDate)
-        ? [c.startDate || '—', c.endDate || 'Ongoing'].join(' → ')
-        : '— Ongoing';
+      const subLabel = c.subsidy === 'Subsidy' ? 'Subsidy' : (c.subsidy === 'Non-subsidy' ? 'Non-subsidy' : 'Unknown');
+      const subCls = subLabel === 'Subsidy' ? 'is-subsidy' : (subLabel === 'Non-subsidy' ? 'is-nonsubsidy' : 'is-unknown');
+      const subsidyHtml = '<span class="amc-sub-chip ' + subCls + '">' + escapeHtml(subLabel) + '</span>';
       const nextService = c.nextServiceAt
         ? ('<span class="' + (isOverdue ? 'amc-overdue' : '') + '">' + escapeHtml(c.nextServiceAt) + (isOverdue ? ' · Overdue' : '') + '</span>')
         : '<span class="muted">Not scheduled</span>';
-      const subLabel = c.subsidy === 'Subsidy' ? 'Subsidy' : (c.subsidy === 'Non-subsidy' ? 'Non-subsidy' : 'Unknown');
-      const subCls = subLabel === 'Subsidy' ? 'is-subsidy' : (subLabel === 'Non-subsidy' ? 'is-nonsubsidy' : 'is-unknown');
-      const codeBadge = '<div class="amc-code-row">' +
-        (c.siteCode ? '<span class="amc-code-chip">' + escapeHtml(c.siteCode) + '</span>' : '') +
-        '<span class="amc-sub-chip ' + subCls + '">' + escapeHtml(subLabel) + '</span>' +
-        '</div>';
+      const codeBadge = c.siteCode ? '<div><span class="amc-code-chip">' + escapeHtml(c.siteCode) + '</span></div>' : '';
       const missingTag = c.missingDetails ? ' <span class="amc-missing-pill">Missing details</span>' : '';
       const locSub = c.location || '';
 
@@ -4555,7 +4546,7 @@
         '</td>' +
         '<td><div><strong>' + escapeHtml(cap) + '</strong></div>' + (locSub ? '<div class="muted micro">' + escapeHtml(locSub) + '</div>' : '') + '</td>' +
         '<td><span class="amc-status-badge ' + statusBadgeCls + '"><i class="amc-badge-dot" aria-hidden="true"></i>' + escapeHtml(amcLbl) + '</span>' + scopeHtml + '</td>' +
-        '<td class="micro"><div>' + freqHtml + '</div><div class="muted">' + escapeHtml(term) + '</div></td>' +
+        '<td>' + subsidyHtml + '</td>' +
         '<td>' + nextService + '</td>' +
         '<td>' + (c.assignedName ? escapeHtml(c.assignedName) : '<span class="muted" style="font-style:italic;">Unassigned</span>') + '</td>' +
         '<td class="amc-last-cleaned-cell">' + lastCleanedHtml + histBtn + histPopover + '</td>' +
