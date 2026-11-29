@@ -11,10 +11,10 @@ export const schema=[
  `CREATE TABLE IF NOT EXISTS oauth_attempts (state_hash TEXT PRIMARY KEY, binding_hash TEXT NOT NULL, provider TEXT NOT NULL, expires INTEGER NOT NULL, payload TEXT NOT NULL)`,
  `CREATE TABLE IF NOT EXISTS oauth_identities (provider TEXT NOT NULL, subject TEXT NOT NULL, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, linked_at TEXT NOT NULL, PRIMARY KEY(provider,subject), UNIQUE(user_id,provider))`
 ];
-const schemasReady=new WeakSet();
+const schemas=new WeakMap();
 export function d1OAuthStore(db){
  const run=(s,...v)=>db.prepare(s).bind(...v).run(),one=(s,...v)=>db.prepare(s).bind(...v).first();
- const ensure=async()=>{if(schemasReady.has(db))return;await db.batch(schema.map(s=>db.prepare(s)));schemasReady.add(db);};
+ const ensure=()=>{if(!schemas.has(db))schemas.set(db,db.batch(schema.map(s=>db.prepare(s))).catch(e=>{schemas.delete(db);throw e;}));return schemas.get(db);};
  const user=uid=>one('SELECT * FROM users WHERE id = ?',uid);
  return {
   async allowStart(scope){await ensure();const now=Date.now();await run('DELETE FROM oauth_rate_limits WHERE expires <= ?',now);
