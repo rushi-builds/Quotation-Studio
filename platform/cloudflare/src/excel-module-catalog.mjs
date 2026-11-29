@@ -649,6 +649,11 @@ export const KTM_SEED_SITES = Object.freeze([
   {"id":"s081","name":"Bafna bunglow","customer":"","phone":"","location":"Kharadi","kw":"","subsidy":"Unknown","amc":"Needs verification","amcStart":"","amcEnd":"","scope":"Only visit – No cleaning","freq":"Not set","remarks":"Only visit, No cleaning. In AMC List (row 8) but not matched to any Sites List entry. Please verify.","src":"AMC List row 8","code":"S-081"}
 ]);
 
+const MONTH_ABBR = {
+  jan: "01", feb: "02", mar: "03", apr: "04", may: "05", jun: "06",
+  jul: "07", aug: "08", sep: "09", oct: "10", nov: "11", dec: "12"
+};
+
 function cleanDateCell(v) {
   if (v == null || v === "") return "";
   if (v instanceof Date && !Number.isNaN(v.getTime())) return v.toISOString().slice(0, 10);
@@ -657,11 +662,36 @@ function cleanDateCell(v) {
     if (!Number.isNaN(d.getTime())) return d.toISOString().slice(0, 10);
   }
   const s = String(v).trim();
-  const iso = s.match(/^(\d{4}-\d{2}-\d{2})/);
-  if (iso) return iso[1];
+  const iso = s.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})/);
+  if (iso) return iso[1] + "-" + iso[2].padStart(2, "0") + "-" + iso[3].padStart(2, "0");
   const dmy = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
   if (dmy) return dmy[3] + "-" + dmy[2].padStart(2, "0") + "-" + dmy[1].padStart(2, "0");
+  const dMonY = s.match(/^(\d{1,2})[\s\-]+([A-Za-z]{3,9})[\s,\-]+(\d{4})$/);
+  if (dMonY) {
+    const mm = MONTH_ABBR[dMonY[2].slice(0, 3).toLowerCase()];
+    if (mm) return dMonY[3] + "-" + mm + "-" + dMonY[1].padStart(2, "0");
+  }
+  const monDY = s.match(/^([A-Za-z]{3,9})\s+(\d{1,2}),?\s+(\d{4})$/);
+  if (monDY) {
+    const mm = MONTH_ABBR[monDY[1].slice(0, 3).toLowerCase()];
+    if (mm) return monDY[3] + "-" + mm + "-" + monDY[2].padStart(2, "0");
+  }
   return s.slice(0, 40);
+}
+
+function normalizeCapacitySnapshot(v) {
+  const s = String(v == null ? "" : v).trim();
+  if (!s) return "";
+  const pure = s.match(/^(\d+(?:\.\d+)?)\s*kwp?$/i);
+  if (pure) return String(Number(pure[1]));
+  if (/^\d+(?:\.\d+)?$/.test(s)) return String(Number(s));
+  return s;
+}
+
+function normalizeAssignedSnapshot(v) {
+  const s = String(v == null ? "" : v).trim();
+  if (!s || s.toLowerCase() === "unassigned") return "";
+  return s;
 }
 
 export function normalizeAmcStatusLabel(v) {
@@ -825,7 +855,7 @@ export function computeAmcFingerprint(payload) {
       customer: String(s.customerName || s.customer || "").trim(),
       phone: String(s.phone || "").trim(),
       location: String(s.location || "").trim(),
-      kw: String(s.capacityKw || s.kw || "").trim(),
+      kw: normalizeCapacitySnapshot(s.capacityKw || s.kw),
       subsidy: normalizeAmcSubsidy(s.subsidy),
       amc: normalizeAmcStatusLabel(s.amcStatus || s.amc),
       start: cleanDateCell(s.startDate || s.amcStart),
@@ -835,7 +865,7 @@ export function computeAmcFingerprint(payload) {
       last: cleanDateCell(s.lastServiceAt || s.lastVisit),
       next: cleanDateCell(s.nextServiceAt || s.nextVisit),
       visits: Number(s.visitCount || 0) || 0,
-      assigned: String(s.assignedName || "").trim(),
+      assigned: normalizeAssignedSnapshot(s.assignedName),
       remarks: String(s.remarks || s.notes || "").trim()
     }))
     .sort((a, b) => (a.code + "::" + a.name).localeCompare(b.code + "::" + b.name));
@@ -844,15 +874,14 @@ export function computeAmcFingerprint(payload) {
     .map((t) => [
       t.id, t.siteId, t.siteCode || "", t.type || t.taskType || "",
       cleanDateCell(t.scheduledDate || t.plannedDate), t.status || "",
-      t.assignedTo || t.assigneeId || "", t.assignedName || t.assigneeName || "",
+      t.assignedTo || t.assigneeId || "", normalizeAssignedSnapshot(t.assignedName || t.assigneeName),
       t.holdReason || "", t.notes || "", t.completedAt || ""
     ].join("|"))
     .sort()
     .join(";");
   const workCount = Array.isArray(payload && payload.workEntries) ? payload.workEntries.length : 0;
-  const auditCount = Array.isArray(payload && payload.auditLogs) ? payload.auditLogs.length : 0;
   return createHash("sha256")
-    .update(JSON.stringify({ sites, tasksCount, tasksDigest, workCount, auditCount }))
+    .update(JSON.stringify({ sites, tasksCount, tasksDigest, workCount }))
     .digest("hex");
 }
 
@@ -1063,10 +1092,30 @@ export function parseAmcWorkbook(input) {
     }
   }
 
+  const presentSiteFields = [
+    (cols.name >= 0 || cols.customer >= 0) && "siteName",
+    cols.customer >= 0 && "customerName",
+    cols.phone >= 0 && "phone",
+    cols.location >= 0 && "location",
+    cols.kw >= 0 && "capacityKw",
+    cols.subsidy >= 0 && "subsidy",
+    (cols.amc >= 0 || cols.onlyVisit >= 0 || cols.cleaning >= 0) && "amcStatus",
+    cols.start >= 0 && "startDate",
+    cols.end >= 0 && "endDate",
+    (cols.scope >= 0 || cols.onlyVisit >= 0 || cols.cleaning >= 0) && "serviceScope",
+    cols.freq >= 0 && "visitFreq",
+    cols.lastVisit >= 0 && "lastServiceAt",
+    cols.nextVisit >= 0 && "nextServiceAt",
+    cols.visitsCount >= 0 && "visitCount",
+    cols.assignedName >= 0 && "assignedName",
+    cols.remarks >= 0 && "remarks"
+  ].filter(Boolean);
+
   const sheetHash = createHash("sha256").update(bytes).digest("hex");
   return {
     sheetName,
     sheetNames: workbook.SheetNames || [],
+    presentSiteFields,
     sites,
     tasks,
     members,
@@ -1082,7 +1131,7 @@ function siteSnapshotEntry(s) {
     customerName: String(s.customerName || "").trim(),
     phone: String(s.phone || "").trim(),
     location: String(s.location || "").trim(),
-    capacityKw: String(s.capacityKw || "").trim(),
+    capacityKw: normalizeCapacitySnapshot(s.capacityKw),
     subsidy: normalizeAmcSubsidy(s.subsidy),
     amcStatus: normalizeAmcStatusLabel(s.amcStatus),
     startDate: cleanDateCell(s.startDate),
@@ -1092,7 +1141,7 @@ function siteSnapshotEntry(s) {
     lastServiceAt: cleanDateCell(s.lastServiceAt),
     nextServiceAt: cleanDateCell(s.nextServiceAt),
     visitCount: Number(s.visitCount || 0) || 0,
-    assignedName: String(s.assignedName || "").trim(),
+    assignedName: normalizeAssignedSnapshot(s.assignedName),
     remarks: String(s.remarks || s.notes || "").trim()
   };
 }
@@ -1103,7 +1152,7 @@ function taskSnapshotEntry(t) {
     siteCode: String(t.siteCode || "").trim().toUpperCase(),
     type: normalizeTaskTypeLabel(t.type || t.taskType),
     scheduledDate: cleanDateCell(t.scheduledDate || t.plannedDate),
-    assignedName: String(t.assignedName || t.assigneeName || "").trim(),
+    assignedName: normalizeAssignedSnapshot(t.assignedName || t.assigneeName),
     status: st.code,
     holdReason: String(t.holdReason || "").trim(),
     notes: String(t.notes || "").trim()
@@ -1137,8 +1186,19 @@ export function planAmcTwoWayMerge({
   remoteParsed = { sites: [], tasks: [] },
   members = [],
   config = {},
+  mode = "two_way",
+  remoteModifiedTime = "",
   nowIso = new Date().toISOString()
 }) {
+  const syncMode = String(mode || "two_way").toLowerCase();
+  if (syncMode === "push") {
+    return { sitesToInsert: [], sitesToUpdate: [], tasksToInsert: [], tasksToUpdate: [], tasksToDelete: [], skippedDeletedSites: 0 };
+  }
+  const isPullMode = syncMode === "pull";
+  const remoteFileTs = cleanDateTimeCell(remoteModifiedTime || (remoteParsed && remoteParsed.modifiedTime) || "");
+  const presentFieldSet = Array.isArray(remoteParsed && remoteParsed.presentSiteFields) && remoteParsed.presentSiteFields.length
+    ? new Set(remoteParsed.presentSiteFields)
+    : null;
   const byId = new Map();
   const byCode = new Map();
   const byName = new Map();
@@ -1176,7 +1236,7 @@ export function planAmcTwoWayMerge({
       || (rNameKey && byName.get(rNameKey));
 
     if (!match) {
-      if ((r.id && deletedIdSet.has(r.id)) || (rCode && deletedCodeSet.has(rCode)) || (prevSiteSnap && rCode && prevSiteSnap[rCode])) {
+      if ((r.id && deletedIdSet.has(r.id)) || (rCode && deletedCodeSet.has(rCode)) || (!isPullMode && prevSiteSnap && rCode && prevSiteSnap[rCode])) {
         skippedDeletedSites += 1;
         continue;
       }
@@ -1200,7 +1260,10 @@ export function planAmcTwoWayMerge({
     );
     const remoteTs = String(r.updatedAt || "");
     const localTs = String(match.updatedAt || "");
-    const remoteNewer = Boolean(remoteTs && localTs && remoteTs > localTs);
+    const effectiveRemoteTs = (remoteTs && (!lastSyncedAt || remoteTs > lastSyncedAt))
+      ? remoteTs
+      : ((remoteFileTs && (!lastSyncedAt || remoteFileTs > lastSyncedAt)) ? remoteFileTs : remoteTs);
+    const remoteNewer = Boolean(effectiveRemoteTs && localTs && effectiveRemoteTs > localTs);
 
     const fields = [
       "siteName", "customerName", "phone", "location", "capacityKw",
@@ -1218,16 +1281,35 @@ export function planAmcTwoWayMerge({
         nextVals[f] = lv;
         continue;
       }
+      if (presentFieldSet && !presentFieldSet.has(f)) {
+        nextVals[f] = lv;
+        continue;
+      }
+      const blankRemoteSubsidy = f === "subsidy" && !String(r.subsidy || "").trim();
       if (base) {
         const bv = base[f];
         const lChanged = lv !== bv;
         const rChanged = rv !== bv;
-        if (!lChanged && rChanged) {
+        if (isPullMode) {
+          if (rChanged || (!blankRemoteSubsidy && rv !== lv)) {
+            nextVals[f] = rv;
+            changed = true;
+          } else {
+            nextVals[f] = lv;
+          }
+        } else if (!lChanged && rChanged) {
           nextVals[f] = rv;
           changed = true;
         } else if (lChanged && !rChanged) {
           nextVals[f] = lv;
         } else if (remoteNewer) {
+          nextVals[f] = rv;
+          changed = true;
+        } else {
+          nextVals[f] = lv;
+        }
+      } else if (isPullMode) {
+        if (!blankRemoteSubsidy || !lv || lv === "Non-subsidy") {
           nextVals[f] = rv;
           changed = true;
         } else {
@@ -1254,7 +1336,7 @@ export function planAmcTwoWayMerge({
         }
       } else {
         // Initial sync where local already has user edits: take remote if remote newer or local empty
-        if (remoteNewer || (!lv && rv) || (lv === "Not set" && rv !== "Not set") || (lv === "Not confirmed" && rv !== "Not confirmed") || (lv === "No AMC" && rv !== "No AMC")) {
+        if (remoteNewer || (!lv && rv) || (!blankRemoteSubsidy && ((lv === "Not set" && rv !== "Not set") || (lv === "Not confirmed" && rv !== "Not confirmed") || (lv === "No AMC" && rv !== "No AMC")))) {
           nextVals[f] = rv;
           changed = true;
         } else {
@@ -1314,7 +1396,7 @@ export function planAmcTwoWayMerge({
   for (const rt of remoteTasks) {
     const existingTask = rt.id ? taskById.get(rt.id) : null;
     if (!existingTask) {
-      if (rt.id && (deletedTaskSet.has(rt.id) || (prevTaskSnap && prevTaskSnap[rt.id]))) {
+      if (rt.id && (deletedTaskSet.has(rt.id) || (!isPullMode && prevTaskSnap && prevTaskSnap[rt.id]))) {
         skippedDeletedTasks += 1;
         continue;
       }
@@ -1342,7 +1424,10 @@ export function planAmcTwoWayMerge({
     const remoteT = taskSnapshotEntry(rt);
     const localEdited = Boolean(lastSyncedAt && existingTask.updatedAt && existingTask.updatedAt > lastSyncedAt);
     const remoteTs = String(rt.updatedAt || "");
-    const remoteNewer = Boolean(remoteTs && existingTask.updatedAt && remoteTs > existingTask.updatedAt);
+    const effectiveTaskRemoteTs = (remoteTs && (!lastSyncedAt || remoteTs > lastSyncedAt))
+      ? remoteTs
+      : ((remoteFileTs && (!lastSyncedAt || remoteFileTs > lastSyncedAt)) ? remoteFileTs : remoteTs);
+    const remoteNewer = Boolean(effectiveTaskRemoteTs && existingTask.updatedAt && effectiveTaskRemoteTs > existingTask.updatedAt);
 
     let nextTask = null;
     if (baseT) {
@@ -1355,7 +1440,10 @@ export function planAmcTwoWayMerge({
         const bv = baseT[f];
         const lc = lv !== bv;
         const rc = rv !== bv;
-        if (!lc && rc) {
+        if (isPullMode) {
+          merged[f] = (f === "status" && rv === "done") ? lv : rv;
+          if (merged[f] !== lv) tChanged = true;
+        } else if (!lc && rc) {
           merged[f] = f === "status" && rv === "done" ? lv : rv;
           if (merged[f] !== lv) tChanged = true;
         } else if (lc && !rc) {
@@ -1368,7 +1456,7 @@ export function planAmcTwoWayMerge({
         }
       }
       if (tChanged) nextTask = merged;
-    } else if (!localEdited || remoteNewer) {
+    } else if (isPullMode || !localEdited || remoteNewer) {
       const safeStatus = remoteT.status === "done" ? localT.status : remoteT.status;
       if (
         remoteT.type !== localT.type ||
@@ -1756,6 +1844,79 @@ function patchWorksheetXml(xmlStr, rows, colTypes = {}, minVisualRows = 2) {
   return out;
 }
 
+function addDaysIso(isoDate, days) {
+  const m = String(isoDate || "").match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return "";
+  const ms = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])) + days * 86400000;
+  return new Date(ms).toISOString().slice(0, 10);
+}
+
+function patchOverviewCachedValues(xmlStr, data = {}) {
+  const sites = Array.isArray(data.sites) ? data.sites : [];
+  const members = Array.isArray(data.members) ? data.members : [];
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const in45Str = addDaysIso(todayStr, 45);
+  const totalSites = sites.length;
+  let active = 0, verify = 0, expired = 0, paused = 0, noAmc = 0;
+  let totalKw = 0, totalVisits = 0;
+  let endDue45 = 0, ended = 0, nextDue45 = 0, overdue = 0, unassigned = 0;
+
+  for (const s of sites) {
+    const st = normalizeAmcStatusLabel(s.amcStatus);
+    if (st === "Active") active += 1;
+    else if (st === "Needs verification") verify += 1;
+    else if (st === "Expired") expired += 1;
+    else if (st === "Paused") paused += 1;
+    else noAmc += 1;
+
+    const kwNorm = normalizeCapacitySnapshot(s.capacityKw);
+    const kwNum = Number(kwNorm);
+    if (kwNorm !== "" && Number.isFinite(kwNum)) totalKw += kwNum;
+    totalVisits += Math.max(0, Number(s.visitCount || 0) || 0);
+
+    const endD = cleanDateCell(s.endDate);
+    if (endD) {
+      if (endD >= todayStr && endD <= in45Str) endDue45 += 1;
+      else if (endD < todayStr) ended += 1;
+    }
+    const nextD = cleanDateCell(s.nextServiceAt);
+    if (nextD) {
+      if (nextD >= todayStr && nextD <= in45Str) nextDue45 += 1;
+      else if (nextD < todayStr) overdue += 1;
+    }
+    if (!normalizeAssignedSnapshot(s.assignedName)) unassigned += 1;
+  }
+
+  const share = (n) => (totalSites > 0 ? Math.round((n / totalSites) * 10000) / 10000 : 0);
+  const cachedByRef = {
+    B7: totalSites,
+    D7: active,
+    F7: noAmc,
+    H7: verify,
+    B10: Math.round(totalKw * 100) / 100,
+    D10: totalVisits,
+    F10: nextDue45,
+    H10: members.filter((m) => String(m.name || "").trim()).length,
+    C14: active, D14: share(active),
+    C15: verify, D15: share(verify),
+    C16: expired, D16: share(expired),
+    C17: paused, D17: share(paused),
+    C18: noAmc, D18: share(noAmc),
+    I14: endDue45,
+    I15: ended,
+    I16: nextDue45,
+    I17: overdue,
+    I18: unassigned
+  };
+
+  let out = xmlStr;
+  for (const [ref, val] of Object.entries(cachedByRef)) {
+    const re = new RegExp(`(<c\\b[^>]*\\br="${ref}"[^>]*><f>[\\s\\S]*?<\\/f>)(?:<v>[\\s\\S]*?<\\/v>)?(<\\/c>)`);
+    out = out.replace(re, `$1<v>${val}</v>$2`);
+  }
+  return out;
+}
+
 export function patchAmcWorkbookBytes(templateBytes, data) {
   const entries = parseZipEntries(templateBytes);
   const td = new TextDecoder();
@@ -1838,6 +1999,22 @@ export function patchAmcWorkbookBytes(templateBytes, data) {
     }
   }
 
+  const overviewPath = sheetPathByName.get("OVERVIEW");
+  if (overviewPath && byName.has(overviewPath)) {
+    const ovEntry = byName.get(overviewPath);
+    ovEntry.data = te.encode(patchOverviewCachedValues(td.decode(ovEntry.data), data || {}));
+  }
+
+  const coreEntry = byName.get("docProps/core.xml");
+  if (coreEntry) {
+    const nowStamp = new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
+    const coreXml = td.decode(coreEntry.data).replace(
+      /(<dcterms:modified\b[^>]*>)[^<]*(<\/dcterms:modified>)/,
+      `$1${nowStamp}$2`
+    );
+    coreEntry.data = te.encode(coreXml);
+  }
+
   // Ensure workbook recalculates Overview KPI formulas on open
   const nextWbXml = wbXml.includes("fullCalcOnLoad")
     ? wbXml
@@ -1897,15 +2074,16 @@ async function fetchPublicGoogleAmcBytes(fileId, fetchImpl) {
     "https://drive.google.com/uc?export=download&id=" + encodeURIComponent(fileId),
     "https://docs.google.com/spreadsheets/d/" + encodeURIComponent(fileId) + "/export?format=xlsx"
   ];
+  const noCacheHeaders = { "Cache-Control": "no-cache", Pragma: "no-cache" };
   let lastRes = null;
   for (const startUrl of candidates) {
     try {
-      let res = await fetchImpl(startUrl, { signal: abortAfter(15000), redirect: "manual" });
+      let res = await fetchImpl(startUrl, { headers: noCacheHeaders, signal: abortAfter(15000), redirect: "manual" });
       let hops = 0;
       while (res && res.status >= 300 && res.status < 400 && hops < 5) {
         const loc = res.headers.get("location");
         if (!loc || !isAllowedGoogleDownloadUrl(loc)) { res = null; break; }
-        res = await fetchImpl(loc, { signal: abortAfter(15000), redirect: "manual" });
+        res = await fetchImpl(loc, { headers: noCacheHeaders, signal: abortAfter(15000), redirect: "manual" });
         hops += 1;
       }
       if (!res || !res.ok) continue;
@@ -1933,7 +2111,7 @@ export async function fetchAmcRemoteWorkbook(config, env = {}, options = {}) {
   if (sa) {
     try {
       const token = await serviceAccountToken(sa, fetchImpl, DRIVE_SCOPE);
-      const headers = { Authorization: "Bearer " + token };
+      const headers = { Authorization: "Bearer " + token, "Cache-Control": "no-cache", Pragma: "no-cache" };
       const metaUrl = new URL("/drive/v3/files/" + encodeURIComponent(fileId), GOOGLE_API_ORIGIN);
       metaUrl.searchParams.set("supportsAllDrives", "true");
       metaUrl.searchParams.set("fields", "id,name,mimeType,modifiedTime,md5Checksum,size");

@@ -225,6 +225,55 @@ async function runWorkerSuite() {
   check('subsequent GET /api/amc remains clean synced without false Dashboard updated status',
     postSyncGet.data.excelSync?.dashboardChanged === false && postSyncGet.data.excelSync?.status === 'synced');
 
+  // Verify real push error with service account configured returns 502 and preserves error status instead of faking success
+  const failPushKey = await crypto.subtle.generateKey({
+    name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256'
+  }, true, ['sign', 'verify']);
+  const failPushPkcs8 = new Uint8Array(await crypto.subtle.exportKey('pkcs8', failPushKey.privateKey));
+  const failPushPem = '-----BEGIN PRIVATE KEY-----\n' + Buffer.from(failPushPkcs8).toString('base64').match(/.{1,64}/g).join('\n') + '\n-----END PRIVATE KEY-----';
+  const failSaJson = JSON.stringify({ client_email: 'drive-writer@example.iam.gserviceaccount.com', private_key: failPushPem });
+  const failPushRes = await worker.fetch(new Request('https://master-upgrade.example.test/api/amc/excel/sync', {
+    method: 'POST', headers: { Authorization: 'Bearer tok-u-admin', 'Content-Type': 'application/json' }, body: JSON.stringify({ mode: 'push' })
+  }), {
+    DB,
+    GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON: failSaJson,
+    AMC_SYNC_FETCH: async (url) => {
+      const s = String(url);
+      if (s.includes('oauth2.googleapis.com/token')) {
+        return new Response(JSON.stringify({ access_token: 'mock-tok', expires_in: 3600 }), {
+          status: 200, headers: { 'Content-Type': 'application/json' }
+        });
+      }
+      if (s.includes('upload/drive/v3/files')) {
+        return new Response(JSON.stringify({ error: { message: 'Mocked Drive forbidden' } }), {
+          status: 403, headers: { 'Content-Type': 'application/json' }
+        });
+      }
+      if (s.includes('/drive/v3/files/') && !s.includes('alt=media')) {
+        return new Response(JSON.stringify({
+          id: '1Zd1lzpiBqCLzHmOsLlibMVrLXcTLktc4',
+          name: 'KTM-AMC-Sites-backend-system.xlsx',
+          mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+          modifiedTime: '2026-11-20T10:00:00.000Z'
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      return new Response(exportedBytes, { status: 200, headers: { 'Content-Type': 'application/octet-stream' } });
+    }
+  });
+  const failPushJson = await failPushRes.json();
+  check('worker returns HTTP 502 when configured Drive push fails (never masks push error as synced)',
+    failPushRes.status === 502 && failPushJson.ok === false && Boolean(failPushJson.pushError) && Boolean(failPushJson.excelSync?.lastError));
+  // Clear error cleanly by re-running a mock-succeeded two_way sync
+  const cleanTwoWayRes = await worker.fetch(new Request('https://master-upgrade.example.test/api/amc/excel/sync', {
+    method: 'POST', headers: { Authorization: 'Bearer tok-u-admin', 'Content-Type': 'application/json' }, body: JSON.stringify({ mode: 'two_way' })
+  }), {
+    DB,
+    AMC_SYNC_FETCH: async () => new Response(exportedBytes, { status: 200, headers: { 'Content-Type': 'application/octet-stream' } })
+  });
+  const cleanTwoWayJson = await cleanTwoWayRes.json();
+  check('subsequent two_way sync clears lastError cleanly',
+    cleanTwoWayRes.status === 200 && cleanTwoWayJson.ok === true && !cleanTwoWayJson.excelSync?.lastError);
+
   const disCfg = await callWorker(DB, 'tok-u-admin', 'PUT', 'amc/excel/config', { clear: true });
   check('disconnecting AMC Drive clears configured state', disCfg.status === 200 && disCfg.data.excelSync?.configured === false && disCfg.data.excelSync?.disconnected === true);
   const reconCfg = await callWorker(DB, 'tok-u-admin', 'PUT', 'amc/excel/config', { reconnectDefault: true, checkNow: false });
@@ -460,16 +509,23 @@ async function runBrowserSuite(origin) {
       return card && getComputedStyle(card).backgroundColor === 'rgb(255, 255, 255)';
     });
     check('Dashboard uses crisp clean white card surfaces in light/system mode', whiteBgOk);
-    check('Clean AMC sync bar shows two buttons (Sync Dashboard / Sync Excel) + Sheet Settings header without clutter',
-      await page.locator('#amcExcelBanner').isVisible() &&
-      await page.locator('#btnAmcSyncDashboard').isVisible() &&
-      (await page.locator('#btnAmcSyncDashboard').textContent()).trim() === 'Sync Dashboard' &&
+    check('Redesigned AMC header card, split Sync button + dropdown, and Sites toolbar render cleanly',
+      await page.locator('#amcExcelCard').isVisible() &&
+      (await page.locator('#amcExcelDriveLink').getAttribute('href') || '').includes('1Zd1lzpiBqCLzHmOsLlibMVrLXcTLktc4') &&
+      await page.locator('#btnAmcExcelSync').isVisible() &&
+      await page.locator('#amcSyncSplit').isVisible() &&
+      await page.locator('#btnAmcSyncRun').isVisible() &&
+      await page.locator('#btnAmcSyncMenuToggle').isVisible() &&
+      await page.locator('#amcSitesToolbarFilters').isVisible() &&
+      await page.locator('#amcTasksToolbarFilters').isHidden());
+    await page.click('#btnAmcSyncMenuToggle');
+    check('Split Sync dropdown opens with Two-Way Sync, Sync Excel & Sync Dashboard options',
+      await page.locator('#amcSyncDropdown').isVisible() &&
+      await page.locator('#btnAmcSyncTwoWay').isVisible() &&
       await page.locator('#btnAmcSyncExcel').isVisible() &&
-      (await page.locator('#btnAmcSyncExcel').textContent()).trim() === 'Sync Excel' &&
-      (await page.locator('#amcSyncBtnLabel').textContent()).trim() === 'Sheet Settings' &&
-      (await page.locator('#btnAmcQuickSync').count()) === 0 &&
-      await page.locator('#amcExcelRemotePill').isVisible() &&
-      await page.locator('#amcExcelDashPill').isVisible());
+      await page.locator('#btnAmcSyncDashboard').isVisible());
+    await page.keyboard.press('Escape');
+    check('Split Sync dropdown closes on Escape', await page.locator('#amcSyncDropdown').isHidden());
 
     await page.click('#btnAmcAdd');
     await page.waitForSelector('#amcDialog[open]');
@@ -562,6 +618,9 @@ async function runBrowserSuite(origin) {
     check('Site Master 8-col table fits inside 1440px card with zero horizontal overflow', amcTableFits1440);
     await snap(page, 'amc-1440.png');
     await page.click('#amcTabTasks');
+    check('Switching to Visits & Cleaning swaps toolbar filters cleanly',
+      await page.locator('#amcTasksToolbarFilters').isVisible() &&
+      await page.locator('#amcSitesToolbarFilters').isHidden());
 
     await page.locator('#amcTasksCards button[data-task-act="report"]').first().click();
     await page.waitForSelector('#amcReportDialog[open]');
@@ -574,12 +633,25 @@ async function runBrowserSuite(origin) {
     await page.click('#btnAmcExcelSync');
     await page.waitForSelector('#amcExcelDialog[open]');
     const manualCollapsed = await page.evaluate(() => !document.getElementById('amcExcelManualDetails')?.open);
-    check('Sheet Settings modal opens cleanly with Drive link, Sync buttons, Backup & Upload cards, and override collapsed',
+    check('Sheet Settings modal opens cleanly with Drive link, 3 Sync buttons, Backup & Upload cards, and override collapsed',
       (await page.locator('#amcExcelDialog').textContent()).includes('separate from the Quotation Equipment Catalogue') &&
       (await page.locator('#amcExcelDialogDriveLink').getAttribute('href') || '').includes('1Zd1lzpiBqCLzHmOsLlibMVrLXcTLktc4') &&
+      await page.locator('#btnAmcModalSyncBoth').isVisible() &&
+      await page.locator('#btnAmcModalSyncDash').isVisible() &&
+      await page.locator('#btnAmcExcelSyncNow').isVisible() &&
       manualCollapsed);
     await snap(page, 'amc-excel-dialog-1440.png');
     await page.click('#amcExcelClose');
+
+    // KPI card click-to-filter test
+    await page.click('#amcStatCardMissing');
+    check('Clicking Missing Details KPI card switches to Sites tab and filters to missing details',
+      await page.locator('#amcPaneSites').isVisible() &&
+      (await page.locator('#amcFilterAmc').inputValue()) === 'missing');
+    await page.click('#amcStatCardActive');
+    check('Clicking Active AMC KPI card filters Sites tab to Active',
+      (await page.locator('#amcFilterAmc').inputValue()) === 'Active');
+    await page.selectOption('#amcFilterAmc', 'all');
 
     // Reports & Audit tab shows audit log entry
     await page.click('#amcTabReports');
@@ -712,7 +784,10 @@ async function runBrowserSuite(origin) {
     const engPage = await engCtx.newPage();
     await engPage.goto(origin + '/dashboard.html?panel=amc');
     await engPage.waitForSelector('#amcPaneTasks:not([hidden])');
-    check('Site Engineer lands on Visits & Cleaning board with + Add/+ Assign hidden', await engPage.locator('#btnAmcAdd').isHidden() && await engPage.locator('#btnAmcAssignTask').isHidden());
+    check('Site Engineer lands on Visits & Cleaning board with + Add/+ Assign/Sync hidden',
+      await engPage.locator('#btnAmcAdd').isHidden() &&
+      await engPage.locator('#btnAmcAssignTask').isHidden() &&
+      await engPage.locator('#amcSyncSplit').isHidden());
     await engCtx.close();
 
     // Viewer session read-only gating in real Chromium UI
@@ -727,7 +802,7 @@ async function runBrowserSuite(origin) {
     await vPage.goto(origin + '/dashboard.html?panel=amc');
     await vPage.waitForSelector('#panel-amc.on');
     check('Viewer session hides #navUsers admin item', await vPage.locator('#navUsers').isHidden());
-    check('Viewer session hides #btnAmcAdd create button', await vPage.locator('#btnAmcAdd').isHidden());
+    check('Viewer session hides #btnAmcAdd and #amcSyncSplit controls', await vPage.locator('#btnAmcAdd').isHidden() && await vPage.locator('#amcSyncSplit').isHidden());
     await vCtx.close();
 
     check('Zero uncaught browser pageerrors', pageErrors.length === 0, pageErrors.join('; '));

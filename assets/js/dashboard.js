@@ -509,7 +509,7 @@
     if ($('btnToggleGalleryUpload')) { $('btnToggleGalleryUpload').hidden = !canGalleryWrite(); }
     if ($('btnAmcAdd')) { $('btnAmcAdd').hidden = !canAmcSitesWrite(); }
     if ($('btnAmcAssignTask')) { $('btnAmcAssignTask').hidden = !canAmcTasksAssign(); }
-    if ($('btnAmcQuickSync')) { $('btnAmcQuickSync').hidden = !canAmcSitesWrite() || !(amcExcelSync && amcExcelSync.configured); }
+    if ($('amcSyncSplit')) { $('amcSyncSplit').hidden = !canAmcSitesWrite() || !(amcExcelSync && amcExcelSync.configured); }
     if ($('navSales')) $('navSales').hidden = !canAnalytics();
     if ($('quoteSubtabReports')) $('quoteSubtabReports').hidden = !canAnalytics();
     if ($('quoteSubtabShare')) $('quoteSubtabShare').hidden = !canExportShare();
@@ -3975,9 +3975,11 @@
   let amcTabInitialized = false;
   let amcLoadReq = 0;
   let amcSyncInFlight = false;
+  let amcSelectedSyncMode = 'two_way';
   let amcExcelCheckInFlight = false;
   let amcWorkbookReturnPending = false;
   let amcLastRemoteCheckAt = 0;
+  let amcPostMutationTimer = null;
   let amcNextManual = false;
 
   const AMC_STATUS_LABELS = {
@@ -4075,6 +4077,12 @@
       pane.hidden = !on;
       pane.classList.toggle('active', on);
     });
+    if ($('amcSitesToolbarFilters')) $('amcSitesToolbarFilters').hidden = amcActiveTab !== 'sites';
+    if ($('amcTasksToolbarFilters')) $('amcTasksToolbarFilters').hidden = amcActiveTab !== 'tasks';
+    if ($('amcSyncDropdown') && !$('amcSyncDropdown').hidden) {
+      $('amcSyncDropdown').hidden = true;
+      if ($('btnAmcSyncMenuToggle')) $('btnAmcSyncMenuToggle').setAttribute('aria-expanded', 'false');
+    }
   }
 
   function updateAmcNavBadge(summary) {
@@ -4093,16 +4101,38 @@
 
   function renderAmcSummary(summary) {
     const s = summary || amcSummary || {};
-    if ($('amcStatActive')) $('amcStatActive').textContent = String(s.activeAmc != null ? s.activeAmc : (s.active || 0));
-    if ($('amcStatActiveSub')) $('amcStatActiveSub').textContent = 'Of ' + String(s.totalSites != null ? s.totalSites : (s.total || 0)) + ' master sites';
+    const totalSites = Number(s.totalSites != null ? s.totalSites : (s.total || 0));
+    const activeCount = Number(s.activeAmc != null ? s.activeAmc : (s.active || 0));
+    if ($('amcStatActive')) $('amcStatActive').textContent = String(activeCount);
+    if ($('amcStatActiveSub')) $('amcStatActiveSub').textContent = 'Of ' + String(totalSites) + ' master sites';
+    if ($('amcStatActivePill')) {
+      const pct = totalSites > 0 ? Math.round((activeCount / totalSites) * 100) : 0;
+      $('amcStatActivePill').textContent = totalSites > 0 ? (pct + '% Active') : 'Active';
+    }
     const openOrDue = Math.max(Number(s.openTasks || 0), Number(s.serviceDueThisMonth || 0));
     if ($('amcStatDue')) $('amcStatDue').textContent = String(openOrDue);
     if ($('amcStatDueSub')) $('amcStatDueSub').textContent = (s.inProgressTasks || 0) + ' in progress · ' + (s.doneTasks || 0) + ' done';
-    if ($('amcStatOverdue')) $('amcStatOverdue').textContent = String(s.overdueVisits || 0);
+    if ($('amcStatDuePill')) {
+      $('amcStatDuePill').textContent = openOrDue > 0 ? (openOrDue + ' Open') : 'Scheduled';
+    }
+    const overdueCount = Number(s.overdueVisits || 0);
+    if ($('amcStatOverdue')) $('amcStatOverdue').textContent = String(overdueCount);
+    if ($('amcStatOverduePill')) {
+      const pill = $('amcStatOverduePill');
+      pill.classList.remove('is-red', 'is-green');
+      pill.classList.add(overdueCount > 0 ? 'is-red' : 'is-green');
+      pill.textContent = overdueCount > 0 ? 'Alert' : 'On track';
+    }
     const missingOrVerify = Number(s.missingDetails || 0) || Number(s.needsVerification || 0) || Number(s.expiringSoon || 0);
     if ($('amcStatExpiring')) $('amcStatExpiring').textContent = String(missingOrVerify);
     if ($('amcStatExpiringSub')) $('amcStatExpiringSub').textContent = (s.needsVerification || 0) + ' verify · ' + (s.missingDetails || 0) + ' missing fields';
-    if ($('amcSitesCountPill')) $('amcSitesCountPill').textContent = String(amcContracts.length || s.totalSites || 0);
+    if ($('amcStatExpiringPill')) {
+      const pill = $('amcStatExpiringPill');
+      pill.classList.remove('is-amber', 'is-green');
+      pill.classList.add(missingOrVerify > 0 ? 'is-amber' : 'is-green');
+      pill.textContent = missingOrVerify > 0 ? 'Verify' : 'Complete';
+    }
+    if ($('amcSitesCountPill')) $('amcSitesCountPill').textContent = String(amcContracts.length || totalSites || 0);
     if ($('amcTasksCountPill')) $('amcTasksCountPill').textContent = String(amcTasks.length || 0);
     updateAmcNavBadge(s);
   }
@@ -4202,31 +4232,78 @@
     });
   }
 
+  function amcFormatRelativeSyncTime(iso) {
+    if (!iso) return '';
+    const ms = Date.parse(iso);
+    if (!Number.isFinite(ms)) return String(iso).replace('T', ' ').slice(0, 16);
+    const diff = Date.now() - ms;
+    if (diff < 45000) return 'just now';
+    if (diff < 3600000) return Math.max(1, Math.floor(diff / 60000)) + 'm ago';
+    if (diff < 86400000) return Math.floor(diff / 3600000) + 'h ago';
+    const d = new Date(ms);
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    return d.getDate() + ' ' + months[d.getMonth()] + ' ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+  }
+
   function renderAmcExcelState() {
     const sync = amcExcelSync || {};
     const dot = $('amcSyncDot');
-    const lbl = $('amcSyncBtnLabel');
-    const banner = $('amcExcelBanner');
-    const sub = $('amcExcelBannerSub');
+    const card = $('amcExcelCard');
+    const statusTitle = $('amcExcelStatusTitle');
+    const lastSyncMeta = $('amcExcelLastSyncMeta');
+    const driveLink = $('amcExcelDriveLink');
     const wbName = sync.fileName || sync.workbookName || 'KTM-AMC-Sites-backend-system.xlsx';
     const wbUrl = sync.driveEditUrl || sync.sourceUrl || sync.workbookUrl || '';
-    const hasChanges = Boolean(sync.remoteChanged || sync.dashboardChanged);
-    const dotClass = 'amc-sync-dot ' + (hasChanges ? 'is-warn' : sync.configured ? 'is-ok' : '');
+    const hasError = Boolean(sync.lastError || sync.status === 'error');
+    const hasChanges = Boolean(sync.remoteChanged || sync.dashboardChanged || hasError);
+    const dotClass = 'amc-sync-dot ' + ((hasChanges || !sync.configured) ? 'is-warn' : 'is-ok');
     if (dot) dot.className = dotClass;
-    if (lbl) lbl.textContent = 'Sheet Settings';
 
-    const setDriveLink = (el) => {
-      if (!el) return;
+    if (card) {
+      card.classList.toggle('is-warn', Boolean(!sync.configured || hasError || sync.remoteChanged || sync.dashboardChanged));
+      card.classList.toggle('is-info', Boolean(amcSyncInFlight || amcExcelCheckInFlight));
+    }
+
+    if (statusTitle) {
+      statusTitle.textContent = amcSyncInFlight === 'pull' ? 'Pulling from Excel…'
+        : amcSyncInFlight === 'push' ? 'Pushing to Excel…'
+        : amcSyncInFlight ? 'Two-Way Syncing…'
+        : !sync.configured ? 'Excel Disconnected'
+        : hasError ? 'Sync Attention Required'
+        : (sync.remoteChanged && sync.dashboardChanged) ? 'Both Updated · Sync Needed'
+        : sync.remoteChanged ? 'Excel Updated · Pull Recommended'
+        : sync.dashboardChanged ? 'Dashboard Updated · Sync Pending'
+        : 'Connected to Excel';
+    }
+
+    if (driveLink) {
       if (sync.configured && wbUrl) {
-        el.href = wbUrl;
-        el.hidden = false;
+        driveLink.href = wbUrl;
+        driveLink.title = 'Open ' + wbName + ' in Google Drive';
       } else {
-        el.removeAttribute('href');
-        el.hidden = true;
+        driveLink.removeAttribute('href');
+        driveLink.removeAttribute('title');
       }
-    };
-    setDriveLink($('amcExcelDriveLink'));
-    setDriveLink($('amcExcelDialogDriveLink'));
+    }
+    const modalDriveLink = $('amcExcelDialogDriveLink');
+    if (modalDriveLink) {
+      if (sync.configured && wbUrl) {
+        modalDriveLink.href = wbUrl;
+        modalDriveLink.hidden = false;
+      } else {
+        modalDriveLink.removeAttribute('href');
+        modalDriveLink.hidden = true;
+      }
+    }
+
+    const hint = formatAmcSyncHint(sync.errorHint || sync.lastError);
+    if (lastSyncMeta) {
+      lastSyncMeta.textContent = hasError ? (hint || 'Sync check failed')
+        : sync.lastSyncedAt ? ('Last sync: ' + amcFormatRelativeSyncTime(sync.lastSyncedAt))
+        : sync.configured ? (wbName + ' · Ready')
+        : 'Click gear to connect workbook';
+      lastSyncMeta.title = [wbName, sync.lastSyncSummary || '', hint].filter(Boolean).join(' · ');
+    }
 
     const applyStatusPill = (pillEl, textEl, isDirty, okText, dirtyText) => {
       if (pillEl) {
@@ -4243,39 +4320,50 @@
       : sync.dashboardChanged ? 'Dashboard updated · Please sync'
       : 'Dashboard up to date';
 
-    applyStatusPill($('amcExcelRemotePill'), $('amcExcelRemoteText'), !sync.configured || !!sync.remoteChanged, 'Excel up to date', remoteLabel);
-    applyStatusPill($('amcExcelDashPill'), $('amcExcelDashText'), !sync.configured || !!sync.dashboardChanged, 'Dashboard up to date', dashLabel);
     applyStatusPill($('amcExcelModalRemotePill'), $('amcExcelModalRemoteText'), !sync.configured || !!sync.remoteChanged, 'Excel up to date', remoteLabel);
-    applyStatusPill($('amcExcelModalDashPill'), $('amcExcelModalDashText'), !sync.configured || !!sync.dashboardChanged, 'Dashboard up to date', dashLabel);
-
-    const metaParts = [wbName];
-    if (sync.lastSyncedAt) metaParts.push('Last sync: ' + sync.lastSyncedAt.replace('T', ' ').slice(0, 16));
-    else if (sync.isDefaultDrive) metaParts.push('Auto-connected KTM AMC Master');
-    if (sync.lastSyncSummary) metaParts.push(sync.lastSyncSummary);
-    const hint = formatAmcSyncHint(sync.errorHint || sync.lastError);
-    if (hint) metaParts.push(hint);
-    const metaText = metaParts.filter(Boolean).join(' · ');
-
-    if (banner) {
-      banner.hidden = !(sync.configured || hasChanges);
-      banner.classList.toggle('is-warn', hasChanges);
-      banner.classList.remove('is-info');
-      if (sub) sub.textContent = metaText || 'Dedicated to AMC Sites & Visits only.';
-    }
+    applyStatusPill($('amcExcelModalDashPill'), $('amcExcelModalDashText'), !sync.configured || !!sync.dashboardChanged || hasError, 'Dashboard up to date', hasError ? 'Push failed · Retry sync' : dashLabel);
 
     const canSync = Boolean(sync.configured && !amcSyncInFlight && canAmcSitesWrite());
-    const setSyncBtns = (dashBtn, excelBtn) => {
-      if (dashBtn) {
-        dashBtn.disabled = !canSync;
-        dashBtn.textContent = amcSyncInFlight === 'pull' ? 'Syncing…' : 'Sync Dashboard';
-      }
-      if (excelBtn) {
-        excelBtn.disabled = !canSync;
-        excelBtn.textContent = amcSyncInFlight === 'push' ? 'Syncing…' : 'Sync Excel';
-      }
-    };
-    setSyncBtns($('btnAmcSyncDashboard'), $('btnAmcSyncExcel'));
-    setSyncBtns($('btnAmcModalSyncDash'), $('btnAmcExcelSyncNow'));
+    const syncSplit = $('amcSyncSplit');
+    if (syncSplit) {
+      syncSplit.hidden = !canAmcSitesWrite() || !sync.configured;
+      syncSplit.classList.toggle('is-syncing', Boolean(amcSyncInFlight));
+      if (syncSplit.hidden && $('amcSyncDropdown')) $('amcSyncDropdown').hidden = true;
+    }
+    if ($('amcSyncPendingDot')) $('amcSyncPendingDot').hidden = !hasChanges;
+    if ($('btnAmcSyncRun')) {
+      $('btnAmcSyncRun').disabled = !canSync;
+      $('btnAmcSyncRun').title = amcSelectedSyncMode === 'pull'
+        ? 'Pull latest changes from Google Drive Excel into Dashboard'
+        : amcSelectedSyncMode === 'push'
+          ? 'Push Dashboard changes to Google Drive Excel'
+          : 'Two-Way Sync: merge Google Drive Excel and Dashboard both ways';
+    }
+    if ($('btnAmcSyncMenuToggle')) $('btnAmcSyncMenuToggle').disabled = !canSync;
+    if ($('amcSyncModeLabel')) {
+      $('amcSyncModeLabel').textContent = amcSyncInFlight === 'pull' ? 'Pulling…'
+        : amcSyncInFlight === 'push' ? 'Pushing…'
+        : amcSyncInFlight ? 'Syncing…'
+        : amcSelectedSyncMode === 'pull' ? 'Sync Dashboard'
+        : amcSelectedSyncMode === 'push' ? 'Sync Excel'
+        : 'Sync';
+    }
+    $('btnAmcSyncTwoWay')?.classList.toggle('is-selected', amcSelectedSyncMode === 'two_way');
+    $('btnAmcSyncExcel')?.classList.toggle('is-selected', amcSelectedSyncMode === 'push');
+    $('btnAmcSyncDashboard')?.classList.toggle('is-selected', amcSelectedSyncMode === 'pull');
+
+    if ($('btnAmcModalSyncBoth')) {
+      $('btnAmcModalSyncBoth').disabled = !canSync;
+      $('btnAmcModalSyncBoth').textContent = amcSyncInFlight === 'two_way' ? 'Syncing…' : 'Two-Way Sync (Both)';
+    }
+    if ($('btnAmcModalSyncDash')) {
+      $('btnAmcModalSyncDash').disabled = !canSync;
+      $('btnAmcModalSyncDash').textContent = amcSyncInFlight === 'pull' ? 'Syncing…' : 'Sync Dashboard (Pull)';
+    }
+    if ($('btnAmcExcelSyncNow')) {
+      $('btnAmcExcelSyncNow').disabled = !canSync;
+      $('btnAmcExcelSyncNow').textContent = amcSyncInFlight === 'push' ? 'Syncing…' : 'Sync Excel (Push)';
+    }
 
     const modalState = $('amcExcelStatusState');
     const modalMeta = $('amcExcelStatusMeta');
@@ -4389,7 +4477,7 @@
         : '';
 
       const actBtns = [];
-      if (canAssign) actBtns.push('<button type="button" class="btn btn-primary btn-sm" data-amc-act="assign" data-id="' + escapeHtml(c.id) + '">Assign</button>');
+      if (canAssign) actBtns.push('<button type="button" class="btn btn-primary btn-sm amc-row-assign" data-amc-act="assign" data-id="' + escapeHtml(c.id) + '">Assign</button>');
       actBtns.push('<button type="button" class="btn btn-secondary btn-sm amc-report-btn" data-amc-act="report" data-id="' + escapeHtml(c.id) + '">' + docIcon + '<span>Report</span></button>');
       if (canSiteWrite || canDel) {
         const menuItems = [];
@@ -4677,6 +4765,16 @@
     }
   }
 
+  function scheduleAmcPostMutationRefresh() {
+    if (amcPostMutationTimer) clearTimeout(amcPostMutationTimer);
+    amcPostMutationTimer = setTimeout(() => {
+      amcPostMutationTimer = null;
+      if (!document.hidden && $('panel-amc')?.classList.contains('on')) {
+        checkAmcExcelStatus(true);
+      }
+    }, 2600);
+  }
+
   async function refreshAmcPanel(skipAutoCheck = false) {
     const body = $('amcTableBody');
     const reqId = ++amcLoadReq;
@@ -4706,6 +4804,7 @@
       renderAmcReportsAndAudit();
       if (!skipAutoCheck && amcExcelSync && amcExcelSync.configured) {
         checkAmcExcelStatus(false);
+        if (amcExcelSync.dashboardChanged) scheduleAmcPostMutationRefresh();
       }
     } catch (err) {
       if (reqId !== amcLoadReq) return;
@@ -5251,6 +5350,39 @@
     document.querySelectorAll('#amcSubtabs [data-amc-tab]').forEach((b) => {
       b.addEventListener('click', () => switchAmcTab(b.getAttribute('data-amc-tab')));
     });
+    const resetSiteFilters = () => {
+      if ($('amcSearch')) $('amcSearch').value = '';
+      if ($('amcFilterAmc')) $('amcFilterAmc').value = 'all';
+      if ($('amcFilterStatus')) $('amcFilterStatus').value = 'all';
+      if ($('amcFilterPlan')) $('amcFilterPlan').value = 'all';
+    };
+    const bindKpiCard = (id, fn) => {
+      const el = $(id);
+      if (!el) return;
+      el.addEventListener('click', fn);
+      el.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); fn(); }
+      });
+    };
+    bindKpiCard('amcStatCardActive', () => {
+      resetSiteFilters();
+      if ($('amcFilterAmc')) $('amcFilterAmc').value = 'Active';
+      switchAmcTab('sites');
+      renderAmcTable();
+    });
+    bindKpiCard('amcStatCardDue', () => switchAmcTab('tasks'));
+    bindKpiCard('amcStatCardOverdue', () => {
+      resetSiteFilters();
+      if ($('amcFilterStatus')) $('amcFilterStatus').value = 'overdue';
+      switchAmcTab('sites');
+      renderAmcTable();
+    });
+    bindKpiCard('amcStatCardMissing', () => {
+      resetSiteFilters();
+      if ($('amcFilterAmc')) $('amcFilterAmc').value = 'missing';
+      switchAmcTab('sites');
+      renderAmcTable();
+    });
     $('btnAmcAdd')?.addEventListener('click', () => openAmcDialog(null));
     $('btnAmcAssignTask')?.addEventListener('click', () => openAmcTaskDialog(null, ''));
     $('btnAmcRefresh')?.addEventListener('click', refreshAmcPanel);
@@ -5329,16 +5461,33 @@
         refreshAmcPanel();
       } catch (err) { toast(err.message || 'Excel export failed', 'err'); }
     };
+    const closeAmcSyncMenu = () => {
+      const dd = $('amcSyncDropdown');
+      if (dd && !dd.hidden) dd.hidden = true;
+      $('btnAmcSyncMenuToggle')?.setAttribute('aria-expanded', 'false');
+    };
     const doExcelSync = async (mode = 'two_way') => {
       if (amcSyncInFlight) return;
-      amcSyncInFlight = mode === 'pull' ? 'pull' : 'push';
+      closeAmcSyncMenu();
+      amcSyncInFlight = mode === 'pull' ? 'pull' : mode === 'push' ? 'push' : 'two_way';
       renderAmcExcelState();
       try {
-        const statusMsg = mode === 'pull' ? 'Syncing updates from Google Drive into Dashboard…' : 'Syncing Dashboard changes to Google Drive Excel…';
+        const statusMsg = mode === 'pull'
+          ? 'Syncing updates from Google Drive into Dashboard…'
+          : mode === 'push'
+            ? 'Pushing Dashboard changes to Google Drive Excel…'
+            : 'Running two-way sync between Excel & Dashboard…';
         if ($('amcExcelMsg')) $('amcExcelMsg').textContent = statusMsg;
         const res = await api.syncAmcExcel({ mode });
         amcLastRemoteCheckAt = Date.now();
         if (res && res.excelSync) amcExcelSync = res.excelSync;
+        if (res && res.pushError) {
+          const errMsg = formatAmcSyncHint(res.pushError) || res.pushError;
+          if ($('amcExcelMsg')) $('amcExcelMsg').textContent = errMsg;
+          toast(errMsg, 'err');
+          await refreshAmcPanel(true);
+          return;
+        }
         const rawSummary = (res && res.excelSync && res.excelSync.lastSyncSummary) || 'AMC sync complete';
         const isClean = amcExcelSync && !amcExcelSync.remoteChanged && !amcExcelSync.dashboardChanged && amcExcelSync.status === 'synced';
         const msg = isClean ? ('System up to date · ' + rawSummary) : rawSummary;
@@ -5346,8 +5495,10 @@
         if ($('amcExcelMsg')) $('amcExcelMsg').textContent = msg;
         await refreshAmcPanel(true);
       } catch (err) {
-        if ($('amcExcelMsg')) $('amcExcelMsg').textContent = err.message || 'Sync failed';
-        toast(err.message || 'Sync failed', 'err');
+        const msg = formatAmcSyncHint(err.message) || err.message || 'Sync failed';
+        if ($('amcExcelMsg')) $('amcExcelMsg').textContent = msg;
+        toast(msg, 'err');
+        await checkAmcExcelStatus(true);
       } finally {
         amcSyncInFlight = false;
         renderAmcExcelState();
@@ -5356,6 +5507,7 @@
     const markDriveReturnPending = () => {
       amcWorkbookReturnPending = true;
     };
+    $('amcExcelDriveLink')?.addEventListener('click', markDriveReturnPending);
     $('amcExcelDialogDriveLink')?.addEventListener('click', markDriveReturnPending);
     const checkOnReturn = () => {
       if (document.hidden) return;
@@ -5370,9 +5522,13 @@
     document.addEventListener('visibilitychange', checkOnReturn);
     document.addEventListener('click', (ev) => {
       if (!ev.target || !ev.target.closest('#amcTableBody')) closeAmcPopovers();
+      if (!ev.target || !ev.target.closest('#amcSyncSplit')) closeAmcSyncMenu();
     });
     document.addEventListener('keydown', (ev) => {
-      if (ev.key === 'Escape') closeAmcPopovers();
+      if (ev.key === 'Escape') {
+        closeAmcPopovers();
+        closeAmcSyncMenu();
+      }
     });
     $('btnAmcExportSitesCsv')?.addEventListener('click', () => doDownloadCsv('sites', 'ktm-amc-sites.csv'));
     $('btnAmcExportTasksCsv')?.addEventListener('click', () => doDownloadCsv('tasks', 'ktm-amc-tasks.csv'));
@@ -5380,8 +5536,31 @@
     $('btnAmcModalTasksCsv')?.addEventListener('click', () => doDownloadCsv('tasks', 'ktm-amc-tasks.csv'));
     $('btnAmcDownloadXlsx')?.addEventListener('click', doDownloadXlsx);
     $('btnAmcExcelDownload')?.addEventListener('click', doDownloadXlsx);
-    $('btnAmcSyncDashboard')?.addEventListener('click', () => doExcelSync('pull'));
-    $('btnAmcSyncExcel')?.addEventListener('click', () => doExcelSync('push'));
+    $('btnAmcSyncRun')?.addEventListener('click', () => doExcelSync(amcSelectedSyncMode || 'two_way'));
+    $('btnAmcSyncMenuToggle')?.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      const dd = $('amcSyncDropdown');
+      if (!dd) return;
+      const open = dd.hidden;
+      dd.hidden = !open;
+      $('btnAmcSyncMenuToggle')?.setAttribute('aria-expanded', String(open));
+    });
+    $('btnAmcSyncTwoWay')?.addEventListener('click', () => {
+      amcSelectedSyncMode = 'two_way';
+      renderAmcExcelState();
+      doExcelSync('two_way');
+    });
+    $('btnAmcSyncExcel')?.addEventListener('click', () => {
+      amcSelectedSyncMode = 'push';
+      renderAmcExcelState();
+      doExcelSync('push');
+    });
+    $('btnAmcSyncDashboard')?.addEventListener('click', () => {
+      amcSelectedSyncMode = 'pull';
+      renderAmcExcelState();
+      doExcelSync('pull');
+    });
+    $('btnAmcModalSyncBoth')?.addEventListener('click', () => doExcelSync('two_way'));
     $('btnAmcModalSyncDash')?.addEventListener('click', () => doExcelSync('pull'));
     $('btnAmcExcelSyncNow')?.addEventListener('click', () => doExcelSync('push'));
     $('amcExcelClose')?.addEventListener('click', () => closeDialog('amcExcelDialog'));
