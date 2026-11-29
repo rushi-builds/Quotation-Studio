@@ -453,7 +453,8 @@
       chips.push('<span class="chip by">Scheduled by ' + esc(isMeName(t.createdByName) ? 'you' : t.createdByName) + '</span>');
     }
     var photos = t.photosCount || photosFor(t.id).length;
-    return '<button class="card' + (d.tone === 'overdue' ? ' is-late' : '') + '" data-task="' + esc(t.id) + '" type="button">' +
+    var tone = done ? 'done' : (t.status === 'In progress' ? 'prog' : (t.status === 'Hold' ? 'hold' : 'sched'));
+    return '<button class="card tone-' + tone + (d.tone === 'overdue' ? ' is-late' : '') + '" data-task="' + esc(t.id) + '" type="button">' +
       '<div class="card-top"><div>' +
         '<div class="site-code">' + esc(t.siteCode || 'Site') + '</div>' +
         '<h3>' + esc(siteNameOf(t)) + '</h3>' +
@@ -471,8 +472,13 @@
     var me = state.user || {};
     return Boolean(name && me.name && String(name).toLowerCase() === String(me.name).toLowerCase());
   }
-  function listHead(text, extra) {
-    return '<div class="list-head"><b>' + esc(text) + '</b>' + (extra ? '<span>' + esc(extra) + '</span>' : '') + '</div>';
+  function listHead(text, extra, withRefresh) {
+    return '<div class="list-head"><b>' + esc(text) + '</b>' +
+      '<span class="lh-right">' + (extra ? '<span class="lh-extra">' + esc(extra) + '</span>' : '') +
+        (withRefresh ? '<button class="refresh-ico" type="button" data-refresh aria-label="Refresh jobs">' +
+          '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+          '<path d="M20 11.5a8 8 0 1 0-2.6 6.2"/><path d="M20 4.5v7h-7"/></svg></button>' : '') +
+      '</span></div>';
   }
   function setEmpty(text) {
     $('#empty').hidden = !text;
@@ -488,7 +494,7 @@
       return t.status === 'Done' && completedOn(t) === today;
     }).sort(function (a, b) { return String(b.completedAt || '').localeCompare(String(a.completedAt || '')); });
     var late = open.filter(function (t) { return dueInfo(t).tone === 'overdue'; }).length;
-    var html = listHead(open.length + ' to do today', late ? late + ' late' : (cleaned.length ? cleaned.length + ' cleaned' : ''));
+    var html = listHead(open.length + ' to do today', late ? late + ' late' : (cleaned.length ? cleaned.length + ' cleaned' : ''), true);
     html += open.map(cardHtml).join('');
     if (!open.length) html += '<p class="list-note">Nothing is due today. Tap <b>Scheduled</b> to see what is coming, or <b>All sites</b> to look up any customer.</p>';
     if (cleaned.length) {
@@ -497,22 +503,17 @@
     }
     $('#list').innerHTML = html;
     setEmpty('');
+    wireRefresh();
   }
 
   function renderScheduled() {
     var open = visibleTasks().filter(function (t) { return t.status !== 'Done'; }).sort(byDate);
     var late = open.filter(function (t) { return dueInfo(t).tone === 'overdue'; }).length;
-    var html = listHead(open.length + ' scheduled', late ? late + ' late' : 'all on time');
+    var html = listHead(open.length + ' scheduled', late ? late + ' late' : 'all on time', true);
     if (!open.length) {
       $('#list').innerHTML = html;
-      $('#empty').hidden = false;
-      $('#empty').innerHTML = 'No visit is scheduled right now. The office assigns jobs from the dashboard.' +
-        '<button class="btn ghost small refresh-btn" type="button" data-refresh>Refresh jobs</button>';
-      var refresh = $('#empty').querySelector('[data-refresh]');
-      if (refresh) refresh.addEventListener('click', function () {
-        refresh.textContent = 'Refreshing…';
-        load().then(function () { toast('Up to date', 'good'); }).catch(function () {});
-      });
+      setEmpty('No visit is scheduled right now. The office assigns jobs from the dashboard.');
+      wireRefresh();
       return;
     }
     var groups = {};
@@ -523,6 +524,20 @@
     });
     $('#list').innerHTML = html;
     setEmpty('');
+    wireRefresh();
+  }
+
+  /* The refresh icon in the Scheduled header: one tap pulls the latest jobs. */
+  function wireRefresh() {
+    var btn = document.querySelector('#list [data-refresh]') || document.querySelector('#empty [data-refresh]');
+    if (!btn || btn.dataset.wired) return;
+    btn.dataset.wired = '1';
+    btn.addEventListener('click', function () {
+      btn.classList.add('spin');
+      load().then(function () { toast('Up to date', 'good'); }).catch(function () {}).then(function () {
+        setTimeout(function () { btn.classList.remove('spin'); }, 400);
+      });
+    });
   }
 
   function renderCleaned() {
@@ -717,8 +732,21 @@
   function kindLabel(kind) {
     return { start: 'Started', hold: 'On hold', resume: 'Resumed', complete: 'Cleaned' }[kind] || kind;
   }
-  function fact(k, v) {
-    return '<div><span class="k">' + esc(k) + '</span><span class="v">' + esc(v) + '</span></div>';
+  var FIC = {
+    calendar: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5.2" width="17" height="15.3" rx="3.4"/><path d="M8 2.8v4.2M16 2.8v4.2M3.5 10.2h17"/></svg>',
+    status: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.6"/><path d="m8.4 12.2 2.5 2.5 4.7-5.2"/></svg>',
+    office: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20.5h16M6.5 20.5V6.2L12 3.5l5.5 2.7v14.3"/><path d="M10 9.5h4M10 13h4"/></svg>',
+    engineer: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8.4" r="3.7"/><path d="M4.8 20.3a7.2 7.2 0 0 1 14.4 0"/></svg>',
+    tag: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.6V5.4A1.4 1.4 0 0 1 5.4 4h7.2l7.4 7.4a1.6 1.6 0 0 1 0 2.3l-5.3 5.3a1.6 1.6 0 0 1-2.3 0Z"/><circle cx="8.6" cy="8.6" r="1.5"/></svg>',
+    pin: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s7-6.2 7-11a7 7 0 1 0-14 0c0 4.8 7 11 7 11Z"/><circle cx="12" cy="10" r="2.6"/></svg>',
+    bolt: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13.4 2.8 5.6 13.4h5l-1 7.8 7.8-10.6h-5Z"/></svg>',
+    phone: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6.2 3.8h3l1.5 3.6-2 1.4a11 11 0 0 0 6.5 6.5l1.4-2 3.6 1.5v3a1.9 1.9 0 0 1-2.1 1.9A16.6 16.6 0 0 1 4.3 5.9 1.9 1.9 0 0 1 6.2 3.8Z"/></svg>'
+  };
+  function fact(k, v, tone, icon) {
+    return '<div class="fact f-' + (tone || 'slate') + '">' +
+      '<i class="fact-ico">' + (FIC[icon] || FIC.tag) + '</i>' +
+      '<span class="fact-txt"><span class="k">' + esc(k) + '</span>' +
+      '<span class="v">' + esc(v) + '</span></span></div>';
   }
 
   function renderSheet() {
@@ -732,15 +760,17 @@
     var photos = photosFor(t.id);
     var d = dueInfo(t);
 
+    var stTone = t.status === 'Done' ? 'green' : (t.status === 'In progress' ? 'amber' : (t.status === 'Hold' ? 'red' : 'blue'));
+    var place = t.location || site.location || site.city || '';
     var body = '<div class="facts">' +
-      fact('Scheduled', scheduledWhen(t)) +
-      fact('Status', t.status) +
-      fact('Scheduled by', (t.createdByName || 'Office') + (t.createdAt ? ' · ' + dayMonth(localDateOf(t.createdAt)) : '')) +
-      fact('Engineer', t.assignedName || 'Unassigned') +
-      fact('Visit type', t.type) +
-      fact('Frequency', t.visitFreq || 'Not set') +
-      fact('Capacity', t.capacityKw ? t.capacityKw + ' kWp' : '—') +
-      fact('Phone', phone || '—') +
+      fact('Scheduled', scheduledWhen(t), 'blue', 'calendar') +
+      fact('Status', t.status, stTone, 'status') +
+      fact('Scheduled by', (t.createdByName || 'Office') + (t.createdAt ? ' · ' + dayMonth(localDateOf(t.createdAt)) : ''), 'violet', 'office') +
+      fact('Engineer', t.assignedName || 'Unassigned', 'teal', 'engineer') +
+      fact('Visit type', t.type, 'indigo', 'tag') +
+      fact('Location', place || 'Not set', 'amber', 'pin') +
+      fact('Capacity', t.capacityKw ? t.capacityKw + ' kWp' : '—', 'cyan', 'bolt') +
+      fact('Phone', phone || '—', 'green', 'phone') +
       '</div>';
 
     body += '<div class="actions-line">' +
@@ -756,7 +786,8 @@
     if (t.holdReason) body += '<p class="due-note due-hold">On hold: ' + esc(t.holdReason) + '</p>';
 
     if (photos.length) {
-      body += '<div class="field"><span>Work photos · ' + photos.length + '</span>' +
+      body += '<div class="field"><div class="fld-head"><span>Work photos</span>' +
+          '<em class="chip-count">' + photos.length + '</em></div>' +
         '<div class="proof-grid">' + photos.map(function (p, i) {
           var geo = p.geo;
           return '<button class="proof" type="button" data-view-photo="' + i + '">' +
@@ -768,15 +799,16 @@
     }
 
     if (entries.length) {
-      body += '<ul class="timeline">' + entries.map(function (e) {
+      body += '<div class="field"><span>Activity</span><ul class="timeline">' + entries.map(function (e) {
         var bits = [];
         if (e.note) bits.push(esc(e.note));
         if (e.holdReason) bits.push('Reason: ' + esc(e.holdReason));
         if (e.photos && e.photos.length) bits.push(e.photos.length + ' photo' + (e.photos.length > 1 ? 's' : ''));
-        return '<li><div><b>' + esc(kindLabel(e.kind)) + ' · ' + esc(e.byName || '') + ' · ' +
-          esc(dayMonth(e.workDate || localDateOf(e.at))) + ' ' + esc(timeOf(e.at)) +
-          '</b><p>' + (bits.join(' · ') || '—') + '</p></div></li>';
-      }).join('') + '</ul>';
+        return '<li class="tl tl-' + esc(e.kind) + '"><i class="tl-dot"></i><div class="tl-body">' +
+          '<div class="tl-top"><b>' + esc(kindLabel(e.kind)) + '</b>' +
+            '<time>' + esc(dayMonth(e.workDate || localDateOf(e.at))) + ' · ' + esc(timeOf(e.at)) + '</time></div>' +
+          '<p>' + esc(e.byName || '') + (bits.length ? ' — ' + bits.join(' · ') : '') + '</p></div></li>';
+      }).join('') + '</ul></div>';
     }
 
     $('#sheetBody').innerHTML = body;
