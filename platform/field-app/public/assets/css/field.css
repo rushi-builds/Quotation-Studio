@@ -668,6 +668,12 @@ input[readonly] { background: #F6F8FC; color: var(--muted); }
 .shot-empty .btn.small svg { width: 16px; height: 16px; }
 .shot-empty .btn.dark { background: #1B2942; border-color: #1B2942; }
 .hint { font-size: 12px; color: #7B8798; }
+/* Schedule a visit: day, time and type side by side, thumb sized. */
+.sched-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.sched label { display: grid; gap: 4px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.sched input, .sched select { width: 100%; font-size: 15px; }
+.sched .opt { font-style: normal; font-weight: 500; color: var(--muted); }
+.center-note { text-align: center; }
 #workNote {
   min-height: 90px; border-radius: 10px; padding: 12px; font-size: 13.5px;
   border-color: #DDE5EF; background: #fff;

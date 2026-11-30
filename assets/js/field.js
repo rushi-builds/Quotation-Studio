@@ -915,7 +915,8 @@
     if (t.status === 'Scheduled') {
       actions = '<button class="btn primary" data-act="start" type="button">Start work</button>';
     } else if (t.status === 'In progress') {
-      actions = '<button class="btn primary" data-act="complete" type="button">Mark cleaned · photos</button>' +
+      actions = '<button class="btn primary" data-act="complete" type="button">' +
+        (t.type === 'Cleaning' ? 'Mark cleaned · photos' : 'Complete visit · photos') + '</button>' +
         '<button class="btn warn" data-act="hold" type="button">Put on hold</button>';
     } else if (t.status === 'Hold') {
       actions = '<button class="btn primary" data-act="resume" type="button">Resume work</button>';
@@ -976,12 +977,26 @@
           esc(dayLabel(e.workDate || localDateOf(e.at))) + '</span></li>';
       }).join('') + '</ul>';
     }
+    /* A visit is not always today: the office picks any day and time, and says
+       whether it is a check visit or a panel cleaning. */
+    if (canManage()) {
+      body += '<div class="field sched"><span>New visit</span>' +
+        '<div class="sched-grid">' +
+          '<label>Date<input id="schDate" type="date" min="' + todayISO() + '" value="' + todayISO() + '"></label>' +
+          '<label>Time <em class="opt">(optional)</em><input id="schTime" type="time"></label>' +
+        '</div>' +
+        '<label>Visit type<select id="schType">' +
+          '<option value="Visit">Visit — check, measure or fix an issue</option>' +
+          '<option value="Cleaning">Cleaning — panel wash</option>' +
+        '</select></label>' +
+        '<p class="hint">Pick the day and time. The engineer sees it under Scheduled.</p></div>';
+    }
     $('#siteBody').innerHTML = body;
 
     if (canManage()) {
-      $('#siteActions').innerHTML = '<button class="btn primary" data-act="schedule-site" type="button">Schedule a visit today</button>';
+      $('#siteActions').innerHTML = '<button class="btn primary" data-act="schedule-site" type="button">Schedule this visit</button>';
     } else {
-      $('#siteActions').innerHTML = '<p class="muted" style="text-align:center">The office schedules visits. Call them if this site needs one today.</p>';
+      $('#siteActions').innerHTML = '<p class="muted center-note">The office schedules visits. Call them if this site needs one soon.</p>';
     }
     $('#siteSheet').hidden = false;
   }
@@ -994,21 +1009,37 @@
     var siteId = state.currentSite;
     if (!siteId) return;
     var me = state.user || {};
+    var dateEl = $('#schDate');
+    var timeEl = $('#schTime');
+    var typeEl = $('#schType');
+    var plannedDate = ((dateEl && dateEl.value) || '').trim() || todayISO();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(plannedDate)) { toast('Pick the date of the visit.', 'bad'); return; }
+    if (plannedDate < todayISO()) { toast('That day has passed — pick today or a later date.', 'bad'); return; }
+    var plannedTime = ((timeEl && timeEl.value) || '').trim();
+    var taskType = (typeEl && typeEl.value) || 'Visit';
     var btn = $('#siteActions [data-act="schedule-site"]');
+    var btnText = btn ? btn.textContent : '';
     if (btn) { btn.disabled = true; btn.textContent = 'Scheduling…'; }
     api('/amc/tasks', {
       method: 'POST',
-      body: { siteId: siteId, taskType: 'Visit', plannedDate: todayISO(), assigneeId: me.id, assigneeName: me.name }
+      body: {
+        siteId: siteId,
+        taskType: taskType,
+        plannedDate: plannedDate,
+        plannedTime: plannedTime,
+        assigneeId: me.id,
+        assigneeName: me.name
+      }
     }).then(function () {
       closeSite();
-      state.tab = 'today';
+      state.tab = plannedDate === todayISO() ? 'today' : 'scheduled';
       Array.prototype.forEach.call(document.querySelectorAll('.tab'), function (t) {
-        t.classList.toggle('on', t.getAttribute('data-tab') === 'today');
+        t.classList.toggle('on', t.getAttribute('data-tab') === state.tab);
       });
-      toast('Visit scheduled for today', 'good');
+      toast(taskType + ' on ' + dayLabel(plannedDate) + (time12(plannedTime) ? ' · ' + time12(plannedTime) : '') + ' — assigned to you', 'good');
       return load();
     }).catch(function (err) {
-      if (btn) { btn.disabled = false; btn.textContent = 'Schedule a visit today'; }
+      if (btn) { btn.disabled = false; btn.textContent = btnText || 'Schedule this visit'; }
       toast((err && err.message) || 'Could not schedule the visit', 'bad');
     });
   }
@@ -1060,10 +1091,12 @@
 
     $('#sheetBody').innerHTML =
       '<div class="field"><span>Site checklist</span><div class="check-card">' + rows + '</div></div>' +
-      '<div class="field"><div class="fld-head"><span>Clean photos</span><em class="chip-req">Required</em></div>' +
+      '<div class="field"><div class="fld-head"><span>' + (cleaning ? 'Clean photos' : 'Visit photos') + '</span><em class="chip-req">Required</em></div>' +
         '<div class="geo-line" id="geoLine"></div>' +
         '<div class="photos" id="photoGrid"></div>' +
-        '<p class="hint">1 photo needed · GPS &amp; timestamp added automatically</p>' +
+        '<p class="hint">' + (cleaning
+          ? '1 photo needed · GPS &amp; timestamp added automatically'
+          : 'Site, issue or measurement photo · GPS &amp; timestamp added automatically') + '</p>' +
       '</div>' +
       '<div class="field"><span>Work note <em class="opt">(optional)</em></span>' +
         '<textarea id="workNote" placeholder="Add any observations, panel condition, or remarks..."></textarea></div>';
@@ -1078,7 +1111,7 @@
     $('#sheetActions').innerHTML =
       '<button class="btn primary" data-act="submit-complete" type="button">' +
         '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.6 4.4 4.4L19 7"/></svg>' +
-        'Submit as cleaned</button>' +
+        (cleaning ? 'Submit as cleaned' : 'Submit this visit') + '</button>' +
       '<button class="btn-plain" data-act="back" type="button">Back</button>';
   }
 
@@ -1127,12 +1160,15 @@
   function renderPhotos() {
     var grid = $('#photoGrid');
     if (!grid) return;
+    var cleaningVisit = !state.current || state.current.type === 'Cleaning';
     var empty = state.photos.length
       ? ''
       : '<div class="shot-empty">' +
           '<i class="shot-ico">' + CAM_ICON + '</i>' +
           '<b>No photo yet</b>' +
-          '<small>Tap “Take photo” to photograph the cleaned panels.</small>' +
+          '<small>' + (cleaningVisit
+            ? 'Tap “Take photo” to photograph the cleaned panels.'
+            : 'Tap “Take photo” to photograph the site, the fault or the reading.') + '</small>' +
           '<div class="photo-btns">' +
             '<label class="btn dark small shot-btn">' + CAM_ICON + 'Take photo' +
               '<input id="photoCam" type="file" accept="image/*" capture="environment" hidden></label>' +
@@ -1213,7 +1249,8 @@
         chain = chain.then(function () {
           return geoP.then(function (geo) {
             return compress(file, geo, photoMeta()).then(function (dataUrl) {
-              state.photos.push({ label: 'After', caption: '', dataUrl: dataUrl, geo: geo || null });
+              var visitOnly = state.current && state.current.type !== 'Cleaning';
+              state.photos.push({ label: visitOnly ? 'Site' : 'After', caption: '', dataUrl: dataUrl, geo: geo || null });
               added++;
             });
           }).catch(function () {});
