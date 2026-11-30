@@ -50,3 +50,7 @@ marks.png
 
 # Local Google service-account key (AMC sheet write access)
 platform/local-server/secrets/
+
+# Vercel CLI state + stray logs (never part of the app)
+.vercel/
+*.log

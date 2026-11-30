@@ -4,6 +4,22 @@
 (function(root) {
   const $=id=>document.getElementById(id);
   let busy=false;
+  /* jsPDF (411 KB) is only needed at PDF assembly time. Load it on first
+     export instead of blocking every page load. Hosts that ship the tag
+     (portal/share) keep working: the loader no-ops when root.jspdf exists. */
+  let jsPdfPromise=null;
+  function ensureJsPdf() {
+    if(root.jspdf) return Promise.resolve();
+    if(jsPdfPromise) return jsPdfPromise;
+    jsPdfPromise=new Promise((resolve,reject)=>{
+      const s=document.createElement('script');
+      s.src='assets/vendor/jspdf.umd.min.js';
+      s.onload=()=>resolve();
+      s.onerror=()=>{ jsPdfPromise=null; reject(new Error('PDF library could not be loaded. Check connection and retry.')); };
+      document.head.appendChild(s);
+    });
+    return jsPdfPromise;
+  }
   const powerPageCount=()=>root.Experience?.POWER_PAGE_COUNT||9;
   const pageLabel=n=>n+' '+(n===1?'Page':'Pages');
   const formats={bess:{title:'BESS Report',ids:['pageBessOverview','pageBessAssessment']},system:{title:'Additional System Report',ids:['pageSystemOverview','pageSystemDetail']},'system-power':{title:'System Power Proposal',ids:['pageSystemOverview']}};
@@ -389,6 +405,7 @@
     try {
       const format=options.format||'full';
       if(!['full','power',...Object.keys(formats)].includes(format))throw new Error('Unknown PDF format.');
+      await ensureJsPdf();
       if(document.fonts?.ready) await document.fonts.ready;
       if(root.Experience) {
         let pending;
