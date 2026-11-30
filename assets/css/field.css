@@ -825,3 +825,6 @@ body.gated { overflow: hidden; }
   letter-spacing: 0.1px; text-decoration: underline; text-underline-offset: 3px;
   font-family: inherit;
 }
+
+/* A short line under the sign-in form for an engineer who has no login yet. */
+.login-help { margin: 12px 0 0; font-size: 12.5px; line-height: 1.55; color: #78849B; text-align: center; }
