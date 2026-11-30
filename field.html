@@ -15,10 +15,24 @@
 <link rel="icon" type="image/png" sizes="48x48" href="/assets/images/favicon-48.png">
 <link rel="icon" type="image/png" sizes="192x192" href="/assets/images/app-icon-192.png">
 <link rel="apple-touch-icon" sizes="180x180" href="/assets/images/apple-touch-icon.png">
-<link rel="stylesheet" href="/assets/css/field.css?v=15">
+<link rel="stylesheet" href="/assets/css/field.css?v=17">
 <script src="/assets/js/theme-init.js"></script>
 </head>
 <body>
+
+<!-- Install gate: a phone that opens the link without the app sees this one
+     screen first. Android/Chrome installs in a single tap; iOS gets the two
+     Share steps, because Safari has no one-tap install. -->
+<div id="installGate" class="install-gate" hidden>
+  <div class="ig-card">
+    <img class="ig-logo" src="/assets/images/app-icon-192.png" alt="KTM Field icon">
+    <h1>Install KTM Field</h1>
+    <p id="igLead" class="ig-lead">One tap installs KTM Field on this phone. It then opens full screen and keeps working without network.</p>
+    <button id="igInstall" class="btn primary ig-btn" type="button">Install the app</button>
+    <div id="igSteps" class="ig-steps" hidden></div>
+    <button id="igContinue" class="ig-continue" type="button">Continue in browser</button>
+  </div>
+</div>
 
 <div id="booting" class="booting"><span class="spin"></span> Loading…</div>
 
@@ -201,6 +215,6 @@
 
 <div id="toast" class="toast" hidden></div>
 
-<script src="/assets/js/field.js?v=15" defer></script>
+<script src="/assets/js/field.js?v=17" defer></script>
 </body>
 </html>

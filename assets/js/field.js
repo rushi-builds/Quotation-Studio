@@ -24,6 +24,10 @@
        flag from another phone profile must not hide the button. */
     try { localStorage.removeItem('ktmFieldInstalled'); } catch (_) {}
     syncInstallCard();
+    /* The offer can arrive after the install screen is already up (Chrome
+       decides installability a moment later); repaint it so the button becomes
+       the real one-tap install instead of the menu steps. */
+    if ($('#installGate') && !$('#installGate').hidden) paintInstallGate();
   });
   /* One colour per person, picked from their name, so the avatar in the header
      is stable without storing anything: RD is always the same red for Rushikesh. */
@@ -275,6 +279,7 @@
 
   function boot() {
     applyTheme(readThemePref());
+    showInstallGate();
     renderDate();
     registerSW();
     wireStatic();
@@ -1067,7 +1072,7 @@
       var chain = Promise.resolve();
       files.forEach(function (file) {
         chain = chain.then(function () {
-          return compress(file, geo).then(function (dataUrl) {
+          return compress(file, geo, photoMeta()).then(function (dataUrl) {
             state.photos.push({ label: 'After', caption: '', dataUrl: dataUrl, geo: geo || null });
             added++;
           }).catch(function () {});
@@ -1082,7 +1087,18 @@
     try { input.value = ''; } catch (_) {}
   }
 
-  function compress(file, geo) {
+  /* Site name and place for the strip that gets printed on the photo. */
+  function photoMeta() {
+    var t = state.current || {};
+    var s = (state.sites && state.sites[t.siteId]) || {};
+    return {
+      site: t.customerName || s.customerName || t.siteName || s.siteName || '',
+      place: s.location || t.location || '',
+      at: new Date()
+    };
+  }
+
+  function compress(file, geo, meta) {
     return new Promise(function (resolve, reject) {
       var url = URL.createObjectURL(file);
       var img = new Image();
@@ -1094,7 +1110,7 @@
         canvas.height = Math.round(img.height * scale);
         var ctx = canvas.getContext('2d');
         ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        stampPhoto(canvas, geo);
+        stampPhoto(canvas, geo, meta);
         var quality = 0.72;
         var out = canvas.toDataURL('image/jpeg', quality);
         while (out.length > 320000 && quality > 0.3) {
@@ -1110,27 +1126,65 @@
     });
   }
 
+  function fitText(ctx, text, maxW) {
+    if (ctx.measureText(text).width <= maxW) return text;
+    var t = String(text);
+    while (t.length > 6 && ctx.measureText(t + '…').width > maxW) t = t.slice(0, -1);
+    return t.replace(/[\s·,]+$/, '') + '…';
+  }
+
   /* The geotag lives in the pixels, not only in the database: the photo that
-     reaches the office already says where and when it was taken. */
-  function stampPhoto(canvas, geo) {
+     reaches the office already says where and when it was taken. It is a
+     translucent strip at the bottom — day, date, time, site, place and the GPS
+     fix — drawn over a gradient that fades to nothing, so no part of the image
+     is hidden behind a solid block. */
+  function stampPhoto(canvas, geo, meta) {
     try {
       var ctx = canvas.getContext('2d');
       var w = canvas.width;
-      var fs = Math.max(11, Math.round(w * 0.026));
-      var lines = ['KTM FIELD · ' + new Date().toLocaleString()];
-      lines.push(geo
-        ? 'GPS ' + geo.lat.toFixed(5) + ', ' + geo.lng.toFixed(5) + (geo.accuracy ? '  ±' + Math.round(geo.accuracy) + ' m' : '')
-        : 'GPS not available');
-      var pad = Math.round(fs * 0.7);
-      var lineH = Math.round(fs * 1.4);
-      var boxH = lineH * lines.length + pad * 2;
-      ctx.fillStyle = 'rgba(6, 12, 24, 0.62)';
-      ctx.fillRect(0, canvas.height - boxH, w, boxH);
-      ctx.fillStyle = '#ffffff';
-      ctx.font = '700 ' + fs + 'px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
-      lines.forEach(function (line, i) {
-        ctx.fillText(line, pad, canvas.height - boxH + pad + fs + i * lineH);
+      var h = canvas.height;
+      var at = (meta && meta.at) || new Date();
+      var base = Math.max(11, Math.round(w * 0.023));
+      var small = Math.max(10, Math.round(base * 0.84));
+      var pad = Math.round(base * 0.9);
+      var gap = Math.round(base * 0.3);
+      var maxW = w - pad * 2;
+
+      var day = at.toLocaleDateString([], { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' });
+      var time = at.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+      var place = [meta && meta.site, meta && meta.place].filter(Boolean).join(' · ');
+      var gps = (geo && isFinite(Number(geo.lat)))
+        ? 'GPS ' + Number(geo.lat).toFixed(5) + ', ' + Number(geo.lng).toFixed(5) +
+          (geo.accuracy ? ' · ±' + Math.round(geo.accuracy) + ' m' : '')
+        : 'GPS not available';
+
+      var rows = [{ t: day + '  ·  ' + time, size: base, weight: '700' }];
+      if (place) rows.push({ t: place, size: small, weight: '600' });
+      rows.push({ t: gps, size: small, weight: '600' });
+
+      var boxH = pad * 2 + rows.reduce(function (n, r) { return n + Math.round(r.size * 1.2) + gap; }, 0);
+      var top = h - boxH;
+
+      /* Clear at its top edge: the picture stays visible, only the line behind
+         the text darkens enough for white type to be readable. */
+      var grad = ctx.createLinearGradient(0, top - base, 0, h);
+      grad.addColorStop(0, 'rgba(6, 12, 24, 0)');
+      grad.addColorStop(0.4, 'rgba(6, 12, 24, 0.38)');
+      grad.addColorStop(1, 'rgba(6, 12, 24, 0.72)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, top - base, w, boxH + base);
+
+      ctx.textBaseline = 'alphabetic';
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
+      ctx.shadowBlur = Math.round(base * 0.5);
+      var y = top + pad + base;
+      rows.forEach(function (r) {
+        ctx.font = r.weight + ' ' + r.size + 'px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+        ctx.fillStyle = '#ffffff';
+        ctx.fillText(fitText(ctx, r.t, maxW), pad, y);
+        y += Math.round(r.size * 1.2) + gap;
       });
+      ctx.shadowBlur = 0;
     } catch (_) { /* a browser without canvas text still keeps the raw photo */ }
   }
 
@@ -1365,6 +1419,7 @@
     window.addEventListener('appinstalled', function () {
       deferredInstall = null;
       try { localStorage.setItem('ktmFieldInstalled', '1'); } catch (_) {}
+      hideInstallGate();
       syncInstallCard();
       toast('KTM Field installed — open it from your home screen', 'good');
     });
@@ -1375,6 +1430,8 @@
       else if (standaloneQuery.addListener) standaloneQuery.addListener(onStandalone);
     }
     $('#installBtn').addEventListener('click', promptInstall);
+    $('#igInstall').addEventListener('click', gateInstall);
+    $('#igContinue').addEventListener('click', function () { hideInstallGate(true); });
     $('#copyLinkBtn').addEventListener('click', copyAppLink);
     $('#loginInstall').addEventListener('click', openInstallHelp);
     $('#installHelp').addEventListener('click', function (ev) {
@@ -1427,7 +1484,7 @@
     var pfRow = $('#pfInstall');
     if (pfRow) pfRow.hidden = installed;
     if (!card) return;
-    if (installed) { card.hidden = true; return; }
+    if (installed) { card.hidden = true; hideInstallGate(); return; }
     try {
       /* Hiding the card is not forever: it comes back after three days, so a
          phone that skipped it once still gets a chance to install. */
@@ -1504,6 +1561,7 @@
         prompt.userChoice.then(function (res) {
           if (res && res.outcome === 'accepted') {
             $('#installCard').hidden = true;
+            hideInstallGate();
             syncInstallCard();
           }
         }).catch(function () {});
@@ -1511,6 +1569,104 @@
       return;
     }
     openInstallHelp();
+  }
+
+  /* ---------- install gate ----------
+     A phone opening the link without the app sees one install screen and nothing
+     else. Android/Chrome installs from a single tap (the system dialog); iPhone
+     Safari gets the two Share steps because it has no install API. The gate is
+     gone for good once the app is on the home screen, and it comes back if the
+     app is removed: Chrome fires beforeinstallprompt again and we drop the
+     "installed" flag there. */
+  var GATE_SKIP_KEY = 'ktmFieldGateSkipped';
+
+  function isIosSafari() { return isIos() && !/crios|fxios|edgios|opios/i.test(navigator.userAgent); }
+  function inAppBrowser() {
+    return /(instagram|fbav|fban|fb_iab|line\/|micromessenger|; wv\))/i.test(navigator.userAgent);
+  }
+  function installedNow() { return isStandalone() || (wasInstalled() && !deferredInstall); }
+  function gateSkipped() {
+    try { return sessionStorage.getItem(GATE_SKIP_KEY) === '1'; } catch (_) { return false; }
+  }
+
+  function gateStepsHtml() {
+    if (isIosSafari()) {
+      return '<ol class="ig-ol">' +
+        '<li>Tap the <b>Share</b> button in Safari\u2019s toolbar <span class="ig-share">\u21e5</span></li>' +
+        '<li>Choose <b>Add to Home Screen</b></li>' +
+        '<li>Tap <b>Add</b> \u2014 the KTM Field icon appears on your home screen</li>' +
+        '</ol>';
+    }
+    if (isIos()) {
+      return '<ol class="ig-ol">' +
+        '<li>Open <b>app.ktmenergyexperts.co.in</b> in <b>Safari</b> \u2014 Chrome on iPhone cannot install apps</li>' +
+        '<li>Tap <b>Share</b>, then <b>Add to Home Screen</b></li>' +
+        '</ol>';
+    }
+    if (inAppBrowser()) {
+      return '<ol class="ig-ol">' +
+        '<li>Tap <b>\u22ee</b> at the top and choose <b>Open in browser</b> / <b>Open in Chrome</b></li>' +
+        '<li>Then tap <b>Install app</b> on this screen</li>' +
+        '</ol>';
+    }
+    return '<ol class="ig-ol">' +
+      '<li>Open this page in <b>Chrome</b></li>' +
+      '<li>Tap the <b>\u22ee</b> menu at the top right</li>' +
+      '<li>Tap <b>Install app</b> (or <b>Add to Home screen</b>)</li>' +
+      '</ol>';
+  }
+
+  function paintInstallGate() {
+    var lead = $('#igLead');
+    var steps = $('#igSteps');
+    var btn = $('#igInstall');
+    if (deferredInstall) {
+      lead.textContent = 'One tap installs KTM Field on this phone. It then opens full screen and keeps working without network.';
+      btn.hidden = false;
+      btn.textContent = 'Install the app';
+      steps.hidden = true;
+      steps.innerHTML = '';
+      return;
+    }
+    if (isIos()) {
+      lead.textContent = 'Add KTM Field to your home screen \u2014 it then opens full screen, like a normal app.';
+      btn.hidden = true;
+    } else if (inAppBrowser()) {
+      lead.textContent = 'This window cannot add the app \u2014 open the link in a browser to install it.';
+      btn.hidden = true;
+    } else {
+      lead.textContent = 'Install KTM Field for full-screen, offline site work.';
+      btn.hidden = false;
+      btn.textContent = 'Install the app';
+    }
+    steps.innerHTML = gateStepsHtml();
+    steps.hidden = !(isIos() || inAppBrowser());
+  }
+
+  function showInstallGate() {
+    var gate = $('#installGate');
+    if (!gate) return;
+    if (installedNow() || gateSkipped()) { hideInstallGate(false); return; }
+    paintInstallGate();
+    gate.hidden = false;
+    document.body.classList.add('gated');
+    var card = $('#installCard');
+    if (card) card.hidden = true;
+  }
+  function hideInstallGate(skip) {
+    var gate = $('#installGate');
+    if (gate) gate.hidden = true;
+    document.body.classList.remove('gated');
+    if (skip) { try { sessionStorage.setItem(GATE_SKIP_KEY, '1'); } catch (_) {} }
+  }
+  function gateInstall() {
+    if (deferredInstall) { promptInstall(); return; }
+    var steps = $('#igSteps');
+    steps.innerHTML = gateStepsHtml();
+    steps.hidden = false;
+    if (isIos() && !isIosSafari()) toast('Open this link in Safari to install it.');
+    else if (inAppBrowser()) toast('Open this link in Chrome to install it.');
+    else toast('Use the browser menu and choose \u201cInstall app\u201d.');
   }
 
   /* ---------- profile + settings ---------- */

@@ -765,3 +765,39 @@ button:disabled, button[aria-disabled="true"], .is-busy, .btn[disabled] { cursor
 /* Labels that act as buttons (Take photo / Gallery / switches) are clickable too. */
 label.btn, .shot-btn, label.switch, label:has(input[type="file"]),
 label:has(input[type="checkbox"]), label:has(input[type="radio"]) { cursor: pointer; }
+
+/* ------------------------------------------------------------ install gate --
+   The first screen on a phone that has not installed the app: one install
+   button, or the two Share steps on iPhone. Sits above everything, including
+   the loading spinner and the login form. */
+body.gated { overflow: hidden; }
+.install-gate {
+  position: fixed; inset: 0; z-index: 300; display: flex; align-items: center; justify-content: center;
+  padding: calc(22px + env(safe-area-inset-top)) 18px calc(22px + env(safe-area-inset-bottom));
+  overflow-y: auto;
+  background: radial-gradient(120% 80% at 50% 0%, #FFF6EC 0%, #F2F5FA 52%, #E9EFF8 100%);
+}
+.install-gate[hidden] { display: none; }
+.ig-card {
+  width: 100%; max-width: 384px; background: #fff; border: 1px solid var(--line);
+  border-radius: 26px; padding: 26px 20px 18px; text-align: center;
+  box-shadow: 0 26px 60px rgba(15, 27, 51, 0.18);
+}
+.ig-logo {
+  width: 84px; height: 84px; border-radius: 22px; display: block; margin: 0 auto 14px;
+  box-shadow: 0 12px 26px rgba(15, 27, 51, 0.18);
+}
+.ig-card h1 { margin: 0 0 8px; font-size: 22px; line-height: 1.2; letter-spacing: -0.2px; color: var(--ink); }
+.ig-lead { margin: 0 0 18px; font-size: 14px; line-height: 1.55; color: var(--ink-soft); }
+.ig-btn { width: 100%; min-height: 54px; font-size: 16px; }
+.ig-steps { text-align: left; margin: 4px 0 6px; }
+.ig-ol { margin: 0; padding-left: 20px; font-size: 14px; line-height: 1.6; color: var(--ink-soft); }
+.ig-ol li { margin-bottom: 9px; }
+.ig-ol b { color: var(--ink); }
+.ig-share { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px;
+  border: 1px solid var(--line); border-radius: 6px; font-size: 13px; color: var(--ink); vertical-align: -4px; }
+.ig-continue {
+  display: block; width: 100%; margin-top: 6px; padding: 12px 8px 6px;
+  background: none; border: 0; color: #66738B; font-size: 13px; text-decoration: underline;
+  font-family: inherit;
+}
