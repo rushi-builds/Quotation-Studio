@@ -18,7 +18,7 @@ const stmt = (s) => { let a=[]; const o={bind(...x){a=x.map(v=>v===undefined?nul
 const env = { DB:{prepare:stmt, exec:async q=>sql.exec(q), async batch(l){const out=[];sql.exec('BEGIN');try{for(const x of l)out.push(x._run?x._run():{});sql.exec('COMMIT')}catch(e){sql.exec('ROLLBACK');throw e}return out}}, ASSETS:{fetch:()=>new Response('x')} };
 const ts=new Date().toISOString(), exp=new Date(Date.now()+864e5).toISOString();
 const mkUser=(id,role)=>{ sql.prepare("INSERT INTO users(id,email,name,password_hash,role,created_at,updated_at) VALUES(?,?,?,?,?,?,?)").run(id,id+'@x.com',id,'x',role,ts,ts); sql.prepare("INSERT INTO sessions(token,user_id,expires_at,created_at) VALUES(?,?,?,?)").run('tok-'+id,id,exp,ts); };
-mkUser('own','owner'); mkUser('eng','site_engineer'); mkUser('eng2','site_engineer'); mkUser('sal','sales'); mkUser('vw','viewer');
+mkUser('own','owner'); mkUser('adm','admin'); mkUser('mgr','manager'); mkUser('eng','site_engineer'); mkUser('eng2','site_engineer'); mkUser('sal','sales'); mkUser('vw','viewer');
 async function call(who,m,p,b){ const r=await mod.default.fetch(new Request('https://x/api/'+p,{method:m,headers:{'content-type':'application/json',authorization:'Bearer tok-'+who},body:b?JSON.stringify(b):undefined}),env,{waitUntil(){}}); const t=await r.text(); let j; try{j=JSON.parse(t)}catch{j={raw:t.slice(0,200)}} return {s:r.status,j,len:t.length}; }
 let pass=0,fail=0; const ok=(n,c,extra='')=>{c?pass++:fail++; console.log((c?'PASS ':'FAIL ')+n+(c?'':'   <-- '+extra))};
 const list=await call('own','GET','amc'); ok('owner can load AMC list + seed', list.s==200 && list.j.sites.length>=80, JSON.stringify(list.j).slice(0,160));
@@ -60,6 +60,27 @@ const eRes=counted?await call('own','GET','amc/work?entryIds='+encodeURIComponen
 ok('entry photo endpoint returns the images', eRes.s==200 && (eRes.j.workEntries||[]).some(e=>e.id===counted?.id && e.photos&&e.photos.length), 'status '+eRes.s);
 const rRes=await call('eng','GET','amc/work?taskId='+encodeURIComponent(h));
 ok('field photos load with a session but no broad list payload', rRes.s==200, 'status '+rRes.s);
+// ---- universal edit (including Done tasks), reopen & Owner/Admin-only delete with photo + Excel tombstone cleanup
+const editDone=await call('mgr','PUT','amc/tasks/'+h,{taskType:'Cleaning',plannedDate:'2026-11-28',assignedTo:'eng2',notes:'Updated after completion'});
+ok('completed (Done) task can be edited (type, date, assignedTo, notes)', editDone.s==200 && editDone.j.task?.type==='Cleaning' && editDone.j.task?.scheduledDate==='2026-11-28' && editDone.j.task?.assignedTo==='eng2' && editDone.j.task?.notes==='Updated after completion', 'status '+editDone.s);
+const reopenDone=await call('own','PUT','amc/tasks/'+h,{status:'In progress'});
+ok('completed task can be reopened to In progress', reopenDone.s==200 && reopenDone.j.task?.status==='In progress', 'status '+reopenDone.s);
+const reComplete=await W('eng2',h,'complete',{photos:[{label:'After',caption:'Washed',dataUrl:big(20000)}]});
+ok('reopened task can be completed again with fresh photo without hitting unique constraint', reComplete.s==201 && reComplete.j.task?.status==='Done', 'status '+reComplete.s);
+ok('manager cannot delete AMC task (Owner/Admin only)', (await call('mgr','DELETE','amc/tasks/'+h)).s==403);
+ok('site engineer cannot delete AMC task (Owner/Admin only)', (await call('eng2','DELETE','amc/tasks/'+h)).s==403);
+ok('viewer cannot delete AMC task (Owner/Admin only)', (await call('vw','DELETE','amc/tasks/'+h)).s==403);
+const visitsBeforeDel=(await call('own','GET','amc')).j.sites.find(s=>s.id===site.id)?.visitCount||0;
+const delDone=await call('own','DELETE','amc/tasks/'+h);
+ok('owner can delete completed task + embedded photos cleanly', delDone.s==200 && delDone.j.removedEntries>=1 && delDone.j.removedPhotos===1 && !delDone.j.tasks.some(t=>t.id===h), JSON.stringify(delDone.j).slice(0,180));
+const afterDelPhotos=await call('own','GET','amc/work?taskId='+encodeURIComponent(h));
+ok('deleted task leaves zero orphan work entries or photos in D1', afterDelPhotos.s==200 && (afterDelPhotos.j.workEntries||[]).length===0);
+const visitsAfterDel=(delDone.j.sites||[]).find(s=>s.id===site.id)?.visitCount||0;
+ok('deleting completed task decrements site visitCount cleanly', visitsAfterDel===Math.max(0,visitsBeforeDel-1), visitsBeforeDel+' -> '+visitsAfterDel);
+ok('audit log records task.deleted entry with photo count', (delDone.j.auditLogs||[]).some(a=>a.action==='task.deleted' && a.taskId===h && String(a.summary||'').includes('photo')));
+let trigStillActive=false;
+try { sql.prepare('DELETE FROM amc_work_entries').run(); } catch (err) { trigStillActive=String(err?.message||'').includes('Recorded work cannot be deleted'); }
+ok('amc_work_no_delete trigger remains active after Owner/Admin task deletion', trigStillActive);
 // KNOWN (product decision, not part of this change): informational only
 console.log('INFO  GET /api/amc is '+Math.round(lean.len/1024)+' KB with photos excluded (was '+Math.round(list.len/1024)+' KB at the start of this test)');
 const e=await call('eng','GET','amc'); console.log('INFO  a field engineer receives '+e.j.sites.length+' sites (all sites, not only their own)');
