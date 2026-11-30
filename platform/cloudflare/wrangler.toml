@@ -54,7 +54,7 @@ GOOGLE_DRIVE_PRODUCT_CATALOG_FILE_ID = "17V9Os-1ZV-_0dpoHQwvTcNwLdAdQz_Gh"
 #   "KTM AMC Master"     → the two-way AMC workbook
 #   "KTM Field Photos"   → every field photo, named per site + date
 # Photo links are written into the AMC workbook at the end of each visit.
-GOOGLE_DRIVE_ROOT_FOLDER_ID = ""
+GOOGLE_DRIVE_ROOT_FOLDER_ID = "1bka3Hruy-ufgyqQUXYCBbpMd4rN8XJRG"
 # "link" = photo links open for anyone with the link; "private" = folder rules only.
 GOOGLE_DRIVE_PHOTO_SHARE = "link"
 

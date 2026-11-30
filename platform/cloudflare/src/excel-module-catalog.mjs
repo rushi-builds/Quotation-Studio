@@ -485,6 +485,60 @@ async function serviceAccountToken(serviceAccount, fetchImpl, scope = DRIVE_SCOP
   tokenCache.set(cacheKey, { accessToken: payload.access_token, expiresAt });
   return payload.access_token;
 }
+/* ------------------------------------------------------------- Drive writes
+   Google refuses to let a service account create *files* in a personal My
+   Drive folder ("Service Accounts do not have storage quota"); empty folders
+   are allowed, files are not. So once the office signs in with the company
+   mailbox, its refresh token is kept as a secret and every photo, sheet and
+   backup is created as that account. The service account stays as the fallback
+   (reads, and any real Shared Drive where its own quota is not the limit). */
+function oauthDriveConfig(env) {
+  const clientId = String((env && env.GOOGLE_OAUTH_CLIENT_ID) || '').trim();
+  const clientSecret = String((env && env.GOOGLE_OAUTH_CLIENT_SECRET) || '').trim();
+  const refreshToken = String((env && env.GOOGLE_OAUTH_REFRESH_TOKEN) || '').trim();
+  if (!clientId || !clientSecret || !refreshToken) return null;
+  return { clientId, clientSecret, refreshToken };
+}
+async function userAccessToken(config, fetchImpl, scope) {
+  const cacheKey = 'user::' + config.clientId + '::' + scope;
+  const cached = tokenCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now() + 60000) return cached.accessToken;
+  let response;
+  try {
+    response = await fetchImpl(DRIVE_TOKEN_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        client_id: config.clientId,
+        client_secret: config.clientSecret,
+        refresh_token: config.refreshToken,
+        grant_type: 'refresh_token'
+      }),
+      signal: abortAfter(10000),
+      redirect: 'manual'
+    });
+  } catch (_) { throw catalogError('EXCEL_DRIVE_UNAVAILABLE'); }
+  if (!response.ok) throw catalogError('EXCEL_DRIVE_AUTH_FAILED');
+  let payload;
+  try { payload = await response.json(); } catch (_) { throw catalogError('EXCEL_DRIVE_AUTH_FAILED'); }
+  if (typeof payload.access_token !== 'string' || !payload.access_token || payload.access_token.length > 8192) {
+    throw catalogError('EXCEL_DRIVE_AUTH_FAILED');
+  }
+  const expiresAt = Date.now() + Math.max(60, Number(payload.expires_in) || 3600) * 1000;
+  tokenCache.set(cacheKey, { accessToken: payload.access_token, expiresAt });
+  return payload.access_token;
+}
+/* One token for every Drive write: the signed-in company mailbox when its
+   refresh token is configured, otherwise the service account. Returns null
+   when neither is configured, so callers keep their existing reason codes. */
+async function driveAuth(env, fetchImpl, scope = DRIVE_RW_SCOPE) {
+  const user = oauthDriveConfig(env);
+  if (user) return { token: await userAccessToken(user, fetchImpl, scope), mode: 'user' };
+  let sa = null;
+  try { sa = JSON.parse(String((env && env.GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON) || '')); } catch (_) { sa = null; }
+  if (!sa || !sa.client_email) return null;
+  return { token: await serviceAccountToken(sa, fetchImpl, scope), mode: 'service_account' };
+}
 async function boundedArrayBuffer(response, maxBytes) {
   const declared = Number(response.headers.get('content-length'));
   if (Number.isFinite(declared) && declared > maxBytes) throw catalogError('EXCEL_WORKBOOK_SIZE_INVALID');
@@ -1075,11 +1129,12 @@ export async function pushAmcWorkbookToGoogle(config, data, env = {}, options = 
   if (env && env.GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON) {
     try { sa = JSON.parse(String(env.GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON)); } catch (_) { sa = null; }
   }
-  if (!sa) return { pushed: false, reason: "NO_SERVICE_ACCOUNT" };
   const fetchImpl = options.fetch || fetch;
   let token;
   try {
-    token = await serviceAccountToken(sa, fetchImpl, DRIVE_RW_SCOPE);
+    const auth = await driveAuth(env, fetchImpl, DRIVE_RW_SCOPE);
+    if (!auth) return { pushed: false, reason: sa ? "WRITE_SCOPE_UNAVAILABLE" : "NO_SERVICE_ACCOUNT" };
+    token = auth.token;
   } catch (_) {
     return { pushed: false, reason: "WRITE_SCOPE_UNAVAILABLE" };
   }
@@ -1273,13 +1328,12 @@ function concatBytes(parts) {
 export async function uploadFieldPhotoToDrive(dataUrl, meta = {}, env = {}, options = {}) {
   const m = String(dataUrl || "").match(/^data:(image\/(?:jpeg|jpg|png|webp));base64,([A-Za-z0-9+/=]+)$/i);
   if (!m) return { uploaded: false, reason: "BAD_IMAGE" };
-  let sa = null;
-  try { sa = JSON.parse(String((env && env.GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON) || "")); } catch (_) { sa = null; }
-  if (!sa || !sa.client_email) return { uploaded: false, reason: "NO_SERVICE_ACCOUNT" };
   const fetchImpl = options.fetch || fetch;
-  let token;
-  try { token = await serviceAccountToken(sa, fetchImpl, DRIVE_RW_SCOPE); }
+  let auth = null;
+  try { auth = await driveAuth(env, fetchImpl, DRIVE_RW_SCOPE); }
   catch (_) { return { uploaded: false, reason: "WRITE_SCOPE_UNAVAILABLE" }; }
+  if (!auth) return { uploaded: false, reason: "NO_SERVICE_ACCOUNT" };
+  const token = auth.token;
   let folder = null;
   try { folder = await resolvePhotoFolder(env, fetchImpl, token); } catch (_) { folder = null; }
   if (!folder) return { uploaded: false, reason: "NO_PHOTO_FOLDER" };
@@ -1475,11 +1529,12 @@ export async function backupDatabaseToDrive(snapshot, env = {}, options = {}) {
   const meta = options.meta || {};
   let sa = null;
   try { sa = JSON.parse(String((env && env.GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON) || "")); } catch (_) { sa = null; }
-  if (!sa || !sa.client_email) return { uploaded: false, reason: "NO_SERVICE_ACCOUNT" };
   const fetchImpl = options.fetch || fetch;
-  let token;
-  try { token = await serviceAccountToken(sa, fetchImpl, DRIVE_RW_SCOPE); }
+  let auth = null;
+  try { auth = await driveAuth(env, fetchImpl, DRIVE_RW_SCOPE); }
   catch (_) { return { uploaded: false, reason: "WRITE_SCOPE_UNAVAILABLE" }; }
+  if (!auth) return { uploaded: false, reason: "NO_SERVICE_ACCOUNT" };
+  const token = auth.token;
   let folder = null;
   try { folder = await resolveBackupFolder(env, fetchImpl, token); } catch (_) { folder = null; }
   if (!folder) return { uploaded: false, reason: "NO_BACKUP_FOLDER" };
