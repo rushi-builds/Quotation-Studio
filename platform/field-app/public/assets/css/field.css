@@ -751,3 +751,17 @@ input[readonly] { background: #F6F8FC; color: var(--muted); }
 .list-head { align-items: center; gap: 7px; }
 .list-head .lh-right { margin-left: auto; }
 .list-head .lh-right { gap: 6px; }
+
+/* ---------------------------------------------------------------- cursors --
+   On a laptop every tappable thing must look tappable: buttons, tab bar, job
+   and site cards, checklist rows, photo tiles and links all show the hand
+   cursor. Disabled/busy controls show the "cannot press" cursor instead. */
+button, [role="button"], a[href], select, summary, label.check, label.chk,
+.tab, .seg button, .chip[data-act], .bell, .user-chip, .icon-btn,
+.card, .chk, .shot, .shot-add, .plink, .tlink,
+[data-task], [data-site], [data-act], [data-view-photo], [data-drop-photo],
+[data-photo-label], [data-notif-task], [data-close] { cursor: pointer; }
+button:disabled, button[aria-disabled="true"], .is-busy, .btn[disabled] { cursor: not-allowed; }
+/* Labels that act as buttons (Take photo / Gallery / switches) are clickable too. */
+label.btn, .shot-btn, label.switch, label:has(input[type="file"]),
+label:has(input[type="checkbox"]), label:has(input[type="radio"]) { cursor: pointer; }
