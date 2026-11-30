@@ -796,6 +796,9 @@ body.gated { overflow: hidden; }
 .ig-logo {
   display: block; width: 100%; max-width: 164px; height: auto;
   margin: 4px auto 20px;
+  /* The sphere sits high on the right, so a centred box reads left-heavy;
+     nudge the lockup right so it sits optically over the centred title. */
+  transform: translateX(16px);
 }
 .ig-card h1 {
   margin: 0 0 9px; font-family: 'Poppins', system-ui, sans-serif; font-weight: 700;
