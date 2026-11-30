@@ -570,6 +570,7 @@
     '#homeBody .kpi2 span b',
     '#homeBody .prow > b.pn',
     '#adminStatsWidget .stat-value',
+    '#propStats .quote-kpi-val',
     '#propStats .chip b',
     '#amcKpis .amc-kpi strong',
     '#panel-reports .report-metric strong',
@@ -2623,17 +2624,62 @@
 
   function renderHome() { return window.QSDashHome ? window.QSDashHome.refresh() : Promise.resolve(); }
 
+  const QUOTE_KPI_ICONS = {
+    total: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>',
+    progress: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>',
+    customer: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>',
+    accepted: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m9 12 2 2 4-4"/></svg>',
+    closed: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="21 8 21 21 3 21 3 8"/><rect x="1" y="3" width="22" height="5" rx="1"/><line x1="10" y1="12" x2="14" y2="12"/></svg>'
+  };
+
   function renderPropStats() {
     const el = $('propStats');
     if (!el) return;
+    if (!el.dataset.kpiWired) {
+      el.dataset.kpiWired = '1';
+      el.addEventListener('click', (ev) => {
+        const card = ev.target.closest('[data-quote-kpi]');
+        const sel = $('filterStatus');
+        if (!card || !sel) return;
+        const target = card.getAttribute('data-quote-kpi') || '';
+        sel.value = (target && sel.value === target) ? '' : target;
+        quotePage = 1;
+        renderPropTable();
+        renderPropStats();
+      });
+    }
     const rows = filteredProposals();
-    const inSet = (...ss) => rows.filter((x) => ss.includes(x.status || 'draft')).length;
+    const tokens = (($('filterQ') && $('filterQ').value) || '').trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
+    const searchPool = tokens.length
+      ? allProposals.filter((p) => {
+          const status = p.status || 'draft';
+          const hay = [p.customer, p.ref, p.title, p.capacity, p.capacity ? p.capacity + ' kWp' : '', status, STATUS_LABEL[status], p.version].join(' ').toLocaleLowerCase();
+          return tokens.every((tk) => hay.includes(tk));
+        })
+      : allProposals;
+    const inSet = (...ss) => searchPool.filter((x) => ss.includes(x.status || 'draft')).length;
+    const curStage = ($('filterStatus') && $('filterStatus').value) || '';
+    const kpiCard = (id, label, count, pillHtml, tone, filterVal) => {
+      const active = filterVal ? curStage === filterVal : false;
+      return (
+        '<button type="button" class="quote-kpi-card' + (active ? ' is-active' : '') + '" data-quote-kpi="' + filterVal + '" aria-pressed="' + String(active) + '">' +
+          '<div class="quote-kpi-main">' +
+            '<span class="quote-kpi-label">' + label + '</span>' +
+            '<div class="quote-kpi-bottom">' +
+              '<strong class="quote-kpi-val" id="' + id + '">' + count + '</strong>' +
+              '<span class="quote-kpi-pill is-' + tone + '">' + pillHtml + '</span>' +
+            '</div>' +
+          '</div>' +
+          '<span class="quote-kpi-ico is-' + tone + '" aria-hidden="true">' + (QUOTE_KPI_ICONS[tone === 'slate' ? 'total' : tone === 'amber' ? 'progress' : tone === 'blue' ? 'customer' : tone === 'green' ? 'accepted' : 'closed']) + '</span>' +
+        '</button>'
+      );
+    };
     el.innerHTML =
-      '<span class="chip">Showing <b>' + rows.length + '</b> of <b>' + allProposals.length + '</b></span>' +
-      '<span class="chip hot">In progress <b>' + inSet('draft', 'internal_review', 'ready') + '</b></span>' +
-      '<span class="chip">With customer <b>' + inSet('sent', 'viewed', 'negotiation') + '</b></span>' +
-      '<span class="chip good">Accepted <b>' + inSet('accepted') + '</b></span>' +
-      '<span class="chip">Closed <b>' + inSet('rejected', 'expired', 'archived') + '</b></span>';
+      kpiCard('quoteStatTotal', 'Total quotations', allProposals.length, 'Showing <b>' + rows.length + '</b> of <b>' + allProposals.length + '</b>', 'slate', '') +
+      kpiCard('quoteStatInProgress', 'In progress', inSet('draft', 'internal_review', 'ready'), 'Drafting', 'amber', 'in_progress') +
+      kpiCard('quoteStatWithCustomer', 'With customer', inSet('sent', 'viewed', 'negotiation'), 'Sent for review', 'blue', 'with_customer') +
+      kpiCard('quoteStatAccepted', 'Accepted', inSet('accepted'), 'Approved', 'green', 'accepted') +
+      kpiCard('quoteStatClosed', 'Closed', inSet('rejected', 'expired', 'archived'), 'Archived', 'muted', 'closed');
     animateCards(el);
   }
 
@@ -2643,9 +2689,12 @@
     const rows = allProposals.filter((p) => {
       const status = p.status || 'draft';
       if (st === 'waiting' && !['sent','viewed'].includes(status)) return false;
+      if (st === 'in_progress' && !['draft','internal_review','ready'].includes(status)) return false;
+      if (st === 'with_customer' && !['sent','viewed','negotiation'].includes(status)) return false;
+      if (st === 'closed' && !['rejected','expired','archived'].includes(status)) return false;
       if (st === 'active' && ['accepted','rejected','expired','archived'].includes(status)) return false;
       if (st === 'this_month') { const d = new Date(p.createdAt), now = new Date(); if (d.getMonth() !== now.getMonth() || d.getFullYear() !== now.getFullYear()) return false; }
-      if (st && !['waiting','active','this_month'].includes(st) && status !== st) return false;
+      if (st && !['waiting','active','this_month','in_progress','with_customer','closed'].includes(st) && status !== st) return false;
       const hay = [p.customer, p.ref, p.title, p.capacity, p.capacity ? p.capacity + ' kWp' : '', status, STATUS_LABEL[status], p.version].join(' ').toLocaleLowerCase();
       return tokens.every(token => hay.includes(token));
     });
