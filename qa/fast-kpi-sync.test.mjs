@@ -136,8 +136,20 @@ await test('dashboard.js uses non-blocking skipSync AMC load, 4s sync poll, and 
   assert.equal(kpiInr.textContent, '₹0.0 L', 'KPI card INR starts counting from ₹0.0 L');
 
   const seenSteps = [kpiInt.textContent];
-  for (let step = 1; step <= 30; step++) {
-    nowMs += 25;
+  // At 500ms (~halfway), animation must STILL be rolling (not finished in 0.4s)
+  for (let step = 1; step <= 25; step++) {
+    nowMs += 20;
+    const batch = rafQueue.splice(0, rafQueue.length).filter((x) => !x.cancelled);
+    for (const item of batch) item.cb(nowMs);
+    if (seenSteps[seenSteps.length - 1] !== kpiInt.textContent) {
+      seenSteps.push(kpiInt.textContent);
+    }
+  }
+  assert.notEqual(kpiInt.textContent, '10', 'KPI card is still smoothly rolling at 500ms');
+  assert.notEqual(kpiInr.textContent, '₹18.5 L', 'INR card is still smoothly rolling at 500ms');
+
+  for (let step = 26; step <= 70; step++) {
+    nowMs += 20;
     const batch = rafQueue.splice(0, rafQueue.length).filter((x) => !x.cancelled);
     for (const item of batch) item.cb(nowMs);
     if (seenSteps[seenSteps.length - 1] !== kpiInt.textContent) {
@@ -146,7 +158,7 @@ await test('dashboard.js uses non-blocking skipSync AMC load, 4s sync poll, and 
   }
   assert.equal(kpiInt.textContent, '10', 'KPI card integer finishes at exact target 10');
   assert.equal(kpiInr.textContent, '₹18.5 L', 'KPI card INR finishes at exact target ₹18.5 L');
-  assert.ok(seenSteps.length >= 6, 'KPI card stepped through intermediate count-up numbers: ' + seenSteps.join(' -> '));
+  assert.equal(seenSteps.join(','), '0,1,2,3,4,5,6,7,8,9,10', 'every single integer 0..10 is visibly stepped in order');
 
   // Re-running animateCards without value change must NOT reset to 0 on background sync
   w.QSDash.animateCards(homeBody);

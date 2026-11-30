@@ -681,10 +681,11 @@
         el.textContent = parsed.finalText;
         return;
       }
-      const smallInt = parsed.decimals === 0 && Math.abs(diff) <= 20;
+      const absDiff = Math.abs(diff);
+      const smallInt = parsed.decimals === 0 && absDiff <= 20;
       const duration = smallInt
-        ? Math.min(540, Math.max(240, Math.abs(diff) * 40))
-        : 560;
+        ? (absDiff <= 2 ? 520 + absDiff * 80 : Math.min(1080, Math.max(760, 480 + absDiff * 48)))
+        : 1120;
       const t0 = nowPerf();
       const firstText = formatCardStep(parsed, startVal);
       const state = { id: 0, finalText: parsed.finalText, lastFrameText: firstText };
@@ -697,7 +698,7 @@
           activeCardRafs.delete(el);
           return;
         }
-        const eased = smallInt ? (1 - (1 - t) * (1 - t)) : (1 - Math.pow(1 - t, 3));
+        const eased = smallInt ? (1 - Math.pow(1 - t, 2.4)) : (1 - Math.pow(1 - t, 3.2));
         const nextText = formatCardStep(parsed, startVal + diff * eased);
         if (nextText !== state.lastFrameText) {
           state.lastFrameText = nextText;
