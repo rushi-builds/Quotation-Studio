@@ -569,6 +569,7 @@
   const CARD_NUMBER_SELECTOR = [
     '#homeBody .kpi2 span b',
     '#homeBody .prow > b.pn',
+    '#homeBody .cmd-sig-pill b',
     '#adminStatsWidget .stat-value',
     '#propStats .quote-kpi-val',
     '#propStats .chip b',
@@ -3064,7 +3065,10 @@
   window.QSDash = {
     orderedActivity,
     proposals: () => allProposals,
-    setProposals: rows => { allProposals = rows; renderPropTable(); renderPropStats(); },
+    setProposals: rows => { allProposals = rows; renderPropTable(); renderPropStats(); if (window.QSDashHome && typeof window.QSDashHome.paint === 'function') window.QSDashHome.paint(); },
+    amcSummary: () => amcSummary,
+    amcContracts: () => amcContracts,
+    amcTasks: () => amcTasks,
     user: () => user,
     canEdit,
     canExportShare,
@@ -5133,6 +5137,7 @@
         }
       }
       renderAmcSummary(amcSummary);
+      if (window.QSDashHome && typeof window.QSDashHome.paint === 'function') window.QSDashHome.paint();
       renderAmcExcelState();
       renderAmcTable();
       renderAmcTasks();
