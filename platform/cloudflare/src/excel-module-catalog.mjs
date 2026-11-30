@@ -1464,7 +1464,9 @@ export function planAmcTwoWayMerge({
       }
     }
     if (!existingTask) {
-      if (rt.id && (deletedTaskSet.has(rt.id) || (!isPullMode && !isManualImport && prevTaskSnap && prevTaskSnap[rt.id]))) {
+      const nksForDelete = naturalSiteKey ? taskNaturalKeys(naturalSiteKey, rt) : [];
+      const isTombstonedByNk = !isManualImport && nksForDelete.some((nk) => deletedTaskSet.has("nk:" + nk));
+      if (isTombstonedByNk || (rt.id && (deletedTaskSet.has(rt.id) || (!isPullMode && !isManualImport && prevTaskSnap && prevTaskSnap[rt.id])))) {
         skippedDeletedTasks += 1;
         continue;
       }

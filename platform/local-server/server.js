@@ -1557,6 +1557,7 @@ const AMC_PLANS = new Set(['Comprehensive', 'Preventive', 'Cleaning']);
 const AMC_STATUSES = new Set(['active', 'pending_renewal', 'paused', 'expired', 'completed']);
 const AMC_STATUS_LABELS = new Set(['Active', 'No AMC', 'Needs verification', 'Expired', 'Paused']);
 const AMC_TASK_TYPES = new Set(['Visit', 'Cleaning']);
+const AMC_TASK_STATUSES = new Set(['Scheduled', 'In progress', 'Hold', 'Done']);
 const AMC_WORK_KINDS = new Set(['start', 'hold', 'resume', 'complete']);
 function localNormalizeAmcStatus(v) {
   const s = String(v || '').trim().toLowerCase();
@@ -4615,7 +4616,6 @@ async function handleApi(req, res, url) {
       await ensureLocalAmcSeeded(db);
       const t = (db.amc_tasks || []).find((x) => x.id === parts[2]);
       if (!t) return sendJson(res, 404, { error: 'AMC task not found.' });
-      if (t.status === 'Done') return sendJson(res, 409, { error: 'Completed tasks cannot be modified.' });
       const site = (db.amc_contracts || []).find((s) => s.id === t.site_id);
       const body = await readBody(req);
       const taskType = body.taskType != null ? String(body.taskType).trim() : (body.type != null ? String(body.type).trim() : t.task_type);
@@ -4625,9 +4625,17 @@ async function handleApi(req, res, url) {
       }
       const plannedDate = body.plannedDate != null ? String(body.plannedDate).slice(0, 20) : (body.scheduledDate != null ? String(body.scheduledDate).slice(0, 20) : t.planned_date);
       if (!/^\d{4}-\d{2}-\d{2}$/.test(plannedDate)) return sendJson(res, 400, { error: 'Enter a valid planned date (YYYY-MM-DD).' });
-      const assigneeId = body.assigneeId !== undefined ? String(body.assigneeId || '').trim().slice(0, 80) : t.assignee_id;
-      let assigneeName = body.assigneeName !== undefined ? String(body.assigneeName || '').trim().slice(0, 120) : t.assignee_name;
-      if (assigneeId && assigneeId !== t.assignee_id) {
+      const nextStatus = body.status != null ? String(body.status).trim() : t.status;
+      if (!AMC_TASK_STATUSES.has(nextStatus)) {
+        return sendJson(res, 400, { error: 'Task status must be Scheduled, In progress, Hold, or Done.' });
+      }
+      const rawAssigneeId = body.assigneeId !== undefined ? body.assigneeId : body.assignedTo;
+      const rawAssigneeName = body.assigneeName !== undefined ? body.assigneeName : body.assignedName;
+      const assigneeId = rawAssigneeId !== undefined ? String(rawAssigneeId || '').trim().slice(0, 80) : t.assignee_id;
+      let assigneeName = rawAssigneeName !== undefined ? String(rawAssigneeName || '').trim().slice(0, 120) : t.assignee_name;
+      if (rawAssigneeId !== undefined && !assigneeId) {
+        assigneeName = 'Unassigned';
+      } else if (assigneeId && assigneeId !== t.assignee_id) {
         const eng = (db.users || []).find((u) => u.id === assigneeId);
         if (!eng) return sendJson(res, 400, { error: 'The selected team member was not found.' });
         if (Number(eng.disabled || 0) === 1) return sendJson(res, 400, { error: eng.name + ' is deactivated and cannot be assigned work.' });
@@ -4637,44 +4645,130 @@ async function handleApi(req, res, url) {
         const eng = (db.users || []).find((u) => u.id === assigneeId);
         if (eng && eng.name) assigneeName = eng.name;
       }
-      t.task_type = taskType; t.planned_date = plannedDate; t.assignee_id = assigneeId; t.assignee_name = assigneeName || 'Unassigned';
+      const prevStatus = t.status;
+      const wasDone = prevStatus === 'Done';
+      const nowDone = nextStatus === 'Done';
+      const ts = nowISO();
+      t.task_type = taskType;
+      t.planned_date = plannedDate;
+      t.assignee_id = assigneeId;
+      t.assignee_name = assigneeName || 'Unassigned';
+      t.status = nextStatus;
+      t.hold_reason = nextStatus === 'Hold'
+        ? (body.holdReason != null ? String(body.holdReason).trim().slice(0, 400) : (t.hold_reason || 'Placed on hold'))
+        : '';
+      if (wasDone && !nowDone) {
+        const prevDoneDate = (t.completed_at ? String(t.completed_at).slice(0, 10) : '') || t.planned_date;
+        t.completed_at = null;
+        for (const w of (db.amc_work_entries || [])) {
+          if (w.task_id === t.id && w.kind === 'complete') {
+            w.kind = 'resume';
+            w.note = w.note ? '[Reopened] ' + w.note : '[Reopened]';
+          }
+        }
+        if (site) {
+          site.visit_count = Math.max(0, (Number(site.visit_count) || 0) - 1);
+          const remDates = [
+            ...(db.amc_work_entries || []).filter((w) => w.site_id === site.id && w.kind === 'complete').map((w) => w.work_date),
+            ...(db.amc_tasks || []).filter((x) => x.site_id === site.id && x.status === 'Done' && x.completed_at).map((x) => String(x.completed_at).slice(0, 10))
+          ].filter(Boolean).sort();
+          const latestRem = remDates.length ? remDates[remDates.length - 1] : null;
+          site.last_service_at = latestRem || (site.last_service_at === prevDoneDate ? null : site.last_service_at);
+          site.updated_by = user.name;
+          site.updated_at = ts;
+        }
+      } else if (!wasDone && nowDone) {
+        t.started_at = t.started_at || ts;
+        t.completed_at = t.completed_at || ts;
+        if (site) {
+          site.visit_count = (Number(site.visit_count) || 0) + 1;
+          site.last_service_at = plannedDate;
+          site.updated_by = user.name;
+          site.updated_at = ts;
+        }
+      } else if (nextStatus === 'In progress' && !t.started_at) {
+        t.started_at = ts;
+      }
       if (body.notes !== undefined) t.notes = String(body.notes || '').trim().slice(0, 1000);
-      t.updated_by_name = user.name; t.updated_at = nowISO();
+      t.updated_by_name = user.name;
+      t.updated_at = ts;
       recordLocalAmcAudit(db, user, 'task.updated', (site && site.site_name) || t.site_id,
-        'Updated ' + taskType + ' (' + plannedDate + ', ' + t.assignee_name + ')', t.notes, t.site_id, t.id);
+        'Updated ' + taskType + ' (' + plannedDate + ', ' + t.assignee_name + (nextStatus !== prevStatus ? ', ' + prevStatus + ' → ' + nextStatus : '') + ')', t.notes, t.site_id, t.id);
       touchSyncState(db, 'amc');
       saveDb(db);
       scheduleLocalAmcAutoPush('task.updated');
       const bundle = await loadLocalAmcBundle();
       return sendJson(res, 200, {
         task: bundle.tasks.find((x) => x.id === t.id),
-        tasks: bundle.tasks, summary: bundle.summary, auditLogs: bundle.auditLogs, excelSync: bundle.excelSync
+        sites: bundle.sites, contracts: bundle.sites,
+        tasks: bundle.tasks, workEntries: bundle.workEntries,
+        summary: bundle.summary, auditLogs: bundle.auditLogs, excelSync: bundle.excelSync
       });
     }
 
     if (parts[0] === 'amc' && parts[1] === 'tasks' && parts[2] && parts.length === 3 && method === 'DELETE') {
-      if (!canAmcTasksAssign && !canAmcDelete) return sendJson(res, 403, { error: 'Your role or ARS policy cannot delete AMC tasks.' });
+      if (!requireRole(user, 'owner')) {
+        return sendJson(res, 403, { error: 'Only Owner or Admin can delete AMC visit or cleaning tasks.' });
+      }
       await ensureLocalAmcSeeded(db);
       const idx = (db.amc_tasks || []).findIndex((x) => x.id === parts[2]);
       if (idx < 0) return sendJson(res, 404, { error: 'AMC task not found.' });
       const t = db.amc_tasks[idx];
-      if ((db.amc_work_entries || []).some((w) => w.task_id === t.id)) {
-        return sendJson(res, 409, { error: 'This task already has immutable field work recorded and cannot be deleted.' });
-      }
       const site = (db.amc_contracts || []).find((s) => s.id === t.site_id);
+      const taskWork = (db.amc_work_entries || []).filter((w) => w.task_id === t.id);
+      const removedEntries = taskWork.length;
+      const removedPhotos = taskWork.reduce((n, w) => {
+        if (Array.isArray(w.photos)) return n + w.photos.length;
+        try { const arr = JSON.parse(w.photos_json || '[]'); return n + (Array.isArray(arr) ? arr.length : 0); } catch (_) { return n; }
+      }, 0);
+      const hadComplete = t.status === 'Done' || taskWork.some((w) => w.kind === 'complete');
+      const doneEntry = taskWork.find((w) => w.kind === 'complete');
+      db.amc_work_entries = (db.amc_work_entries || []).filter((w) => w.task_id !== t.id);
       db.amc_tasks.splice(idx, 1);
-      const cfgDelT = loadLocalAmcExcelConfig(db);
-      if (cfgDelT.lastSyncedAt) {
-        if (!Array.isArray(cfgDelT.deletedTaskIds)) cfgDelT.deletedTaskIds = [];
-        if (!cfgDelT.deletedTaskIds.includes(t.id)) cfgDelT.deletedTaskIds.push(t.id);
-        saveLocalAmcExcelConfig(db, cfgDelT);
+      const ts = nowISO();
+      if (site && hadComplete) {
+        site.visit_count = Math.max(0, (Number(site.visit_count) || 0) - 1);
+        const remDates = [
+          ...(db.amc_work_entries || []).filter((w) => w.site_id === site.id && w.kind === 'complete').map((w) => w.work_date),
+          ...(db.amc_tasks || []).filter((x) => x.site_id === site.id && x.status === 'Done' && x.completed_at).map((x) => String(x.completed_at).slice(0, 10))
+        ].filter(Boolean).sort();
+        const latestRem = remDates.length ? remDates[remDates.length - 1] : null;
+        const deletedDoneDate = (doneEntry && doneEntry.work_date) || (t.completed_at ? String(t.completed_at).slice(0, 10) : '') || t.planned_date;
+        site.last_service_at = latestRem || (site.last_service_at === deletedDoneDate ? null : site.last_service_at);
+        site.updated_by = user.name;
+        site.updated_at = ts;
       }
-      recordLocalAmcAudit(db, user, 'task.deleted', (site && site.site_name) || t.site_id, 'Deleted unstarted ' + t.task_type + ' task (' + t.planned_date + ')', '', t.site_id, t.id);
+      const cfgDelT = loadLocalAmcExcelConfig(db);
+      if (!Array.isArray(cfgDelT.deletedTaskIds)) cfgDelT.deletedTaskIds = [];
+      const tombstones = [t.id];
+      const siteNaturalKey = String((site && site.site_code) || t.site_id || '').trim().toUpperCase();
+      const tpLower = String(t.task_type || '').trim().toLowerCase();
+      const dtKey = String(t.planned_date || '').trim();
+      const asgLower = String(t.assignee_name || '').trim().toLowerCase();
+      if (siteNaturalKey && dtKey) {
+        tombstones.push('nk:' + siteNaturalKey + '|' + tpLower + '|' + dtKey + '|' + asgLower);
+      }
+      for (const tb of tombstones) {
+        if (tb && !cfgDelT.deletedTaskIds.includes(tb)) cfgDelT.deletedTaskIds.push(tb);
+      }
+      saveLocalAmcExcelConfig(db, cfgDelT);
+      const siteLabel = (site && ((site.site_code ? site.site_code + ' ' : '') + (site.site_name || site.customer_name))) || t.site_id;
+      const delDetail = removedEntries ? 'Removed ' + removedEntries + ' work log(s) & ' + removedPhotos + ' photo(s)' : '';
+      recordLocalAmcAudit(
+        db, user, 'task.deleted', siteLabel,
+        'Deleted ' + t.status + ' ' + t.task_type + ' task (' + t.planned_date + ')' + (delDetail ? ' · ' + delDetail : ''),
+        t.notes || '', t.site_id, t.id
+      );
       touchSyncState(db, 'amc');
       saveDb(db);
       scheduleLocalAmcAutoPush('task.deleted');
       const bundle = await loadLocalAmcBundle();
-      return sendJson(res, 200, { ok: true, tasks: bundle.tasks, summary: bundle.summary, auditLogs: bundle.auditLogs });
+      return sendJson(res, 200, {
+        ok: true, removedEntries, removedPhotos,
+        sites: bundle.sites, contracts: bundle.sites,
+        tasks: bundle.tasks, workEntries: bundle.workEntries,
+        summary: bundle.summary, auditLogs: bundle.auditLogs, excelSync: bundle.excelSync
+      });
     }
 
     if (parts[0] === 'amc' && parts[1] === 'work' && parts.length === 2 && method === 'GET') {

@@ -173,6 +173,11 @@
     if (isAdminOrOwner) return user.canManageTeam != null ? !!user.canManageTeam : true;
     return arsPerm('teamAccess') === true;
   }
+  function isOwnerOrAdmin() {
+    if (!user) return false;
+    const r = String(user.role || '').toLowerCase();
+    return !!(user.isAdmin || r === 'admin' || r === 'owner');
+  }
 
   function avatarInnerHtml(entity, fallbackChar) {
     const initial = escapeHtml((String((entity && (entity.name || entity.userName)) || fallbackChar || 'U').trim().charAt(0) || 'U').toUpperCase());
@@ -4857,15 +4862,15 @@
       const trg = pop.parentElement && pop.parentElement.querySelector('.amc-history-trigger');
       if (trg) trg.setAttribute('aria-expanded', 'false');
     });
-    document.querySelectorAll('#amcTableBody .amc-kebab-menu:not([hidden])').forEach((menu) => {
+    document.querySelectorAll('#panel-amc .amc-kebab-menu:not([hidden])').forEach((menu) => {
       if (exceptEl && menu === exceptEl) return;
       menu.hidden = true;
       const btn = menu.parentElement && menu.parentElement.querySelector('.amc-kebab-btn');
       if (btn) btn.setAttribute('aria-expanded', 'false');
     });
-    document.querySelectorAll('#amcTableBody tr.is-popover-open').forEach((tr) => {
-      if (exceptEl && tr.contains(exceptEl)) return;
-      tr.classList.remove('is-popover-open');
+    document.querySelectorAll('#amcTableBody tr.is-popover-open, #amcTasksCards .amc-task-card.is-popover-open').forEach((el) => {
+      if (exceptEl && el.contains(exceptEl)) return;
+      el.classList.remove('is-popover-open');
     });
   }
 
@@ -5250,6 +5255,8 @@
       return;
     }
     const canAssign = canAmcTasksAssign();
+    const canOwnerDelete = isOwnerOrAdmin();
+    const kebabIcon = '<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="8" cy="3" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="8" cy="13" r="1.4"/></svg>';
     wrap.innerHTML = filtered.map((t) => {
       const taskType = t.type || t.taskType || 'Visit';
       const plannedDate = t.scheduledDate || t.plannedDate || '';
@@ -5275,12 +5282,35 @@
       if (t.status === 'Done') {
         btns.push('<button type="button" class="btn btn-secondary btn-sm" data-task-act="report" data-id="' + escapeHtml(t.id) + '" data-site-id="' + escapeHtml(t.siteId) + '">Customer Report</button>');
       }
-      if (canAssign && t.status !== 'Done') {
+      if (canAssign) {
         btns.push('<button type="button" class="btn btn-ghost btn-sm" data-task-act="edit" data-id="' + escapeHtml(t.id) + '">Edit</button>');
       }
-      if (canAssign && !taskEntries.length && t.status === 'Scheduled') {
-        btns.push('<button type="button" class="btn btn-danger-soft btn-sm" data-task-act="delete" data-id="' + escapeHtml(t.id) + '">Cancel</button>');
+      const menuItems = [];
+      if (canAssign) {
+        menuItems.push('<button type="button" class="amc-kebab-item" data-task-act="edit" data-id="' + escapeHtml(t.id) + '">Edit task &amp; schedule</button>');
       }
+      if (taskEntries.length) {
+        menuItems.push('<button type="button" class="amc-kebab-item" data-task-act="view" data-id="' + escapeHtml(t.id) + '">Work &amp; Photos (' + photoTotal + ')</button>');
+      }
+      if (t.status === 'Done' || taskEntries.length) {
+        menuItems.push('<button type="button" class="amc-kebab-item" data-task-act="report" data-id="' + escapeHtml(t.id) + '" data-site-id="' + escapeHtml(t.siteId) + '">Customer Report</button>');
+      }
+      if (canAssign) {
+        menuItems.push('<button type="button" class="amc-kebab-item" data-task-act="schedule-next" data-id="' + escapeHtml(t.id) + '" data-site-id="' + escapeHtml(t.siteId) + '">Schedule follow-up</button>');
+      }
+      if (canAssign && t.status === 'Done') {
+        menuItems.push('<button type="button" class="amc-kebab-item" data-task-act="reopen" data-id="' + escapeHtml(t.id) + '">Reopen task</button>');
+      }
+      if (canOwnerDelete) {
+        if (menuItems.length) menuItems.push('<div class="amc-kebab-sep" role="separator"></div>');
+        menuItems.push('<button type="button" class="amc-kebab-item is-danger" data-task-act="delete" data-id="' + escapeHtml(t.id) + '">Delete</button>');
+      }
+      const kebabHtml = menuItems.length ? (
+        '<div class="amc-kebab-wrap amc-task-kebab">' +
+          '<button type="button" class="amc-kebab-btn" aria-label="Task options" aria-expanded="false">' + kebabIcon + '</button>' +
+          '<div class="amc-kebab-menu" hidden>' + menuItems.join('') + '</div>' +
+        '</div>'
+      ) : '';
       return '<article class="amc-task-card' + (isOverdue ? ' is-overdue' : '') + '" data-task-id="' + escapeHtml(t.id) + '">' +
         '<div class="amc-task-head">' +
           '<div>' +
@@ -5293,6 +5323,7 @@
             '<span class="badge">' + escapeHtml(taskType) + '</span>' +
             '<span class="badge ' + statusCls + '">' + escapeHtml(t.status) + '</span>' +
             (isOverdue ? '<span class="amc-overdue-pill">Overdue</span>' : '') +
+            kebabHtml +
           '</div>' +
         '</div>' +
         '<div class="amc-task-meta">' +
@@ -5306,7 +5337,21 @@
         '<div class="amc-task-actions">' + btns.join('') + '</div>' +
       '</article>';
     }).join('');
-    wrap.querySelectorAll('[data-task-act]').forEach((b) => b.addEventListener('click', onAmcTaskAction));
+    wrap.querySelectorAll('[data-task-act]').forEach((b) => b.addEventListener('click', (ev) => {
+      closeAmcPopovers();
+      onAmcTaskAction(ev);
+    }));
+    wrap.querySelectorAll('.amc-kebab-btn').forEach((btn) => btn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      const menu = btn.parentElement && btn.parentElement.querySelector('.amc-kebab-menu');
+      if (!menu) return;
+      const wasHidden = menu.hidden;
+      closeAmcPopovers(wasHidden ? menu : null);
+      menu.hidden = !wasHidden;
+      btn.setAttribute('aria-expanded', String(wasHidden));
+      const card = btn.closest('.amc-task-card');
+      if (card) card.classList.toggle('is-popover-open', wasHidden);
+    }));
   }
 
   function renderAmcOverview() {
@@ -5702,6 +5747,8 @@
     const preAssignedTo = task ? (task.assignedTo || '') : (initialSite && initialSite.assignedTo) || '';
     const preAssignedName = task ? (task.assignedName || '') : (initialSite && initialSite.assignedName) || '';
     await fillMemberDropdown($('amcTaskAssignee'), preAssignedTo, preAssignedName);
+    if ($('amcTaskStatusWrap')) $('amcTaskStatusWrap').hidden = !task;
+    if ($('amcTaskStatus')) $('amcTaskStatus').value = (task && task.status) || 'Scheduled';
     if ($('amcTaskNotes')) $('amcTaskNotes').value = (task && task.notes) || '';
     if ($('amcTaskMsg')) $('amcTaskMsg').textContent = '';
     if ($('amcTaskSite')) $('amcTaskSite').onchange = () => updateTaskTypeScope(true);
@@ -5717,7 +5764,7 @@
       return;
     }
     const assignEl = $('amcTaskAssignee');
-    const assignedTo = (assignEl && assignEl.value) || null;
+    const assignedTo = (assignEl && assignEl.value) || '';
     const opt = assignEl && assignEl.options && assignEl.selectedIndex >= 0 ? assignEl.options[assignEl.selectedIndex] : null;
     const assignedName = opt && opt.value !== '' ? (opt.getAttribute('data-name') || opt.textContent || '').trim() : 'Unassigned';
     const payload = {
@@ -5726,10 +5773,15 @@
       type: ($('amcTaskType') && $('amcTaskType').value) || 'Cleaning',
       plannedDate: ($('amcTaskDate') && $('amcTaskDate').value) || new Date().toISOString().slice(0, 10),
       scheduledDate: ($('amcTaskDate') && $('amcTaskDate').value) || new Date().toISOString().slice(0, 10),
-      assignedTo,
+      assignedTo: assignedTo || null,
+      assigneeId: assignedTo,
       assignedName,
+      assigneeName: assignedName,
       notes: ($('amcTaskNotes') && $('amcTaskNotes').value || '').trim()
     };
+    if (editingAmcTaskId && $('amcTaskStatus')) {
+      payload.status = $('amcTaskStatus').value || 'Scheduled';
+    }
     const btn = $('amcTaskSave');
     if (btn) btn.disabled = true;
     try {
@@ -6017,16 +6069,43 @@
     const task = amcTasks.find((t) => t.id === id);
     if (!task) return;
     if (act === 'edit') return openAmcTaskDialog(task, task.siteId);
+    if (act === 'schedule-next') return openAmcTaskDialog(null, task.siteId);
     if (act === 'report') return openAmcReportDialog(task.siteId, task.id);
-    if (act === 'delete') {
-      if (!confirm('Cancel scheduled ' + task.taskType + ' for "' + (task.siteName || task.customerName) + '"?')) return;
+    if (act === 'reopen') {
+      const taskLabel = (task.type || task.taskType || 'Visit');
+      if (!confirm('Reopen completed ' + taskLabel + ' task for "' + (task.siteName || task.customerName || 'Site') + '" back to In progress?')) return;
       btn.disabled = true;
       try {
-        await api.deleteAmcTask(id);
-        toast('Task cancelled', 'ok');
+        await api.updateAmcTask(id, { status: 'In progress' });
+        toast('Task reopened to In progress', 'ok');
         await refreshAmcPanel();
       } catch (err) {
-        toast(err.message || 'Could not cancel task', 'err');
+        toast(err.message || 'Could not reopen task', 'err');
+      } finally {
+        btn.disabled = false;
+      }
+      return;
+    }
+    if (act === 'delete') {
+      if (!isOwnerOrAdmin()) {
+        toast('Only Owner or Admin can delete AMC visit or cleaning tasks.', 'err');
+        return;
+      }
+      const taskLabel = (task.type || task.taskType || 'Visit');
+      const taskDate = task.scheduledDate || task.plannedDate || '';
+      const taskEntries = amcWorkEntries.filter((w) => w.taskId === id);
+      const photoTotal = taskEntries.reduce((n, e) => n + amcEntryPhotoCount(e), 0);
+      const extraWarn = taskEntries.length
+        ? '\n\nThis will permanently remove this task, its ' + taskEntries.length + ' recorded work log(s)' + (photoTotal ? ' & ' + photoTotal + ' photo(s)' : '') + ', and update the synced Excel workbook.'
+        : '\n\nThis will permanently remove this task and update the synced Excel workbook.';
+      if (!confirm('Delete ' + (task.status || '') + ' ' + taskLabel + ' task for "' + (task.siteName || task.customerName || 'Site') + '"' + (taskDate ? ' (' + taskDate + ')' : '') + '?' + extraWarn)) return;
+      btn.disabled = true;
+      try {
+        const res = await api.deleteAmcTask(id);
+        toast(res && res.removedPhotos ? 'Task & ' + res.removedPhotos + ' photo(s) deleted' : 'Task deleted', 'ok');
+        await refreshAmcPanel();
+      } catch (err) {
+        toast(err.message || 'Could not delete task', 'err');
       } finally {
         btn.disabled = false;
       }
@@ -6214,7 +6293,7 @@
     window.addEventListener('focus', checkOnReturn);
     document.addEventListener('visibilitychange', checkOnReturn);
     document.addEventListener('click', (ev) => {
-      if (!ev.target || !ev.target.closest('#amcTableBody')) closeAmcPopovers();
+      if (!ev.target || !ev.target.closest('.amc-kebab-wrap, .amc-last-cleaned-cell')) closeAmcPopovers();
       if (!ev.target || !ev.target.closest('#amcSyncSplit')) closeAmcSyncMenu();
     });
     document.addEventListener('keydown', (ev) => {
