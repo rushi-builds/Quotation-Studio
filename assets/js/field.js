@@ -2335,7 +2335,6 @@
     $('#pfPhone').value = u.phone || '';
     $('#pfEmail').value = u.email || '';
     $('#pfMail').checked = !u.mailOff;
-    paintThemeSeg();
     $('#profile').hidden = false;
   }
   function closeProfile() { $('#profile').hidden = true; }
