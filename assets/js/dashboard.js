@@ -600,7 +600,7 @@
     document.querySelector('.main')?.scrollTo?.(0, 0);
     if (preferId && name === 'send') fillSendSelect(preferId);
     if (preferId && name === 'publish') fillPublishSelect(preferId);
-    try { history.replaceState(null, '', '/' + name); } catch (e) {}
+    try { history.replaceState(null, '', '/' + (name === 'gallery' ? 'project-gallery' : name)); } catch (e) {}
     document.querySelectorAll('.panel').forEach((p) => p.classList.remove('on'));
     const sideActive = QUOTATIONS_GROUP_PANELS.has(name) ? 'proposals' : name;
     document.querySelectorAll('.nav-item[data-panel]').forEach((n) => {
@@ -3293,9 +3293,46 @@
         await refreshAll();
         pollSyncState({ initOnly: true });
         const handoff = new URLSearchParams(location.search), panel = handoff.get('panel'), id = handoff.get('proposal');
-        if (panel === 'settings') showSettings(handoff.get('section') || 'profile');
-        if (['home','proposals','amc','tasks','activity','feedback','reports','send','publish','gallery','sales'].includes(panel)) {
+        if (panel === 'settings') {
+          showSettings(handoff.get('section') || 'profile');
+        } else if (['home','proposals','amc','tasks','activity','feedback','reports','send','publish','gallery','sales'].includes(panel)) {
           if (!id || allProposals.some(p=>p.id===id)) showPanel(panel,id);
+        } else {
+          const slug = location.pathname.replace(/^\/+|\/+$/g, '').toLowerCase();
+          const PATH_PANEL_MAP = {
+            home: 'home', overview: 'home',
+            proposals: 'proposals', quotations: 'proposals', quotes: 'proposals',
+            amc: 'amc',
+            tasks: 'tasks', followups: 'tasks',
+            activity: 'activity',
+            feedback: 'feedback',
+            reports: 'reports', analytics: 'reports',
+            send: 'send',
+            publish: 'publish',
+            'project-gallery': 'gallery',
+            sales: 'sales', growth: 'sales', pulse: 'sales'
+          };
+          const PATH_SETTINGS_MAP = {
+            settings: 'profile', profile: 'profile',
+            security: 'security',
+            connections: 'connections',
+            users: 'team', team: 'team',
+            sessions: 'sessions'
+          };
+          if (Object.prototype.hasOwnProperty.call(PATH_SETTINGS_MAP, slug)) {
+            const targetSection = PATH_SETTINGS_MAP[slug];
+            const needsManage = targetSection === 'team' || targetSection === 'sessions';
+            showSettings(needsManage && !canManage() ? 'profile' : targetSection);
+          } else if (Object.prototype.hasOwnProperty.call(PATH_PANEL_MAP, slug)) {
+            const targetPanel = PATH_PANEL_MAP[slug];
+            if ((targetPanel === 'sales' || targetPanel === 'reports') && !canAnalytics()) {
+              showPanel('home');
+            } else if ((targetPanel === 'send' || targetPanel === 'publish') && !canExportShare()) {
+              showPanel('proposals');
+            } else if (targetPanel !== 'home' || slug !== 'home') {
+              showPanel(targetPanel);
+            }
+          }
         }
       } else {
         showAuth();

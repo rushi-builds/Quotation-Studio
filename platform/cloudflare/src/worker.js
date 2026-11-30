@@ -7684,40 +7684,89 @@ async function serve(request, env, ctx) {
        itself. Rewriting '/' -> '/index.html' causes ERR_TOO_MANY_REDIRECTS
        because Assets canonicalizes /index.html back to '/'. Same-origin
        asset redirects are followed server-side so browsers never loop. */
+    const DASHBOARD_CLEAN_PATHS = new Set([
+      '/dashboard', '/home', '/overview',
+      '/proposals', '/quotations', '/quotes',
+      '/amc',
+      '/sales', '/growth', '/pulse',
+      '/tasks', '/followups',
+      '/activity', '/feedback',
+      '/send', '/publish',
+      '/reports', '/analytics',
+      '/project-gallery',
+      '/settings', '/profile', '/security', '/connections',
+      '/users', '/team', '/sessions'
+    ]);
+    const PAGE_CLEAN_PATHS = {
+      '/quotation': '/quotation.html',
+      '/studio': '/quotation.html',
+      '/gallery': '/gallery.html',
+      '/field': '/field.html',
+      '/portal': '/portal.html',
+      '/share': '/share.html',
+      '/oauth-complete': '/oauth-complete.html',
+      '/login': '/',
+      '/signin': '/'
+    };
     const assets = getAssets(env);
     if (assets) {
+      const method = request.method === 'HEAD' ? 'HEAD' : 'GET';
       const get = (pathname) => (pathname === url.pathname)
         ? assets.fetch(request)
-        : assets.fetch(new Request(new URL(pathname, url.origin).toString(), { headers: request.headers }));
+        : assets.fetch(new Request(new URL(pathname, url.origin).toString(), { method, headers: request.headers }));
       const follow = async (res) => {
         for (let i = 0; i < 3 && res && res.status >= 300 && res.status < 400; i++) {
           const loc = res.headers.get('Location');
           if (!loc) break;
           const next = new URL(loc, url.origin);
           if (next.origin !== url.origin) break;
-          res = await assets.fetch(new Request(next.toString(), { headers: request.headers }));
+          res = await assets.fetch(new Request(next.toString(), { method, headers: request.headers }));
         }
         return res;
       };
-      let path = url.pathname;
-      if (path === '/dashboard' || path === '/settings' || path === '/users') path = '/dashboard.html';
-      if (path === '/quotation') path = '/quotation.html';
-      if (path === '/gallery') path = '/gallery.html';
-      if (path === '/field') path = '/field.html';
+      const rawPath = url.pathname;
+      const trimmedPath = rawPath.length > 1 ? rawPath.replace(/\/+$/, '') : rawPath;
+      const lowerPath = trimmedPath.toLowerCase();
+      const isCleanRoute = DASHBOARD_CLEAN_PATHS.has(lowerPath) || Object.prototype.hasOwnProperty.call(PAGE_CLEAN_PATHS, lowerPath);
+      if (isCleanRoute && rawPath !== trimmedPath) {
+        return Response.redirect(new URL(lowerPath + url.search, url.origin).toString(), 302);
+      }
+      let path = rawPath;
+      if (DASHBOARD_CLEAN_PATHS.has(lowerPath)) path = '/dashboard.html';
+      else if (Object.prototype.hasOwnProperty.call(PAGE_CLEAN_PATHS, lowerPath)) path = PAGE_CLEAN_PATHS[lowerPath];
       let res = await follow(await get(path));
       if (res.status === 404 && path === '/') {
         res = await follow(await get('/index.html'));
       }
       if (res.status === 404) {
+        const isAssetFile = path.startsWith('/assets/') || (/\.[a-z0-9]{1,8}$/i.test(path) && !/\.html?$/i.test(path));
+        if (isAssetFile) return res;
+        const rootCheck = path === '/' ? res : await follow(await get('/'));
+        const assetsEmpty = !rootCheck || rootCheck.status === 404;
+        const safePathText = path.replace(/[&<>"]/g, '');
+        if (assetsEmpty) {
+          return new Response(
+            '<!DOCTYPE html><html><body style="font-family:system-ui;padding:2rem;background:#111;color:#eee">' +
+            '<h1>File not in ASSETS</h1>' +
+            '<p>Path: <code>' + safePathText + '</code></p>' +
+            '<p>Run on your laptop:</p>' +
+            '<pre style="background:#222;padding:1rem;border-radius:8px">cd platform/cloudflare\nnpm run deploy</pre>' +
+            '<p>That syncs HTML/CSS/JS into <code>./public</code> and uploads ASSETS.</p>' +
+            '<p><a href="/api/health" style="color:#F2811D">/api/health</a></p>' +
+            '</body></html>',
+            { status: 404, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } }
+          );
+        }
         return new Response(
-          '<!DOCTYPE html><html><body style="font-family:system-ui;padding:2rem;background:#111;color:#eee">' +
-          '<h1>File not in ASSETS</h1>' +
-          '<p>Path: <code>' + path.replace(/</g, '') + '</code></p>' +
-          '<p>Run on your laptop:</p>' +
-          '<pre style="background:#222;padding:1rem;border-radius:8px">cd platform/cloudflare\nnpm run deploy</pre>' +
-          '<p>That syncs HTML/CSS/JS into <code>./public</code> and uploads ASSETS.</p>' +
-          '<p><a href="/api/health" style="color:#F2811D">/api/health</a></p>' +
-          '</body></html>',
+          '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Page not found — Quotation Studio</title></head>' +
+          '<body style="margin:0;min-height:100vh;display:grid;place-items:center;font-family:system-ui,-apple-system,Segoe UI,sans-serif;background:#0c1e30;color:#f4f7fa;padding:1.5rem;text-align:center">' +
+          '<main style="max-width:420px">' +
+          '<h1 style="font-size:1.5rem;margin:0 0 0.5rem">Page not found</h1>' +
+          '<p style="color:#9fb3c8;margin:0 0 1.25rem;font-size:0.95rem">No page exists at <code>' + safePathText + '</code>.</p>' +
+          '<div style="display:flex;gap:0.75rem;justify-content:center;flex-wrap:wrap">' +
+          '<a href="/home" style="padding:0.6rem 1.1rem;border-radius:8px;background:#F2811D;color:#111;font-weight:600;text-decoration:none">Open Dashboard</a>' +
+          '<a href="/" style="padding:0.6rem 1.1rem;border-radius:8px;border:1px solid #2b4560;color:#f4f7fa;text-decoration:none">Sign in</a>' +
+          '</div></main></body></html>',
           { status: 404, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } }
         );
       }
