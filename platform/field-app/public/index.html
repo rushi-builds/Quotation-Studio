@@ -15,7 +15,7 @@
 <link rel="icon" type="image/png" sizes="48x48" href="/assets/images/favicon-48.png">
 <link rel="icon" type="image/png" sizes="192x192" href="/assets/images/app-icon-192.png">
 <link rel="apple-touch-icon" sizes="180x180" href="/assets/images/apple-touch-icon.png">
-<link rel="stylesheet" href="/assets/css/field.css?v=32">
+<link rel="stylesheet" href="/assets/css/field.css?v=33">
 <script src="/assets/js/theme-init.js"></script>
 </head>
 <body>
@@ -183,6 +183,11 @@
       </div>
 
       <div class="psection">
+        <span class="psec-label">Appearance</span>
+        <div class="seg" id="pfTheme" role="group" aria-label="Theme">
+          <button type="button" data-theme-set="light">Light</button>
+          <button type="button" data-theme-set="dark">Dark</button>
+        </div>
       </div>
 
       <label class="switch"><span>Email notifications</span><input id="pfMail" type="checkbox"></label>
@@ -231,6 +236,6 @@
 
 <div id="toast" class="toast" hidden></div>
 
-<script src="/assets/js/field.js?v=32" defer></script>
+<script src="/assets/js/field.js?v=33" defer></script>
 </body>
 </html>

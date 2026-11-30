@@ -41,14 +41,35 @@
 
   /* The field app is light-only on purpose: engineers read it in sunlight and a
      dark phone theme made the checklist and photo cards hard to see, so the
-     theme is fixed instead of following the phone or a saved preference. */
-  function applyTheme() {
-    state.theme = 'light';
-    document.documentElement.setAttribute('data-theme', 'light');
-    try { localStorage.removeItem(THEME_KEY); } catch (_) {}
+     theme follows the choice made in the profile: light for sunlight, dark for
+     a night shift, remembered on the phone. */
+  function applyTheme(theme, persist) {
+    state.theme = theme === 'dark' ? 'dark' : 'light';
+    document.documentElement.setAttribute('data-theme', state.theme);
+    var meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', state.theme === 'dark' ? '#0A1120' : '#0F1B33');
+    if (persist) { try { localStorage.setItem(THEME_KEY, state.theme); } catch (_) {} }
   }
   function readThemePref() {
-    return 'light';
+    try {
+      var saved = localStorage.getItem(THEME_KEY);
+      if (saved === 'dark' || saved === 'light') return saved;
+    } catch (_) {}
+    return null;
+  }
+  /* The two pills in the profile: the one in force is filled, both are
+     announced to a screen reader. */
+  function paintThemeSeg() {
+    Array.prototype.forEach.call(document.querySelectorAll('[data-theme-set]'), function (btn) {
+      var on = btn.getAttribute('data-theme-set') === state.theme;
+      btn.classList.toggle('on', on);
+      btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+  }
+  function setTheme(theme) {
+    applyTheme(theme, true);
+    paintThemeSeg();
+    if (state.user) state.user.theme = state.theme;
   }
 
   function initialsOf(name) {
@@ -352,7 +373,7 @@
     updateNet();
     api('/auth/me').then(function (me) {
       state.user = me.user;
-      applyTheme((me.user && me.user.theme) || readThemePref());
+      applyTheme(readThemePref() || (me.user && me.user.theme));
       showApp();
       return load();
     }).catch(function () {
@@ -1944,7 +1965,9 @@
 
     $('#userChip').addEventListener('click', openProfile);
     $('#profile').addEventListener('click', function (ev) {
-      if (ev.target.closest('[data-close]')) closeProfile();
+      if (ev.target.closest('[data-close]')) { closeProfile(); return; }
+      var themeBtn = ev.target.closest('[data-theme-set]');
+      if (themeBtn) setTheme(themeBtn.getAttribute('data-theme-set'));
     });
     $('#pfSave').addEventListener('click', saveProfile);
     $('#pfSignout').addEventListener('click', signOut);
@@ -2335,6 +2358,7 @@
     $('#pfPhone').value = u.phone || '';
     $('#pfEmail').value = u.email || '';
     $('#pfMail').checked = !u.mailOff;
+    paintThemeSeg();
     $('#profile').hidden = false;
   }
   function closeProfile() { $('#profile').hidden = true; }
@@ -2350,7 +2374,7 @@
       body: {
         name: name,
         phone: $('#pfPhone').value.trim(),
-        theme: 'light',
+        theme: state.theme || 'light',
         mailOff: !$('#pfMail').checked
       }
     }).then(function (res) {

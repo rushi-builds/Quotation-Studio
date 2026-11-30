@@ -359,6 +359,10 @@ body { overscroll-behavior-y: contain; }
 .pform { display: grid; gap: 12px; }
 input[readonly] { background: #F6F8FC; color: var(--muted); }
 .psection { display: grid; gap: 8px; }
+.psec-label {
+  font-size: 11px; font-weight: 700; letter-spacing: .07em;
+  text-transform: uppercase; color: var(--muted);
+}
 .label-sm { font-size: 11px; font-weight: 800; letter-spacing: .07em; text-transform: uppercase; color: var(--muted); }
 .seg { display: flex; gap: 6px; background: #EEF2F8; padding: 4px; border-radius: 12px; }
 .seg button {
@@ -406,6 +410,28 @@ input[readonly] { background: #F6F8FC; color: var(--muted); }
 :root[data-theme="dark"] .seg button.on { background: #27344C; color: #fff; }
 :root[data-theme="dark"] .toast { background: #EAF0F9; color: #0B1220; }
 :root[data-theme="dark"] .nav-tabs, :root[data-theme="dark"] .tabs { background: #101a2b; }
+
+/* The rounded cards that were still painted white keep the same shape in dark:
+   sheet, checklist, photo tiles, chips and the small field buttons. */
+:root[data-theme="dark"] .sheet-card { background: #111A29; }
+:root[data-theme="dark"] .sheet-head { border-color: var(--line); }
+:root[data-theme="dark"] .sheet-body { background: #0E1626; }
+:root[data-theme="dark"] .check-card { background: #141C2C; border-color: var(--line); }
+:root[data-theme="dark"] .check-card .check-row { border-color: #202C42; }
+:root[data-theme="dark"] .check-row span.chk-label { color: var(--ink); }
+:root[data-theme="dark"] .chk select { background: #182134; border-color: var(--line); color: var(--ink); }
+:root[data-theme="dark"] .chk-ok select { background: #14301F; border-color: #1F4A32; color: #8FE0B0; }
+:root[data-theme="dark"] .chk-rev select { background: #33280B; border-color: #5A4713; color: #F2CF7A; }
+:root[data-theme="dark"] .chk-issue select { background: #3A1B1A; border-color: #5C2A27; color: #F0A9A3; }
+:root[data-theme="dark"] .chk-na select { background: #182134; border-color: var(--line); color: var(--muted); }
+:root[data-theme="dark"] .field > span, :root[data-theme="dark"] .fld-head span { color: var(--muted); }
+:root[data-theme="dark"] .mini-btn { background: #182134; border-color: var(--line); color: #FFC891; }
+:root[data-theme="dark"] .chip-opt { background: #182134; border-color: var(--line); color: var(--muted); }
+:root[data-theme="dark"] .fv-note { color: var(--ink-soft); }
+:root[data-theme="dark"] .shot select { background: #182134; border-color: var(--line); color: var(--ink); }
+:root[data-theme="dark"] .btn.ghost { background: #182134; border-color: var(--line); color: var(--ink); }
+:root[data-theme="dark"] .sched input, :root[data-theme="dark"] .sched select { background: #182134; }
+:root[data-theme="dark"] .psec-label { color: var(--muted); }
 
 /* ---------- date in the bar + the full site list ---------- */
 .topbar-right { display: flex; align-items: center; gap: 10px; }
