@@ -70,8 +70,14 @@ fs.writeFileSync(path.join(PUB, '_headers'),
   '  Referrer-Policy: no-referrer\n' +
   '/*.html\n' +
   '  Cache-Control: public, max-age=0, must-revalidate\n' +
+  '/assets/vendor/*\n' +
+  '  Cache-Control: public, max-age=604800, stale-while-revalidate=86400\n' +
+  '/assets/fonts/*\n' +
+  '  Cache-Control: public, max-age=604800, stale-while-revalidate=86400\n' +
+  '/assets/images/*\n' +
+  '  Cache-Control: public, max-age=86400, stale-while-revalidate=86400\n' +
   '/assets/*\n' +
-  '  Cache-Control: public, max-age=0, must-revalidate\n' +
+  '  Cache-Control: public, max-age=300, stale-while-revalidate=86400\n' +
   '/\n' +
   '  Cache-Control: public, max-age=0, must-revalidate\n');
 

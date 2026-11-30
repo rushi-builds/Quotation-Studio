@@ -565,8 +565,154 @@
     });
   }
 
+  /* ---------- smooth KPI card count-up ---------- */
+  const CARD_NUMBER_SELECTOR = [
+    '#homeBody .kpi2 span b',
+    '#homeBody .prow > b.pn',
+    '#adminStatsWidget .stat-value',
+    '#propStats .chip b',
+    '#amcKpis .amc-kpi strong',
+    '#panel-reports .report-metric strong',
+    '#repEngagement .engagement-tile strong',
+    '#biBody .gh-metric strong',
+    '#biBody .bi-donut-center strong',
+    '#feedbackStats .fb-stat strong'
+  ].join(', ');
+  const activeCardRafs = new WeakMap();
+  const cardSeenValues = new Map();
+
+  function shouldSkipCountAnimation() {
+    try {
+      if (typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') return true;
+      const nav = window.navigator || {};
+      if (nav.webdriver) return true;
+      if (/jsdom|headlesschrome/i.test(String(nav.userAgent || ''))) return true;
+      if (typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return true;
+      return false;
+    } catch (_) { return true; }
+  }
+
+  function parseCardNumber(raw) {
+    const text = String(raw == null ? '' : raw).trim();
+    if (!text || text === '—' || text === '-' || text === '!') return null;
+    const m = text.match(/^(₹\s*|[+-])?(\d[\d,]*(?:\.\d+)?)(\s*(?:Cr|L|k|K|%|\/5|\+))?$/);
+    if (!m) return null;
+    const prefix = m[1] || '';
+    const numStr = m[2];
+    const suffix = m[3] || '';
+    const clean = numStr.replace(/,/g, '');
+    const value = Number(clean);
+    if (!Number.isFinite(value)) return null;
+    const dotIdx = clean.indexOf('.');
+    const decimals = dotIdx >= 0 ? (clean.length - dotIdx - 1) : 0;
+    const indian = numStr.includes(',') || (prefix.indexOf('₹') !== -1 && decimals === 0 && value >= 1000);
+    return { prefix, value, decimals, indian, suffix, finalText: text };
+  }
+
+  function formatCardStep(parsed, current) {
+    const v = parsed.decimals > 0
+      ? Number(current.toFixed(parsed.decimals))
+      : Math.round(current);
+    let numPart;
+    if (parsed.decimals > 0) numPart = v.toFixed(parsed.decimals);
+    else if (parsed.indian) numPart = Math.round(v).toLocaleString('en-IN');
+    else numPart = String(Math.round(v));
+    return parsed.prefix + numPart + parsed.suffix;
+  }
+
+  function cardKeyFor(el, idx, panelId) {
+    if (el.id) return panelId + '|#' + el.id;
+    const p = el.parentElement;
+    const lbl = p && p.querySelector('i, span, small');
+    return panelId + '|' + idx + '|' + (lbl ? lbl.textContent.trim().slice(0, 36) : '');
+  }
+
+  function resetPanelCardMemory(panelId) {
+    if (!panelId) return;
+    const prefix = panelId + '|';
+    for (const k of Array.from(cardSeenValues.keys())) {
+      if (k.startsWith(prefix)) cardSeenValues.delete(k);
+    }
+  }
+
+  function animateCards(root, opts) {
+    if (shouldSkipCountAnimation()) return;
+    const scopeEl = root || document;
+    if (!scopeEl || typeof scopeEl.querySelectorAll !== 'function') return;
+    const panelEl = scopeEl.classList && scopeEl.classList.contains('panel')
+      ? scopeEl
+      : (typeof scopeEl.closest === 'function' ? scopeEl.closest('.panel') : null);
+    if (panelEl && !panelEl.classList.contains('on')) return;
+    const panelId = (panelEl && panelEl.id) || (scopeEl.id || 'dash');
+    const replay = !!(opts && opts.replay);
+    const nodes = scopeEl.matches && scopeEl.matches(CARD_NUMBER_SELECTOR)
+      ? [scopeEl]
+      : Array.from(scopeEl.querySelectorAll(CARD_NUMBER_SELECTOR));
+    if (!nodes.length) return;
+    const nowPerf = (typeof window.performance !== 'undefined' && window.performance.now) ? () => window.performance.now() : () => Date.now();
+    const raf = window.requestAnimationFrame.bind(window);
+    const caf = typeof window.cancelAnimationFrame === 'function' ? window.cancelAnimationFrame.bind(window) : () => {};
+
+    nodes.forEach((el, idx) => {
+      const running = activeCardRafs.get(el);
+      let rawText = el.textContent;
+      if (running) {
+        if (rawText === running.lastFrameText) rawText = running.finalText;
+        caf(running.id);
+        activeCardRafs.delete(el);
+      }
+      const parsed = parseCardNumber(rawText);
+      const key = cardKeyFor(el, idx, panelId);
+      if (!parsed) {
+        cardSeenValues.delete(key);
+        return;
+      }
+      const prevEntry = cardSeenValues.get(key);
+      if (!replay && prevEntry && prevEntry.finalText === parsed.finalText) {
+        el.textContent = parsed.finalText;
+        return;
+      }
+      const startVal = (!replay && prevEntry && Number.isFinite(prevEntry.value) && prevEntry.prefix === parsed.prefix && prevEntry.suffix === parsed.suffix)
+        ? prevEntry.value
+        : 0;
+      cardSeenValues.set(key, parsed);
+      const diff = parsed.value - startVal;
+      if (Math.abs(diff) < (parsed.decimals > 0 ? Math.pow(10, -parsed.decimals) : 1)) {
+        el.textContent = parsed.finalText;
+        return;
+      }
+      const smallInt = parsed.decimals === 0 && Math.abs(diff) <= 20;
+      const duration = smallInt
+        ? Math.min(540, Math.max(240, Math.abs(diff) * 40))
+        : 560;
+      const t0 = nowPerf();
+      const firstText = formatCardStep(parsed, startVal);
+      const state = { id: 0, finalText: parsed.finalText, lastFrameText: firstText };
+      el.textContent = firstText;
+      const tick = (ts) => {
+        const elapsed = Math.max(0, (typeof ts === 'number' ? ts : nowPerf()) - t0);
+        const t = Math.min(1, elapsed / duration);
+        if (t >= 1 || !el.isConnected) {
+          if (el.isConnected) el.textContent = parsed.finalText;
+          activeCardRafs.delete(el);
+          return;
+        }
+        const eased = smallInt ? (1 - (1 - t) * (1 - t)) : (1 - Math.pow(1 - t, 3));
+        const nextText = formatCardStep(parsed, startVal + diff * eased);
+        if (nextText !== state.lastFrameText) {
+          state.lastFrameText = nextText;
+          el.textContent = nextText;
+        }
+        state.id = raf(tick);
+      };
+      state.id = raf(tick);
+      activeCardRafs.set(el, state);
+    });
+  }
+
   /* ---------- navigation ---------- */
   let lastLaunch = null, lastSendId = null, lastSendChannel = null;
+  let amcLoadedOnce = false;
 
   const PAGE_LABELS = {home:'Overview',proposals:'Quotations',amc:'AMC & Maintenance',tasks:'Follow-ups',activity:'Customer activity',feedback:'Feedback',send:'Sharing',publish:'Sharing',gallery:'Project gallery',reports:'Analytics',sales:'Sales & CRM',settings:'Settings'};
   const QUOTATIONS_GROUP_PANELS = new Set(['proposals', 'tasks', 'activity', 'feedback', 'send', 'publish', 'reports']);
@@ -609,13 +755,24 @@
     });
     document.querySelectorAll('.nav-item[data-settings-nav]').forEach((n) => n.classList.remove('on'));
     const panel = $('panel-' + name);
-    if (panel) panel.classList.add('on');
+    if (panel) {
+      resetPanelCardMemory(panel.id);
+      panel.classList.add('on');
+    }
     syncQuotationsSubtabs(name);
     const selected = document.querySelector('.nav-item.on');
     if (selected && selected.closest('details')) selected.closest('details').open = true;
     if (name === 'proposals') { renderPropTable(); renderPropStats(); }
-    if (name === 'amc') refreshAmcPanel();
-    if (name === 'home') { renderHome(); if (canManage()) loadAdminStats(); }
+    if (name === 'amc') {
+      if (amcLoadedOnce) renderAmcSummary(amcSummary);
+      refreshAmcPanel();
+    }
+    if (name === 'home') {
+      renderHome();
+      if (panel) animateCards(panel, { replay: true });
+      if (canManage()) loadAdminStats();
+    }
+    if (name === 'sales' && panel) animateCards(panel, { replay: true });
     if (name === 'gallery') refreshGalleryPanel();
     if (name === 'publish') refreshPublishPanel();
     if (name === 'send') refreshSendPanel();
@@ -969,6 +1126,7 @@
       if (ul) {
         ul.innerHTML = (r.honesty || []).map((line) => '<li>' + escapeHtml(line) + '</li>').join('');
       }
+      animateCards($('panel-reports'));
     } catch (err) {
       banner('err', err.message || 'Could not load reports');
     }
@@ -2442,11 +2600,14 @@
   async function refreshData() {
     banner(null);
     try {
+      const homePromise = renderHome();
       const list = await api.listProposals();
       allProposals = (list && list.proposals) || [];
-      await renderHome();
       renderPropTable();
       renderPropStats();
+      if (window.QSDashHome && typeof window.QSDashHome.paint === 'function') window.QSDashHome.paint();
+      await homePromise;
+      if (window.QSDashHome && typeof window.QSDashHome.paint === 'function') window.QSDashHome.paint();
     } catch (err) {
       if (err && err.status === 401) {
         /* Session lost (token cleared / expired) — back to sign-in. */
@@ -2472,6 +2633,7 @@
       '<span class="chip">With customer <b>' + inSet('sent', 'viewed', 'negotiation') + '</b></span>' +
       '<span class="chip good">Accepted <b>' + inSet('accepted') + '</b></span>' +
       '<span class="chip">Closed <b>' + inSet('rejected', 'expired', 'archived') + '</b></span>';
+    animateCards(el);
   }
 
   function filteredProposals() {
@@ -2867,6 +3029,7 @@
     refresh: () => refreshAll(),
     refreshAmc: () => refreshAmcPanel(),
     refreshArs: () => refreshArsPanel(),
+    animateCards,
     openGalleryUploadDrawer,
     closeGalleryUploadDrawer,
     show: (name, id) => showPanel(name, id),
@@ -3272,6 +3435,7 @@
     };
     document.addEventListener('visibilitychange', resync);
     window.addEventListener('focus', resync);
+    window.addEventListener('online', resync);
     window.addEventListener('pageshow', (e) => { if (e.persisted) resync(); });
     if (api.sync && typeof api.sync.subscribe === 'function') {
       api.sync.subscribe((ev) => {
@@ -3279,24 +3443,35 @@
         applySyncScope(ev.scope);
       });
     }
-    setInterval(resync, 15000);
+    setInterval(resync, 4000);
     /* session restore */
     try {
-      const avail = await api.isAvailable();
-      if (!avail) {
-        showAuthError('This static preview has no connected backend and cannot access production records. Use a configured local API server or a staging backend for data workflows.');
-        return;
+      try {
+        user = await api.currentUser();
+      } catch (meErr) {
+        if (meErr && (meErr.code === 'PREVIEW_BACKEND_DISABLED' || meErr.code === 'NETWORK' || meErr.status === 404 || meErr.status === 405)) {
+          const avail = await api.isAvailable();
+          if (!avail) {
+            showAuthError('This static preview has no connected backend and cannot access production records. Use a configured local API server or a staging backend for data workflows.');
+            return;
+          }
+        }
+        throw meErr;
       }
-      user = await api.currentUser();
       if (user) {
         showApp();
-        await refreshAll();
         pollSyncState({ initOnly: true });
+        const refreshTask = refreshAll();
         const handoff = new URLSearchParams(location.search), panel = handoff.get('panel'), id = handoff.get('proposal');
         if (panel === 'settings') {
           showSettings(handoff.get('section') || 'profile');
         } else if (['home','proposals','amc','tasks','activity','feedback','reports','send','publish','gallery','sales'].includes(panel)) {
-          if (!id || allProposals.some(p=>p.id===id)) showPanel(panel,id);
+          if (!id) {
+            showPanel(panel);
+          } else {
+            await refreshTask;
+            if (allProposals.some(p=>p.id===id)) showPanel(panel,id);
+          }
         } else {
           const slug = location.pathname.replace(/^\/+|\/+$/g, '').toLowerCase();
           const PATH_PANEL_MAP = {
@@ -3334,6 +3509,12 @@
             }
           }
         }
+        await refreshTask;
+        setTimeout(() => {
+          if (user && !amcLoadedOnce && !$('panel-amc')?.classList.contains('on')) {
+            refreshAmcPanel(true);
+          }
+        }, 180);
       } else {
         showAuth();
       }
@@ -3517,6 +3698,7 @@
       if ($('statProposals')) $('statProposals').textContent = stats.proposals || 0;
       if ($('statSessions')) $('statSessions').textContent = stats.activeSessions || 0;
       if ($('statActivity')) $('statActivity').textContent = stats.activityToday || 0;
+      animateCards(widget);
     } catch (_) { widget.hidden = true; }
   }
 
@@ -4184,6 +4366,7 @@
     if ($('amcSitesCountPill')) $('amcSitesCountPill').textContent = String(amcContracts.length || totalSites || 0);
     if ($('amcTasksCountPill')) $('amcTasksCountPill').textContent = String(amcTasks.length || 0);
     updateAmcNavBadge(s);
+    animateCards($('amcKpis'));
   }
 
   function amcFormatChecklist(chk) {
@@ -4880,9 +5063,10 @@
     const body = $('amcTableBody');
     const reqId = ++amcLoadReq;
     try {
-      const listParams = (opts && opts.fresh) ? { fresh: true } : (skipAutoCheck ? { skipSync: '1' } : {});
+      const listParams = (opts && opts.fresh) ? { fresh: true } : { skipSync: '1' };
       const r = await api.listAmc(listParams);
       if (reqId !== amcLoadReq) return;
+      amcLoadedOnce = true;
       amcContracts = Array.isArray(r && r.contracts) ? r.contracts : [];
       amcTasks = Array.isArray(r && r.tasks) ? r.tasks : [];
       amcWorkEntries = Array.isArray(r && r.workEntries) ? r.workEntries : [];
@@ -6627,8 +6811,8 @@
       if ($('panel-amc')?.classList.contains('on')) await refreshAmcPanel();
       else {
         try {
-          const r = await api.listAmc();
-          if (r && r.summary) updateAmcNavBadge(r.summary);
+          const r = await api.listAmc({ skipSync: '1' });
+          if (r && r.summary) { amcSummary = r.summary; updateAmcNavBadge(r.summary); }
         } catch (_) {}
       }
     }

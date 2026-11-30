@@ -89,15 +89,15 @@
   }
   function clearToken() { writeToken(''); }
 
-  async function request(method, path, body, timeoutMs = 0) {
-    assertPreviewBackendSafe();
+  const inflightGets = new Map();
+
+  async function requestExec(method, path, body, timeoutMs, token) {
     const opts = {
       method,
       credentials: 'same-origin',
       cache: 'no-store',
       headers: {}
     };
-    const token = readToken();
     if (token) {
       writeClientCookie(token); // Restore cookie auth for protected same-origin image tags.
       opts.headers['Authorization'] = 'Bearer ' + token;
@@ -131,6 +131,23 @@
     }
     if (data && data.token) writeToken(data.token);
     return data;
+  }
+
+  function request(method, path, body, timeoutMs = 0) {
+    try { assertPreviewBackendSafe(); } catch (err) { return Promise.reject(err); }
+    const token = readToken();
+    if (method === 'GET' && body === undefined) {
+      const key = token + '|' + path;
+      const existing = inflightGets.get(key);
+      if (existing) return existing;
+      const p = requestExec(method, path, body, timeoutMs, token).finally(() => {
+        if (inflightGets.get(key) === p) inflightGets.delete(key);
+      });
+      inflightGets.set(key, p);
+      return p;
+    }
+    inflightGets.clear();
+    return requestExec(method, path, body, timeoutMs, token);
   }
 
   /* Same auth/cookie treatment as request(), but the response is text - used

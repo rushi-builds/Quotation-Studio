@@ -55,7 +55,7 @@
     })().finally(() => { pending = null; $('homeBody')?.setAttribute('aria-busy','false'); });
     return pending;
   }
-  window.QSDashHome = { refresh: load };
+  window.QSDashHome = { refresh: load, paint: render };
   const go = (attr, v) => 'data-' + attr + '="' + esc(v) + '"';
   function card(title, link, linkAct, body, cls) { return '<section class="card hc ' + (cls || '') + '"><div class="card-head"><h2>' + title + '</h2>' + (link ? '<button type="button" class="vall" ' + linkAct + '>' + link + ' →</button>' : '') + '</div>' + body + '</section>'; }
   const empty = (m) => '<div class="hempty"><span class="empty-icon" aria-hidden="true">◇</span>' + m + '</div>';
@@ -117,6 +117,7 @@
       card('Your next conversations', 'View all', go('tasks','all'), failures.has('tasks') ? problem('follow-ups') : '<div class="table-wrap">' + fuHtml + '</div>', 'w2') + '</div>';
     document.dispatchEvent(new CustomEvent('qs:workspace-updated'));
     if (root.__h === html) return; root.__h = html; root.innerHTML = html;
+    if (D.animateCards) D.animateCards(root);
   }
   document.addEventListener('click', async (e) => {
     const path=e.composedPath();
