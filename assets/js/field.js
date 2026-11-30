@@ -13,6 +13,11 @@
   var SEEN_KEY = 'ktmFieldNotifSeen.v1';
   var MAX_PHOTOS = 6;
   var THEME_KEY = 'ktmFieldTheme';
+  /* Photos are far too big for localStorage: a 5 MB quota is gone after four
+     clean photos, and a full quota silently broke the offline queue. Bytes live
+     in IndexedDB (hundreds of MB) and the queue only keeps a photo id. */
+  var PHOTO_DB = 'ktmFieldPhotos';
+  var PHOTO_STORE = 'photos';
 
   /* Chrome can hand the install offer over before the rest of the page is wired
      up; catching it at parse time is what makes the first tap install in one go
@@ -100,7 +105,9 @@
     photos: [],
     geo: null,
     geoNote: '',
-    busy: false
+    busy: false,
+    loadedOnce: false,
+    syncing: false
   };
 
   function pad(n) { return String(n).padStart(2, '0'); }
@@ -225,6 +232,58 @@
     try { localStorage.setItem(QUEUE_KEY, JSON.stringify(items)); } catch (_) {}
     renderQueue();
   }
+
+  /* ---------- photo store (IndexedDB) ----------
+     Same reason as above: the queue must stay a few kilobytes. Every photo is
+     written under its own id and only resolved back when the update is sent. */
+  var photoDbPromise = null;
+  function photoDb() {
+    if (!('indexedDB' in window)) return Promise.reject(new Error('NO_IDB'));
+    if (photoDbPromise) return photoDbPromise;
+    photoDbPromise = new Promise(function (resolve, reject) {
+      var req = null;
+      try { req = indexedDB.open(PHOTO_DB, 1); } catch (_) { reject(new Error('NO_IDB')); return; }
+      req.onupgradeneeded = function () {
+        var db = req.result;
+        if (!db.objectStoreNames.contains(PHOTO_STORE)) db.createObjectStore(PHOTO_STORE);
+      };
+      req.onsuccess = function () { resolve(req.result); };
+      req.onerror = function () { photoDbPromise = null; reject(req.error || new Error('NO_IDB')); };
+    });
+    return photoDbPromise;
+  }
+  function photoPut(id, dataUrl) {
+    return photoDb().then(function (db) {
+      return new Promise(function (resolve, reject) {
+        var tx = db.transaction(PHOTO_STORE, 'readwrite');
+        tx.objectStore(PHOTO_STORE).put(dataUrl, id);
+        tx.oncomplete = function () { resolve(true); };
+        tx.onerror = function () { reject(tx.error || new Error('PUT_FAILED')); };
+      });
+    });
+  }
+  function photoGet(id) {
+    return photoDb().then(function (db) {
+      return new Promise(function (resolve) {
+        var tx = db.transaction(PHOTO_STORE, 'readonly');
+        var req = tx.objectStore(PHOTO_STORE).get(id);
+        req.onsuccess = function () { resolve(req.result || ''); };
+        req.onerror = function () { resolve(''); };
+      });
+    }).catch(function () { return ''; });
+  }
+  function photoDrop(ids) {
+    if (!ids || !ids.length) return Promise.resolve();
+    return photoDb().then(function (db) {
+      return new Promise(function (resolve) {
+        var tx = db.transaction(PHOTO_STORE, 'readwrite');
+        var store = tx.objectStore(PHOTO_STORE);
+        ids.forEach(function (id) { try { store.delete(id); } catch (_) {} });
+        tx.oncomplete = function () { resolve(); };
+        tx.onerror = function () { resolve(); };
+      });
+    }).catch(function () {});
+  }
   function seenKeys() {
     try { return JSON.parse(localStorage.getItem(SEEN_KEY) || '[]'); } catch (_) { return []; }
   }
@@ -313,6 +372,21 @@
     renderDate();
     renderQueue();
   }
+
+  /* Three grey cards instead of a spinner or a flash of "nothing due today":
+     the screen already looks like the list that is about to arrive. */
+  function paintSkeletons() {
+    var list = $('#list');
+    if (!list) return;
+    var one = '<div class="sk-card">' +
+      '<span class="sk sk-a"></span>' +
+      '<span class="sk sk-b"></span>' +
+      '<span class="sk sk-c"></span>' +
+      '<span class="sk sk-d"></span>' +
+      '</div>';
+    list.innerHTML = one + one + one;
+    setEmpty('');
+  }
   function showLogin() {
     $('#app').hidden = true;
     $('#login').hidden = false;
@@ -321,6 +395,7 @@
 
   /* ---------- data ---------- */
   function applyBundle(bundle) {
+    state.loadedOnce = true;
     state.tasks = bundle.tasks || [];
     state.entries = bundle.workEntries || [];
     state.permissions = bundle.permissions || {};
@@ -344,6 +419,8 @@
         applyBundle(cached);
         setOffline(true);
       } else {
+        state.loadedOnce = true;
+        render();
         toast(err.message || 'Could not load your work.', 'bad');
       }
     });
@@ -549,6 +626,7 @@
   }
 
   function render() {
+    if (!state.loadedOnce) { paintSkeletons(); return; }
     var sitesBar = $('#sitesBar');
     if (sitesBar) sitesBar.hidden = state.tab !== 'sites';
     if (state.tab === 'sites') { renderSites(); return; }
@@ -557,16 +635,34 @@
     renderToday();
   }
 
+  /* The header carries the one thing an engineer could never see before: how
+     many visits are still sitting on this phone, and whether the server refused
+     one. Tapping it jumps to the queue and retries. */
+  function paintSyncChip(items) {
+    var chip = $('#syncChip');
+    if (!chip) return;
+    items = items || readQueue();
+    var failed = items.filter(function (q) { return q.error; }).length;
+    chip.hidden = !items.length || !state.user;
+    chip.classList.toggle('err', failed > 0);
+    var count = $('#syncChipCount');
+    if (count) count.textContent = String(items.length);
+    chip.setAttribute('aria-label', failed
+      ? items.length + ' update' + (items.length > 1 ? 's' : '') + ' waiting, ' + failed + ' refused by the server'
+      : items.length + ' update' + (items.length > 1 ? 's' : '') + ' waiting to sync');
+  }
+
   function renderQueue() {
     var items = readQueue();
     var box = $('#queueBox');
+    paintSyncChip(items);
     if (!box) return;
     box.hidden = !items.length;
     $('#queueCount').textContent = String(items.length);
     $('#queueList').innerHTML = items.map(function (q) {
       return '<li class="' + (q.error ? 'failed' : '') + '"><span class="dot"></span><span>' +
         esc(q.label || 'Work update') +
-        '<small>' + (q.error ? 'Rejected: ' + esc(q.error) : 'Saved on this phone — will sync when online') + '</small>' +
+        '<small>' + (q.error ? 'Server refused: ' + esc(q.error) : 'Saved on this phone — will sync when online') + '</small>' +
         '</span></li>';
     }).join('');
     render();
@@ -1306,24 +1402,77 @@
     }).then(finish, function (e) { finish(); throw e; });
   }
 
+  /* The queue never holds picture bytes any more. Each photo is written to
+     IndexedDB under an id and the queue keeps that id; a 5 MB localStorage
+     quota can no longer swallow a day of cleanings. If IndexedDB is missing
+     (rare old browsers) the old inline behaviour stays as the fallback. */
   function enqueue(payload, label) {
-    var items = readQueue();
-    items.push({ id: 'q' + Date.now() + Math.random().toString(16).slice(2, 6), payload: payload, label: label, createdAt: new Date().toISOString() });
-    writeQueue(items);
-    setOffline(!navigator.onLine);
-    toast('Saved on the phone — will sync when online', 'good');
+    var item = {
+      id: 'q' + Date.now() + Math.random().toString(16).slice(2, 6),
+      payload: Object.assign({}, payload),
+      label: label,
+      createdAt: new Date().toISOString()
+    };
+    var photos = (payload && payload.photos) || [];
+    var stored = photos.map(function (p, i) {
+      if (!p || !p.dataUrl) return Promise.resolve(p);
+      var photoId = item.id + '-' + i;
+      return photoPut(photoId, p.dataUrl).then(function () {
+        return { label: p.label, caption: p.caption || '', geo: p.geo || null, photoId: photoId };
+      }).catch(function () {
+        return p; /* no IndexedDB: keep the bytes inline, as before */
+      });
+    });
+    return Promise.all(stored).then(function (list) {
+      item.payload.photos = list;
+      var items = readQueue();
+      items.push(item);
+      writeQueue(items);
+      setOffline(!navigator.onLine);
+      toast('Saved on the phone — will sync when online', 'good');
+    });
+  }
+
+  /* Queue item -> the payload the API expects, photos read back from disk. A
+     photo that vanished (cleared site data) is reported, never sent empty. */
+  function hydratePayload(payload) {
+    var photos = (payload && payload.photos) || [];
+    if (!photos.length) return Promise.resolve(payload);
+    return Promise.all(photos.map(function (p) {
+      if (!p || p.dataUrl || !p.photoId) return Promise.resolve(p);
+      return photoGet(p.photoId).then(function (dataUrl) {
+        return dataUrl ? Object.assign({}, p, { dataUrl: dataUrl }) : null;
+      });
+    })).then(function (list) {
+      var kept = list.filter(Boolean);
+      if (kept.length !== photos.length) return null;
+      return Object.assign({}, payload, { photos: kept });
+    });
+  }
+
+  function dropQueuedPhotos(item) {
+    var ids = ((item && item.payload && item.payload.photos) || [])
+      .map(function (p) { return p && p.photoId; }).filter(Boolean);
+    return photoDrop(ids);
   }
 
   function flushQueue() {
     var items = readQueue();
     if (!items.length || !navigator.onLine) { renderQueue(); return Promise.resolve(); }
+    if (state.syncing) return Promise.resolve();
+    state.syncing = true;
+    paintSyncChip(items.map(function (q) { return Object.assign({ syncing: true }, q); }));
     var chain = Promise.resolve();
     items.forEach(function (item) {
       chain = chain.then(function () {
         if (item.error) return;
-        return api('/amc/work', { method: 'POST', body: item.payload }).then(function () {
+        return hydratePayload(item.payload).then(function (payload) {
+          if (!payload) throw Object.assign(new Error('A photo for this visit is no longer on the phone.'), { status: 422 });
+          return api('/amc/work', { method: 'POST', body: payload });
+        }).then(function () {
           var left = readQueue().filter(function (q) { return q.id !== item.id; });
           writeQueue(left);
+          return dropQueuedPhotos(item);
         }).catch(function (err) {
           if (err.status && err.status >= 400 && err.status < 500) {
             var list = readQueue().map(function (q) {
@@ -1337,8 +1486,14 @@
         });
       });
     });
-    return chain.then(function () { return load(); }).catch(function () {
+    return chain.then(function () {
+      state.syncing = false;
+      renderQueue();
+      return load();
+    }).catch(function () {
+      state.syncing = false;
       setOffline(true);
+      return load().catch(function () {});
     });
   }
 
@@ -1535,8 +1690,23 @@
     });
 
     $('#retryQueue').addEventListener('click', function () { flushQueue(); });
+    var syncChip = $('#syncChip');
+    if (syncChip) {
+      syncChip.addEventListener('click', function () {
+        var box = $('#queueBox');
+        if (box) {
+          box.hidden = false;
+          try { box.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (_) {}
+        }
+        if (navigator.onLine === false) {
+          toast('No network yet — these updates sit on the phone until it is back online.', 'bad');
+          return;
+        }
+        flushQueue();
+      });
+    }
     window.addEventListener('online', function () { updateNet(); flushQueue(); });
-    window.addEventListener('offline', function () { updateNet(); });
+    window.addEventListener('offline', function () { updateNet(); renderQueue(); });
     document.addEventListener('keydown', function (ev) {
       if (ev.key !== 'Escape') return;
       if (!$('#photoView').hidden) { closePhotoView(); return; }

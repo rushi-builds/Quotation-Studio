@@ -15,7 +15,7 @@
 <link rel="icon" type="image/png" sizes="48x48" href="/assets/images/favicon-48.png">
 <link rel="icon" type="image/png" sizes="192x192" href="/assets/images/app-icon-192.png">
 <link rel="apple-touch-icon" sizes="180x180" href="/assets/images/apple-touch-icon.png">
-<link rel="stylesheet" href="/assets/css/field.css?v=28">
+<link rel="stylesheet" href="/assets/css/field.css?v=29">
 <script src="/assets/js/theme-init.js"></script>
 </head>
 <body>
@@ -60,6 +60,10 @@
     </div>
     <div class="topbar-right">
       <span class="topbar-date" id="topDate"></span>
+      <button id="syncChip" class="sync-chip" type="button" hidden aria-label="Updates waiting to sync">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11.5a8 8 0 1 0-2.6 6.2"/><path d="M20 4.5v7h-7"/></svg>
+        <span id="syncChipCount">0</span>
+      </button>
       <button id="notifBtn" class="bell" type="button" aria-label="Notifications">
         <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M12 22a2.6 2.6 0 0 0 2.6-2.4H9.4A2.6 2.6 0 0 0 12 22Zm7.2-5.6-1.3-1.5v-5a5.9 5.9 0 0 0-4.5-5.8V3.4a1.4 1.4 0 0 0-2.8 0v.7a5.9 5.9 0 0 0-4.5 5.8v5L4.8 16.4a1 1 0 0 0 .7 1.7h13a1 1 0 0 0 .7-1.7Z"/></svg>
         <span id="notifBadge" class="bell-badge" hidden>0</span>
@@ -72,11 +76,19 @@
 
   <div id="netbar" class="netbar" hidden></div>
 
-  <nav class="tabs" role="tablist">
-    <button class="tab on" data-tab="today" role="tab">Today</button>
-    <button class="tab" data-tab="scheduled" role="tab">Scheduled</button>
-    <button class="tab" data-tab="cleaned" role="tab">Cleaned</button>
-    <button class="tab" data-tab="sites" role="tab">All sites</button>
+  <nav class="tabs" role="tablist" aria-label="Sections">
+    <button class="tab on" data-tab="today" role="tab" aria-selected="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.4" y="4.8" width="17.2" height="15.4" rx="3.4"/><path d="M8 2.8v4M16 2.8v4M3.4 9.9h17.2"/><path d="m9 14.6 2 2 4-4.2"/></svg>
+      <span>Today</span></button>
+    <button class="tab" data-tab="scheduled" role="tab" aria-selected="false">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.8"/><path d="M12 7.4V12l3.2 2"/></svg>
+      <span>Scheduled</span></button>
+    <button class="tab" data-tab="cleaned" role="tab" aria-selected="false">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.8"/><path d="m8.2 12.3 2.6 2.6 5-5.4"/></svg>
+      <span>Cleaned</span></button>
+    <button class="tab" data-tab="sites" role="tab" aria-selected="false">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="6.6"/><path d="m16 16 4.4 4.4"/></svg>
+      <span>All sites</span></button>
   </nav>
 
   <section id="notif" class="notif-panel" hidden aria-label="Notifications">
@@ -216,6 +228,6 @@
 
 <div id="toast" class="toast" hidden></div>
 
-<script src="/assets/js/field.js?v=28" defer></script>
+<script src="/assets/js/field.js?v=29" defer></script>
 </body>
 </html>

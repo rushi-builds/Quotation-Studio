@@ -7,20 +7,24 @@
    next time they open the app (or come back to it), and the cache is only the
    offline fallback. A new worker activates immediately and the page reloads
    itself once, so nobody is ever left on an old build. */
-var CACHE = 'ktm-field-v28';
+var CACHE = 'ktm-field-v29';
 var SHELL = [
   '/index.html',
   '/',
-  '/assets/css/field.css?v=28',
-  '/assets/js/field.js?v=28',
+  '/assets/css/field.css?v=29',
+  '/assets/js/field.js?v=29',
   '/assets/js/theme-init.js',
   '/manifest.webmanifest',
   '/assets/images/ktm-logo-field-trim.png',
   '/assets/images/ktm-logo-energy-experts.png',
+  '/assets/fonts/poppins-latin-400-normal.woff2',
+  '/assets/fonts/poppins-latin-500-normal.woff2',
   '/assets/fonts/poppins-latin-600-normal.woff2',
   '/assets/fonts/poppins-latin-700-normal.woff2',
   '/assets/fonts/inter-latin-400-normal.woff2',
   '/assets/fonts/inter-latin-500-normal.woff2',
+  '/assets/fonts/inter-latin-600-normal.woff2',
+  '/assets/fonts/inter-latin-700-normal.woff2',
   '/assets/images/app-icon-192.png',
   '/assets/images/apple-touch-icon.png'
 ];
