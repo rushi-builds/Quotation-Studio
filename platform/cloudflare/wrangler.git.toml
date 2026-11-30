@@ -58,7 +58,7 @@ OWNER_EMAIL = "ktmenergyexperts@gmail.com"
 # Hidden backend admin (plan v3): designated ADMIN_EMAIL login. Powers come
 # from the DESIGNATION, not a role value. Deliberately a different mailbox
 # from OWNER_EMAIL: if they ever match, /api/health reports the P1 collision.
-ADMIN_EMAIL = "ktmenergyexperts@gmail.com"
+ADMIN_EMAIL = "rushidhumal.04@gmail.com"
 
 # Phone OTP is OFF until the Firebase project exists and Blaze is attached.
 PHONE_ENABLED = "false"
