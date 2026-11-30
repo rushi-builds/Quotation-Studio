@@ -21,7 +21,7 @@ compatibility_flags = ["nodejs_compat"]
 [vars]
 # Public origin of the studio Worker that owns the data. Change this for a
 # company deployment; it is a URL, never a secret.
-CORE_ORIGIN = "https://quotation-studio.rushi-builds.workers.dev"
+CORE_ORIGIN = "https://quotation-studio.ktmenergyexperts.workers.dev"
 
 [assets]
 directory = "./public"

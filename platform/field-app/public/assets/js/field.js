@@ -1,0 +1,1605 @@
+/* KTM Field — the engineer's phone view of the AMC module.
+   Same account, same API as the office dashboard, so nothing is a copy: a visit
+   closed here is closed for the dashboard, the Excel log and the sheet sync.
+   The office schedules, the engineer cleans: this app never edits a schedule,
+   it only starts, photographs and closes the work assigned to the phone.
+   Everything works offline: actions wait in a queue and replay in order. */
+(function () {
+  'use strict';
+
+  var $ = function (sel, root) { return (root || document).querySelector(sel); };
+  var CACHE_KEY = 'ktmFieldCache.v1';
+  var QUEUE_KEY = 'ktmFieldQueue.v1';
+  var SEEN_KEY = 'ktmFieldNotifSeen.v1';
+  var MAX_PHOTOS = 6;
+  var THEME_KEY = 'ktmFieldTheme';
+
+  /* Chrome can hand the install offer over before the rest of the page is wired
+     up; catching it at parse time is what makes the first tap install in one go
+     instead of showing a how-to. */
+  window.addEventListener('beforeinstallprompt', function (ev) {
+    ev.preventDefault();
+    deferredInstall = ev;
+    /* An offer to install means it is not installed, so a stale "installed"
+       flag from another phone profile must not hide the button. */
+    try { localStorage.removeItem('ktmFieldInstalled'); } catch (_) {}
+    syncInstallCard();
+  });
+  /* One colour per person, picked from their name, so the avatar in the header
+     is stable without storing anything: RD is always the same red for Rushikesh. */
+  var AVATAR_COLORS = ['#F2811D', '#2E6FD9', '#7B3FE4', '#0E9F6E', '#D9455F', '#0B8AA8', '#B8791A', '#5B5BD6'];
+
+  function systemPrefersDark() {
+    return !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+  }
+  function resolvedTheme(pref) {
+    if (pref === 'dark' || pref === 'light') return pref;
+    return systemPrefersDark() ? 'dark' : 'light';
+  }
+  function paintThemeSeg() {
+    var seg = $('#pfTheme');
+    if (!seg) return;
+    var active = state.theme || 'system';
+    Array.prototype.forEach.call(seg.querySelectorAll('button'), function (b) {
+      b.classList.toggle('on', b.getAttribute('data-theme') === active);
+    });
+  }
+  function applyTheme(pref) {
+    var next = pref || 'system';
+    state.theme = next;
+    try { localStorage.setItem(THEME_KEY, next); } catch (_) {}
+    document.documentElement.setAttribute('data-theme', resolvedTheme(next));
+    paintThemeSeg();
+  }
+  function readThemePref() {
+    try { return localStorage.getItem(THEME_KEY) || 'system'; } catch (_) { return 'system'; }
+  }
+
+  function initialsOf(name) {
+    var parts = String(name || '').trim().split(/\s+/).filter(Boolean);
+    if (!parts.length) return 'KTM';
+    var first = parts[0].charAt(0) || '';
+    var second = parts.length > 1 ? parts[parts.length - 1].charAt(0) : (parts[0].charAt(1) || '');
+    return (first + second).toUpperCase();
+  }
+  function colorFor(value) {
+    var s = String(value || 'ktm'), h = 0;
+    for (var i = 0; i < s.length; i += 1) h = (h * 31 + s.charCodeAt(i)) % 100000;
+    return AVATAR_COLORS[h % AVATAR_COLORS.length];
+  }
+  function paintAvatar(el, user) {
+    if (!el) return;
+    var name = (user && user.name) || '';
+    el.style.setProperty('--av', colorFor(name || (user && user.email) || 'ktm'));
+    var url = user && user.avatarUrl;
+    if (!url) { el.textContent = initialsOf(name || (user && user.email)); return; }
+    el.textContent = '';
+    var img = document.createElement('img');
+    img.alt = name;
+    img.src = url;
+    img.onerror = function () { el.textContent = initialsOf(name); };
+    el.appendChild(img);
+  }
+  function renderDate() {
+    var el = $('#topDate');
+    if (!el) return;
+    try {
+      var d = new Date();
+      var weekday = d.toLocaleDateString(undefined, { weekday: 'short' });
+      var month = d.toLocaleDateString(undefined, { month: 'short' });
+      el.textContent = weekday + ', ' + d.getDate() + ' ' + month;
+    } catch (_) { el.textContent = ''; }
+  }
+
+  function paintUser() {
+    var u = state.user || {};
+    paintAvatar($('#userAvatar'), u);
+    $('#userChip').setAttribute('aria-label', (u.name || 'Signed in') + ' — profile and settings');
+  }
+
+  var state = {
+    user: null,
+    tasks: [],
+    sites: {},
+    entries: [],
+    permissions: {},
+    tab: 'today',
+    current: null,
+    siteQuery: '',
+    currentSite: null,
+    photos: [],
+    geo: null,
+    geoNote: '',
+    busy: false
+  };
+
+  function pad(n) { return String(n).padStart(2, '0'); }
+  function isoLocal(d) {
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+  }
+  function todayISO() { return isoLocal(new Date()); }
+  function localDateOf(iso) {
+    if (!iso) return '';
+    var d = new Date(iso);
+    return isNaN(d.getTime()) ? String(iso).slice(0, 10) : isoLocal(d);
+  }
+  function esc(v) {
+    return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function timeOf(iso) {
+    if (!iso) return '';
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return String(iso).slice(0, 10);
+    return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  }
+  /* A schedule can carry a time ("09:30"); phones should never show 24h if the
+     person's own clock does not. */
+  function time12(hhmm) {
+    var m = String(hhmm || '').match(/^(\d{1,2}):(\d{2})$/);
+    if (!m) return '';
+    var h = Number(m[1]), min = m[2];
+    var ampm = h >= 12 ? 'pm' : 'am';
+    var h12 = h % 12 === 0 ? 12 : h % 12;
+    return h12 + ':' + min + ' ' + ampm;
+  }
+  function dayLabel(iso) {
+    if (!iso) return 'No date';
+    var day = String(iso).slice(0, 10);
+    var today = todayISO();
+    if (day === today) return 'Today';
+    var t = new Date(today + 'T00:00:00');
+    t.setDate(t.getDate() + 1);
+    if (day === isoLocal(t)) return 'Tomorrow';
+    t.setDate(t.getDate() + 1);
+    if (day === isoLocal(t)) return 'Day after';
+    var d = new Date(day + 'T00:00:00');
+    if (isNaN(d.getTime())) return day;
+    return d.toLocaleDateString([], { weekday: 'short', day: '2-digit', month: 'short' });
+  }
+  function dayMonth(iso) {
+    var d = new Date(String(iso).slice(0, 10) + 'T00:00:00');
+    if (isNaN(d.getTime())) return String(iso || '').slice(0, 10);
+    return d.toLocaleDateString([], { day: '2-digit', month: 'short' });
+  }
+  function scheduledWhen(t) {
+    if (!t.scheduledDate) return 'Not dated';
+    var bits = [dayLabel(t.scheduledDate)];
+    var tm = time12(t.scheduledTime);
+    if (tm) bits.push(tm);
+    return bits.join(' · ');
+  }
+  function daysBetween(a, b) {
+    var t1 = new Date(String(a).slice(0, 10) + 'T00:00:00');
+    var t2 = new Date(String(b).slice(0, 10) + 'T00:00:00');
+    if (isNaN(t1.getTime()) || isNaN(t2.getTime())) return null;
+    return Math.round((t1 - t2) / 86400000);
+  }
+  /* The one colour code the whole app uses: red is late, amber is today, blue is
+     soon, grey is still ahead, green is done. */
+  function dueInfo(t) {
+    if (t.status === 'Done') return { label: 'Cleaned', tone: 'done', days: null };
+    var diff = t.scheduledDate ? daysBetween(t.scheduledDate, todayISO()) : null;
+    if (diff === null) return { label: 'No date', tone: 'later', days: null };
+    if (diff < 0) {
+      var late = Math.abs(diff);
+      return { label: late === 1 ? '1 day late' : late + ' days late', tone: 'overdue', days: diff };
+    }
+    if (diff === 0) return { label: 'Due today', tone: 'today', days: 0 };
+    if (diff === 1) return { label: 'Due tomorrow', tone: 'soon', days: 1 };
+    if (diff <= 3) return { label: 'In ' + diff + ' days', tone: 'soon', days: diff };
+    return { label: 'In ' + diff + ' days', tone: 'later', days: diff };
+  }
+
+  /* ---------- api ---------- */
+  function api(path, opts) {
+    opts = opts || {};
+    var init = { method: opts.method || 'GET', credentials: 'same-origin' };
+    if (opts.body) {
+      init.headers = { 'Content-Type': 'application/json' };
+      init.body = JSON.stringify(opts.body);
+    }
+    return fetch('/api' + path, init).then(function (res) {
+      return res.json().catch(function () { return {}; }).then(function (data) {
+        if (!res.ok) {
+          var err = new Error(data.error || ('Request failed (' + res.status + ')'));
+          err.status = res.status;
+          throw err;
+        }
+        return data;
+      });
+    });
+  }
+
+  /* ---------- storage ---------- */
+  function saveCache(bundle) {
+    try {
+      localStorage.setItem(CACHE_KEY, JSON.stringify({
+        at: new Date().toISOString(),
+        user: state.user,
+        tasks: bundle.tasks || [],
+        sites: bundle.sites || bundle.contracts || [],
+        entries: bundle.workEntries || [],
+        permissions: bundle.permissions || {}
+      }));
+    } catch (_) { /* a full phone storage only costs the offline copy */ }
+  }
+  function readCache() {
+    try { return JSON.parse(localStorage.getItem(CACHE_KEY) || 'null'); } catch (_) { return null; }
+  }
+  function readQueue() {
+    try { return JSON.parse(localStorage.getItem(QUEUE_KEY) || '[]'); } catch (_) { return []; }
+  }
+  function writeQueue(items) {
+    try { localStorage.setItem(QUEUE_KEY, JSON.stringify(items)); } catch (_) {}
+    renderQueue();
+  }
+  function seenKeys() {
+    try { return JSON.parse(localStorage.getItem(SEEN_KEY) || '[]'); } catch (_) { return []; }
+  }
+  function markSeen(keys) {
+    try {
+      var merged = seenKeys().concat(keys);
+      localStorage.setItem(SEEN_KEY, JSON.stringify(merged.slice(-400)));
+    } catch (_) {}
+  }
+
+  /* ---------- boot ---------- */
+  function registerSW() {
+    if (!('serviceWorker' in navigator)) return;
+    var reg = null;
+
+    function check() { if (reg) reg.update().catch(function () {}); }
+
+    navigator.serviceWorker.register('/sw.js').then(function (r) {
+      reg = r;
+      /* A deploy that landed while the app was open keeps waiting on a phone;
+         ask the browser now instead of on the next cold start. */
+      setTimeout(check, 3000);
+    }).catch(function () {});
+
+    window.addEventListener('load', check);
+    document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState !== 'visible') return;
+      check();
+      if (state.user && navigator.onLine !== false && $('#sheet').hidden) load().catch(function () {});
+    });
+
+    var reloading = false;
+    navigator.serviceWorker.addEventListener('controllerchange', function () {
+      if (reloading) return;
+      reloading = true;
+      var reloadedAt = 0;
+      try { reloadedAt = Number(sessionStorage.getItem('ktmFieldReloadedAt') || 0) || 0; } catch (_) {}
+      /* This page was already freshly loaded after an update: nothing to do. */
+      if (reloadedAt && Date.now() - reloadedAt < 20000) return;
+      /* New build took over: load it right away unless the engineer is busy. */
+      if (!$('#sheet').hidden || !$('#installHelp').hidden ||
+          (document.activeElement && /INPUT|TEXTAREA/.test(document.activeElement.tagName))) {
+        showUpdateBar();
+        return;
+      }
+      try { sessionStorage.setItem('ktmFieldReloadedAt', String(Date.now())); } catch (_) {}
+      location.reload();
+    });
+  }
+
+  function showUpdateBar() { $('#updateBar').hidden = false; }
+
+  function boot() {
+    applyTheme(readThemePref());
+    renderDate();
+    registerSW();
+    wireStatic();
+
+    updateNet();
+    api('/auth/me').then(function (me) {
+      state.user = me.user;
+      applyTheme((me.user && me.user.theme) || readThemePref());
+      showApp();
+      return load();
+    }).catch(function () {
+      var cached = readCache();
+      if (cached && navigator.onLine === false) {
+        state.user = cached.user;
+        applyBundle(cached);
+        showApp();
+        setOffline(true);
+      } else {
+        showLogin();
+      }
+    }).then(function () {
+      $('#booting').hidden = true;
+    });
+  }
+
+  function showApp() {
+    $('#login').hidden = true;
+    $('#app').hidden = false;
+    closeInstallHelp();
+    paintUser();
+    renderDate();
+    renderQueue();
+  }
+  function showLogin() {
+    $('#app').hidden = true;
+    $('#login').hidden = false;
+    $('#loginEmail').focus();
+  }
+
+  /* ---------- data ---------- */
+  function applyBundle(bundle) {
+    state.tasks = bundle.tasks || [];
+    state.entries = bundle.workEntries || [];
+    state.permissions = bundle.permissions || {};
+    var sites = {};
+    (bundle.sites || bundle.contracts || []).forEach(function (s) { sites[s.id] = s; });
+    state.sites = sites;
+    render();
+    renderNotifications();
+  }
+
+  function load() {
+    state.lastLoad = Date.now();
+    return api('/amc').then(function (bundle) {
+      applyBundle(bundle);
+      saveCache(bundle);
+      setOffline(false);
+      return flushQueue();
+    }).catch(function (err) {
+      var cached = readCache();
+      if (cached) {
+        applyBundle(cached);
+        setOffline(true);
+      } else {
+        toast(err.message || 'Could not load your work.', 'bad');
+      }
+    });
+  }
+
+  /* Engineers see their own visits; managers and admins see everything. */
+  function canManage() {
+    return Boolean(state.permissions && (state.permissions.canTasksAssign || state.permissions.isBoss));
+  }
+  function visibleTasks() {
+    if (canManage()) return state.tasks;
+    var myId = state.user && state.user.id;
+    return state.tasks.filter(function (t) { return !t.assignedTo || t.assignedTo === myId; });
+  }
+  function isMine(t) {
+    var me = state.user || {};
+    return !t.assignedTo || t.assignedTo === me.id || (t.assignedName && t.assignedName === me.name);
+  }
+  function byDate(a, b) {
+    var da = String(a.scheduledDate || '9999-99-99') + (a.scheduledTime || '');
+    var db = String(b.scheduledDate || '9999-99-99') + (b.scheduledTime || '');
+    return da.localeCompare(db);
+  }
+  function siteNameOf(t) { return t.customerName || t.siteName || 'Site'; }
+  function siteLineOf(t) {
+    return [t.siteName && t.siteName !== t.customerName ? t.siteName : '', t.location,
+      t.capacityKw ? t.capacityKw + ' kWp' : ''].filter(Boolean).join(' · ');
+  }
+  function photosFor(taskId) {
+    var out = [];
+    state.entries.forEach(function (e) {
+      if (e.taskId !== taskId || !e.photos) return;
+      e.photos.forEach(function (p) { out.push(Object.assign({}, p, { entry: e })); });
+    });
+    return out;
+  }
+  function completedOn(task) {
+    return task.completedAt ? localDateOf(task.completedAt) : '';
+  }
+
+  /* ---------- rendering ---------- */
+  /* The full AMC list, so the app is never a blank screen on a day with no
+     scheduled visit: every site the engineer may see, soonest service first. */
+  function sitesForList() {
+    var q = String(state.siteQuery || '').trim().toLowerCase();
+    var all = Object.keys(state.sites).map(function (id) { return state.sites[id]; });
+    return all.filter(function (s) {
+      if (!q) return true;
+      return [s.siteCode, s.customerName, s.siteName, s.location, s.phone, s.assignedName]
+        .join(' ').toLowerCase().indexOf(q) >= 0;
+    }).sort(function (a, b) {
+      var na = a.nextServiceAt || '9999-99-99';
+      var nb = b.nextServiceAt || '9999-99-99';
+      if (na !== nb) return String(na).localeCompare(String(nb));
+      return String(a.customerName || a.siteName || '').localeCompare(String(b.customerName || b.siteName || ''));
+    });
+  }
+  function lastVisitFor(siteId) {
+    var mine = state.entries.filter(function (e) { return e.siteId === siteId && e.at; });
+    mine.sort(function (a, b) { return String(b.at).localeCompare(String(a.at)); });
+    return mine[0] || null;
+  }
+  function renderSites() {
+    var items = sitesForList();
+    $('#list').innerHTML = items.slice(0, 200).map(function (s) {
+      var last = lastVisitFor(s.id);
+      var meta = [s.siteName && s.customerName ? s.siteName : '', s.location,
+        s.capacityKw ? s.capacityKw + ' kWp' : ''].filter(Boolean).join(' · ');
+      var next = s.nextServiceAt ? daysBetween(String(s.nextServiceAt).slice(0, 10), todayISO()) : null;
+      var tone = next === null ? 'later' : next < 0 ? 'overdue' : next === 0 ? 'today' : next <= 7 ? 'soon' : 'later';
+      return '<button class="card" data-site="' + esc(s.id) + '" type="button">' +
+        '<div class="card-top"><div>' +
+          '<div class="site-code">' + esc(s.siteCode || 'Site') + '</div>' +
+          '<h3>' + esc(s.customerName || s.siteName || 'Site') + '</h3>' +
+          (meta ? '<div class="site-meta-line">' + esc(meta) + '</div>' : '') +
+        '</div><span class="due due-' + tone + '">' +
+          (s.nextServiceAt ? 'Next ' + esc(dayMonth(s.nextServiceAt)) : esc(s.amcStatus || 'AMC')) +
+        '</span></div>' +
+        '<div class="card-meta">' +
+          (s.amcStatus ? '<span>' + esc(s.amcStatus) + '</span>' : '') +
+          (last ? '<span>Last visit ' + esc(dayLabel(localDateOf(last.at))) + '</span>' : '<span>No visit logged</span>') +
+        '</div></button>';
+    }).join('');
+    $('#empty').hidden = items.length > 0;
+    if (!items.length) {
+      $('#empty').textContent = state.siteQuery ? 'No site matches that search.' : 'No AMC sites yet.';
+    }
+  }
+
+  function cardHtml(t) {
+    var d = dueInfo(t);
+    var done = t.status === 'Done';
+    var chips = ['<span class="chip type">' + esc(t.type) + '</span>'];
+    chips.push('<span class="chip ' + (done ? 'done' : 'sched') + '">' + esc(scheduledWhen(t)) + '</span>');
+    if (t.status === 'In progress') chips.push('<span class="chip progress">In progress</span>');
+    if (t.status === 'Hold') chips.push('<span class="chip hold">On hold</span>');
+    if (t.createdByName) {
+      chips.push('<span class="chip by">Scheduled by ' + esc(isMeName(t.createdByName) ? 'you' : t.createdByName) + '</span>');
+    }
+    var photos = t.photosCount || photosFor(t.id).length;
+    var tone = done ? 'done' : (t.status === 'In progress' ? 'prog' : (t.status === 'Hold' ? 'hold' : 'sched'));
+    return '<button class="card tone-' + tone + (d.tone === 'overdue' ? ' is-late' : '') + '" data-task="' + esc(t.id) + '" type="button">' +
+      '<div class="card-top"><div>' +
+        '<div class="site-code">' + esc(t.siteCode || 'Site') + '</div>' +
+        '<h3>' + esc(siteNameOf(t)) + '</h3>' +
+        (siteLineOf(t) ? '<div class="site-meta-line">' + esc(siteLineOf(t)) + '</div>' : '') +
+      '</div><span class="due due-' + d.tone + '">' + esc(d.label) + '</span></div>' +
+      '<div class="chips">' + chips.join('') + '</div>' +
+      '<div class="card-meta">' +
+        '<span>' + (done ? 'Cleaned by <b>' + esc(t.completedByName || t.lastByName || 'engineer') + '</b>'
+          : 'Engineer <b>' + esc(t.assignedName ? (isMeName(t.assignedName) ? 'you' : t.assignedName) : 'unassigned') + '</b>') + '</span>' +
+        (done && t.completedAt ? '<span>' + esc(timeOf(t.completedAt)) + '</span>' : '') +
+        (photos ? '<span>' + photos + ' photo' + (photos > 1 ? 's' : '') + '</span>' : '') +
+      '</div></button>';
+  }
+  function isMeName(name) {
+    var me = state.user || {};
+    return Boolean(name && me.name && String(name).toLowerCase() === String(me.name).toLowerCase());
+  }
+  function listHead(text, extra, withRefresh) {
+    return '<div class="list-head">' +
+      '<b>' + esc(text) + '</b>' +
+      (withRefresh || extra ? '<span class="lh-right">' +
+        (withRefresh ? '<button class="refresh-ico" type="button" data-refresh aria-label="Refresh jobs">' +
+          '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+          '<path d="M20 11.5a8 8 0 1 0-2.6 6.2"/><path d="M20 4.5v7h-7"/></svg></button>' : '') +
+        (extra ? '<span class="lh-extra">' + esc(extra) + '</span>' : '') +
+      '</span>' : '') +
+      '</div>';
+  }
+  function setEmpty(text) {
+    $('#empty').hidden = !text;
+    if (text) $('#empty').textContent = text;
+  }
+
+  function renderToday() {
+    var today = todayISO();
+    var open = visibleTasks().filter(function (t) {
+      return t.status !== 'Done' && (!t.scheduledDate || String(t.scheduledDate) <= today);
+    }).sort(byDate);
+    var cleaned = visibleTasks().filter(function (t) {
+      return t.status === 'Done' && completedOn(t) === today;
+    }).sort(function (a, b) { return String(b.completedAt || '').localeCompare(String(a.completedAt || '')); });
+    var late = open.filter(function (t) { return dueInfo(t).tone === 'overdue'; }).length;
+    var html = listHead(open.length + ' to do today', late ? late + ' late' : (cleaned.length ? cleaned.length + ' cleaned' : ''), true);
+    html += open.map(cardHtml).join('');
+    if (!open.length) html += '<p class="list-note">Nothing is due today. Tap <b>Scheduled</b> to see what is coming, or <b>All sites</b> to look up any customer.</p>';
+    if (cleaned.length) {
+      html += listHead('Cleaned today · ' + cleaned.length, 'done');
+      html += cleaned.map(cardHtml).join('');
+    }
+    $('#list').innerHTML = html;
+    setEmpty('');
+    wireRefresh();
+  }
+
+  function renderScheduled() {
+    var open = visibleTasks().filter(function (t) { return t.status !== 'Done'; }).sort(byDate);
+    var late = open.filter(function (t) { return dueInfo(t).tone === 'overdue'; }).length;
+    var html = listHead(open.length + ' scheduled', late ? late + ' late' : 'all on time', true);
+    if (!open.length) {
+      $('#list').innerHTML = html;
+      setEmpty('No visit is scheduled right now. The office assigns jobs from the dashboard.');
+      wireRefresh();
+      return;
+    }
+    var groups = {};
+    open.forEach(function (t) { (groups[t.scheduledDate || ''] = groups[t.scheduledDate || ''] || []).push(t); });
+    Object.keys(groups).forEach(function (day) {
+      html += listHead(day ? dayLabel(day) + ' · ' + dayMonth(day) : 'No date yet', groups[day].length + ' job' + (groups[day].length > 1 ? 's' : ''));
+      html += groups[day].map(cardHtml).join('');
+    });
+    $('#list').innerHTML = html;
+    setEmpty('');
+    wireRefresh();
+  }
+
+  /* The refresh icon in the Scheduled header: one tap pulls the latest jobs. */
+  function wireRefresh() {
+    var btn = document.querySelector('#list [data-refresh]') || document.querySelector('#empty [data-refresh]');
+    if (!btn || btn.dataset.wired) return;
+    btn.dataset.wired = '1';
+    btn.addEventListener('click', function () {
+      btn.classList.add('spin');
+      load().then(function () { toast('Up to date', 'good'); }).catch(function () {}).then(function () {
+        setTimeout(function () { btn.classList.remove('spin'); }, 400);
+      });
+    });
+  }
+
+  function renderCleaned() {
+    var done = visibleTasks().filter(function (t) { return t.status === 'Done'; })
+      .sort(function (a, b) { return String(b.completedAt || '').localeCompare(String(a.completedAt || '')); })
+      .slice(0, 80);
+    var html = listHead(done.length + ' cleaned', 'photos kept in the dashboard');
+    if (!done.length) {
+      $('#list').innerHTML = html;
+      setEmpty('No cleaning is closed yet. Finish a visit with photos and it lands here.');
+      return;
+    }
+    $('#list').innerHTML = html + done.map(cardHtml).join('');
+    setEmpty('');
+  }
+
+  function render() {
+    var sitesBar = $('#sitesBar');
+    if (sitesBar) sitesBar.hidden = state.tab !== 'sites';
+    if (state.tab === 'sites') { renderSites(); return; }
+    if (state.tab === 'scheduled') { renderScheduled(); return; }
+    if (state.tab === 'cleaned') { renderCleaned(); return; }
+    renderToday();
+  }
+
+  function renderQueue() {
+    var items = readQueue();
+    var box = $('#queueBox');
+    if (!box) return;
+    box.hidden = !items.length;
+    $('#queueCount').textContent = String(items.length);
+    $('#queueList').innerHTML = items.map(function (q) {
+      return '<li class="' + (q.error ? 'failed' : '') + '"><span class="dot"></span><span>' +
+        esc(q.label || 'Work update') +
+        '<small>' + (q.error ? 'Rejected: ' + esc(q.error) : 'Saved on this phone — will sync when online') + '</small>' +
+        '</span></li>';
+    }).join('');
+    render();
+  }
+
+  /* ---------- notifications ---------- */
+  /* Nothing here is a server push: the phone already holds the schedule and the
+     work log, so due dates, new jobs and other people's cleanings are derived
+     from the same bundle for a calm, offline-safe bell. */
+  function notifItems() {
+    var items = [];
+    var today = todayISO();
+    visibleTasks().forEach(function (t) {
+      var site = siteNameOf(t);
+      var when = scheduledWhen(t);
+      var by = t.createdByName ? ' · scheduled by ' + (isMeName(t.createdByName) ? 'you' : t.createdByName) : '';
+      var who = t.assignedName ? (isMeName(t.assignedName) ? 'you' : t.assignedName) : 'unassigned';
+      if (t.status === 'Done') {
+        if (t.completedAt && Date.now() - Date.parse(t.completedAt) < 3 * 864e5 && !isMeName(t.completedByName || t.lastByName)) {
+          items.push({ key: 'done:' + t.id, tone: 'done', at: t.completedAt, task: t,
+            title: 'Cleaned · ' + site,
+            body: (t.completedByName || t.lastByName || 'A teammate') + ' · ' + dayLabel(localDateOf(t.completedAt)) + ' ' + timeOf(t.completedAt) });
+        }
+        return;
+      }
+      var d = dueInfo(t);
+      if (d.tone === 'overdue') {
+        items.push({ key: 'late:' + t.id, tone: 'overdue', at: t.scheduledDate, task: t,
+          title: d.label + ' · ' + site, body: when + by + ' · for ' + who });
+      } else if (d.tone === 'today') {
+        items.push({ key: 'today:' + t.id, tone: 'today', at: t.scheduledDate, task: t,
+          title: 'Due today · ' + site, body: when + by + ' · for ' + who });
+      } else if (d.tone === 'soon') {
+        items.push({ key: 'soon:' + t.id, tone: 'soon', at: t.scheduledDate, task: t,
+          title: d.label + ' · ' + site, body: when + by + ' · for ' + who });
+      }
+      if (t.status === 'Hold') {
+        items.push({ key: 'hold:' + t.id, tone: 'hold', at: t.updatedAt || t.scheduledDate, task: t,
+          title: 'On hold · ' + site, body: (t.holdReason || 'Waiting on the office') });
+      }
+      if (t.createdAt && Date.now() - Date.parse(t.createdAt) < 3 * 864e5) {
+        items.push({ key: 'new:' + t.id, tone: 'new', at: t.createdAt, task: t,
+          title: 'New job · ' + site, body: when + by + ' · for ' + who });
+      }
+    });
+    var rank = { overdue: 0, today: 1, hold: 2, soon: 3, new: 4, done: 5 };
+    items.sort(function (a, b) {
+      var ra = rank[a.tone] - rank[b.tone];
+      if (ra !== 0) return ra;
+      return String(b.at || '').localeCompare(String(a.at || ''));
+    });
+    return items;
+  }
+
+  function renderNotifications() {
+    var items = notifItems();
+    var seen = seenKeys();
+    var fresh = items.filter(function (i) { return seen.indexOf(i.key) < 0; }).length;
+    var badge = $('#notifBadge');
+    if (badge) {
+      badge.hidden = !fresh;
+      badge.textContent = fresh > 9 ? '9+' : String(fresh);
+    }
+    var body = $('#notifBody');
+    if (!body) return;
+    body.innerHTML = items.length ? items.map(function (i) {
+      return '<button class="notif tone-' + i.tone + '" type="button" data-notif-task="' + esc(i.task.id) + '">' +
+        '<span class="notif-dot"></span><span class="notif-txt"><b>' + esc(i.title) + '</b><small>' + esc(i.body) + '</small></span>' +
+        '</button>';
+    }).join('') : '<p class="list-note">All clear — no overdue visit, nothing new assigned.</p>';
+    var sub = $('#notifSub');
+    if (sub) sub.textContent = items.length ? items.length + ' update' + (items.length > 1 ? 's' : '') + ' · ' + fresh + ' new' : 'Due dates, new jobs and cleanings';
+  }
+
+  function openNotifs() {
+    renderNotifications();
+    var panel = $('#notif');
+    panel.hidden = false;
+    markSeen(notifItems().map(function (i) { return i.key; }));
+    renderNotifications();
+    try { panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); } catch (_) {}
+  }
+  function closeNotifs() { $('#notif').hidden = true; }
+  function toggleNotifs() { if ($('#notif').hidden) openNotifs(); else closeNotifs(); }
+
+  /* ---------- network state ---------- */
+  function setOffline(offline) {
+    var bar = $('#netbar');
+    var queued = readQueue().length;
+    if (!offline) {
+      bar.hidden = !queued;
+      if (queued) bar.textContent = queued + ' update' + (queued > 1 ? 's' : '') + ' waiting to sync…';
+      bar.classList.remove('off');
+      return;
+    }
+    bar.hidden = false;
+    bar.classList.add('off');
+    var cached = readCache();
+    bar.textContent = 'Offline · showing work saved at ' + (cached ? timeOf(cached.at) : 'last sync') +
+      (queued ? ' · ' + queued + ' update' + (queued > 1 ? 's' : '') + ' waiting' : '');
+  }
+  function updateNet() { setOffline(!navigator.onLine); }
+
+  /* ---------- sheet ---------- */
+  function openSheet(task) {
+    state.current = task;
+    state.photos = [];
+    state.geo = null;
+    state.geoNote = '';
+    $('#sheetTitle').textContent = siteNameOf(task);
+    var stTone = /done/i.test(task.status) ? 'done' : (/hold/i.test(task.status) ? 'hold' : (task.status ? 'prog' : ''));
+    $('#sheetSub').innerHTML =
+      (task.siteCode ? '<span class="meta-code">' + esc(task.siteCode) + '</span><span class="meta-dot">·</span>' : '') +
+      (task.type ? '<span class="meta-plain">' + esc(task.type) + '</span><span class="meta-dot">·</span>' : '') +
+      (task.status ? '<span class="meta-status st-' + stTone + '">' + esc(task.status) + '</span>' : '');
+    renderSheet();
+    $('#sheet').hidden = false;
+    document.body.style.overflow = 'hidden';
+    ensurePhotos(task);
+  }
+
+  /* The list arrives without picture bytes (hundreds of photos would make the
+     app slow to open), so the photos for the visit being read are fetched once
+     and merged into the local entries. */
+  function ensurePhotos(task) {
+    if (!task || !task.photosCount || task._photosLoading) return Promise.resolve();
+    if (photosFor(task.id).length) return Promise.resolve();
+    task._photosLoading = true;
+    return api('/amc/work?taskId=' + encodeURIComponent(task.id)).then(function (res) {
+      var list = (res && res.workEntries) || [];
+      var byId = {};
+      list.forEach(function (e) { byId[e.id] = e; });
+      var merged = state.entries.map(function (e) { return byId[e.id] || e; });
+      list.forEach(function (e) {
+        if (!state.entries.some(function (x) { return x.id === e.id; })) merged.push(e);
+      });
+      state.entries = merged;
+      if (state.current && state.current.id === task.id) renderSheet();
+    }).catch(function () {}).then(function () { task._photosLoading = false; });
+  }
+  function closeSheet() {
+    $('#sheet').hidden = true;
+    state.current = null;
+    state.photos = [];
+    state.geo = null;
+    document.body.style.overflow = '';
+  }
+  function openTaskById(id) {
+    var task = state.tasks.find(function (t) { return t.id === id; });
+    if (task) openSheet(task);
+  }
+
+  function entriesFor(taskId) {
+    return state.entries.filter(function (e) { return e.taskId === taskId; })
+      .sort(function (a, b) { return String(a.at || '').localeCompare(String(b.at || '')); });
+  }
+  function kindLabel(kind) {
+    return { start: 'Started', hold: 'On hold', resume: 'Resumed', complete: 'Cleaned' }[kind] || kind;
+  }
+  var FIC = {
+    calendar: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5.2" width="17" height="15.3" rx="3.4"/><path d="M8 2.8v4.2M16 2.8v4.2M3.5 10.2h17"/></svg>',
+    status: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.6"/><path d="m8.4 12.2 2.5 2.5 4.7-5.2"/></svg>',
+    office: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20.5h16M6.5 20.5V6.2L12 3.5l5.5 2.7v14.3"/><path d="M10 9.5h4M10 13h4"/></svg>',
+    engineer: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8.4" r="3.7"/><path d="M4.8 20.3a7.2 7.2 0 0 1 14.4 0"/></svg>',
+    tag: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.6V5.4A1.4 1.4 0 0 1 5.4 4h7.2l7.4 7.4a1.6 1.6 0 0 1 0 2.3l-5.3 5.3a1.6 1.6 0 0 1-2.3 0Z"/><circle cx="8.6" cy="8.6" r="1.5"/></svg>',
+    pin: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s7-6.2 7-11a7 7 0 1 0-14 0c0 4.8 7 11 7 11Z"/><circle cx="12" cy="10" r="2.6"/></svg>',
+    bolt: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13.4 2.8 5.6 13.4h5l-1 7.8 7.8-10.6h-5Z"/></svg>',
+    phone: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6.2 3.8h3l1.5 3.6-2 1.4a11 11 0 0 0 6.5 6.5l1.4-2 3.6 1.5v3a1.9 1.9 0 0 1-2.1 1.9A16.6 16.6 0 0 1 4.3 5.9 1.9 1.9 0 0 1 6.2 3.8Z"/></svg>'
+  };
+  function fact(k, v, tone, icon) {
+    return '<div class="fact f-' + (tone || 'slate') + '">' +
+      '<i class="fact-ico">' + (FIC[icon] || FIC.tag) + '</i>' +
+      '<span class="fact-txt"><span class="k">' + esc(k) + '</span>' +
+      '<span class="v">' + esc(v) + '</span></span></div>';
+  }
+
+  function renderSheet() {
+    var t = state.current;
+    if (!t) return;
+    var site = state.sites[t.siteId] || {};
+    var phone = t.phone || site.phone || '';
+    var maps = 'https://www.google.com/maps/search/?api=1&query=' +
+      encodeURIComponent([t.siteName, t.location, site.city].filter(Boolean).join(', '));
+    var entries = entriesFor(t.id);
+    var photos = photosFor(t.id);
+    var d = dueInfo(t);
+
+    var stTone = t.status === 'Done' ? 'green' : (t.status === 'In progress' ? 'amber' : (t.status === 'Hold' ? 'red' : 'blue'));
+    var place = t.location || site.location || site.city || '';
+    var body = '<div class="facts">' +
+      fact('Scheduled', scheduledWhen(t), 'blue', 'calendar') +
+      fact('Status', t.status, stTone, 'status') +
+      fact('Scheduled by', (t.createdByName || 'Office') + (t.createdAt ? ' · ' + dayMonth(localDateOf(t.createdAt)) : ''), 'violet', 'office') +
+      fact('Engineer', t.assignedName || 'Unassigned', 'teal', 'engineer') +
+      fact('Visit type', t.type, 'indigo', 'tag') +
+      fact('Location', place || 'Not set', 'amber', 'pin') +
+      fact('Capacity', t.capacityKw ? t.capacityKw + ' kWp' : '—', 'cyan', 'bolt') +
+      fact('Phone', phone || '—', 'green', 'phone') +
+      '</div>';
+
+    body += '<div class="actions-line">' +
+      (phone ? '<a class="link-btn" href="tel:' + esc(phone) + '">Call customer</a>' : '') +
+      '<a class="link-btn" href="' + esc(maps) + '" target="_blank" rel="noopener">Open in Maps</a></div>';
+
+    if (t.status !== 'Done') body += '<p class="due-note due-' + d.tone + '">' + esc(d.label) + '</p>';
+
+    if (t.serviceScope && t.serviceScope !== 'Not confirmed') {
+      body += '<p class="muted">Scope: ' + esc(t.serviceScope) + '</p>';
+    }
+    if (t.notes) body += '<p class="muted">Office note: ' + esc(t.notes) + '</p>';
+    if (t.holdReason) body += '<p class="due-note due-hold">On hold: ' + esc(t.holdReason) + '</p>';
+
+    if (photos.length) {
+      body += '<div class="field"><div class="fld-head"><span>Work photos</span>' +
+          '<em class="chip-count">' + photos.length + '</em></div>' +
+        '<div class="proof-grid">' + photos.map(function (p, i) {
+          var geo = p.geo;
+          return '<button class="proof" type="button" data-view-photo="' + i + '">' +
+            '<img src="' + p.dataUrl + '" alt="' + esc((p.label || 'Site') + ' photo') + '">' +
+            '<span>' + esc(p.label || 'Photo') + '</span>' +
+            (geo ? '<em>GPS</em>' : '') +
+            '</button>';
+        }).join('') + '</div></div>';
+    }
+
+    if (entries.length) {
+      body += '<div class="field"><span>Activity</span><ul class="timeline">' + entries.map(function (e) {
+        var bits = [];
+        if (e.note) bits.push(esc(e.note));
+        if (e.holdReason) bits.push('Reason: ' + esc(e.holdReason));
+        if (e.photos && e.photos.length) bits.push(e.photos.length + ' photo' + (e.photos.length > 1 ? 's' : ''));
+        return '<li class="tl tl-' + esc(e.kind) + '"><i class="tl-dot"></i><div class="tl-body">' +
+          '<div class="tl-top"><b>' + esc(kindLabel(e.kind)) + '</b>' +
+            '<time>' + esc(dayMonth(e.workDate || localDateOf(e.at))) + ' · ' + esc(timeOf(e.at)) + '</time></div>' +
+          '<p>' + esc(e.byName || '') + (bits.length ? ' — ' + bits.join(' · ') : '') + '</p></div></li>';
+      }).join('') + '</ul></div>';
+    }
+
+    $('#sheetBody').innerHTML = body;
+
+    var actions = '';
+    if (t.status === 'Scheduled') {
+      actions = '<button class="btn primary" data-act="start" type="button">Start work</button>';
+    } else if (t.status === 'In progress') {
+      actions = '<button class="btn primary" data-act="complete" type="button">Mark cleaned · photos</button>' +
+        '<button class="btn warn" data-act="hold" type="button">Put on hold</button>';
+    } else if (t.status === 'Hold') {
+      actions = '<button class="btn primary" data-act="resume" type="button">Resume work</button>';
+    } else {
+      actions = '<p class="done-line">Cleaned ' +
+        esc(dayLabel(localDateOf(t.completedAt)) + (t.completedAt ? ' · ' + timeOf(t.completedAt) : '')) +
+        ' by ' + esc(t.completedByName || 'engineer') + '</p>';
+    }
+    $('#sheetActions').innerHTML = actions;
+  }
+
+  function openPhotoView(dataUrl, caption, geo) {
+    $('#photoViewImg').src = dataUrl;
+    $('#photoViewCap').textContent = caption || '';
+    var map = $('#photoViewMap');
+    if (geo && Number.isFinite(Number(geo.lat))) {
+      map.hidden = false;
+      map.href = 'https://www.google.com/maps/search/?api=1&query=' + geo.lat + ',' + geo.lng +
+        ' (taken ' + encodeURIComponent(new Date(geo.at || Date.now()).toLocaleString()) + ')';
+    } else {
+      map.hidden = true;
+      map.removeAttribute('href');
+    }
+    $('#photoView').hidden = false;
+  }
+  function closePhotoView() { $('#photoView').hidden = true; }
+
+  /* A site on its own, without a scheduled visit: the engineer can still see
+     everything and, if their role allows it, put a visit on today. */
+  function openSite(siteId) {
+    var s = state.sites[siteId];
+    if (!s) return;
+    state.currentSite = siteId;
+    $('#siteTitle').textContent = s.customerName || s.siteName || 'Site';
+    $('#siteSub').textContent = [s.siteCode, s.siteName !== s.customerName ? s.siteName : '', s.location]
+      .filter(Boolean).join(' · ');
+    var phone = s.phone || '';
+    var maps = 'https://www.google.com/maps/search/?api=1&query=' +
+      encodeURIComponent([s.siteName, s.location].filter(Boolean).join(', '));
+    var visits = state.entries.filter(function (e) { return e.siteId === siteId && e.at; })
+      .sort(function (a, b) { return String(b.at).localeCompare(String(a.at)); }).slice(0, 6);
+
+    var body = '<div class="facts">' +
+      fact('Capacity', s.capacityKw ? s.capacityKw + ' kWp' : '—') +
+      fact('AMC', [s.amcStatus, s.planType].filter(Boolean).join(' · ') || '—') +
+      fact('Next service', s.nextServiceAt ? dayMonth(s.nextServiceAt) : '—') +
+      fact('Engineer', s.assignedName || 'Unassigned') +
+      fact('Phone', phone || '—') +
+      fact('Scope', s.serviceScope || '—') +
+      '</div>';
+    body += '<div class="actions-line">' +
+      (phone ? '<a class="link-btn" href="tel:' + esc(phone) + '">Call customer</a>' : '') +
+      '<a class="link-btn" href="' + esc(maps) + '" target="_blank" rel="noopener">Open in Maps</a></div>';
+    if (s.remarks) body += '<p class="site-note">' + esc(s.remarks) + '</p>';
+    if (visits.length) {
+      body += '<p class="label-sm">Recent visits</p><ul class="visit-list">' + visits.map(function (e) {
+        return '<li><span>' + esc(kindLabel(e.kind)) + '</span><span>' +
+          esc(dayLabel(e.workDate || localDateOf(e.at))) + '</span></li>';
+      }).join('') + '</ul>';
+    }
+    $('#siteBody').innerHTML = body;
+
+    if (canManage()) {
+      $('#siteActions').innerHTML = '<button class="btn primary" data-act="schedule-site" type="button">Schedule a visit today</button>';
+    } else {
+      $('#siteActions').innerHTML = '<p class="muted" style="text-align:center">The office schedules visits. Call them if this site needs one today.</p>';
+    }
+    $('#siteSheet').hidden = false;
+  }
+  function closeSite() {
+    $('#siteSheet').hidden = true;
+    state.currentSite = null;
+  }
+
+  function scheduleSiteVisit() {
+    var siteId = state.currentSite;
+    if (!siteId) return;
+    var me = state.user || {};
+    var btn = $('#siteActions [data-act="schedule-site"]');
+    if (btn) { btn.disabled = true; btn.textContent = 'Scheduling…'; }
+    api('/amc/tasks', {
+      method: 'POST',
+      body: { siteId: siteId, taskType: 'Visit', plannedDate: todayISO(), assigneeId: me.id, assigneeName: me.name }
+    }).then(function () {
+      closeSite();
+      state.tab = 'today';
+      Array.prototype.forEach.call(document.querySelectorAll('.tab'), function (t) {
+        t.classList.toggle('on', t.getAttribute('data-tab') === 'today');
+      });
+      toast('Visit scheduled for today', 'good');
+      return load();
+    }).catch(function (err) {
+      if (btn) { btn.disabled = false; btn.textContent = 'Schedule a visit today'; }
+      toast((err && err.message) || 'Could not schedule the visit', 'bad');
+    });
+  }
+
+  /* ---------- complete form ---------- */
+  var CHECK_ITEMS = [
+    ['modules', 'Module cleaning'],
+    ['inverter', 'Inverter & string'],
+    ['acdb', 'ACDB / DCDB'],
+    ['earthing', 'Earthing & structure']
+  ];
+
+  var CHECK_OPTIONS = [
+    ['Checked – OK', 'Checked'],
+    ['Cleaned', 'Cleaned'],
+    ['Under review', 'Under review'],
+    ['Issue found', 'Issue found']
+  ];
+  var CHK_TONE = {
+    'Checked – OK': 'ok', 'Cleaned': 'ok', 'Under review': 'rev', 'Issue found': 'issue', 'N/A (Visit only)': 'na'
+  };
+  var TICK_ICON = '<svg class="chk-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.6 4.4 4.4L19 7"/></svg>';
+  var CARET_ICON = '<svg class="chk-car" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9.5 6 6 6-6"/></svg>';
+
+  function chkRow(key, label, disabled) {
+    var opts = disabled
+      ? '<option value="N/A (Visit only)">N/A (Visit only)</option>'
+      : CHECK_OPTIONS.map(function (o) {
+          return '<option value="' + o[0] + '">' + o[1] + '</option>';
+        }).join('');
+    var tone = disabled ? 'na' : 'ok';
+    return '<div class="check-row"><span class="chk-label">' + esc(label) + '</span>' +
+      '<span class="chk chk-' + tone + '">' + TICK_ICON +
+        '<select data-chk="' + key + '" aria-label="' + esc(label) + '"' + (disabled ? ' disabled' : '') + '>' + opts + '</select>' +
+        CARET_ICON +
+      '</span></div>';
+  }
+  function syncChk(select) {
+    var wrap = select.closest('.chk');
+    if (wrap) wrap.className = 'chk chk-' + (CHK_TONE[select.value] || 'na');
+  }
+
+  function renderCompleteForm() {
+    var t = state.current;
+    var cleaning = t.type === 'Cleaning' && !String(t.serviceScope || '').includes('Only visit');
+    var rows = CHECK_ITEMS.map(function (item) {
+      return chkRow(item[0], item[1], item[0] === 'modules' && !cleaning);
+    }).join('');
+
+    $('#sheetBody').innerHTML =
+      '<div class="field"><span>Site checklist</span><div class="check-card">' + rows + '</div></div>' +
+      '<div class="field"><div class="fld-head"><span>Clean photos</span><em class="chip-req">Required</em></div>' +
+        '<div class="geo-line" id="geoLine"></div>' +
+        '<div class="photos" id="photoGrid"></div>' +
+        '<p class="hint">1 photo needed · GPS &amp; timestamp added automatically</p>' +
+      '</div>' +
+      '<div class="field"><span>Work note <em class="opt">(optional)</em></span>' +
+        '<textarea id="workNote" placeholder="Add any observations, panel condition, or remarks..."></textarea></div>';
+
+    Array.prototype.forEach.call(document.querySelectorAll('[data-chk]'), function (s) {
+      s.addEventListener('change', function () { syncChk(s); });
+    });
+    renderPhotos();
+    setGeoLine(state.geoNote || 'Getting the site location…');
+    if (!state.geo) primeGeo();
+
+    $('#sheetActions').innerHTML =
+      '<button class="btn primary" data-act="submit-complete" type="button">' +
+        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.6 4.4 4.4L19 7"/></svg>' +
+        'Submit as cleaned</button>' +
+      '<button class="btn-plain" data-act="back" type="button">Back</button>';
+  }
+
+  var PIN_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s7-6.2 7-11a7 7 0 1 0-14 0c0 4.8 7 11 7 11Z"/><circle cx="12" cy="10" r="2.6"/></svg>';
+  var PIN_OFF = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s7-6.2 7-11a7 7 0 0 0-11.4-5.3"/><path d="M5.6 6.3A7 7 0 0 0 5 10c0 4.8 7 11 7 11"/><path d="m3.5 3.5 17 17"/></svg>';
+
+  function setGeoLine(text) {
+    var el = $('#geoLine');
+    if (!el) return;
+    var off = !state.geo && state.geoNote && /unavailable|denied|blocked/i.test(state.geoNote);
+    el.className = 'geo-line' + (state.geo ? ' ok' : (off ? ' off' : ''));
+    el.innerHTML = (off ? PIN_OFF : PIN_ICON) + '<span></span>';
+    el.lastChild.textContent = text;
+  }
+
+  function primeGeo() {
+    if (state.geo) return;
+    if (!navigator.geolocation) {
+      state.geoNote = 'This phone cannot share its location — photos go without a geotag.';
+      setGeoLine(state.geoNote);
+      return;
+    }
+    state.geoNote = 'Getting the site location…';
+    setGeoLine(state.geoNote);
+    navigator.geolocation.getCurrentPosition(function (pos) {
+      state.geo = {
+        lat: pos.coords.latitude,
+        lng: pos.coords.longitude,
+        accuracy: pos.coords.accuracy,
+        at: new Date().toISOString()
+      };
+      state.geoNote = '';
+      setGeoLine('Location ' + state.geo.lat.toFixed(5) + ', ' + state.geo.lng.toFixed(5) +
+        (pos.coords.accuracy ? ' · ±' + Math.round(pos.coords.accuracy) + ' m' : ''));
+    }, function (err) {
+      state.geoNote = err && err.code === 1
+        ? 'Location is blocked — allow it in the browser to geotag photos.'
+        : 'Location unavailable — photos upload without a geotag.';
+      setGeoLine(state.geoNote);
+    }, { enableHighAccuracy: true, timeout: 9000, maximumAge: 60000 });
+  }
+
+  var CAM_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5h3l1.4-2.2h9.2L18 8.5h3v10.2a1.3 1.3 0 0 1-1.3 1.3H4.3A1.3 1.3 0 0 1 3 18.7Z"/><circle cx="12" cy="13.6" r="3.4"/></svg>';
+  var GAL_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3.4" y="4.6" width="17.2" height="14.8" rx="2.6"/><circle cx="9" cy="10" r="1.5"/><path d="m4 17.6 5-4.4 3.4 2.9 3-2.4 4.6 3.9"/></svg>';
+
+  function renderPhotos() {
+    var grid = $('#photoGrid');
+    if (!grid) return;
+    var empty = state.photos.length
+      ? ''
+      : '<div class="shot-empty">' +
+          '<i class="shot-ico">' + CAM_ICON + '</i>' +
+          '<b>No photo yet</b>' +
+          '<small>Tap “Take photo” to photograph the cleaned panels.</small>' +
+          '<div class="photo-btns">' +
+            '<label class="btn dark small shot-btn">' + CAM_ICON + 'Take photo' +
+              '<input id="photoCam" type="file" accept="image/*" capture="environment" hidden></label>' +
+            '<label class="btn ghost small shot-btn">' + GAL_ICON + 'Gallery' +
+              '<input id="photoGal" type="file" accept="image/*" multiple hidden></label>' +
+          '</div>' +
+        '</div>';
+    var adders = state.photos.length
+      ? '<div class="shot-add-row">' +
+          '<label class="shot-add">' + CAM_ICON + '<span>Add photo</span>' +
+            '<input id="photoCam" type="file" accept="image/*" capture="environment" hidden></label>' +
+          '<label class="shot-add">' + GAL_ICON + '<span>From gallery</span>' +
+            '<input id="photoGal" type="file" accept="image/*" multiple hidden></label>' +
+        '</div>'
+      : '';
+    grid.innerHTML = empty + state.photos.map(function (p, i) {
+      var labels = ['After', 'Before', 'Site', 'Issue'].map(function (l) {
+        return '<option' + (p.label === l ? ' selected' : '') + '>' + l + '</option>';
+      }).join('');
+      return '<div class="shot">' +
+        '<button type="button" class="shot-img" data-view-photo="' + i + '" aria-label="View photo">' +
+          '<img alt="Site photo ' + (i + 1) + '" src="' + p.dataUrl + '"></button>' +
+        '<select data-photo-label="' + i + '" aria-label="Photo type">' + labels + '</select>' +
+        '<button type="button" class="shot-x" data-drop-photo="' + i + '" aria-label="Remove photo">✕</button>' +
+        '<span class="shot-geo' + (p.geo ? '' : ' off') + '">' + (p.geo ? 'GPS' : 'No GPS') + '</span>' +
+        '</div>';
+    }).join('') + adders;
+    var cam = $('#photoCam');
+    var gal = $('#photoGal');
+    if (cam) cam.addEventListener('change', onPhotoPicked);
+    if (gal) gal.addEventListener('change', onPhotoPicked);
+  }
+
+  function onPhotoPicked(ev) {
+    var input = ev.target;
+    var files = Array.prototype.slice.call(input.files || []);
+    if (files.length) {
+      toast(files.length > 1 ? 'Adding ' + files.length + ' photos…' : 'Preparing photo…');
+      var geo = state.geo;
+      var added = 0;
+      var chain = Promise.resolve();
+      files.forEach(function (file) {
+        chain = chain.then(function () {
+          return compress(file, geo).then(function (dataUrl) {
+            state.photos.push({ label: 'After', caption: '', dataUrl: dataUrl, geo: geo || null });
+            added++;
+          }).catch(function () {});
+        });
+      });
+      chain.then(function () {
+        renderPhotos();
+        if (added) toast(added > 1 ? added + ' photos added' : 'Photo added', 'good');
+        else toast('That photo could not be read.', 'bad');
+      });
+    }
+    try { input.value = ''; } catch (_) {}
+  }
+
+  function compress(file, geo) {
+    return new Promise(function (resolve, reject) {
+      var url = URL.createObjectURL(file);
+      var img = new Image();
+      img.onload = function () {
+        var max = 1280;
+        var scale = Math.min(1, max / Math.max(img.width, img.height));
+        var canvas = document.createElement('canvas');
+        canvas.width = Math.round(img.width * scale);
+        canvas.height = Math.round(img.height * scale);
+        var ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        stampPhoto(canvas, geo);
+        var quality = 0.72;
+        var out = canvas.toDataURL('image/jpeg', quality);
+        while (out.length > 320000 && quality > 0.3) {
+          quality -= 0.12;
+          out = canvas.toDataURL('image/jpeg', quality);
+        }
+        URL.revokeObjectURL(url);
+        if (out.length > 480000) reject(new Error('too big'));
+        else resolve(out);
+      };
+      img.onerror = function () { URL.revokeObjectURL(url); reject(new Error('unreadable')); };
+      img.src = url;
+    });
+  }
+
+  /* The geotag lives in the pixels, not only in the database: the photo that
+     reaches the office already says where and when it was taken. */
+  function stampPhoto(canvas, geo) {
+    try {
+      var ctx = canvas.getContext('2d');
+      var w = canvas.width;
+      var fs = Math.max(11, Math.round(w * 0.026));
+      var lines = ['KTM FIELD · ' + new Date().toLocaleString()];
+      lines.push(geo
+        ? 'GPS ' + geo.lat.toFixed(5) + ', ' + geo.lng.toFixed(5) + (geo.accuracy ? '  ±' + Math.round(geo.accuracy) + ' m' : '')
+        : 'GPS not available');
+      var pad = Math.round(fs * 0.7);
+      var lineH = Math.round(fs * 1.4);
+      var boxH = lineH * lines.length + pad * 2;
+      ctx.fillStyle = 'rgba(6, 12, 24, 0.62)';
+      ctx.fillRect(0, canvas.height - boxH, w, boxH);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '700 ' + fs + 'px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+      lines.forEach(function (line, i) {
+        ctx.fillText(line, pad, canvas.height - boxH + pad + fs + i * lineH);
+      });
+    } catch (_) { /* a browser without canvas text still keeps the raw photo */ }
+  }
+
+  function renderHoldForm() {
+    $('#sheetBody').innerHTML = '<div class="field"><span>Why is this visit on hold?</span>' +
+      '<textarea id="holdReason" placeholder="Customer not available, site locked, spare part missing…"></textarea></div>';
+    $('#sheetActions').innerHTML =
+      '<button class="btn warn" data-act="submit-hold" type="button">Put on hold</button>' +
+      '<button class="btn ghost" data-act="back" type="button">Back</button>';
+  }
+
+  /* ---------- actions ---------- */
+  function submitWork(payload, label) {
+    if (state.busy) return Promise.resolve();
+    state.busy = true;
+    var finish = function () { state.busy = false; };
+    if (!navigator.onLine) {
+      enqueue(payload, label);
+      finish();
+      return Promise.resolve();
+    }
+    return api('/amc/work', { method: 'POST', body: payload }).then(function () {
+      toast(payload.kind === 'complete' ? 'Cleaned — saved for the office' : 'Saved', 'good');
+      closeSheet();
+      return load();
+    }).catch(function (err) {
+      if (err.status && err.status >= 400 && err.status < 500) {
+        toast(err.message, 'bad');
+        throw err;
+      }
+      enqueue(payload, label);
+    }).then(finish, function (e) { finish(); throw e; });
+  }
+
+  function enqueue(payload, label) {
+    var items = readQueue();
+    items.push({ id: 'q' + Date.now() + Math.random().toString(16).slice(2, 6), payload: payload, label: label, createdAt: new Date().toISOString() });
+    writeQueue(items);
+    setOffline(!navigator.onLine);
+    toast('Saved on the phone — will sync when online', 'good');
+  }
+
+  function flushQueue() {
+    var items = readQueue();
+    if (!items.length || !navigator.onLine) { renderQueue(); return Promise.resolve(); }
+    var chain = Promise.resolve();
+    items.forEach(function (item) {
+      chain = chain.then(function () {
+        if (item.error) return;
+        return api('/amc/work', { method: 'POST', body: item.payload }).then(function () {
+          var left = readQueue().filter(function (q) { return q.id !== item.id; });
+          writeQueue(left);
+        }).catch(function (err) {
+          if (err.status && err.status >= 400 && err.status < 500) {
+            var list = readQueue().map(function (q) {
+              if (q.id === item.id) q.error = err.message;
+              return q;
+            });
+            writeQueue(list);
+          } else {
+            throw err;
+          }
+        });
+      });
+    });
+    return chain.then(function () { return load(); }).catch(function () {
+      setOffline(true);
+    });
+  }
+
+  function startOrResume(kind) {
+    var t = state.current;
+    submitWork({ taskId: t.id, kind: kind, workDate: todayISO() }, kind === 'start' ? 'Started ' + siteNameOf(t) : 'Resumed ' + siteNameOf(t))
+      .catch(function () {});
+  }
+
+  function submitComplete() {
+    var t = state.current;
+    var checklist = {};
+    document.querySelectorAll('[data-chk]').forEach(function (sel) {
+      checklist[sel.getAttribute('data-chk')] = sel.value;
+    });
+    var note = ($('#workNote') && $('#workNote').value || '').trim();
+    if (!state.photos.length) {
+      toast('Take at least one photo of the cleaned site before closing it.', 'bad');
+      return;
+    }
+    submitWork({
+      taskId: t.id,
+      kind: 'complete',
+      workDate: todayISO(),
+      note: note,
+      checklist: checklist,
+      geo: state.geo || null,
+      photos: state.photos
+    }, 'Cleaned ' + siteNameOf(t)).catch(function () {});
+  }
+
+  function submitHold() {
+    var t = state.current;
+    var reason = ($('#holdReason') && $('#holdReason').value || '').trim();
+    if (!reason) { toast('Write why the visit is on hold.', 'bad'); return; }
+    submitWork({ taskId: t.id, kind: 'hold', workDate: todayISO(), holdReason: reason }, 'On hold · ' + siteNameOf(t))
+      .catch(function () {});
+  }
+
+  /* ---------- wiring ---------- */
+  function wireStatic() {
+    $('#loginForm').addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      var btn = $('#loginBtn');
+      var err = $('#loginError');
+      err.hidden = true;
+      btn.disabled = true;
+      btn.textContent = 'Signing in…';
+      api('/auth/login', {
+        method: 'POST',
+        body: { email: $('#loginEmail').value.trim(), password: $('#loginPass').value }
+      }).then(function (res) {
+        state.user = res.user;
+        showApp();
+        return load();
+      }).catch(function (e) {
+        err.textContent = e.message || 'Could not sign in.';
+        err.hidden = false;
+      }).then(function () {
+        btn.disabled = false;
+        btn.textContent = 'Sign in';
+      });
+    });
+
+    $('#userChip').addEventListener('click', openProfile);
+    $('#profile').addEventListener('click', function (ev) {
+      if (ev.target.closest('[data-close]')) closeProfile();
+    });
+    $('#pfSave').addEventListener('click', saveProfile);
+    $('#pfSignout').addEventListener('click', signOut);
+    $('#pfTheme').addEventListener('click', function (ev) {
+      var choice = ev.target.closest('[data-theme]');
+      if (choice) applyTheme(choice.getAttribute('data-theme'));
+    });
+    $('#pfInstall').addEventListener('click', function () { closeProfile(); promptInstall(); });
+    $('#pfCopy').addEventListener('click', copyAppLink);
+    if (window.matchMedia) {
+      var darkQuery = window.matchMedia('(prefers-color-scheme: dark)');
+      var onScheme = function () { if ((state.theme || 'system') === 'system') applyTheme('system'); };
+      if (darkQuery.addEventListener) darkQuery.addEventListener('change', onScheme);
+      else if (darkQuery.addListener) darkQuery.addListener(onScheme);
+    }
+
+    document.querySelectorAll('.tab').forEach(function (tab) {
+      tab.addEventListener('click', function () {
+        document.querySelectorAll('.tab').forEach(function (t) { t.classList.remove('on'); });
+        tab.classList.add('on');
+        state.tab = tab.getAttribute('data-tab');
+        closeNotifs();
+        render();
+        /* Switching tabs is also a quiet refresh: a job the office just assigned
+           shows up without waiting for the next cold start. */
+        if (state.user && navigator.onLine !== false && Date.now() - (state.lastLoad || 0) > 8000) {
+          load().catch(function () {});
+        }
+      });
+    });
+
+    $('#notifBtn').addEventListener('click', toggleNotifs);
+    $('#notif').addEventListener('click', function (ev) {
+      if (ev.target.closest('[data-close]')) { closeNotifs(); return; }
+      var row = ev.target.closest('[data-notif-task]');
+      if (!row) return;
+      var id = row.getAttribute('data-notif-task');
+      closeNotifs();
+      openTaskById(id);
+    });
+
+    $('#siteSearch').addEventListener('input', function (ev) {
+      state.siteQuery = ev.target.value || '';
+      renderSites();
+    });
+    $('#siteSheet').addEventListener('click', function (ev) {
+      if (ev.target.closest('[data-close]')) closeSite();
+    });
+    $('#siteActions').addEventListener('click', function (ev) {
+      if (ev.target.closest('[data-act="schedule-site"]')) scheduleSiteVisit();
+    });
+
+    $('#list').addEventListener('click', function (ev) {
+      var siteCard = ev.target.closest('[data-site]');
+      if (siteCard) { openSite(siteCard.getAttribute('data-site')); return; }
+      var card = ev.target.closest('[data-task]');
+      if (!card) return;
+      openTaskById(card.getAttribute('data-task'));
+    });
+
+    $('#sheet').addEventListener('click', function (ev) {
+      if (ev.target.closest('[data-close]')) { closeSheet(); return; }
+      var shot = ev.target.closest('[data-view-photo]');
+      if (shot) {
+        var idx = Number(shot.getAttribute('data-view-photo'));
+        var inForm = shot.closest('#photoGrid');
+        if (inForm) {
+          var p = state.photos[idx];
+          if (p) openPhotoView(p.dataUrl, (p.label || 'Site') + ' · ' + (p.geo ? 'geotagged' : 'no geotag'), p.geo);
+        } else if (state.current) {
+          var photo = photosFor(state.current.id)[idx];
+          if (photo) {
+            openPhotoView(photo.dataUrl, (photo.label || 'Photo') + ' · ' + kindLabel(photo.entry.kind) + ' · ' +
+              (photo.entry.byName || '') + ' · ' + dayMonth(photo.entry.workDate || localDateOf(photo.entry.at)), photo.geo);
+          }
+        }
+        return;
+      }
+      var drop = ev.target.closest('[data-drop-photo]');
+      if (drop) {
+        state.photos.splice(Number(drop.getAttribute('data-drop-photo')), 1);
+        renderPhotos();
+        return;
+      }
+      var btn = ev.target.closest('[data-act]');
+      if (!btn) return;
+      var act = btn.getAttribute('data-act');
+      if (act === 'start') startOrResume('start');
+      else if (act === 'resume') startOrResume('resume');
+      else if (act === 'hold') renderHoldForm();
+      else if (act === 'back') renderSheet();
+      else if (act === 'complete') renderCompleteForm();
+      else if (act === 'submit-complete') submitComplete();
+      else if (act === 'submit-hold') submitHold();
+    });
+    $('#sheet').addEventListener('change', function (ev) {
+      var sel = ev.target.closest('[data-photo-label]');
+      if (!sel) return;
+      var i = Number(sel.getAttribute('data-photo-label'));
+      if (state.photos[i]) state.photos[i].label = sel.value;
+    });
+
+    $('#photoView').addEventListener('click', function (ev) {
+      if (ev.target.closest('[data-photo-close]')) closePhotoView();
+    });
+
+    syncInstallCard();
+    window.addEventListener('appinstalled', function () {
+      deferredInstall = null;
+      try { localStorage.setItem('ktmFieldInstalled', '1'); } catch (_) {}
+      syncInstallCard();
+      toast('KTM Field installed — open it from your home screen', 'good');
+    });
+    if (window.matchMedia) {
+      var standaloneQuery = window.matchMedia('(display-mode: standalone)');
+      var onStandalone = function () { syncInstallCard(); };
+      if (standaloneQuery.addEventListener) standaloneQuery.addEventListener('change', onStandalone);
+      else if (standaloneQuery.addListener) standaloneQuery.addListener(onStandalone);
+    }
+    $('#installBtn').addEventListener('click', promptInstall);
+    $('#copyLinkBtn').addEventListener('click', copyAppLink);
+    $('#loginInstall').addEventListener('click', openInstallHelp);
+    $('#installHelp').addEventListener('click', function (ev) {
+      if (ev.target.closest('[data-close]')) closeInstallHelp();
+    });
+    $('#updateNow').addEventListener('click', function () {
+      $('#updateBar').hidden = true;
+      try { sessionStorage.setItem('ktmFieldReloadedAt', String(Date.now())); } catch (_) {}
+      location.reload();
+    });
+    $('#installClose').addEventListener('click', function () {
+      $('#installCard').hidden = true;
+      try { localStorage.setItem('ktmFieldInstallDismissed', String(Date.now())); } catch (_) {}
+    });
+
+    $('#retryQueue').addEventListener('click', function () { flushQueue(); });
+    window.addEventListener('online', function () { updateNet(); flushQueue(); });
+    window.addEventListener('offline', function () { updateNet(); });
+    document.addEventListener('keydown', function (ev) {
+      if (ev.key !== 'Escape') return;
+      if (!$('#photoView').hidden) { closePhotoView(); return; }
+      if (!$('#notif').hidden) { closeNotifs(); return; }
+      if (!$('#siteSheet').hidden) { closeSite(); return; }
+      if (!$('#profile').hidden) { closeProfile(); return; }
+      if (!$('#installHelp').hidden) { closeInstallHelp(); return; }
+      if (!$('#sheet').hidden) closeSheet();
+    });
+  }
+
+  /* ---------- install the app on a phone ---------- */
+  var deferredInstall = null;
+
+  function isStandalone() {
+    return (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) ||
+      window.navigator.standalone === true;
+  }
+  function isIos() { return /iphone|ipad|ipod/i.test(navigator.userAgent); }
+
+  /* Every install affordance disappears once the app is on the home screen;
+     nothing nags an engineer who already installed it. */
+  function wasInstalled() {
+    try { return localStorage.getItem('ktmFieldInstalled') === '1'; } catch (_) { return false; }
+  }
+
+  function syncInstallCard() {
+    var card = $('#installCard');
+    var installed = isStandalone() || (wasInstalled() && !deferredInstall);
+    var loginLink = $('#loginInstall');
+    if (loginLink) loginLink.hidden = installed;
+    var pfRow = $('#pfInstall');
+    if (pfRow) pfRow.hidden = installed;
+    if (!card) return;
+    if (installed) { card.hidden = true; return; }
+    try {
+      /* Hiding the card is not forever: it comes back after three days, so a
+         phone that skipped it once still gets a chance to install. */
+      var dismissedAt = Number(localStorage.getItem('ktmFieldInstallDismissed') || 0) ||
+        (localStorage.getItem('ktmFieldInstallDismissed') === '1' ? Date.now() : 0);
+      if (dismissedAt && Date.now() - dismissedAt < 3 * 24 * 60 * 60 * 1000) { card.hidden = true; return; }
+    } catch (_) {}
+    if (isIos()) {
+      $('#installHint').textContent = 'On iPhone: open this page in Safari, tap Share, then “Add to Home Screen”.';
+      $('#installBtn').textContent = 'How to install';
+    }
+    card.hidden = false;
+  }
+
+  function appLink() { return location.origin + '/field'; }
+
+  function copyAppLink() {
+    var url = appLink();
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(url).then(function () { toast('Link copied', 'good'); })
+        .catch(function () { toast(url); });
+    } else {
+      toast(url);
+    }
+  }
+
+  function installHelpHtml() {
+    var steps;
+    if (isIos()) {
+      steps = '<ol>' +
+        '<li>Open this page in <b>Safari</b> — Chrome on iPhone cannot install it.</li>' +
+        '<li>Tap the <b>Share</b> button (square with an arrow, bottom of the screen).</li>' +
+        '<li>Scroll down and tap <b>Add to Home Screen</b>, then <b>Add</b>.</li>' +
+        '</ol>' +
+        '<p class="muted">The KTM Field icon then appears on your home screen and opens full screen.</p>';
+    } else {
+      steps = '<ol>' +
+        '<li>Open this page in <b>Chrome</b>.</li>' +
+        '<li>Tap the <b>⋮</b> menu at the top right.</li>' +
+        '<li>Tap <b>Install app</b> (or <b>Add to Home screen</b>), then <b>Install</b>.</li>' +
+        '</ol>' +
+        '<p class="muted">Already installed? The KTM Field icon is on your home screen — open it from there.</p>';
+    }
+    return (deferredInstall
+      ? '<button id="helpInstall" class="btn primary" type="button">Install now</button>'
+      : '') +
+      steps +
+      '<div class="link-box"><span>' + appLink() + '</span></div>' +
+      '<button id="helpCopy" class="btn ghost small" type="button">Copy link for your team</button>';
+  }
+
+  function openInstallHelp() {
+    var body = $('#installHelpBody');
+    body.innerHTML = installHelpHtml();
+    var copy = $('#helpCopy');
+    if (copy) copy.addEventListener('click', copyAppLink);
+    var go = $('#helpInstall');
+    if (go) go.addEventListener('click', function () { closeInstallHelp(); promptInstall(); });
+    $('#installHelp').hidden = false;
+  }
+  function closeInstallHelp() { $('#installHelp').hidden = true; }
+
+  function promptInstall() {
+    if (isStandalone() || wasInstalled()) {
+      toast('Already installed — open KTM Field from your home screen');
+      return;
+    }
+    if (deferredInstall) {
+      /* Android/Chrome: one tap, the system install dialog, no instructions. */
+      var prompt = deferredInstall;
+      deferredInstall = null;
+      prompt.prompt();
+      if (prompt.userChoice) {
+        prompt.userChoice.then(function (res) {
+          if (res && res.outcome === 'accepted') {
+            $('#installCard').hidden = true;
+            syncInstallCard();
+          }
+        }).catch(function () {});
+      }
+      return;
+    }
+    openInstallHelp();
+  }
+
+  /* ---------- profile + settings ---------- */
+  function openProfile() {
+    var u = state.user || {};
+    $('#profileName').textContent = u.name || 'Signed in';
+    $('#profileEmail').textContent = u.email || '';
+    $('#profileRole').textContent = u.roleLabel || u.role || 'member';
+    paintAvatar($('#profileAvatar'), u);
+    $('#pfName').value = u.name || '';
+    $('#pfPhone').value = u.phone || '';
+    $('#pfEmail').value = u.email || '';
+    $('#pfMail').checked = !u.mailOff;
+    paintThemeSeg();
+    $('#profile').hidden = false;
+  }
+  function closeProfile() { $('#profile').hidden = true; }
+
+  function saveProfile() {
+    var btn = $('#pfSave');
+    var name = $('#pfName').value.trim().replace(/\s+/g, ' ');
+    if (!name) { toast('Name cannot be empty'); return; }
+    btn.disabled = true;
+    btn.textContent = 'Saving…';
+    api('/me', {
+      method: 'PATCH',
+      body: {
+        name: name,
+        phone: $('#pfPhone').value.trim(),
+        theme: state.theme || 'system',
+        mailOff: !$('#pfMail').checked
+      }
+    }).then(function (res) {
+      state.user = Object.assign({}, state.user, (res && res.user) || {}, { name: name });
+      paintUser();
+      toast('Profile saved', 'good');
+      closeProfile();
+    }).catch(function (err) {
+      toast((err && err.message) || 'Could not save profile', 'bad');
+    }).then(function () {
+      btn.disabled = false;
+      btn.textContent = 'Save profile';
+    });
+  }
+
+  function signOut() {
+    if (!confirm('Sign out of the field app?')) return;
+    api('/auth/logout', { method: 'POST' }).catch(function () {}).then(function () {
+      try { localStorage.removeItem(CACHE_KEY); } catch (_) {}
+      state.user = null;
+      closeProfile();
+      showLogin();
+    });
+  }
+
+  var toastTimer = null;
+  function toast(message, kind) {
+    var el = $('#toast');
+    el.textContent = message;
+    el.className = 'toast' + (kind ? ' ' + kind : '');
+    el.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { el.hidden = true; }, kind === 'bad' ? 4200 : 2200);
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+  else boot();
+})();

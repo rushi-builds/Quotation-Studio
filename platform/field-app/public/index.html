@@ -3,147 +3,210 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#0f1b2d">
-<meta name="robots" content="noindex, nofollow">
-<title>KTM Field</title>
+<title>KTM Field · AMC sites, cleanings & photos</title>
+<meta name="theme-color" content="#0F1B33">
+<meta name="description" content="Site engineers: see every scheduled AMC cleaning, start the visit, photograph the cleaned site with its location and close the work — even without network.">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="KTM Field">
+<meta name="format-detection" content="telephone=no">
 <link rel="manifest" href="/manifest.webmanifest">
-<link rel="icon" href="/icon.svg" type="image/svg+xml">
-<link rel="apple-touch-icon" href="/icon.svg">
-<link rel="stylesheet" href="/style.css">
+<link rel="icon" type="image/png" sizes="48x48" href="/assets/images/favicon-48.png">
+<link rel="icon" type="image/png" sizes="192x192" href="/assets/images/app-icon-192.png">
+<link rel="apple-touch-icon" sizes="180x180" href="/assets/images/apple-touch-icon.png">
+<link rel="stylesheet" href="/assets/css/field.css?v=12">
+<script src="/assets/js/theme-init.js"></script>
 </head>
 <body>
 
-<!-- Sign in ------------------------------------------------------------- -->
-<section id="login-view" class="view login-view" hidden>
+<div id="booting" class="booting"><span class="spin"></span> Loading…</div>
+
+<section id="login" class="login" hidden>
   <div class="login-card">
-    <div class="brand brand-lg">
-      <span class="brand-mark">KTM</span>
-      <span class="brand-sub">Field</span>
-    </div>
-    <p class="login-hint">Sign in with the account your office created for you.</p>
-    <form id="login-form" autocomplete="on">
-      <label class="field">
-        <span>Email</span>
-        <input id="login-email" type="email" name="email" autocomplete="username" inputmode="email" required>
-      </label>
-      <label class="field">
-        <span>Password</span>
-        <input id="login-password" type="password" name="password" autocomplete="current-password" required>
-      </label>
-      <label class="check">
-        <input id="login-remember" type="checkbox">
-        <span>Keep me signed in on this phone</span>
-      </label>
-      <button id="login-submit" class="btn btn-primary btn-block" type="submit">Sign in</button>
-      <p id="login-error" class="form-error" role="alert" hidden></p>
+    <div class="login-logo"><span class="logo-mark"><img src="/assets/images/ktm-logo-field-trim.png" alt="KTM Energy Experts"></span></div>
+    <h1>Site work, in your pocket</h1>
+    <p class="muted">Sign in with the same account you use in the office dashboard.</p>
+    <form id="loginForm" autocomplete="on">
+      <label>Email<input id="loginEmail" type="email" name="email" inputmode="email" autocomplete="username" required></label>
+      <label>Password<input id="loginPass" type="password" name="password" autocomplete="current-password" required></label>
+      <button class="btn primary" type="submit" id="loginBtn">Sign in</button>
+      <p id="loginError" class="error" hidden></p>
     </form>
+    <button id="loginInstall" class="btn ghost small install-link" type="button">Install this app on your phone</button>
   </div>
 </section>
 
-<!-- Task list ----------------------------------------------------------- -->
-<section id="list-view" class="view" hidden>
+<section id="app" hidden>
   <header class="topbar">
-    <div class="brand">
-      <span class="brand-mark">KTM</span>
-      <span class="brand-sub">Field</span>
+    <div class="topbar-brand">
+      <span class="logo-orb"><img src="/assets/images/ktm-logo-field-trim.png" alt="KTM Energy Experts"></span>
+      <span class="brand-sub">KTM Field</span>
     </div>
     <div class="topbar-right">
-      <span id="who" class="who"></span>
-      <button id="refresh-btn" class="icon-btn" type="button" title="Refresh" aria-label="Refresh">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v4h-4"/></svg>
+      <span class="topbar-date" id="topDate"></span>
+      <button id="notifBtn" class="bell" type="button" aria-label="Notifications">
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M12 22a2.6 2.6 0 0 0 2.6-2.4H9.4A2.6 2.6 0 0 0 12 22Zm7.2-5.6-1.3-1.5v-5a5.9 5.9 0 0 0-4.5-5.8V3.4a1.4 1.4 0 0 0-2.8 0v.7a5.9 5.9 0 0 0-4.5 5.8v5L4.8 16.4a1 1 0 0 0 .7 1.7h13a1 1 0 0 0 .7-1.7Z"/></svg>
+        <span id="notifBadge" class="bell-badge" hidden>0</span>
       </button>
-      <button id="signout-btn" class="icon-btn" type="button" title="Sign out" aria-label="Sign out">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 17l5-5-5-5M20 12H9M12 3H5v18h7"/></svg>
+      <button id="userChip" class="user-chip" type="button" aria-label="Profile and settings">
+        <span class="avatar" id="userAvatar">–</span>
       </button>
     </div>
   </header>
 
-  <div class="tabs" role="tablist">
-    <button class="tab is-active" id="tab-mine" role="tab" aria-selected="true" type="button">My work</button>
-    <button class="tab" id="tab-all" role="tab" aria-selected="false" type="button" hidden>All sites</button>
-  </div>
+  <div id="netbar" class="netbar" hidden></div>
 
-  <div id="summary" class="summary"></div>
+  <nav class="tabs" role="tablist">
+    <button class="tab on" data-tab="today" role="tab">Today</button>
+    <button class="tab" data-tab="scheduled" role="tab">Scheduled</button>
+    <button class="tab" data-tab="cleaned" role="tab">Cleaned</button>
+    <button class="tab" data-tab="sites" role="tab">All sites</button>
+  </nav>
 
-  <main class="list" id="task-list"></main>
-  <p id="list-empty" class="empty" hidden></p>
-</section>
-
-<!-- Task detail --------------------------------------------------------- -->
-<section id="detail-view" class="view detail-view" hidden>
-  <header class="topbar">
-    <button id="back-btn" class="icon-btn" type="button" aria-label="Back">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
-    </button>
-    <span id="detail-title" class="detail-title"></span>
-    <button id="detail-refresh" class="icon-btn" type="button" aria-label="Refresh">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v4h-4"/></svg>
-    </button>
-  </header>
-  <main id="detail-body" class="detail-body"></main>
-  <footer id="detail-actions" class="action-bar"></footer>
-</section>
-
-<!-- Dialogs ------------------------------------------------------------- -->
-<dialog id="complete-dialog" class="sheet">
-  <form method="dialog" class="sheet-form" id="complete-form">
-    <h2>Complete this visit</h2>
-    <p class="sheet-sub" id="complete-sub"></p>
-    <div id="checklist-fields"></div>
-    <label class="field">
-      <span>Work note <span class="muted">(optional)</span></span>
-      <textarea id="complete-note" rows="3" maxlength="1500" placeholder="Anything the office should know"></textarea>
-    </label>
-    <div class="field">
-      <span>Site photos <span class="muted" id="photo-counter"></span></span>
-      <div class="photo-actions">
-        <button type="button" class="btn btn-ghost" id="photo-camera">Take photo</button>
-        <button type="button" class="btn btn-ghost" id="photo-pick">Choose photos</button>
+  <section id="notif" class="notif-panel" hidden aria-label="Notifications">
+    <header class="notif-head">
+      <div>
+        <b>Notifications</b>
+        <span id="notifSub" class="muted">Due dates, new jobs and cleanings</span>
       </div>
-      <input id="photo-input" type="file" accept="image/*" capture="environment" hidden>
-      <input id="photo-files" type="file" accept="image/*" multiple hidden>
-      <div id="photo-list" class="photo-list"></div>
-    </div>
-    <label class="field">
-      <span>Next visit date <span class="muted">(optional — leave blank to auto-calculate)</span></span>
-      <input id="complete-next" type="date">
-    </label>
-    <p id="complete-error" class="form-error" role="alert" hidden></p>
-    <div class="sheet-actions">
-      <button type="button" class="btn btn-ghost" data-close>Cancel</button>
-      <button type="submit" class="btn btn-primary" id="complete-submit">Complete visit</button>
-    </div>
-  </form>
-</dialog>
+      <button class="icon-btn" type="button" data-close aria-label="Close notifications">✕</button>
+    </header>
+    <div id="notifBody" class="notif-list"></div>
+  </section>
 
-<dialog id="hold-dialog" class="sheet">
-  <form method="dialog" class="sheet-form" id="hold-form">
-    <h2>Put on hold</h2>
-    <p class="sheet-sub">The office sees this reason, so keep it short and specific.</p>
-    <label class="field">
-      <span>Reason</span>
-      <textarea id="hold-reason" rows="3" maxlength="400" required placeholder="e.g. Customer not available, gate locked"></textarea>
-    </label>
-    <p id="hold-error" class="form-error" role="alert" hidden></p>
-    <div class="sheet-actions">
-      <button type="button" class="btn btn-ghost" data-close>Cancel</button>
-      <button type="submit" class="btn btn-hold" id="hold-submit">Put on hold</button>
+  <section id="installCard" class="install" hidden>
+    <div class="install-txt">
+      <b>Install KTM Field</b>
+      <span id="installHint">Add it to your home screen — it then opens like an app, even without network.</span>
     </div>
-  </form>
-</dialog>
+    <div class="install-row">
+      <button id="installBtn" class="btn primary small" type="button">Install app</button>
+      <button id="copyLinkBtn" class="btn ghost small" type="button">Copy link</button>
+    </div>
+    <button id="installClose" class="install-x" type="button" aria-label="Dismiss">✕</button>
+  </section>
 
-<dialog id="photos-dialog" class="sheet">
-  <div class="sheet-form">
-    <h2>Site photos</h2>
-    <div id="photos-body" class="photos-body"></div>
-    <div class="sheet-actions">
-      <button type="button" class="btn btn-ghost" data-close>Close</button>
-    </div>
+  <div id="sitesBar" class="sites-bar" hidden>
+    <input id="siteSearch" type="search" placeholder="Search site, customer, city" autocomplete="off">
   </div>
-</dialog>
 
-<div id="toast" class="toast" role="status" hidden></div>
+  <main id="list" class="list"></main>
+  <p id="empty" class="empty" hidden></p>
 
-<script src="/app.js" defer></script>
+  <section id="queueBox" class="queue" hidden>
+    <h2>Waiting to sync <span id="queueCount" class="pill"></span></h2>
+    <ul id="queueList"></ul>
+    <button id="retryQueue" class="btn ghost small" type="button">Try again</button>
+  </section>
+</section>
+
+<div id="sheet" class="sheet" hidden>
+  <div class="sheet-bg" data-close></div>
+  <div class="sheet-card" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
+    <header class="sheet-head">
+      <div>
+        <h2 id="sheetTitle">Site</h2>
+        <p id="sheetSub" class="muted"></p>
+      </div>
+      <button class="icon-btn" type="button" data-close aria-label="Close">✕</button>
+    </header>
+    <div id="sheetBody" class="sheet-body"></div>
+    <footer id="sheetActions" class="sheet-actions"></footer>
+  </div>
+</div>
+
+<div id="siteSheet" class="sheet" hidden>
+  <div class="sheet-bg" data-close></div>
+  <div class="sheet-card" role="dialog" aria-modal="true" aria-labelledby="siteTitle">
+    <header class="sheet-head">
+      <div>
+        <h2 id="siteTitle">Site</h2>
+        <p id="siteSub" class="muted"></p>
+      </div>
+      <button class="icon-btn" type="button" data-close aria-label="Close">✕</button>
+    </header>
+    <div id="siteBody" class="sheet-body"></div>
+    <footer id="siteActions" class="sheet-actions"></footer>
+  </div>
+</div>
+
+<div id="profile" class="sheet" hidden>
+  <div class="sheet-bg" data-close></div>
+  <div class="sheet-card" role="dialog" aria-modal="true" aria-labelledby="profileName">
+    <header class="sheet-head">
+      <div class="profile-hero">
+        <span class="avatar lg" id="profileAvatar">–</span>
+        <div>
+          <h2 id="profileName">…</h2>
+          <p class="muted" id="profileEmail"></p>
+          <span class="pill-role" id="profileRole"></span>
+        </div>
+      </div>
+      <button class="icon-btn" type="button" data-close aria-label="Close">✕</button>
+    </header>
+    <div class="sheet-body">
+      <div class="pform">
+        <label>Name<input id="pfName" type="text" maxlength="120" autocomplete="name"></label>
+        <label>Phone<input id="pfPhone" type="tel" inputmode="tel" maxlength="30" autocomplete="tel" placeholder="+91 …"></label>
+        <label>Email<input id="pfEmail" type="email" readonly></label>
+      </div>
+
+      <div class="psection">
+        <p class="label-sm">Theme</p>
+        <div class="seg" id="pfTheme">
+          <button type="button" data-theme="system">System</button>
+          <button type="button" data-theme="light">Light</button>
+          <button type="button" data-theme="dark">Dark</button>
+        </div>
+      </div>
+
+      <label class="switch"><span>Email notifications</span><input id="pfMail" type="checkbox"></label>
+
+      <div class="plinks">
+        <a class="plink" href="https://qs-studio-rushi.ktmenergyexperts.workers.dev/dashboard.html" target="_blank" rel="noopener"><span>Office dashboard</span><small>same account</small></a>
+        <button class="plink" id="pfInstall" type="button"><span>Install on this phone</span><small>home screen</small></button>
+        <button class="plink" id="pfCopy" type="button"><span>Copy app link</span><small>share with the team</small></button>
+      </div>
+    </div>
+    <footer class="sheet-actions">
+      <button class="btn primary" id="pfSave" type="button">Save profile</button>
+      <button class="btn ghost" id="pfSignout" type="button">Sign out</button>
+    </footer>
+  </div>
+</div>
+
+<div id="installHelp" class="sheet" hidden>
+  <div class="sheet-bg" data-close></div>
+  <div class="sheet-card install-help" role="dialog" aria-modal="true" aria-labelledby="installHelpTitle">
+    <header class="sheet-head">
+      <div>
+        <h2 id="installHelpTitle">Install KTM Field</h2>
+        <p class="muted">One time, then it opens like any app.</p>
+      </div>
+      <button class="icon-btn" type="button" data-close aria-label="Close">✕</button>
+    </header>
+    <div id="installHelpBody" class="sheet-body"></div>
+  </div>
+</div>
+
+<div id="photoView" class="photo-view" hidden>
+  <div class="photo-view-bg" data-photo-close></div>
+  <figure>
+    <img id="photoViewImg" alt="Site photo">
+    <figcaption id="photoViewCap"></figcaption>
+    <a id="photoViewMap" class="link-btn" href="#" target="_blank" rel="noopener" hidden>Open photo location in Maps</a>
+  </figure>
+  <button class="icon-btn photo-view-x" type="button" data-photo-close aria-label="Close photo">✕</button>
+</div>
+
+<div id="updateBar" class="update-bar" hidden>
+  <span>A new version of KTM Field is ready.</span>
+  <button id="updateNow" class="btn primary small" type="button">Update</button>
+</div>
+
+<div id="toast" class="toast" hidden></div>
+
+<script src="/assets/js/field.js?v=12" defer></script>
 </body>
 </html>
