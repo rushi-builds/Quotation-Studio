@@ -103,7 +103,7 @@ const PASSWORD = "ReviewPass!123";
     const pB = await api("POST", "/api/proposals", token, { status: "negotiation", form: { custName: "Review Factory", custPhone: "9800000002", custEmail: "b@example.test", capacity: "100", propRef: "PR-002", totalInvestment: "3400000", city: "Pune" } });
     const pC = await api("POST", "/api/proposals", token, { status: "draft", form: { custName: "Review Society", custPhone: "9800000003", custEmail: "c@example.test", capacity: "40", propRef: "PR-003", city: "Pune" } });
     ok("seeded 3 real proposals (ids returned)", pA.json.proposal && pB.json.proposal && pC.json.proposal, JSON.stringify(pA).slice(0, 120));
-    const idA = pA.json.proposal.id, idB = pB.json.proposal.id;
+    const idA = pA.json.proposal.id, idB = pB.json.proposal.id, idC = pC.json.proposal.id;
     let undated = null;
     try { const u = await api("POST", "/api/tasks", token, { title: "Undated follow-up", proposalId: idB }); undated = u.json.task || null; } catch (_) {}
     const tOver = await api("POST", "/api/tasks", token, { title: "Site survey call", proposalId: idA, dueAt: new Date(Date.now() - 86400000).toISOString() });
@@ -256,11 +256,14 @@ const PASSWORD = "ReviewPass!123";
     ok("manage-alert disabled without persistence", (await p.locator("[data-gov-action='alert'][disabled]").count()) > 0, "");
     ok("no fake 'Control saved' announce anywhere", !/Control saved/.test(await p.textContent("#ghStatus")), "fake save announce");
 
-    /* quote summary on a real proposal: honest empty snapshot + disabled XLSX */
-    await p.evaluate((id) => window.QuoteSummary.open(id), idA);
+    /* quote summary: unpriced draft shows honest empty snapshot; priced proposal shows real customer, location, kWp, rate & price */
+    await p.evaluate((id) => window.QuoteSummary.open(id), idC);
     await p.waitForSelector("#qsInsights[open]", { timeout: 10000 });
+    const qsEmptyText = await p.locator("#qsInsights").textContent();
+    ok("unpriced draft opens with honest no-snapshot state", /No material or pricing snapshot recorded/.test(qsEmptyText), qsEmptyText.slice(0, 240));
+    await p.evaluate((id) => window.QuoteSummary.open(id), idA);
     const qsText = await p.locator("#qsInsights").textContent();
-    ok("summary opens with honest no-snapshot state", /No material or pricing snapshot recorded/.test(qsText), qsText.slice(0, 240));
+    ok("priced summary shows real customer, location, capacity, rate & price", /Review Industries/.test(qsText) && /Pune/.test(qsText) && /250/.test(qsText) && /87,50,000/.test(qsText), qsText.slice(0, 240));
     ok("XLSX snapshot download disabled without allocation", await p.locator("#qsSummaryDownload").isDisabled(), "");
     const posFirst = await p.textContent("#qsSummaryPosition");
     ok("summary positions within all 3 real quotations", /of\s*3\b/.test(posFirst), posFirst);

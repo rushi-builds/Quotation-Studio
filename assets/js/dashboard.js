@@ -2745,6 +2745,357 @@
     }
     body.innerHTML = rows.slice(start, start + QUOTE_PAGE_SIZE).map(rowHtml).join('');
     bindRowActions(body);
+    setTimeout(syncQuoteListPrices, 0);
+  }
+
+  const QS_CAT_LABELS = {
+    residential: 'Residential',
+    commercial: 'Commercial',
+    industrial: 'Industrial',
+    rwa: 'Housing Society (RWA)',
+    society: 'Housing Society'
+  };
+
+  function computeClientQuoteSnap(p) {
+    if (!p) return null;
+    if (p.quoteSnap !== undefined) return p.quoteSnap;
+    const form = p.form && typeof p.form === 'object' ? p.form : null;
+    if (!form) return undefined;
+    const hasEquip = Boolean(form.moduleMake || form.inverterMake || form.mountMake || form.cableMake);
+    const explicitKeys = ['netInvestment', 'totalInvestment', 'projectCost', 'quotedValue', 'investment', 'systemCost', 'grossCost', 'priceTotal'];
+    let explicit = null;
+    for (let i = 0; i < explicitKeys.length; i++) {
+      const n = Number(form[explicitKeys[i]]);
+      if (Number.isFinite(n) && n > 0) { explicit = n; break; }
+    }
+    const cap = Number(form.capacity || p.capacity || 0);
+    const legacyRate = Number(form.ratePerKwp || form.pricePerKwp || form.epcRate || 0);
+    const hasKwp = form.costPerKwp !== '' && form.costPerKwp != null && Number.isFinite(Number(form.costPerKwp)) && Number(form.costPerKwp) > 0;
+    const wp = Number(form.costPerWp || 0);
+    const studioKwpRate = hasKwp ? Number(form.costPerKwp) : (wp > 0 ? wp * 1000 : 0);
+    const gstPct = form.gstPercent !== '' && form.gstPercent != null && Number.isFinite(Number(form.gstPercent)) ? Math.max(0, Number(form.gstPercent)) : 8.9;
+    const basePrice = cap > 0 && studioKwpRate > 0 ? Math.round(cap * studioKwpRate) : null;
+    const gstAmount = basePrice != null ? Math.round(basePrice * gstPct / 100) : null;
+    const gross = explicit != null
+      ? explicit
+      : (cap > 0 && legacyRate > 0
+        ? Math.round(cap * legacyRate)
+        : (basePrice != null && gstAmount != null ? basePrice + gstAmount : null));
+    if (!hasEquip && !(Number.isFinite(gross) && gross > 0)) return null;
+    const modWp = Number(form.moduleWattage || 0);
+    const reqMods = modWp > 0 && cap > 0 ? (cap * 1000) / modWp : 0;
+    const modCount = reqMods > 0 ? Math.ceil(reqMods - 2 * Number.EPSILON * reqMods) : 0;
+    const installedKwp = modCount > 0 && modWp > 0 ? Math.round(modCount * modWp) / 1000 : (cap > 0 ? cap : 0);
+    const invKw = Number(form.inverterKw || 0) || (cap > 0 ? cap : 0);
+    const invCount = parseInt(form.inverterCount, 10) > 0 ? parseInt(form.inverterCount, 10) : 1;
+    const ratePerWp = basePrice != null && cap > 0 ? basePrice / (cap * 1000) : (gross != null && cap > 0 ? gross / (cap * 1000) : null);
+    const grossRatePerWp = gross != null && cap > 0 ? gross / (cap * 1000) : null;
+    const cType = String(form.customerType || 'residential').toLowerCase();
+    const subKw = installedKwp > 0 ? installedKwp : cap;
+    let subsidy = 0;
+    if (form.subsidyOverride !== '' && form.subsidyOverride != null && Number.isFinite(Number(form.subsidyOverride))) {
+      subsidy = Math.max(0, Math.round(Number(form.subsidyOverride)));
+    } else if (basePrice != null && cType === 'residential' && subKw > 0) {
+      const pm = subKw <= 2 ? 30000 * subKw : subKw < 3 ? 60000 + 18000 * (subKw - 2) : 78000;
+      const topUp = Number(form.stateTopUp) > 0 ? Number(form.stateTopUp) : 0;
+      subsidy = Math.round(pm + topUp);
+    } else if (basePrice != null && cType === 'rwa' && subKw > 0) {
+      const rwaLim = form.rwaEligibleKwp !== '' && form.rwaEligibleKwp != null && Number.isFinite(Number(form.rwaEligibleKwp))
+        ? Math.max(0, Math.min(subKw, 500, Number(form.rwaEligibleKwp)))
+        : Math.min(subKw, 500);
+      subsidy = Math.round(rwaLim * 18000);
+    }
+    return {
+      customer: String(form.custName || p.customer || '').trim(),
+      location: String(form.custAddress || form.city || form.siteAddress || '').trim(),
+      customerType: cType,
+      capacity: cap > 0 ? cap : 0,
+      installedKwp,
+      moduleMake: String(form.moduleMake || '').trim(),
+      moduleModel: String(form.moduleModel || '').trim(),
+      moduleWattage: modWp > 0 ? modWp : null,
+      moduleTech: String(form.moduleTech || '').trim(),
+      moduleCount: modCount > 0 ? modCount : null,
+      inverterMake: String(form.inverterMake || '').trim(),
+      inverterModel: String(form.inverterModel || '').trim(),
+      inverterKw: invKw > 0 ? invKw : null,
+      inverterCount: invCount,
+      mountMake: String(form.mountMake || '').trim(),
+      roofType: String(form.roofType || '').trim(),
+      cableMake: String(form.cableMake || '').trim(),
+      ratePerWp,
+      grossRatePerWp,
+      basePrice,
+      gstPercent: basePrice != null ? gstPct : null,
+      gstAmount,
+      grossPrice: gross,
+      subsidy,
+      netPrice: gross != null ? Math.max(0, gross - subsidy) : null,
+      bess: form.bessEnabled ? {
+        make: String(form.bessMake || 'BESS Storage').trim(),
+        kwh: Number(form.bessCapacityKwh || 0) || null,
+        price: Number(form.bessPrice || 0) || null,
+        included: !!form.bessInclude
+      } : null
+    };
+  }
+
+  function syncQuoteListPrices() {
+    if (!quoteSummaryHooked) initQuoteSummaryEnhancer();
+    const body = $('propTableBody');
+    if (!body) return;
+    body.querySelectorAll('tr').forEach((row) => {
+      const openBtn = row.querySelector('[data-act="open"]');
+      const td = row.querySelector('.qs-list-price');
+      if (!openBtn || !td) return;
+      const p = allProposals.find((x) => x.id === openBtn.dataset.id);
+      const snap = computeClientQuoteSnap(p);
+      if (snap && Number.isFinite(snap.grossPrice) && snap.grossPrice > 0) {
+        const key = String(snap.grossPrice) + ':' + String(snap.ratePerWp || '');
+        if (td.dataset.qsHydrated === key) return;
+        td.dataset.qsHydrated = key;
+        const rateSub = Number.isFinite(snap.ratePerWp) ? ('₹' + snap.ratePerWp.toFixed(1) + '/Wp · incl. GST') : 'Including GST';
+        td.innerHTML = '<strong>' + escapeHtml(fmtINR(snap.grossPrice)) + '</strong><small>' + escapeHtml(rateSub) + '</small>';
+      }
+    });
+  }
+
+  const fmtKwClean = (n) => Number.isFinite(Number(n)) && Number(n) > 0
+    ? Number(n).toLocaleString('en-IN', { maximumFractionDigits: 2 })
+    : '—';
+
+  let qsComparePeerId = null;
+  let qsCompareGroup = 'all';
+
+  function renderRichQuoteCompare(p, snap) {
+    const pricedPeers = allProposals
+      .map((x) => ({ p: x, s: computeClientQuoteSnap(x) }))
+      .filter((x) => x.s && Number.isFinite(x.s.grossRatePerWp) && x.s.grossRatePerWp > 0 && (qsCompareGroup === 'all' || x.s.customerType === snap.customerType));
+    if (!pricedPeers.length || !Number.isFinite(snap.grossRatePerWp)) {
+      return '<div class="qs-empty">Add rate or price on quotations to compare ₹/Wp rates across projects.</div>';
+    }
+    const others = pricedPeers.filter((x) => x.p.id !== p.id);
+    if (!others.some((x) => x.p.id === qsComparePeerId)) qsComparePeerId = others[0]?.p.id || null;
+    const peerEntry = others.find((x) => x.p.id === qsComparePeerId) || null;
+    const maxRate = Math.max(10, Math.ceil(Math.max(...pricedPeers.map((x) => x.s.grossRatePerWp)) / 10) * 10);
+    const catLabel = QS_CAT_LABELS[snap.customerType] || 'Category';
+    const bars = '<div class="qs-rate-chart" role="img" aria-label="Quoted gross solar rate comparison">' +
+      pricedPeers.map(({ p: q, s: v }) => {
+        const custLabel = v.customer || q.customer || 'Untitled';
+        const cls = q.id === p.id ? 'selected' : (q.id === qsComparePeerId ? 'peer' : '');
+        return '<button type="button" class="qs-rate-row ' + cls + '" data-qs-record="' + escapeHtml(q.id) + '">' +
+          '<span class="qs-rate-meta"><span>' + escapeHtml(custLabel) + ' · ' + escapeHtml(fmtKwClean(v.capacity)) + ' kWp' + (q.id === p.id ? ' · this quote' : '') + '</span><strong>₹' + v.grossRatePerWp.toFixed(2) + '/Wp</strong></span>' +
+          '<span class="qs-rate-track"><i style="width:' + Math.min(100, (v.grossRatePerWp / maxRate) * 100).toFixed(1) + '%"></i></span>' +
+        '</button>';
+      }).join('') +
+      '</div><div class="qs-rate-caption"><span>₹0/Wp</span><span>₹' + maxRate + '/Wp</span></div>';
+
+    let table = '<div class="qs-empty">Create another priced quotation to compare side by side.</div>';
+    if (peerEntry) {
+      const o = peerEntry.s, op = peerEntry.p;
+      const modStr = (v) => [v.moduleMake, v.moduleModel, v.moduleWattage ? v.moduleWattage + ' Wp' : ''].filter(Boolean).join(' · ') || 'Not specified';
+      const invStr = (v) => [v.inverterMake, v.inverterModel].filter(Boolean).join(' · ') || 'Not specified';
+      const cmpRows = [
+        ['Location', snap.location || '—', o.location || '—'],
+        ['System size', fmtKwClean(snap.capacity) + ' kWp', fmtKwClean(o.capacity) + ' kWp'],
+        ['Quoted rate (ex-GST)', Number.isFinite(snap.ratePerWp) ? '₹' + snap.ratePerWp.toFixed(2) + '/Wp' : '—', Number.isFinite(o.ratePerWp) ? '₹' + o.ratePerWp.toFixed(2) + '/Wp' : '—'],
+        ['Total EPC (incl. GST)', Number.isFinite(snap.grossPrice) ? fmtINR(snap.grossPrice) : '—', Number.isFinite(o.grossPrice) ? fmtINR(o.grossPrice) : '—'],
+        ['Solar modules', modStr(snap), modStr(o)],
+        ['Inverter', invStr(snap), invStr(o)]
+      ];
+      table = '<table class="qs-compare-table"><thead><tr><th></th><th><strong>' + escapeHtml(snap.customer || p.customer || 'This quote') + '</strong>v' + escapeHtml(p.version || '1.0') + '</th><th><strong>' + escapeHtml(o.customer || op.customer || 'Peer quote') + '</strong>v' + escapeHtml(op.version || '1.0') + '</th></tr></thead><tbody>' +
+        cmpRows.map(([lbl, a, b]) => '<tr><td>' + escapeHtml(lbl) + '</td><td>' + escapeHtml(a) + '</td><td>' + escapeHtml(b) + '</td></tr>').join('') +
+        '</tbody></table>';
+    }
+    return '<div class="qs-comparison-heading"><div><h3>Compare rate, equipment &amp; price</h3><p>Side-by-side comparison across workspace quotations.</p></div>' +
+      '<select id="qsCompareGroupEnhanced" aria-label="Comparison group"><option value="all"' + (qsCompareGroup === 'all' ? ' selected' : '') + '>All workspace quotes</option><option value="same"' + (qsCompareGroup === 'same' ? ' selected' : '') + '>' + escapeHtml(catLabel) + ' quotes</option></select></div>' +
+      '<div class="qs-compare-grid"><section class="qs-card"><div class="qs-card-heading"><div><h3>Effective rate comparison</h3><p>' + pricedPeers.length + ' priced quotation' + (pricedPeers.length === 1 ? '' : 's') + ' · incl. GST / Wp</p></div></div>' + bars + '</section>' +
+      '<section class="qs-card"><div class="qs-peer-select"><label for="qsComparePeerEnhanced">Compare against</label><select id="qsComparePeerEnhanced"' + (!others.length ? ' disabled' : '') + '>' +
+      (others.length ? others.map(({ p: q, s: v }) => '<option value="' + escapeHtml(q.id) + '"' + (q.id === qsComparePeerId ? ' selected' : '') + '>' + escapeHtml((v.customer || q.customer || 'Untitled') + ' (' + fmtKwClean(v.capacity) + ' kWp)') + '</option>').join('') : '<option>No other priced quote</option>') +
+      '</select></div>' + table + '<div class="qs-card-foot">Solar EPC prices include GST. Subsidies depend on scheme eligibility.</div></section></div>';
+  }
+
+  let qsFetchingIds = new Set();
+  function paintQuoteSummaryModal(p) {
+    const dlg = $('qsInsights');
+    if (!dlg || !p) return;
+    const snap = computeClientQuoteSnap(p);
+    const sampleBadge = dlg.querySelector('.qs-sample');
+    if (snap === undefined && api.getProposal && !qsFetchingIds.has(p.id)) {
+      qsFetchingIds.add(p.id);
+      api.getProposal(p.id).then((res) => {
+        if (res && res.proposal) {
+          p.form = res.proposal.form || {};
+          p.quoteSnap = res.proposal.quoteSnap !== undefined ? res.proposal.quoteSnap : computeClientQuoteSnap(p);
+          syncQuoteListPrices();
+          if (dlg.open) paintActiveQuoteSummary();
+        }
+      }).catch(() => { p.quoteSnap = null; }).finally(() => { qsFetchingIds.delete(p.id); });
+      return;
+    }
+    if (!snap) {
+      if (sampleBadge) {
+        sampleBadge.className = 'qs-sample';
+        sampleBadge.textContent = 'Prices not recorded yet';
+      }
+      return;
+    }
+    const catLabel = QS_CAT_LABELS[snap.customerType] || 'Solar Rooftop';
+    const custName = snap.customer || p.customer || 'Untitled quotation';
+    if ($('qsSummaryTitle')) $('qsSummaryTitle').textContent = custName;
+    if ($('qsSummaryMeta')) {
+      $('qsSummaryMeta').textContent = [
+        p.ref || 'No reference',
+        'Revision ' + (p.version || '1.0'),
+        catLabel,
+        snap.location ? ('Location: ' + snap.location) : ''
+      ].filter(Boolean).join(' · ');
+    }
+    if (sampleBadge) {
+      sampleBadge.className = 'qs-sample is-live';
+      sampleBadge.innerHTML = '<span>Live quotation summary</span><button type="button" class="qs-open-studio-btn" data-qs-open-studio="' + escapeHtml(p.id) + '">Open in Studio ↗</button>';
+    }
+
+    const locPrimary = snap.location || custName;
+    const locSub = snap.location ? (custName + ' · ' + catLabel) : (catLabel + ' · Location not set');
+    const capBig = snap.capacity > 0 ? (escapeHtml(fmtKwClean(snap.capacity)) + '<small>kWp</small>') : '—';
+    const capSub = snap.moduleCount
+      ? (snap.moduleCount + ' modules · ' + fmtKwClean(snap.installedKwp) + ' kWp DC')
+      : (catLabel + ' solar system');
+    const rateBig = Number.isFinite(snap.ratePerWp)
+      ? ('₹' + snap.ratePerWp.toFixed(2) + '<small>/Wp</small>')
+      : 'Not set';
+    const rateSub = snap.basePrice != null && Number.isFinite(snap.grossRatePerWp)
+      ? ('₹' + snap.grossRatePerWp.toFixed(2) + '/Wp incl. ' + snap.gstPercent + '% GST')
+      : (Number.isFinite(snap.ratePerWp) ? 'Effective EPC rate per Wp' : 'Enter rate in Studio');
+    const priceBig = Number.isFinite(snap.grossPrice) ? escapeHtml(fmtINR(snap.grossPrice)) : 'Not recorded';
+    const priceSub = snap.subsidy > 0 && Number.isFinite(snap.netPrice)
+      ? ('Net ' + fmtINR(snap.netPrice) + ' after ' + fmtINR(snap.subsidy) + ' subsidy')
+      : (snap.basePrice != null ? ('Base ' + fmtINR(snap.basePrice) + ' + ' + fmtINR(snap.gstAmount) + ' GST') : 'Including GST');
+
+    const modBrand = [snap.moduleMake, snap.moduleModel].filter(Boolean).join(' · ') || 'Not specified in quote';
+    const modSpec = [snap.moduleWattage ? (snap.moduleWattage + ' Wp') : '', snap.moduleTech].filter(Boolean).join(' · ') || 'Solar PV modules';
+    const modQty = snap.moduleCount
+      ? (snap.moduleCount + ' Nos (' + fmtKwClean(snap.installedKwp) + ' kWp)')
+      : (snap.capacity > 0 ? (fmtKwClean(snap.capacity) + ' kWp array') : '—');
+    const invBrand = [snap.inverterMake, snap.inverterModel].filter(Boolean).join(' · ') || 'Not specified in quote';
+    const invSpec = snap.inverterKw ? (fmtKwClean(snap.inverterKw) + ' kW rated output') : 'Grid-tie / Hybrid solar inverter';
+    const invQty = (snap.inverterCount || 1) + ((snap.inverterCount || 1) === 1 ? ' Unit' : ' Units');
+
+    const materials = [
+      ['Solar PV Modules', modBrand, modSpec, modQty],
+      ['Solar Inverter', invBrand, invSpec, invQty],
+      ['Mounting Structure', snap.mountMake || 'Hot-Dip GI / Aluminum structure', snap.roofType ? ('Roof type: ' + snap.roofType) : 'Site-engineered structure', '1 Lot'],
+      ['Solar Cables & BOS', snap.cableMake || 'Polycab / Havells', 'UV DC cables, AC armoured, ACDB/DCDB, earthing & LA', 'Complete Set']
+    ];
+    if (snap.bess) {
+      materials.push([
+        'Battery Storage (BESS)',
+        snap.bess.make,
+        (snap.bess.kwh ? snap.bess.kwh + ' kWh lithium storage · ' : '') + (snap.bess.included ? 'Included in EPC' : 'Separate upgrade'),
+        snap.bess.price ? fmtINR(snap.bess.price) : 'Selected'
+      ]);
+    }
+
+    const priceRows = [
+      ['Customer & category', custName, catLabel],
+      ['Site location', snap.location || 'Not entered yet', 'Ref: ' + (p.ref || 'Draft')],
+      ['System capacity', snap.capacity > 0 ? (fmtKwClean(snap.capacity) + ' kWp') : '—', snap.installedKwp && snap.installedKwp !== snap.capacity ? (fmtKwClean(snap.installedKwp) + ' kWp DC array') : 'Contracted solar size'],
+      ['Quoted solar rate', Number.isFinite(snap.ratePerWp) ? ('₹' + snap.ratePerWp.toFixed(2) + ' / Wp') : 'Not recorded', snap.basePrice != null ? ('₹' + Math.round(snap.ratePerWp * 1000).toLocaleString('en-IN') + ' / kWp (ex-GST)') : 'Gross rate basis']
+    ];
+    if (snap.basePrice != null) {
+      priceRows.push(['Base solar EPC (ex-GST)', fmtINR(snap.basePrice), fmtKwClean(snap.capacity) + ' kWp × ₹' + snap.ratePerWp.toFixed(2) + '/Wp']);
+      priceRows.push(['GST (' + snap.gstPercent + '%)', '+ ' + fmtINR(snap.gstAmount), 'Applicable solar EPC tax']);
+    }
+    priceRows.push(['Total Solar EPC (incl. GST)', Number.isFinite(snap.grossPrice) ? fmtINR(snap.grossPrice) : 'Not recorded', 'Gross turnkey project value']);
+    if (snap.subsidy > 0 && Number.isFinite(snap.netPrice)) {
+      priceRows.push(['Estimated Govt. subsidy', '− ' + fmtINR(snap.subsidy), snap.customerType === 'rwa' ? 'RWA common-facility CFA' : 'PM Surya Ghar CFA (subject to eligibility)']);
+      priceRows.push(['Net customer investment', fmtINR(snap.netPrice), 'Effective cost after subsidy']);
+    }
+
+    if ($('qsSummaryOverview')) {
+      $('qsSummaryOverview').innerHTML =
+        '<div class="qs-kpis">' +
+          '<div class="qs-kpi"><span>Customer &amp; location</span><strong class="qs-kpi-text">' + escapeHtml(locPrimary) + '</strong><small>' + escapeHtml(locSub) + '</small></div>' +
+          '<div class="qs-kpi"><span>System capacity</span><strong>' + capBig + '</strong><small>' + escapeHtml(capSub) + '</small></div>' +
+          '<div class="qs-kpi"><span>Quoted solar rate</span><strong>' + rateBig + '</strong><small>' + escapeHtml(rateSub) + '</small></div>' +
+          '<div class="qs-kpi"><span>Solar EPC · incl. GST</span><strong>' + priceBig + '</strong><small>' + escapeHtml(priceSub) + '</small></div>' +
+        '</div>' +
+        '<div class="qs-body-grid">' +
+          '<div class="qs-stack">' +
+            '<section class="qs-card">' +
+              '<div class="qs-card-heading"><div><h3>Selected modules &amp; equipment</h3><p>Modules, inverter, mounting structure &amp; BOS</p></div><span class="qs-card-number">' + materials.length + ' ITEMS</span></div>' +
+              '<table class="qs-materials"><thead><tr><th>COMPONENT / MAKE &amp; MODEL</th><th>QTY / RATING</th></tr></thead><tbody>' +
+                materials.map(([item, make, spec, qty]) => '<tr><td><strong>' + escapeHtml(item) + '</strong>' + escapeHtml(make) + '<small>' + escapeHtml(spec) + '</small></td><td>' + escapeHtml(qty) + '</td></tr>').join('') +
+              '</tbody></table>' +
+              '<div class="qs-card-foot">Recorded directly from Quotation Studio equipment &amp; design settings.</div>' +
+            '</section>' +
+          '</div>' +
+          '<div class="qs-stack">' +
+            '<section class="qs-card">' +
+              '<div class="qs-card-heading"><div><h3>Customer, rate &amp; price breakdown</h3><p>Capacity, ₹/Wp rate, GST &amp; net investment</p></div><span class="qs-card-number">INR</span></div>' +
+              '<div class="qs-scope">' +
+                priceRows.map(([lbl, val, sub], idx) => '<div class="qs-scope-row' + (idx >= priceRows.length - (snap.subsidy > 0 ? 1 : 1) ? ' is-total-row' : '') + '"><div><strong>' + escapeHtml(lbl) + '</strong><small>' + escapeHtml(sub) + '</small></div><span>' + escapeHtml(val) + '</span></div>').join('') +
+              '</div>' +
+              '<div class="qs-card-foot">Quoted value is turnkey proposal pricing, not collected revenue.</div>' +
+            '</section>' +
+          '</div>' +
+        '</div>';
+    }
+    if ($('qsSummaryCompare')) {
+      $('qsSummaryCompare').innerHTML = renderRichQuoteCompare(p, snap);
+    }
+  }
+
+  function paintActiveQuoteSummary() {
+    const posText = $('qsSummaryPosition')?.textContent || '';
+    const m = posText.match(/^(\d+)\s+of\s+\d+/);
+    if (!m) return;
+    const idx = parseInt(m[1], 10) - 1;
+    if (idx >= 0 && idx < allProposals.length) {
+      paintQuoteSummaryModal(allProposals[idx]);
+    }
+  }
+
+  let quoteSummaryHooked = false;
+  function initQuoteSummaryEnhancer() {
+    if (quoteSummaryHooked) return;
+    if (!window.QuoteSummary || !$('qsInsights')) return;
+    quoteSummaryHooked = true;
+    const origOpen = window.QuoteSummary.open;
+    window.QuoteSummary.open = function (id, keepTab) {
+      origOpen(id, keepTab);
+      const p = allProposals.find((x) => x.id === id);
+      if (p) paintQuoteSummaryModal(p);
+      else paintActiveQuoteSummary();
+    };
+    document.addEventListener('click', (e) => {
+      const studioBtn = e.target.closest('[data-qs-open-studio]');
+      if (studioBtn) {
+        const id = studioBtn.getAttribute('data-qs-open-studio');
+        $('qsInsights')?.close();
+        if (id) openInStudio(id);
+        return;
+      }
+      if (e.target.closest('[data-qs-summary]')) {
+        setTimeout(paintActiveQuoteSummary, 0);
+        return;
+      }
+      if (e.target.closest('#qsSummaryPrev,#qsSummaryNext,#qsInsights [data-qs-record]')) {
+        setTimeout(paintActiveQuoteSummary, 0);
+      }
+    });
+    $('qsInsights').addEventListener('change', (e) => {
+      if (e.target.id === 'qsCompareGroupEnhanced') {
+        qsCompareGroup = e.target.value === 'same' ? 'same' : 'all';
+        qsComparePeerId = null;
+        paintActiveQuoteSummary();
+      } else if (e.target.id === 'qsComparePeerEnhanced') {
+        qsComparePeerId = e.target.value;
+        paintActiveQuoteSummary();
+      }
+    });
+    syncQuoteListPrices();
   }
 
   function rowHtml(p) {
@@ -6921,8 +7272,9 @@
   }
 
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', boot);
+    document.addEventListener('DOMContentLoaded', () => { boot(); setTimeout(initQuoteSummaryEnhancer, 0); });
   } else {
     boot();
+    setTimeout(initQuoteSummaryEnhancer, 0);
   }
 })();

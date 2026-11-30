@@ -1052,9 +1052,12 @@ function publicTask(t) {
 }
 
 function proposalQuotedValue(row) {
-  let form = {};
-  try { form = JSON.parse(row.form_json || '{}'); } catch (_) {}
-  const keys = ['netInvestment', 'totalInvestment', 'projectCost', 'systemCost', 'grossCost', 'priceTotal'];
+  let form = (row && row.form && typeof row.form === 'object') ? row.form : null;
+  if (!form) {
+    form = {};
+    try { form = JSON.parse(row.form_json || '{}'); } catch (_) {}
+  }
+  const keys = ['netInvestment', 'totalInvestment', 'projectCost', 'quotedValue', 'investment', 'systemCost', 'grossCost', 'priceTotal'];
   for (let i = 0; i < keys.length; i++) {
     const n = Number(form[keys[i]]);
     if (Number.isFinite(n) && n > 0) return n;
@@ -1062,7 +1065,90 @@ function proposalQuotedValue(row) {
   const cap = Number(row.capacity || form.capacity || 0);
   const rate = Number(form.ratePerKwp || form.pricePerKwp || form.epcRate || 0);
   if (Number.isFinite(cap) && cap > 0 && Number.isFinite(rate) && rate > 0) return cap * rate;
+  const hasKwp = form.costPerKwp !== '' && form.costPerKwp != null && Number.isFinite(Number(form.costPerKwp)) && Number(form.costPerKwp) > 0;
+  const wp = Number(form.costPerWp || 0);
+  const studioKwpRate = hasKwp ? Number(form.costPerKwp) : (wp > 0 ? wp * 1000 : 0);
+  if (Number.isFinite(cap) && cap > 0 && studioKwpRate > 0) {
+    const base = cap * studioKwpRate;
+    const gst = form.gstPercent !== '' && form.gstPercent != null && Number.isFinite(Number(form.gstPercent)) ? Number(form.gstPercent) : 8.9;
+    return Math.round(base * (1 + Math.max(0, gst) / 100));
+  }
   return null;
+}
+
+function proposalQuoteSnap(row) {
+  let form = (row && row.form && typeof row.form === 'object') ? row.form : null;
+  if (!form) {
+    form = {};
+    try { form = JSON.parse(row.form_json || '{}'); } catch (_) {}
+  }
+  const hasEquip = Boolean(form.moduleMake || form.inverterMake || form.mountMake || form.cableMake);
+  const gross = proposalQuotedValue(row);
+  if (!hasEquip && !(Number.isFinite(gross) && gross > 0)) return null;
+  const cap = Number(form.capacity || row.capacity || 0);
+  const modWp = Number(form.moduleWattage || 0);
+  const reqMods = modWp > 0 && cap > 0 ? (cap * 1000) / modWp : 0;
+  const modCount = reqMods > 0 ? Math.ceil(reqMods - 2 * Number.EPSILON * reqMods) : 0;
+  const installedKwp = modCount > 0 && modWp > 0 ? Math.round(modCount * modWp) / 1000 : (cap > 0 ? cap : 0);
+  const invKw = Number(form.inverterKw || 0) || (cap > 0 ? cap : 0);
+  const invCount = parseInt(form.inverterCount, 10) > 0 ? parseInt(form.inverterCount, 10) : 1;
+  const hasKwp = form.costPerKwp !== '' && form.costPerKwp != null && Number.isFinite(Number(form.costPerKwp)) && Number(form.costPerKwp) > 0;
+  const wp = Number(form.costPerWp || 0);
+  const studioKwpRate = hasKwp ? Number(form.costPerKwp) : (wp > 0 ? wp * 1000 : 0);
+  const gstPct = form.gstPercent !== '' && form.gstPercent != null && Number.isFinite(Number(form.gstPercent)) ? Math.max(0, Number(form.gstPercent)) : 8.9;
+  const basePrice = cap > 0 && studioKwpRate > 0 ? Math.round(cap * studioKwpRate) : null;
+  const gstAmount = basePrice != null ? Math.round(basePrice * gstPct / 100) : null;
+  const finalGross = basePrice != null && gstAmount != null ? (basePrice + gstAmount) : (Number.isFinite(gross) && gross > 0 ? gross : null);
+  const ratePerWp = basePrice != null && cap > 0 ? basePrice / (cap * 1000) : (finalGross != null && cap > 0 ? finalGross / (cap * 1000) : null);
+  const grossRatePerWp = finalGross != null && cap > 0 ? finalGross / (cap * 1000) : null;
+  const cType = String(form.customerType || 'residential').toLowerCase();
+  const subKw = installedKwp > 0 ? installedKwp : cap;
+  let subsidy = 0;
+  if (form.subsidyOverride !== '' && form.subsidyOverride != null && Number.isFinite(Number(form.subsidyOverride))) {
+    subsidy = Math.max(0, Math.round(Number(form.subsidyOverride)));
+  } else if (basePrice != null && cType === 'residential' && subKw > 0) {
+    const pm = subKw <= 2 ? 30000 * subKw : subKw < 3 ? 60000 + 18000 * (subKw - 2) : 78000;
+    const topUp = Number(form.stateTopUp) > 0 ? Number(form.stateTopUp) : 0;
+    subsidy = Math.round(pm + topUp);
+  } else if (basePrice != null && cType === 'rwa' && subKw > 0) {
+    const rwaLim = form.rwaEligibleKwp !== '' && form.rwaEligibleKwp != null && Number.isFinite(Number(form.rwaEligibleKwp))
+      ? Math.max(0, Math.min(subKw, 500, Number(form.rwaEligibleKwp)))
+      : Math.min(subKw, 500);
+    subsidy = Math.round(rwaLim * 18000);
+  }
+  return {
+    customer: String(form.custName || row.customer_name || '').trim(),
+    location: String(form.custAddress || form.city || form.siteAddress || '').trim(),
+    customerType: cType,
+    capacity: cap > 0 ? cap : 0,
+    installedKwp,
+    moduleMake: String(form.moduleMake || '').trim(),
+    moduleModel: String(form.moduleModel || '').trim(),
+    moduleWattage: modWp > 0 ? modWp : null,
+    moduleTech: String(form.moduleTech || '').trim(),
+    moduleCount: modCount > 0 ? modCount : null,
+    inverterMake: String(form.inverterMake || '').trim(),
+    inverterModel: String(form.inverterModel || '').trim(),
+    inverterKw: invKw > 0 ? invKw : null,
+    inverterCount: invCount,
+    mountMake: String(form.mountMake || '').trim(),
+    roofType: String(form.roofType || '').trim(),
+    cableMake: String(form.cableMake || '').trim(),
+    ratePerWp,
+    grossRatePerWp,
+    basePrice,
+    gstPercent: basePrice != null ? gstPct : null,
+    gstAmount,
+    grossPrice: finalGross,
+    subsidy,
+    netPrice: finalGross != null ? Math.max(0, finalGross - subsidy) : null,
+    bess: form.bessEnabled ? {
+      make: String(form.bessMake || 'BESS Storage').trim(),
+      kwh: Number(form.bessCapacityKwh || 0) || null,
+      price: Number(form.bessPrice || 0) || null,
+      included: !!form.bessInclude
+    } : null
+  };
 }
 
 function roleRank(role) {
@@ -2361,8 +2447,8 @@ function scopeOf(user, arsRules) {
 function inScope(scope, row) {
   return scope === null || (row && row.owner_id === scope);
 }
-function proposalSummary(p) {
-  return {
+function proposalSummary(p, withSnap) {
+  const out = {
     id: p.id,
     ref: p.ref || '',
     title: p.title || 'Untitled',
@@ -2378,6 +2464,8 @@ function proposalSummary(p) {
     sentAt: p.sent_at || null,
     acceptedAt: p.accepted_at || null
   };
+  if (withSnap === true) out.quoteSnap = proposalQuoteSnap(p);
+  return out;
 }
 function proposalFull(p) {
   let form = {}, content = null, projectImages = null, pageImages = null, options = [];
@@ -2386,7 +2474,7 @@ function proposalFull(p) {
   try { projectImages = p.project_images_json ? JSON.parse(p.project_images_json) : null; } catch (_) {}
   try { pageImages = p.page_images_json ? JSON.parse(p.page_images_json) : null; } catch (_) {}
   try { options = JSON.parse(p.options_json || '[]'); } catch (_) {}
-  return Object.assign(proposalSummary(p), {
+  return Object.assign(proposalSummary(p, true), {
     form, content, projectImages, pageImages, options,
     prevId: p.prev_id || null
   });
@@ -5011,11 +5099,12 @@ async function handleApi(req, res, url) {
 
     /* PROPOSALS */
     if (parts[0] === 'proposals' && parts.length === 1 && method === 'GET') {
+      const pricingAllowed = await accessService.pricingAccess(accessStore, accessActor(user));
       const mine = (db.proposals || [])
         .filter((p) => inScope(scope, p))
         .slice()
         .sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)))
-        .map(proposalSummary);
+        .map((p) => proposalSummary(p, pricingAllowed));
       return sendJson(res, 200, { proposals: mine });
     }
 
