@@ -1,8 +1,8 @@
-/* Paint the saved theme before the first frame so a dark-theme phone never
-   flashes white on open. Kept as a file (not inline) so the app can run under a
-   strict CSP with script-src 'self'. */
+/* Paint the theme before the first frame. The field app is light-only: engineers
+   read it outdoors and the dark theme made the checklist and photo cards hard to
+   see, so the phone's preference and any old saved choice are ignored. Kept as a
+   file (not inline) so the app can run under a strict CSP with script-src 'self'. */
 try {
-  var t = localStorage.getItem('ktmFieldTheme') || 'system';
-  if (t === 'system') t = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-  document.documentElement.setAttribute('data-theme', t === 'dark' ? 'dark' : 'light');
+  localStorage.removeItem('ktmFieldTheme');
 } catch (e) {}
+document.documentElement.setAttribute('data-theme', 'light');

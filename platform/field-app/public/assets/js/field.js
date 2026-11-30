@@ -29,30 +29,16 @@
      is stable without storing anything: RD is always the same red for Rushikesh. */
   var AVATAR_COLORS = ['#F2811D', '#2E6FD9', '#7B3FE4', '#0E9F6E', '#D9455F', '#0B8AA8', '#B8791A', '#5B5BD6'];
 
-  function systemPrefersDark() {
-    return !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
-  }
-  function resolvedTheme(pref) {
-    if (pref === 'dark' || pref === 'light') return pref;
-    return systemPrefersDark() ? 'dark' : 'light';
-  }
-  function paintThemeSeg() {
-    var seg = $('#pfTheme');
-    if (!seg) return;
-    var active = state.theme || 'system';
-    Array.prototype.forEach.call(seg.querySelectorAll('button'), function (b) {
-      b.classList.toggle('on', b.getAttribute('data-theme') === active);
-    });
-  }
-  function applyTheme(pref) {
-    var next = pref || 'system';
-    state.theme = next;
-    try { localStorage.setItem(THEME_KEY, next); } catch (_) {}
-    document.documentElement.setAttribute('data-theme', resolvedTheme(next));
-    paintThemeSeg();
+  /* The field app is light-only on purpose: engineers read it in sunlight and a
+     dark phone theme made the checklist and photo cards hard to see, so the
+     theme is fixed instead of following the phone or a saved preference. */
+  function applyTheme() {
+    state.theme = 'light';
+    document.documentElement.setAttribute('data-theme', 'light');
+    try { localStorage.removeItem(THEME_KEY); } catch (_) {}
   }
   function readThemePref() {
-    try { return localStorage.getItem(THEME_KEY) || 'system'; } catch (_) { return 'system'; }
+    return 'light';
   }
 
   function initialsOf(name) {
@@ -1282,18 +1268,8 @@
     });
     $('#pfSave').addEventListener('click', saveProfile);
     $('#pfSignout').addEventListener('click', signOut);
-    $('#pfTheme').addEventListener('click', function (ev) {
-      var choice = ev.target.closest('[data-theme]');
-      if (choice) applyTheme(choice.getAttribute('data-theme'));
-    });
     $('#pfInstall').addEventListener('click', function () { closeProfile(); promptInstall(); });
     $('#pfCopy').addEventListener('click', copyAppLink);
-    if (window.matchMedia) {
-      var darkQuery = window.matchMedia('(prefers-color-scheme: dark)');
-      var onScheme = function () { if ((state.theme || 'system') === 'system') applyTheme('system'); };
-      if (darkQuery.addEventListener) darkQuery.addEventListener('change', onScheme);
-      else if (darkQuery.addListener) darkQuery.addListener(onScheme);
-    }
 
     document.querySelectorAll('.tab').forEach(function (tab) {
       tab.addEventListener('click', function () {
@@ -1564,7 +1540,7 @@
       body: {
         name: name,
         phone: $('#pfPhone').value.trim(),
-        theme: state.theme || 'system',
+        theme: 'light',
         mailOff: !$('#pfMail').checked
       }
     }).then(function (res) {
