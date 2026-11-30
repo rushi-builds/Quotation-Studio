@@ -7700,7 +7700,7 @@ async function serve(request, env, ctx) {
         return res;
       };
       let path = url.pathname;
-      if (path === '/dashboard' || path === '/settings') path = '/dashboard.html';
+      if (path === '/dashboard' || path === '/settings' || path === '/users') path = '/dashboard.html';
       if (path === '/quotation') path = '/quotation.html';
       if (path === '/gallery') path = '/gallery.html';
       if (path === '/field') path = '/field.html';

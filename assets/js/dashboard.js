@@ -649,6 +649,7 @@
     } finally {
       _inShowSettings = false;
     }
+    try { history.replaceState(null, '', adminMode ? '/users' : '/settings'); } catch (e) {}
     if ($('currentPage')) {
       $('currentPage').textContent = adminMode
         ? (section === 'activity' ? 'Activity Log' : section === 'sessions' ? 'Active Sessions' : 'Users & roles')
