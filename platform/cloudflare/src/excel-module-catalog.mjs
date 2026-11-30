@@ -1,4 +1,4 @@
-function abortAfter(ms) { const c = new AbortController(); setTimeout(() => c.abort(), ms); return c.signal; }
+function abortAfter(ms) { const c = new AbortController(); const t = setTimeout(() => c.abort(), ms); if (t && typeof t.unref === 'function') t.unref(); return c.signal; }
 /* Read-only importer for the whitelisted quotation-facing product sheets in a
    private Excel workbook. The workbook is never returned to clients; VBA is
    not loaded or executed, and operational/cost/customer sheets are not parsed. */
@@ -654,11 +654,14 @@ const MONTH_ABBR = {
   jul: "07", aug: "08", sep: "09", oct: "10", nov: "11", dec: "12"
 };
 
-function cleanDateCell(v) {
+function cleanDateCell(v, date1904 = false) {
   if (v == null || v === "") return "";
   if (v instanceof Date && !Number.isNaN(v.getTime())) return v.toISOString().slice(0, 10);
   if (typeof v === "number" && Number.isFinite(v) && v > 20000 && v < 80000) {
-    const d = new Date(Math.round((v - 25569) * 86400 * 1000));
+    /* Floor serial + tiny epsilon in UTC so integer serials (e.g. 46355 written by
+       Google Sheets / desktop Excel) map identically regardless of server TZ. */
+    const daySerial = Math.floor(v + 1e-4) + (date1904 ? 1462 : 0);
+    const d = new Date(Math.round((daySerial - 25569) * 86400 * 1000));
     if (!Number.isNaN(d.getTime())) return d.toISOString().slice(0, 10);
   }
   const s = String(v).trim();
@@ -734,19 +737,24 @@ export function resolveEffectiveAmcExcelConfig(rawCfg, env = {}) {
     sourceType: "none",
     sourceUrl: "",
     fileName: "",
+    remoteMimeType: "",
     disconnected: false,
     autoConnected: false,
     configured: false,
     lastSyncedAt: "",
     lastExportedAt: "",
     lastCheckedAt: "",
+    lastManualSyncStartAt: "",
     lastSyncedFingerprint: "",
     lastRemoteChecksum: "",
+    lastRemoteSeenChecksum: "",
     lastRemoteModifiedAt: "",
     lastSyncSummary: "",
     lastError: "",
     lastSyncedSiteSnapshot: null,
     lastSyncedTaskSnapshot: null,
+    lastExportedSiteSnapshot: null,
+    lastExportedTaskSnapshot: null,
     deletedSiteKeys: [],
     deletedTaskIds: []
   };
@@ -795,7 +803,7 @@ export function resolveEffectiveAmcExcelConfig(rawCfg, env = {}) {
 export function normalizeGoogleAmcSource(rawInput, preferredType) {
   const raw = String(rawInput || "").trim();
   if (!raw) return { fileId: "", sourceType: "none", sourceUrl: "" };
-  const sheetMatch = raw.match(/^https:\/\/docs\.google\.com\/spreadsheets\/d\/([A-Za-z0-9_-]{12,200})/);
+  const sheetMatch = raw.match(/^https:\/\/docs\.google\.com\/spreadsheets\/(?:u\/\d+\/)?d\/([A-Za-z0-9_-]{12,200})/);
   if (sheetMatch) {
     return {
       fileId: sheetMatch[1],
@@ -803,7 +811,7 @@ export function normalizeGoogleAmcSource(rawInput, preferredType) {
       sourceUrl: "https://docs.google.com/spreadsheets/d/" + sheetMatch[1]
     };
   }
-  const driveFileMatch = raw.match(/^https:\/\/drive\.google\.com\/(?:file\/d\/|open\?id=|uc\?id=)([A-Za-z0-9_-]{12,200})/);
+  const driveFileMatch = raw.match(/^https:\/\/drive\.google\.com\/(?:u\/\d+\/)?(?:file\/d\/|open\?id=|uc\?(?:[^#]*&)?id=)([A-Za-z0-9_-]{12,200})/);
   if (driveFileMatch) {
     return {
       fileId: driveFileMatch[1],
@@ -831,7 +839,15 @@ function cleanDateTimeCell(v) {
     const d = new Date(Math.round((v - 25569) * 86400 * 1000));
     if (!Number.isNaN(d.getTime())) return d.toISOString();
   }
-  return String(v).trim().slice(0, 64);
+  const s = String(v).trim();
+  if (/^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2})/.test(s)) {
+    const ms = Date.parse(s.includes("T") ? s : s.replace(" ", "T"));
+    if (Number.isFinite(ms)) return new Date(ms).toISOString();
+  } else if (/[A-Za-z]{3},|\sGMT|\sUTC|\//.test(s)) {
+    const ms = Date.parse(s);
+    if (Number.isFinite(ms)) return new Date(ms).toISOString();
+  }
+  return s.slice(0, 64);
 }
 
 function normalizeTaskTypeLabel(v) {
@@ -912,10 +928,11 @@ export function parseAmcWorkbook(input) {
   }
   let workbook;
   try {
-    workbook = XLSX.read(bytes, { type: "array", bookVBA: false, cellDates: true });
+    workbook = XLSX.read(bytes, { type: "array", bookVBA: false, cellDates: false });
   } catch (_) {
     throw catalogError("EXCEL_WORKBOOK_INVALID");
   }
+  const isDate1904 = Boolean(workbook && workbook.Workbook && workbook.Workbook.WBProps && workbook.Workbook.WBProps.date1904);
   const sheetName = findAmcSiteSheet(workbook);
   if (!sheetName || !workbook.Sheets[sheetName]) throw catalogError("EXCEL_WORKBOOK_INVALID");
   const rows = XLSX.utils.sheet_to_json(workbook.Sheets[sheetName], { header: 1, raw: true, defval: "" });
@@ -982,13 +999,13 @@ export function parseAmcWorkbook(input) {
       subsidy: cols.subsidy >= 0 && textCell(r[cols.subsidy]) ? normalizeAmcSubsidy(r[cols.subsidy]) : "",
       amcStatus: cols.amc >= 0 && textCell(r[cols.amc]) ? normalizeAmcStatusLabel(r[cols.amc])
         : (amcMark ? "Active" : "No AMC"),
-      startDate: cols.start >= 0 ? cleanDateCell(r[cols.start]) : "",
-      endDate: cols.end >= 0 ? cleanDateCell(r[cols.end]) : "",
+      startDate: cols.start >= 0 ? cleanDateCell(r[cols.start], isDate1904) : "",
+      endDate: cols.end >= 0 ? cleanDateCell(r[cols.end], isDate1904) : "",
       serviceScope: cols.scope >= 0 && textCell(r[cols.scope]) ? normalizeAmcScope(r[cols.scope])
         : (markCleaning ? "Cleaning + Visit" : markOnlyVisit ? "Only visit – No cleaning" : "Not confirmed"),
       visitFreq: cols.freq >= 0 ? normalizeAmcFreq(r[cols.freq]) : "Not set",
-      lastServiceAt: cols.lastVisit >= 0 ? cleanDateCell(r[cols.lastVisit]) : "",
-      nextServiceAt: cols.nextVisit >= 0 ? cleanDateCell(r[cols.nextVisit]) : "",
+      lastServiceAt: cols.lastVisit >= 0 ? cleanDateCell(r[cols.lastVisit], isDate1904) : "",
+      nextServiceAt: cols.nextVisit >= 0 ? cleanDateCell(r[cols.nextVisit], isDate1904) : "",
       visitCount: Number.isFinite(rawVisits) && rawVisits >= 0 ? Math.trunc(rawVisits) : 0,
       assignedName: cols.assignedName >= 0 ? textCell(r[cols.assignedName]).slice(0, 120) : "",
       remarks: cols.remarks >= 0 ? textCell(r[cols.remarks]).slice(0, 1000) : "",
@@ -1041,7 +1058,7 @@ export function parseAmcWorkbook(input) {
           location: tc.location >= 0 ? textCell(r[tc.location]).slice(0, 120) : "",
           customerName: tc.customerName >= 0 ? textCell(r[tc.customerName]).slice(0, 140) : "",
           type: normalizeTaskTypeLabel(tc.type >= 0 ? r[tc.type] : ""),
-          scheduledDate: tc.scheduledDate >= 0 ? cleanDateCell(r[tc.scheduledDate]) : "",
+          scheduledDate: tc.scheduledDate >= 0 ? cleanDateCell(r[tc.scheduledDate], isDate1904) : "",
           assignedName: tc.assignedName >= 0 ? textCell(r[tc.assignedName]).slice(0, 120) : "",
           status: st.code,
           statusLabel: st.label,
@@ -1195,7 +1212,8 @@ export function planAmcTwoWayMerge({
     return { sitesToInsert: [], sitesToUpdate: [], tasksToInsert: [], tasksToUpdate: [], tasksToDelete: [], skippedDeletedSites: 0 };
   }
   const isPullMode = syncMode === "pull";
-  const remoteFileTs = cleanDateTimeCell(remoteModifiedTime || (remoteParsed && remoteParsed.modifiedTime) || "");
+  const isManualImport = Boolean(config && config.isManualImport);
+  const remoteFileTs = cleanDateTimeCell(remoteModifiedTime || (remoteParsed && remoteParsed.modifiedTime) || (isManualImport ? nowIso : ""));
   const presentFieldSet = Array.isArray(remoteParsed && remoteParsed.presentSiteFields) && remoteParsed.presentSiteFields.length
     ? new Set(remoteParsed.presentSiteFields)
     : null;
@@ -1218,9 +1236,11 @@ export function planAmcTwoWayMerge({
     if (d && d.id) deletedIdSet.add(String(d.id));
     if (d && d.siteCode) deletedCodeSet.add(String(d.siteCode).trim().toUpperCase());
   }
-  const prevSiteSnap = (config.lastSyncedSiteSnapshot && typeof config.lastSyncedSiteSnapshot === "object")
-    ? config.lastSyncedSiteSnapshot
-    : null;
+  const prevSiteSnap = (isManualImport && config.lastExportedSiteSnapshot && typeof config.lastExportedSiteSnapshot === "object")
+    ? config.lastExportedSiteSnapshot
+    : ((config.lastSyncedSiteSnapshot && typeof config.lastSyncedSiteSnapshot === "object")
+      ? config.lastSyncedSiteSnapshot
+      : null);
   const lastSyncedAt = String(config.lastSyncedAt || "");
 
   const sitesToInsert = [];
@@ -1236,7 +1256,7 @@ export function planAmcTwoWayMerge({
       || (rNameKey && byName.get(rNameKey));
 
     if (!match) {
-      if ((r.id && deletedIdSet.has(r.id)) || (rCode && deletedCodeSet.has(rCode)) || (!isPullMode && prevSiteSnap && rCode && prevSiteSnap[rCode])) {
+      if ((r.id && deletedIdSet.has(r.id)) || (rCode && deletedCodeSet.has(rCode)) || (!isPullMode && !isManualImport && prevSiteSnap && rCode && prevSiteSnap[rCode])) {
         skippedDeletedSites += 1;
         continue;
       }
@@ -1263,7 +1283,7 @@ export function planAmcTwoWayMerge({
     const effectiveRemoteTs = (remoteTs && (!lastSyncedAt || remoteTs > lastSyncedAt))
       ? remoteTs
       : ((remoteFileTs && (!lastSyncedAt || remoteFileTs > lastSyncedAt)) ? remoteFileTs : remoteTs);
-    const remoteNewer = Boolean(effectiveRemoteTs && localTs && effectiveRemoteTs > localTs);
+    const remoteNewer = Boolean((effectiveRemoteTs && localTs && effectiveRemoteTs > localTs) || (isManualImport && remoteFileTs && (!localTs || remoteFileTs >= localTs)));
 
     const fields = [
       "siteName", "customerName", "phone", "location", "capacityKw",
@@ -1286,17 +1306,24 @@ export function planAmcTwoWayMerge({
         continue;
       }
       const blankRemoteSubsidy = f === "subsidy" && !String(r.subsidy || "").trim();
+      if (blankRemoteSubsidy) {
+        nextVals[f] = lv;
+        continue;
+      }
       if (base) {
         const bv = base[f];
         const lChanged = lv !== bv;
         const rChanged = rv !== bv;
         if (isPullMode) {
-          if (rChanged || (!blankRemoteSubsidy && rv !== lv)) {
+          if (rChanged || rv !== lv) {
             nextVals[f] = rv;
             changed = true;
           } else {
             nextVals[f] = lv;
           }
+        } else if (isManualImport && rChanged) {
+          nextVals[f] = rv;
+          changed = true;
         } else if (!lChanged && rChanged) {
           nextVals[f] = rv;
           changed = true;
@@ -1309,7 +1336,19 @@ export function planAmcTwoWayMerge({
           nextVals[f] = lv;
         }
       } else if (isPullMode) {
-        if (!blankRemoteSubsidy || !lv || lv === "Non-subsidy") {
+        if (rv !== lv) {
+          nextVals[f] = rv;
+          changed = true;
+        } else {
+          nextVals[f] = lv;
+        }
+      } else if (isManualImport) {
+        const isDefaultRemote = (f === "amcStatus" && rv === "No AMC") ||
+          (f === "serviceScope" && rv === "Not confirmed") ||
+          (f === "visitFreq" && rv === "Not set") ||
+          (f === "visitCount" && rv === 0) ||
+          rv === "";
+        if (!isDefaultRemote || remoteNewer || !lv) {
           nextVals[f] = rv;
           changed = true;
         } else {
@@ -1380,13 +1419,34 @@ export function planAmcTwoWayMerge({
   }
 
   const taskById = new Map();
+  const taskByNaturalKey = new Map();
+  const taskNaturalKeys = (siteKey, t) => {
+    const sk = String(siteKey || "").trim().toUpperCase();
+    const tp = normalizeTaskTypeLabel(t.type || t.taskType);
+    const dt = cleanDateCell(t.scheduledDate || t.plannedDate);
+    const asg = normalizeAssignedSnapshot(t.assignedName || t.assigneeName).toLowerCase();
+    const nt = String(t.notes || "").trim().toLowerCase();
+    if (!sk || !dt) return [];
+    const keys = [sk + "|" + tp + "|" + dt + "|" + asg + "|" + nt];
+    if (nt) keys.push(sk + "|" + tp + "|" + dt + "|notes:" + nt);
+    keys.push(sk + "|" + tp + "|" + dt + "|" + asg);
+    return keys;
+  };
   for (const t of existingTasks) {
     if (t.id) taskById.set(String(t.id), t);
+    const siteRec = (t.siteId && siteByIdAll.get(String(t.siteId)))
+      || (t.siteCode && siteByCodeAll.get(String(t.siteCode).trim().toUpperCase()));
+    const sKey = (siteRec && siteRec.siteCode) || t.siteCode || t.siteId;
+    for (const nk of taskNaturalKeys(sKey, t)) {
+      if (!taskByNaturalKey.has(nk)) taskByNaturalKey.set(nk, t);
+    }
   }
   const deletedTaskSet = new Set(Array.isArray(config.deletedTaskIds) ? config.deletedTaskIds : []);
-  const prevTaskSnap = (config.lastSyncedTaskSnapshot && typeof config.lastSyncedTaskSnapshot === "object")
-    ? config.lastSyncedTaskSnapshot
-    : null;
+  const prevTaskSnap = (isManualImport && config.lastExportedTaskSnapshot && typeof config.lastExportedTaskSnapshot === "object")
+    ? config.lastExportedTaskSnapshot
+    : ((config.lastSyncedTaskSnapshot && typeof config.lastSyncedTaskSnapshot === "object")
+      ? config.lastSyncedTaskSnapshot
+      : null);
 
   const tasksToInsert = [];
   const tasksToUpdate = [];
@@ -1394,19 +1454,26 @@ export function planAmcTwoWayMerge({
 
   const remoteTasks = Array.isArray(remoteParsed.tasks) ? remoteParsed.tasks : [];
   for (const rt of remoteTasks) {
-    const existingTask = rt.id ? taskById.get(rt.id) : null;
+    const targetSiteForMatch = (rt.siteCode && siteByCodeAll.get(rt.siteCode))
+      || (rt.siteName && siteByNameAll.get(rt.siteName.toLowerCase()));
+    const naturalSiteKey = (targetSiteForMatch && (targetSiteForMatch.siteCode || targetSiteForMatch.id)) || rt.siteCode || "";
+    let existingTask = rt.id ? taskById.get(rt.id) : null;
+    if (!existingTask && !rt.id && naturalSiteKey) {
+      for (const nk of taskNaturalKeys(naturalSiteKey, rt)) {
+        if (taskByNaturalKey.has(nk)) { existingTask = taskByNaturalKey.get(nk); break; }
+      }
+    }
     if (!existingTask) {
-      if (rt.id && (deletedTaskSet.has(rt.id) || (!isPullMode && prevTaskSnap && prevTaskSnap[rt.id]))) {
+      if (rt.id && (deletedTaskSet.has(rt.id) || (!isPullMode && !isManualImport && prevTaskSnap && prevTaskSnap[rt.id]))) {
         skippedDeletedTasks += 1;
         continue;
       }
-      const targetSite = (rt.siteCode && siteByCodeAll.get(rt.siteCode))
-        || (rt.siteName && siteByNameAll.get(rt.siteName.toLowerCase()));
+      const targetSite = targetSiteForMatch;
       if (!targetSite) continue;
       // Only create open/scheduled/hold tasks from Excel (completed tasks require immutable work entry)
       const safeStatus = rt.status === "done" ? "scheduled" : rt.status;
       const matchedMember = rt.assignedName ? memberByName.get(rt.assignedName.trim().toLowerCase()) : null;
-      tasksToInsert.push({
+      const queued = {
         ...rt,
         siteId: targetSite.id || "",
         siteCode: targetSite.siteCode || rt.siteCode || "",
@@ -1414,9 +1481,16 @@ export function planAmcTwoWayMerge({
         status: safeStatus,
         assigneeId: matchedMember ? matchedMember.id : null,
         assigneeName: rt.assignedName || (matchedMember ? matchedMember.name : "Unassigned")
-      });
+      };
+      tasksToInsert.push(queued);
+      if (!rt.id && naturalSiteKey) {
+        for (const nk of taskNaturalKeys(naturalSiteKey, queued)) {
+          if (!taskByNaturalKey.has(nk)) taskByNaturalKey.set(nk, queued);
+        }
+      }
       continue;
     }
+    if (!existingTask.id) continue;
 
     if (String(existingTask.status || "").toLowerCase() === "done") continue;
     const baseT = prevTaskSnap ? (prevTaskSnap[existingTask.id] || null) : null;
@@ -1760,38 +1834,65 @@ function dateStrToExcelSerial(dateStr) {
   return Math.floor(ms / 86400000) + 25569 + 0.5;
 }
 
+function getXmlAttr(tag, attrName) {
+  const re = new RegExp(`(?:^|\\s)${attrName}="([^"]*)"`);
+  const m = String(tag || "").match(re);
+  return m ? m[1] : "";
+}
+
 function extractColStylesFromRow(rowXml, colCount) {
   const styles = new Array(colCount).fill("20");
   if (!rowXml) return styles;
-  const cells = rowXml.matchAll(/<c\b[^>]*\br="([A-Z]+)\d+"[^>]*\bs="(\d+)"/g);
+  const cells = rowXml.matchAll(/<c\b[^>]*>/g);
   for (const m of cells) {
+    const tag = m[0];
+    const rAttr = getXmlAttr(tag, "r");
+    const sAttr = getXmlAttr(tag, "s");
+    const refMatch = rAttr.match(/^([A-Z]+)\d+$/);
+    if (!refMatch || !sAttr) continue;
     let idx = 0;
-    for (let i = 0; i < m[1].length; i += 1) idx = idx * 26 + (m[1].charCodeAt(i) - 64);
+    for (let i = 0; i < refMatch[1].length; i += 1) idx = idx * 26 + (refMatch[1].charCodeAt(i) - 64);
     idx -= 1;
-    if (idx >= 0 && idx < colCount) styles[idx] = m[2];
+    if (idx >= 0 && idx < colCount) styles[idx] = sAttr;
   }
   return styles;
 }
 
 function patchWorksheetXml(xmlStr, rows, colTypes = {}, minVisualRows = 2) {
-  const sdStart = xmlStr.indexOf("<sheetData>");
-  const sdEnd = xmlStr.indexOf("</sheetData>");
-  if (sdStart < 0 || sdEnd < 0) return xmlStr;
-  const sheetDataInner = xmlStr.slice(sdStart + 11, sdEnd);
+  let sdOpenMatch = xmlStr.match(/<sheetData(?:\s[^>]*)?>/);
+  let sdCloseIdx = xmlStr.indexOf("</sheetData>");
+  let sheetDataInner = "";
+  let beforeSd = "";
+  let afterSd = "";
+  if (sdOpenMatch && sdCloseIdx >= 0) {
+    const openIdx = sdOpenMatch.index;
+    beforeSd = xmlStr.slice(0, openIdx);
+    sheetDataInner = xmlStr.slice(openIdx + sdOpenMatch[0].length, sdCloseIdx);
+    afterSd = xmlStr.slice(sdCloseIdx + "</sheetData>".length);
+  } else {
+    const selfClose = xmlStr.match(/<sheetData(?:\s[^>]*)?\/>/);
+    if (!selfClose) return xmlStr;
+    beforeSd = xmlStr.slice(0, selfClose.index);
+    afterSd = xmlStr.slice(selfClose.index + selfClose[0].length);
+  }
   const existingRowMatches = sheetDataInner.match(/<row\b[^>]*>[\s\S]*?<\/row>/g) || [];
-  const headerRowXml = existingRowMatches[0] || "";
+  const existingHeaderXml = existingRowMatches[0] || "";
   const colCount = rows[0] ? rows[0].length : 1;
+  const existingHdrCellCount = existingHeaderXml ? (existingHeaderXml.match(/<c\b/g) || []).length : 0;
+  const headerMatchesCols = Boolean(existingHeaderXml && existingHdrCellCount >= colCount);
   const evenStyles = extractColStylesFromRow(existingRowMatches[1], colCount);
   const oddStyles = existingRowMatches[2]
     ? extractColStylesFromRow(existingRowMatches[2], colCount)
     : evenStyles.slice();
 
   const rowChunks = [];
-  if (headerRowXml) {
-    rowChunks.push(headerRowXml);
+  if (headerMatchesCols) {
+    rowChunks.push(existingHeaderXml);
   } else if (rows[0]) {
+    const hdrStyles = extractColStylesFromRow(existingHeaderXml, colCount);
+    const fallbackHdrStyle = hdrStyles.find(Boolean) || "0";
     const hdrCells = rows[0].map((v, c) =>
-      `<c r="${colIdxToLetter(c)}1" s="16" t="inlineStr"><is><t>${xmlEscape(v)}</t></is></c>`
+      `<c r="${colIdxToLetter(c)}1" s="${hdrStyles[c] || fallbackHdrStyle}" t="inlineStr"><is><t>${xmlEscape(v)}</t></is></c>`
     ).join("");
     rowChunks.push(`<row r="1" ht="34" customHeight="1" spans="1:${colCount}">${hdrCells}</row>`);
   }
@@ -1834,8 +1935,8 @@ function patchWorksheetXml(xmlStr, rows, colTypes = {}, minVisualRows = 2) {
   }
 
   const lastCol = colIdxToLetter(colCount - 1);
-  let out = xmlStr.slice(0, sdStart) + "<sheetData>" + rowChunks.join("") + xmlStr.slice(sdEnd);
-  out = out.replace(/<dimension ref="[^"]*"\/>/, `<dimension ref="A1:${lastCol}${totalRows}"/>`);
+  let out = beforeSd + "<sheetData>" + rowChunks.join("") + "</sheetData>" + afterSd;
+  out = out.replace(/<dimension\b[^>]*\bref="[^"]*"[^>]*\/?>/, `<dimension ref="A1:${lastCol}${totalRows}"/>`);
   // Expand conditionalFormatting & dataValidation ranges cleanly if data exceeds template limit
   out = out.replace(/sqref="([A-Z]+)(\d+):([A-Z]+)(\d+)"/g, (_, c1, r1, c2, r2) => {
     const newEnd = Math.max(Number(r2) || 100, totalRows + 20);
@@ -1911,7 +2012,7 @@ function patchOverviewCachedValues(xmlStr, data = {}) {
 
   let out = xmlStr;
   for (const [ref, val] of Object.entries(cachedByRef)) {
-    const re = new RegExp(`(<c\\b[^>]*\\br="${ref}"[^>]*><f>[\\s\\S]*?<\\/f>)(?:<v>[\\s\\S]*?<\\/v>)?(<\\/c>)`);
+    const re = new RegExp(`(<c\\b[^>]*\\br="${ref}"[^>]*><f(?:\\s[^>]*)?>[\\s\\S]*?<\\/f>)(?:<v>[\\s\\S]*?<\\/v>)?(<\\/c>)`);
     out = out.replace(re, `$1<v>${val}</v>$2`);
   }
   return out;
@@ -1929,13 +2030,18 @@ export function patchAmcWorkbookBytes(templateBytes, data) {
   const wbXml = td.decode(wbEntry.data);
   const relsXml = td.decode(relsEntry.data);
   const relTarget = new Map();
-  for (const m of relsXml.matchAll(/<Relationship\b[^>]*\bId="([^"]+)"[^>]*\bTarget="([^"]+)"/g)) {
-    relTarget.set(m[1], m[2].replace(/^\/+/, ""));
+  for (const m of relsXml.matchAll(/<Relationship\b[^>]*>/g)) {
+    const rid = getXmlAttr(m[0], "Id");
+    const tgt = getXmlAttr(m[0], "Target");
+    if (rid && tgt) relTarget.set(rid, tgt.replace(/^\/+/, ""));
   }
   const sheetPathByName = new Map();
-  for (const m of wbXml.matchAll(/<sheet\b[^>]*\bname="([^"]+)"[^>]*\br:id="([^"]+)"/g)) {
-    const name = m[1].replace(/&amp;/g, "&");
-    const tgt = relTarget.get(m[2]);
+  for (const m of wbXml.matchAll(/<sheet\b[^>]*>/g)) {
+    const rawName = getXmlAttr(m[0], "name");
+    const rid = getXmlAttr(m[0], "r:id");
+    if (!rawName || !rid) continue;
+    const name = rawName.replace(/&amp;/g, "&");
+    const tgt = relTarget.get(rid);
     if (tgt) sheetPathByName.set(normalizeKey(name), tgt.startsWith("xl/") ? tgt : "xl/" + tgt);
   }
 
@@ -2122,6 +2228,7 @@ export async function fetchAmcRemoteWorkbook(config, env = {}, options = {}) {
       if (!metaRes.ok) throw catalogError("EXCEL_DRIVE_UNAVAILABLE");
       const meta = await metaRes.json();
       const isGoogleSheet = meta.mimeType === "application/vnd.google-apps.spreadsheet";
+      const sheetChecksum = meta.md5Checksum || (isGoogleSheet && meta.modifiedTime ? ("gsheet:" + meta.modifiedTime) : "");
       if (options.metaOnly) {
         return {
           metaOnly: true,
@@ -2129,7 +2236,7 @@ export async function fetchAmcRemoteWorkbook(config, env = {}, options = {}) {
           fileName: meta.name || "",
           mimeType: meta.mimeType || "",
           modifiedTime: meta.modifiedTime || "",
-          remoteChecksum: meta.md5Checksum || meta.modifiedTime || "",
+          remoteChecksum: sheetChecksum || meta.modifiedTime || "",
           usedServiceAccount: true
         };
       }
@@ -2146,7 +2253,8 @@ export async function fetchAmcRemoteWorkbook(config, env = {}, options = {}) {
         fileName: meta.name || (isGoogleSheet ? "KTM AMC Master (Google Sheet)" : DEFAULT_AMC_DRIVE_FILE_NAME),
         mimeType: meta.mimeType || "",
         modifiedTime: meta.modifiedTime || "",
-        remoteChecksum: meta.md5Checksum || sha,
+        remoteChecksum: sheetChecksum || sha,
+        contentSha: sha,
         bytes,
         parsed,
         usedServiceAccount: true
@@ -2220,19 +2328,19 @@ export async function pushAmcWorkbookToGoogle(config, data, env = {}, options = 
   if (!metaRes.ok) return { pushed: false, reason: "DRIVE_META_FAILED" };
   const meta = await metaRes.json();
   if (meta.mimeType === "application/vnd.google-apps.spreadsheet") {
+    const escapeSheetVal = (v) => {
+      if (typeof v !== "string") return v == null ? "" : v;
+      if (/^[+=@-]/.test(v)) return "'" + v;
+      return v;
+    };
+    const sanitizeRows = (rows) => rows.map((row) => row.map(escapeSheetVal));
     const { siteRows, memberRows, taskRows, workRows, auditRows } = buildAmcWorkbookRows(data);
-    const valueRanges = [
-      { range: "Sites Master!A1", values: siteRows },
-      { range: "Team Members!A1", values: memberRows },
-      { range: "Visits & Cleaning!A1", values: taskRows },
-      { range: "Work & Photo Log!A1", values: workRows },
-      { range: "Audit Trail!A1", values: auditRows }
-    ];
     const sheetInfoRes = await fetchImpl(SHEETS_API_ORIGIN + "/v4/spreadsheets/" + encodeURIComponent(fileId) + "?fields=sheets.properties.title", { headers, signal: abortAfter(10000), redirect: "manual" });
     if (!sheetInfoRes.ok) return { pushed: false, reason: "SHEETS_WRITE_FORBIDDEN" };
     const sheetInfo = await sheetInfoRes.json();
     const existingTitles = new Set((sheetInfo.sheets || []).map((s) => s.properties && s.properties.title));
-    const addRequests = ["Sites Master", "Team Members", "Visits & Cleaning", "Work & Photo Log", "Audit Trail"]
+    const missingOverview = !existingTitles.has("Overview");
+    const addRequests = ["Overview", "Sites Master", "Team Members", "Visits & Cleaning", "Work & Photo Log", "Audit Trail"]
       .filter((t) => !existingTitles.has(t))
       .map((title) => ({ addSheet: { properties: { title } } }));
     if (addRequests.length) {
@@ -2242,6 +2350,29 @@ export async function pushAmcWorkbookToGoogle(config, data, env = {}, options = 
         body: JSON.stringify({ requests: addRequests }),
         signal: abortAfter(10000),
         redirect: "manual"
+      });
+    }
+    const valueRanges = [
+      { range: "Sites Master!A1", values: sanitizeRows(siteRows) },
+      { range: "Team Members!A1", values: sanitizeRows(memberRows) },
+      { range: "Visits & Cleaning!A1", values: sanitizeRows(taskRows) },
+      { range: "Work & Photo Log!A1", values: sanitizeRows(workRows) },
+      { range: "Audit Trail!A1", values: sanitizeRows(auditRows) }
+    ];
+    if (missingOverview) {
+      valueRanges.unshift({
+        range: "Overview!A1",
+        values: [
+          ["KTM Energy Experts — AMC & Solar O&M Master", ""],
+          ["Metric", "Formula Value"],
+          ["Total Sites", "=COUNTA('Sites Master'!B2:B1000)"],
+          ["Active AMC Sites", "=COUNTIF('Sites Master'!I2:I1000,\"Active\")"],
+          ["No AMC Sites", "=COUNTIF('Sites Master'!I2:I1000,\"No AMC\")"],
+          ["Needs Verification", "=COUNTIF('Sites Master'!I2:I1000,\"Needs verification\")"],
+          ["Total Capacity (kWp)", "=ROUND(SUM('Sites Master'!G2:G1000),2)"],
+          ["Total Completed Visits", "=SUM('Sites Master'!P2:P1000)"],
+          ["Team Members", "=COUNTA('Team Members'!B2:B200)"]
+        ]
       });
     }
     await fetchImpl(SHEETS_API_ORIGIN + "/v4/spreadsheets/" + encodeURIComponent(fileId) + "/values:batchClear", {
@@ -2269,11 +2400,13 @@ export async function pushAmcWorkbookToGoogle(config, data, env = {}, options = 
     if (!batchRes.ok) return { pushed: false, reason: "SHEETS_BATCH_WRITE_FAILED" };
     const postMetaRes = await fetchImpl(metaUrl.toString(), { headers, signal: abortAfter(8000), redirect: "manual" }).catch(() => null);
     const postMeta = postMetaRes && postMetaRes.ok ? await postMetaRes.json().catch(() => ({})) : {};
+    const postMod = postMeta.modifiedTime || new Date().toISOString();
     return {
       pushed: true,
       mode: "google_sheets_api",
-      modifiedTime: postMeta.modifiedTime || new Date().toISOString(),
-      remoteChecksum: postMeta.md5Checksum || postMeta.modifiedTime || ""
+      mimeType: meta.mimeType,
+      modifiedTime: postMod,
+      remoteChecksum: postMeta.md5Checksum || ("gsheet:" + postMod)
     };
   }
   let templateBytes = options.templateBytes || null;
@@ -2310,6 +2443,7 @@ export async function pushAmcWorkbookToGoogle(config, data, env = {}, options = 
   return {
     pushed: true,
     mode: "drive_media",
+    mimeType: upMeta.mimeType || meta.mimeType || "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     modifiedTime: upMeta.modifiedTime || new Date().toISOString(),
     remoteChecksum: upMeta.md5Checksum || ""
   };

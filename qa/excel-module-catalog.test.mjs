@@ -10,6 +10,7 @@ import {
   buildAmcSnapshotMap,
   buildAmcWorkbookBytes,
   fetchAmcRemoteWorkbook,
+  normalizeGoogleAmcSource,
   parseAmcWorkbook,
   parseModuleCatalogWorkbook,
   parseProductCatalogWorkbook,
@@ -615,4 +616,210 @@ test('AMC sync preserves Non-subsidy, ignores omitted remote columns via present
     assert.ok(modMatch && modMatch[1] && modMatch[1] !== '2026-11-27T19:21:17Z', 'docProps/core.xml dcterms:modified timestamp must refresh on push');
   }
 });
+
+test('AMC bidirectional sync fixes: manual import diffs, timezone-safe serials, blank subsidy, task dedup, self-closing XML, and Google Sheets checksum/escaping', async () => {
+  // 1. URL parser supports /u/0/ and drive/uc?id=...
+  const u0 = normalizeGoogleAmcSource('https://docs.google.com/spreadsheets/u/0/d/1Zd1lzpiBqCLzHmOsLlibMVrLXcTLktc4/edit');
+  assert.equal(u0.fileId, '1Zd1lzpiBqCLzHmOsLlibMVrLXcTLktc4');
+  assert.equal(u0.sourceType, 'gsheet');
+  const uc = normalizeGoogleAmcSource('https://drive.google.com/uc?export=download&id=1Zd1lzpiBqCLzHmOsLlibMVrLXcTLktc4');
+  assert.equal(uc.fileId, '1Zd1lzpiBqCLzHmOsLlibMVrLXcTLktc4');
+  assert.equal(uc.sourceType, 'gdrive');
+
+  // 2. Timezone-safe Excel 1900 & 1904 serial parsing (serial 46355 = 2026-11-29, 46720 = 2027-11-29)
+  const wbDates = XLSX.utils.book_new();
+  const wsDates = XLSX.utils.aoa_to_sheet([
+    ['Site Code', 'Site Name', 'Location', 'Capacity (kWp)', 'Subsidy', 'AMC Status', 'AMC Start', 'AMC End'],
+    ['S-021', 'Kothrud Plant', 'Old Place', '25', '', 'Active', { t: 'n', v: 46355, z: 'dd-mmm-yy' }, { t: 'n', v: 46720, z: 'yyyy-mm-dd' }]
+  ]);
+  XLSX.utils.book_append_sheet(wbDates, wsDates, 'Sites Master');
+  const parsedDates = parseAmcWorkbook(new Uint8Array(XLSX.write(wbDates, { type: 'buffer', bookType: 'xlsx' })));
+  assert.equal(parsedDates.sites[0].startDate, '2026-11-29');
+  assert.equal(parsedDates.sites[0].endDate, '2027-11-29');
+
+  const wb1904 = XLSX.utils.book_new();
+  wb1904.Workbook = { WBProps: { date1904: true } };
+  XLSX.utils.book_append_sheet(wb1904, XLSX.utils.aoa_to_sheet([
+    ['Site Code', 'Site Name', 'AMC Start'],
+    ['S-021', 'Kothrud Plant', { t: 'n', v: 44893, z: 'yyyy-mm-dd' }]
+  ]), 'Sites Master');
+  const parsed1904 = parseAmcWorkbook(new Uint8Array(XLSX.write(wb1904, { type: 'buffer', bookType: 'xlsx' })));
+  assert.equal(parsed1904.sites[0].startDate, '2026-11-29');
+
+  // 3. Manual import updates edited non-empty cells via lastExportedSiteSnapshot + keeps blank subsidy + deduplicates ID-less tasks
+  const dashSite = {
+    id: 'amc_s21', siteCode: 'S-021', siteName: 'Kothrud Plant', customerName: 'Kothrud Society',
+    phone: '+91 98220 11111', location: 'Kothrud', capacityKw: '25', subsidy: 'Subsidy',
+    amcStatus: 'Active', startDate: '2026-11-29', endDate: '2027-11-29',
+    serviceScope: 'Cleaning + Visit', visitFreq: 'Quarterly', lastServiceAt: '2026-11-20',
+    nextServiceAt: '2027-02-20', visitCount: 1, assignedName: 'Neha', remarks: 'Original',
+    updatedAt: '2026-11-29T10:00:00Z'
+  };
+  const dashTask = {
+    id: 'amct_21', siteId: 'amc_s21', siteCode: 'S-021', siteName: 'Kothrud Plant',
+    type: 'Cleaning', scheduledDate: '2026-12-05', assigneeName: 'Neha',
+    status: 'scheduled', notes: 'Quarterly wash', updatedAt: '2026-11-29T10:00:00Z'
+  };
+  const exportSnap = buildAmcSnapshotMap({ sites: [dashSite], tasks: [dashTask] });
+  const uploadWb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(uploadWb, XLSX.utils.aoa_to_sheet([
+    ['Site Code', 'Site Name', 'Customer', 'Location', 'Capacity (kWp)', 'Subsidy', 'AMC Status'],
+    ['S-021', 'Kothrud Plant', 'Kothrud Society', 'Baner, Pune', '35', '', 'Paused']
+  ]), 'Sites Master');
+  XLSX.utils.book_append_sheet(uploadWb, XLSX.utils.aoa_to_sheet([
+    ['Site Code', 'Site Name', 'Type', 'Scheduled Date', 'Assigned Engineer', 'Status', 'Notes'],
+    ['S-021', 'Kothrud Plant', 'Cleaning', '2026-12-05', 'Neha', 'Scheduled', 'Quarterly wash']
+  ]), 'Visits & Cleaning');
+  const uploadedParsed = parseAmcWorkbook(new Uint8Array(XLSX.write(uploadWb, { type: 'buffer', bookType: 'xlsx' })));
+  const manualPlan = planAmcTwoWayMerge({
+    existingSites: [dashSite],
+    existingTasks: [dashTask],
+    remoteParsed: uploadedParsed,
+    members: [{ id: 'u-eng', name: 'Neha' }],
+    config: {
+      isManualImport: true,
+      lastExportedSiteSnapshot: exportSnap.siteSnapshot,
+      lastExportedTaskSnapshot: exportSnap.taskSnapshot
+    }
+  });
+  assert.equal(manualPlan.sitesToUpdate.length, 1);
+  assert.equal(manualPlan.sitesToUpdate[0].location, 'Baner, Pune');
+  assert.equal(manualPlan.sitesToUpdate[0].capacityKw, '35');
+  assert.equal(manualPlan.sitesToUpdate[0].amcStatus, 'Paused');
+  assert.equal(manualPlan.sitesToUpdate[0].subsidy, 'Subsidy', 'blank remote Subsidy must preserve existing Subsidy');
+  assert.equal(manualPlan.tasksToInsert.length, 0, 'ID-less task matching natural key must not duplicate');
+
+  // 4. patchAmcWorkbookBytes handles self-closing <sheetData/>, reordered attributes, and undersized header row
+  const bareBytes = buildAmcWorkbookBytes({ sites: [dashSite], tasks: [], workEntries: [], auditLogs: [], members: [] });
+  function rewriteZipWithTransforms(buf, transformMap) {
+    const entries = [];
+    let eocd = -1;
+    for (let i = buf.length - 22; i >= Math.max(0, buf.length - 65558); i--) {
+      if (buf[i] === 0x50 && buf[i + 1] === 0x4b && buf[i + 2] === 0x05 && buf[i + 3] === 0x06) { eocd = i; break; }
+    }
+    const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+    const count = dv.getUint16(eocd + 10, true);
+    let off = dv.getUint32(eocd + 16, true);
+    for (let idx = 0; idx < count; idx++) {
+      const comp = dv.getUint16(off + 10, true);
+      const csz = dv.getUint32(off + 20, true);
+      const fnLen = dv.getUint16(off + 28, true);
+      const exLen = dv.getUint16(off + 30, true);
+      const cmLen = dv.getUint16(off + 32, true);
+      const lfh = dv.getUint32(off + 42, true);
+      const name = Buffer.from(buf.subarray(off + 46, off + 46 + fnLen)).toString('utf8');
+      const lFn = dv.getUint16(lfh + 26, true);
+      const lEx = dv.getUint16(lfh + 28, true);
+      const pay = buf.subarray(lfh + 30 + lFn + lEx, lfh + 30 + lFn + lEx + csz);
+      let data = Buffer.from(comp === 8 ? inflateRawSync(pay) : pay);
+      if (transformMap[name]) data = Buffer.from(transformMap[name](data.toString('utf8')), 'utf8');
+      entries.push([name, data]);
+      off += 46 + fnLen + exLen + cmLen;
+    }
+    const crc32 = (b) => { let c = 0xffffffff; for (const x of b) { c ^= x; for (let i = 0; i < 8; i++) c = (c >>> 1) ^ ((c & 1) ? 0xedb88320 : 0); } return (c ^ 0xffffffff) >>> 0; };
+    const parts = [], central = []; let zoff = 0;
+    for (const [name, b] of entries) {
+      const n = Buffer.from(name), local = Buffer.alloc(30 + n.length), cd = Buffer.alloc(46 + n.length), crc = crc32(b);
+      local.writeUInt32LE(0x04034b50); local.writeUInt16LE(20, 4); local.writeUInt32LE(crc, 14);
+      local.writeUInt32LE(b.length, 18); local.writeUInt32LE(b.length, 22); local.writeUInt16LE(n.length, 26); n.copy(local, 30);
+      cd.writeUInt32LE(0x02014b50); cd.writeUInt16LE(20, 4); cd.writeUInt16LE(20, 6); cd.writeUInt32LE(crc, 16);
+      cd.writeUInt32LE(b.length, 20); cd.writeUInt32LE(b.length, 24); cd.writeUInt16LE(n.length, 28); cd.writeUInt32LE(zoff, 42); n.copy(cd, 46);
+      parts.push(local, b); central.push(cd); zoff += local.length + b.length;
+    }
+    const tail = Buffer.alloc(22);
+    tail.writeUInt32LE(0x06054b50); tail.writeUInt16LE(entries.length, 8); tail.writeUInt16LE(entries.length, 10);
+    tail.writeUInt32LE(central.reduce((n, b) => n + b.length, 0), 12); tail.writeUInt32LE(zoff, 16);
+    return new Uint8Array(Buffer.concat([...parts, ...central, tail]));
+  }
+  const emptyRowsBytes = rewriteZipWithTransforms(bareBytes, {
+    // Reorder attributes on sheet/Relationship tags and convert Visits & Cleaning <sheetData> to self-closing <sheetData/>
+    'xl/workbook.xml': (xml) => xml.replace(/<sheet\s+name="([^"]+)"([^>]*)r:id="([^"]+)"/g, '<sheet r:id="$3" $2 name="$1"'),
+    'xl/worksheets/sheet4.xml': (xml) => xml.replace(/<sheetData>[\s\S]*?<\/sheetData>/, '<sheetData/>')
+  });
+  const patchedSelf = patchAmcWorkbookBytes(emptyRowsBytes, {
+    sites: [dashSite, Object.assign({}, dashSite, { id: 'amc_s22', siteCode: 'S-022', siteName: 'Baner Unit' })],
+    tasks: [dashTask],
+    workEntries: [],
+    auditLogs: [],
+    members: []
+  });
+  const reparsedPatched = parseAmcWorkbook(patchedSelf);
+  assert.equal(reparsedPatched.sites.length, 2);
+  assert.equal(reparsedPatched.tasks.length, 1, 'self-closing <sheetData/> must still receive patched task rows');
+
+  // 5. Native Google Sheet metaOnly checksum + push escaping & Overview creation
+  const keyPair = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const saJson = JSON.stringify({
+    client_email: 'amc-sync@ktm-test.iam.gserviceaccount.com',
+    private_key: keyPair.privateKey.export({ type: 'pkcs8', format: 'pem' })
+  });
+  let capturedBatchBody = null;
+  let sheetTitles = ['Sites Master'];
+  let gsheetModified = '2026-11-30T10:00:00Z';
+  const mockSheetFetch = async (urlStr, init = {}) => {
+    const u = String(urlStr);
+    if (u.includes('oauth2.googleapis.com/token')) {
+      return new Response(JSON.stringify({ access_token: 'tok-123', expires_in: 3600 }), { status: 200 });
+    }
+    if (u.includes('/drive/v3/files/sheet_id_1234567890')) {
+      return new Response(JSON.stringify({
+        id: 'sheet_id_1234567890',
+        name: 'KTM Native Sheet',
+        mimeType: 'application/vnd.google-apps.spreadsheet',
+        modifiedTime: gsheetModified
+      }), { status: 200 });
+    }
+    if (u.includes('fields=sheets.properties.title')) {
+      return new Response(JSON.stringify({
+        sheets: sheetTitles.map((title) => ({ properties: { title } }))
+      }), { status: 200 });
+    }
+    if (u.includes(':batchUpdate') && !u.includes('/values:batchUpdate')) {
+      const parsed = JSON.parse(init.body || '{}');
+      for (const req of (parsed.requests || [])) {
+        if (req.addSheet && req.addSheet.properties && req.addSheet.properties.title) {
+          sheetTitles.push(req.addSheet.properties.title);
+        }
+      }
+      return new Response(JSON.stringify({ replies: [] }), { status: 200 });
+    }
+    if (u.includes('/values:batchClear')) {
+      return new Response(JSON.stringify({ clearedRanges: [] }), { status: 200 });
+    }
+    if (u.includes('/values:batchUpdate')) {
+      capturedBatchBody = JSON.parse(init.body || '{}');
+      gsheetModified = '2026-11-30T10:05:00Z';
+      return new Response(JSON.stringify({ totalUpdatedRows: 5 }), { status: 200 });
+    }
+    return new Response('{}', { status: 404 });
+  };
+  const metaCheck = await fetchAmcRemoteWorkbook(
+    { fileId: 'sheet_id_1234567890', sourceType: 'gsheet' },
+    { GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON: saJson },
+    { fetch: mockSheetFetch, metaOnly: true }
+  );
+  assert.equal(metaCheck.remoteChecksum, 'gsheet:2026-11-30T10:00:00Z');
+  const pushSheetRes = await pushAmcWorkbookToGoogle(
+    { fileId: 'sheet_id_1234567890', sourceType: 'gsheet' },
+    {
+      sites: [Object.assign({}, dashSite, { phone: '+91 98220 11111', remarks: '=1+1 note' })],
+      members: [],
+      tasks: [dashTask],
+      workEntries: [],
+      auditLogs: []
+    },
+    { GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON: saJson },
+    { fetch: mockSheetFetch }
+  );
+  assert.equal(pushSheetRes.pushed, true);
+  assert.equal(pushSheetRes.mode, 'google_sheets_api');
+  assert.equal(pushSheetRes.remoteChecksum, 'gsheet:2026-11-30T10:05:00Z');
+  assert.ok(sheetTitles.includes('Overview'), 'Missing Overview tab must be created on Native Google Sheet');
+  const sitesPayload = capturedBatchBody.data.find((d) => d.range === 'Sites Master!A1');
+  assert.ok(sitesPayload && sitesPayload.values[1][4] === "'+91 98220 11111", 'Leading + phone must be single-quote escaped for USER_ENTERED');
+  assert.ok(sitesPayload && sitesPayload.values[1][17] === "'=1+1 note", 'Leading = remarks must be single-quote escaped for USER_ENTERED');
+  const overviewPayload = capturedBatchBody.data.find((d) => d.range === 'Overview!A1');
+  assert.ok(overviewPayload && String(overviewPayload.values[2][1]).startsWith('=COUNTA'), 'Overview formulas must populate when newly created');
+});
+
 
