@@ -770,34 +770,55 @@ label:has(input[type="checkbox"]), label:has(input[type="radio"]) { cursor: poin
    The first screen on a phone that has not installed the app: one install
    button, or the two Share steps on iPhone. Sits above everything, including
    the loading spinner and the login form. */
+/* The install screen carries the brand type: Poppins for the title, Inter for
+   the text (the same families the office dashboard uses, served from here). */
+@font-face { font-family: 'Poppins'; font-style: normal; font-display: swap; font-weight: 600; src: url('../fonts/poppins-latin-600-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Poppins'; font-style: normal; font-display: swap; font-weight: 700; src: url('../fonts/poppins-latin-700-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Inter'; font-style: normal; font-display: swap; font-weight: 400; src: url('../fonts/inter-latin-400-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Inter'; font-style: normal; font-display: swap; font-weight: 500; src: url('../fonts/inter-latin-500-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Inter'; font-style: normal; font-display: swap; font-weight: 600; src: url('../fonts/inter-latin-600-normal.woff2') format('woff2'); }
+
 body.gated { overflow: hidden; }
 .install-gate {
   position: fixed; inset: 0; z-index: 300; display: flex; align-items: center; justify-content: center;
   padding: calc(22px + env(safe-area-inset-top)) 18px calc(22px + env(safe-area-inset-bottom));
   overflow-y: auto;
+  font-family: 'Inter', system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased;
   background: radial-gradient(120% 80% at 50% 0%, #FFF6EC 0%, #F2F5FA 52%, #E9EFF8 100%);
 }
 .install-gate[hidden] { display: none; }
 .ig-card {
-  width: 100%; max-width: 384px; background: #fff; border: 1px solid var(--line);
-  border-radius: 26px; padding: 26px 20px 18px; text-align: center;
-  box-shadow: 0 26px 60px rgba(15, 27, 51, 0.18);
+  width: 100%; max-width: 372px; background: #fff; border: 1px solid #E7ECF5;
+  border-radius: 26px; padding: 28px 22px 18px; text-align: center;
+  box-shadow: 0 26px 60px rgba(15, 27, 51, 0.16);
 }
 .ig-logo {
-  display: block; width: 100%; max-width: 236px; height: auto;
-  margin: 2px auto 16px;
+  display: block; width: 100%; max-width: 164px; height: auto;
+  margin: 4px auto 20px;
 }
-.ig-card h1 { margin: 0 0 8px; font-size: 22px; line-height: 1.2; letter-spacing: -0.2px; color: var(--ink); }
-.ig-lead { margin: 0 0 18px; font-size: 14px; line-height: 1.55; color: var(--ink-soft); }
-.ig-btn { width: 100%; min-height: 54px; font-size: 16px; }
+.ig-card h1 {
+  margin: 0 0 9px; font-family: 'Poppins', system-ui, sans-serif; font-weight: 700;
+  font-size: 25px; line-height: 1.22; letter-spacing: -0.5px; color: var(--ink);
+  text-wrap: balance;
+}
+.ig-lead {
+  margin: 0 auto 22px; max-width: 30ch; font-size: 14px; font-weight: 400;
+  line-height: 1.7; letter-spacing: 0.1px; color: #58657D;
+}
+.ig-btn {
+  width: 100%; min-height: 54px; font-family: 'Poppins', system-ui, sans-serif;
+  font-weight: 600; font-size: 15px; letter-spacing: 0.2px; border-radius: 15px;
+}
 .ig-steps { text-align: left; margin: 4px 0 6px; }
-.ig-ol { margin: 0; padding-left: 20px; font-size: 14px; line-height: 1.6; color: var(--ink-soft); }
+.ig-ol { margin: 0; padding-left: 20px; font-size: 13.5px; line-height: 1.65; color: #58657D; }
 .ig-ol li { margin-bottom: 9px; }
 .ig-ol b { color: var(--ink); }
 .ig-share { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px;
   border: 1px solid var(--line); border-radius: 6px; font-size: 13px; color: var(--ink); vertical-align: -4px; }
 .ig-continue {
-  display: block; width: 100%; margin-top: 6px; padding: 12px 8px 6px;
-  background: none; border: 0; color: #66738B; font-size: 13px; text-decoration: underline;
+  display: block; width: 100%; margin: 12px 0 0; padding: 8px;
+  background: none; border: 0; color: #78849B; font-size: 12.5px; font-weight: 500;
+  letter-spacing: 0.1px; text-decoration: underline; text-underline-offset: 3px;
   font-family: inherit;
 }
