@@ -7700,10 +7700,8 @@ async function serve(request, env, ctx) {
         return res;
       };
       let path = url.pathname;
-      if (path === '/dashboard' || path === '/settings') path = '/dashboard.html';
+      if (path === '/dashboard') path = '/dashboard.html';
       if (path === '/field') path = '/field.html';
-      if (path === '/quotation') path = '/quotation.html';
-      if (path === '/gallery') path = '/gallery.html';
       let res = await follow(await get(path));
       if (res.status === 404 && path === '/') {
         res = await follow(await get('/index.html'));
