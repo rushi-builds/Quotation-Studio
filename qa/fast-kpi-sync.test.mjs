@@ -270,6 +270,9 @@ await test('Overview #homeBody renders multi-pillar Solar EPC Command Center (So
   assert.ok(text.includes('Studio AI & Live Alerts'), 'Includes Studio AI & Live Alerts module');
   assert.ok(text.includes('Waaree'), 'Renders PV module brands');
   assert.ok(text.includes('Sungrow'), 'Renders Inverter brands');
+  assert.ok(text.includes('Total quotations'), '2nd KPI card displays Total quotations');
+  const secondKpiNum = home.querySelectorAll('.kpi2 span b')[1];
+  assert.equal(secondKpiNum.textContent, '2', 'Total quotations KPI shows count 2 instead of dash');
   assert.ok(text.includes('9,876'), 'Preserves Indian-formatted quoted pipeline value');
   assert.ok(text.includes('Opened the quotation'), 'Preserves customer activity event labels');
   assert.ok(text.includes('SunGrid Corp'), 'Renders recent active project customer');
@@ -279,6 +282,87 @@ await test('Overview #homeBody renders multi-pillar Solar EPC Command Center (So
   assert.equal(w.document.getElementById('panel-amc').classList.contains('on'), true, 'Clicking Solar Sites & AMC tile opens AMC panel');
   home.querySelector('.cmd-tile[data-go="sales"]').click();
   assert.equal(w.document.getElementById('panel-sales').classList.contains('on'), true, 'Clicking Sales, Leads & Channels tile opens Sales panel');
+
+  dom.window.close();
+});
+
+await test('Quotation See Summary modal renders real customer, location, kWp, modules, inverter, rate & GST price', async () => {
+  const html = fs.readFileSync(path.join(ROOT, 'dashboard.html'), 'utf8');
+  const dom = new JSDOM(html, { url: 'http://localhost:8788/dashboard.html', pretendToBeVisual: true, runScripts: 'outside-only' });
+  const w = dom.window;
+  w.requestAnimationFrame = (cb) => setTimeout(() => cb(Date.now()), 0);
+  w.cancelAnimationFrame = () => {};
+  w.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
+  w.scrollTo = () => {};
+  if (w.HTMLElement && !w.HTMLElement.prototype.showModal) {
+    w.HTMLElement.prototype.showModal = function () { this.open = true; this.setAttribute('open', ''); };
+    w.HTMLElement.prototype.close = function () { this.open = false; this.removeAttribute('open'); };
+  }
+  w.fetch = async () => ({ status: 200, ok: true, headers: { get: () => 'application/json' }, text: async () => '{}' });
+  w.PlatformAPI = {
+    getStoredToken: () => 'tok',
+    setToken: () => {},
+    me: async () => ({ authenticated: true, user: { id: 'u1', email: 'owner@example.com', name: 'Owner', role: 'owner' } }),
+    listProposals: async () => ({ proposals: [] }),
+    listNotifications: async () => ({ unread: 0, notifications: [] }),
+    listTasks: async () => ({ tasks: [] }),
+    listActivity: async () => ({ activity: [] }),
+    reportSummary: async () => ({ value: { quotedSum: 0, proposalsWithValue: 0 }, engagement: {} }),
+    health: async () => ({ ok: true }),
+    syncState: async () => ({ serverTime: 1, scopes: {} }),
+  };
+
+  w.eval(fs.readFileSync(path.join(ROOT, 'assets/js/dashboard.js'), 'utf8'));
+  w.eval(fs.readFileSync(path.join(ROOT, 'assets/js/pulse/quote-summary.js'), 'utf8'));
+  await new Promise((r) => setTimeout(r, 40));
+
+  w.QSDash.setProposals([
+    {
+      id: 'p_real',
+      status: 'sent',
+      customer: 'SunGrid Corp',
+      capacity: '50',
+      ref: 'KTM-501',
+      version: '1.2',
+      updatedAt: '2026-11-30T10:00:00Z',
+      form: {
+        custName: 'SunGrid Corp',
+        custAddress: 'Chakan MIDC, Pune',
+        customerType: 'commercial',
+        capacity: '50',
+        moduleMake: 'Waaree',
+        moduleModel: 'TOPCon 580',
+        moduleWattage: '580',
+        moduleTech: 'TOPCon Bifacial',
+        inverterMake: 'Sungrow',
+        inverterModel: 'SG50CX-P2',
+        inverterKw: '50',
+        mountMake: 'Hot-Dip GI',
+        roofType: 'Industrial Shed',
+        cableMake: 'Polycab',
+        costPerWp: '46.5',
+        gstPercent: '8.9'
+      }
+    }
+  ]);
+  await new Promise((r) => setTimeout(r, 30));
+
+  // Table SOLAR EPC cell populates with real gross price (50 * 46500 * 1.089 = 25,31,925)
+  const priceCell = w.document.querySelector('#propTableBody .qs-list-price');
+  assert.ok(priceCell && priceCell.textContent.includes('25,31,925'), 'Quotations table SOLAR EPC column shows ₹25,31,925');
+
+  // Opening See summary renders modules, customer, location, kWp, rate & price
+  w.QuoteSummary.open('p_real');
+  const modalText = w.document.getElementById('qsInsights').textContent;
+  assert.ok(modalText.includes('SunGrid Corp'), 'Summary shows customer name');
+  assert.ok(modalText.includes('Chakan MIDC, Pune'), 'Summary shows customer site location');
+  assert.ok(modalText.includes('50'), 'Summary shows kWp capacity');
+  assert.ok(modalText.includes('Waaree · TOPCon 580'), 'Summary shows selected PV module make & model');
+  assert.ok(modalText.includes('580 Wp · TOPCon Bifacial'), 'Summary shows module wattage & tech');
+  assert.ok(modalText.includes('87 Nos'), 'Summary shows calculated module count (87 Nos)');
+  assert.ok(modalText.includes('Sungrow · SG50CX-P2'), 'Summary shows selected inverter make & model');
+  assert.ok(modalText.includes('₹46.50'), 'Summary shows quoted ₹/Wp rate');
+  assert.ok(modalText.includes('25,31,925'), 'Summary shows total Solar EPC incl. GST');
 
   dom.window.close();
 });

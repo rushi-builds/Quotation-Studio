@@ -7486,6 +7486,61 @@ html[data-theme="dark"] .cmd-due-pill.late { color: #fca5a5; }
   }
 }
 
+/* ==========================================================================
+   Quotation Summary Modal (#qsInsights) & Table Price Cell Enhancements
+   ========================================================================== */
+.qs-list-price strong {
+  display: block;
+  font-weight: 600;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.qs-insights .qs-sample.is-live {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  background: transparent;
+  color: #047857;
+  font-weight: 600;
+}
+html[data-theme="dark"] .qs-insights .qs-sample.is-live {
+  color: #6ee7b7;
+}
+.qs-open-studio-btn {
+  appearance: none;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+  border-radius: 8px;
+  padding: 5px 11px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.15s ease, transform 0.15s ease;
+}
+.qs-open-studio-btn:hover {
+  border-color: var(--primary);
+  transform: translateY(-1px);
+}
+.qs-insights .qs-kpi > strong.qs-kpi-text {
+  font-size: 20px;
+  line-height: 1.25;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.qs-insights .qs-scope-row.is-total-row {
+  border-top: 1px dashed var(--line);
+  margin-top: 2px;
+  padding-top: 14px;
+}
+.qs-insights .qs-scope-row.is-total-row > span {
+  font-weight: 700;
+  color: var(--primary);
+}
+
 
 
 

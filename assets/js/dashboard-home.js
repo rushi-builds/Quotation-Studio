@@ -119,12 +119,21 @@
     const eng = (X.report && X.report.engagement) || {};
     const quoted = reportValue && reportValue.quotedSum;
     const priced = (reportValue && reportValue.proposalsWithValue) || 0;
+    const acceptedCount = P.filter((p) => p.status === 'accepted').length;
+    const totalQuotes = P.length || (X.report && X.report.proposals && X.report.proposals.total) || priced || 0;
+    const quoteHint = failures.has('report')
+      ? 'Unable to load'
+      : X.report?.pricingRestricted
+        ? (active.length + ' active · ' + acceptedCount + ' accepted')
+        : (priced && Number.isFinite(Number(quoted))
+          ? (active.length + ' active · ' + inr(Number(quoted)) + ' quoted')
+          : (active.length + ' active · ' + acceptedCount + ' accepted'));
     const signalTotal = Number(eng.linkOpens || 0) + Number(eng.pdfDownloadRequests || 0) + Number(eng.surveyRequests || 0) + waiting.length;
     const alertTotal = failures.has('tasks') ? '—' : (dueToday.length + overdue.length + amcOverdueVisits);
 
     const kpis =
       kpi(SOLAR_ICON.fleet, 'c-emerald', 'Solar fleet & AMC sites', amcTotalSites > 0 ? amcTotalSites : active.length, amcTotalSites > 0 ? (amcActiveSites + ' active AMC' + (amcFleetKw > 0 ? ' · ' + Math.round(amcFleetKw) + ' kWp fleet' : ' · O&M tracked')) : (P.length + ' solar projects in workspace'), go('go', 'amc')) +
-      kpi(ICON.reports, 'c-violet', 'Commercial pipeline', failures.has('report') ? '—' : priced && Number.isFinite(Number(quoted)) ? inr(Number(quoted)) : '—', failures.has('report') ? 'Unable to load' : X.report?.pricingRestricted ? 'Restricted · request pricing access' : (active.length + ' active · ' + priced + ' priced proposals'), go('go', 'reports')) +
+      kpi(ICON.proposals, 'c-violet', 'Total quotations', failures.has('report') && !P.length ? '—' : totalQuotes, quoteHint, go('go', 'proposals')) +
       kpi(SOLAR_ICON.megaphone, 'c-blue', 'Sales & customer reach', failures.has('report') ? waiting.length : signalTotal, (eng.surveyRequests || 0) + ' surveys · ' + (eng.linkOpens || 0) + ' portal opens · ' + waiting.length + ' sent', go('go', 'sales')) +
       kpi(SOLAR_ICON.radar, 'c-amber', 'Live alerts & queue', alertTotal, failures.has('tasks') ? 'Unable to load' : (overdue.length + ' overdue tasks · ' + amcOverdueVisits + ' overdue site visits'), go('tasks', 'today'));
 
