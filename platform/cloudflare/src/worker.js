@@ -4231,6 +4231,7 @@ async function handleApi(request, env, url, ctx) {
             }
             excelCfg.lastCheckedAt = nowISO();
             if (remoteMeta.fileName) excelCfg.lastRemoteName = remoteMeta.fileName;
+            if (remoteMeta.mimeType) excelCfg.remoteMimeType = remoteMeta.mimeType;
             if (latestRemoteCheck) excelCfg.lastRemoteSeenChecksum = latestRemoteCheck;
             await saveAmcExcelConfig(db, excelCfg);
           } catch (e) {
@@ -4254,10 +4255,9 @@ async function handleApi(request, env, url, ctx) {
       }
       const writablePush = Boolean(env && env.GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON && String(env.GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON).trim());
       const driveEditUrl = excelCfg.fileId
-        ? (excelCfg.sourceType === 'gsheet'
-          ? 'https://docs.google.com/spreadsheets/d/' + excelCfg.fileId + '/edit'
-          : 'https://drive.google.com/file/d/' + excelCfg.fileId + '/view')
+        ? ('https://docs.google.com/spreadsheets/d/' + excelCfg.fileId + '/edit')
         : '';
+      const isGoogleSheet = excelCfg.sourceType === 'gsheet' || excelCfg.remoteMimeType === 'application/vnd.google-apps.spreadsheet';
       return {
         sites,
         siteMap,
@@ -4275,6 +4275,8 @@ async function handleApi(request, env, url, ctx) {
           disconnected: Boolean(excelCfg.disconnected),
           writablePush,
           sourceType: excelCfg.sourceType || 'none',
+          mimeType: excelCfg.remoteMimeType || '',
+          isGoogleSheet,
           fileId: excelCfg.fileId || '',
           fileName: excelCfg.fileName || excelCfg.lastRemoteName || '',
           sourceUrl: excelCfg.sourceUrl || driveEditUrl,
@@ -4325,12 +4327,15 @@ async function handleApi(request, env, url, ctx) {
         updatedAt: t.updated_at || '',
         lastByName: t.updated_by_name || ''
       }));
+      const effectivePlanCfg = mergeOpts.isManualImport
+        ? Object.assign({}, cfg || {}, { isManualImport: true })
+        : (cfg || {});
       const plan = planAmcTwoWayMerge({
         existingSites,
         existingTasks,
         remoteParsed: remoteParsed || { sites: [], tasks: [] },
         members: teamRows,
-        config: cfg || {},
+        config: effectivePlanCfg,
         mode: mergeOpts.mode || 'two_way',
         remoteModifiedTime: mergeOpts.remoteModifiedTime || '',
         nowIso: ts
@@ -4459,6 +4464,10 @@ async function handleApi(request, env, url, ctx) {
       }
       const syncMode = String(opts.mode || 'two_way').toLowerCase();
       const syncStartIso = nowISO();
+      if (!opts.skipSaveIfNewer) {
+        cfg.lastManualSyncStartAt = syncStartIso;
+        await saveAmcExcelConfig(db, cfg);
+      }
       let pulled;
       try {
         pulled = await fetchAmcRemoteWorkbook(cfg, env, { fetch: fetchImpl });
@@ -4469,7 +4478,8 @@ async function handleApi(request, env, url, ctx) {
       }
       if (opts.skipSaveIfNewer) {
         const freshCheck = await loadAmcExcelConfig(db, env);
-        if (freshCheck.lastSyncedAt && freshCheck.lastSyncedAt > syncStartIso) {
+        if ((freshCheck.lastSyncedAt && freshCheck.lastSyncedAt > syncStartIso) ||
+            (freshCheck.lastManualSyncStartAt && freshCheck.lastManualSyncStartAt > syncStartIso)) {
           const skipBundle = await loadAmcBundle();
           return { ok: true, skippedStale: true, added: 0, updated: 0, tasksAdded: 0, tasksUpdated: 0, pushed: false, sites: skipBundle.sites, tasks: skipBundle.tasks, auditLogs: skipBundle.auditLogs, summary: skipBundle.summary, excelSync: skipBundle.excelSync };
         }
@@ -4483,6 +4493,14 @@ async function handleApi(request, env, url, ctx) {
             mode: syncMode,
             remoteModifiedTime: pulled.modifiedTime || ''
           });
+      if (opts.skipSaveIfNewer) {
+        const prePushCfg = await loadAmcExcelConfig(db, env);
+        if ((prePushCfg.lastSyncedAt && prePushCfg.lastSyncedAt > syncStartIso) ||
+            (prePushCfg.lastManualSyncStartAt && prePushCfg.lastManualSyncStartAt > syncStartIso)) {
+          const skipBundle = await loadAmcBundle();
+          return { ok: true, skippedStale: true, added: merged.added, updated: merged.updated, tasksAdded: merged.tasksAdded, tasksUpdated: merged.tasksUpdated, pushed: false, sites: skipBundle.sites, tasks: skipBundle.tasks, auditLogs: skipBundle.auditLogs, summary: skipBundle.summary, excelSync: skipBundle.excelSync };
+        }
+      }
       const bundleAfterPull = await loadAmcBundle();
       const partsSummary = [
         merged.added ? ('+' + merged.added + ' sites') : '',
@@ -4490,7 +4508,9 @@ async function handleApi(request, env, url, ctx) {
         merged.tasksAdded ? ('+' + merged.tasksAdded + ' tasks') : '',
         merged.tasksUpdated ? ('~' + merged.tasksUpdated + ' tasks') : ''
       ].filter(Boolean).join(', ') || (syncMode === 'push' ? 'Dashboard state pushed' : 'All records aligned');
-      const syncAuditTitle = syncMode === 'push' ? 'AMC Excel Push' : (syncMode === 'pull' ? 'AMC Dashboard Pull' : 'AMC Two-Way Sync');
+      const syncAuditTitle = opts.autoReason
+        ? (syncMode === 'pull' ? 'AMC Auto-Pull' : 'AMC Auto-Sync')
+        : (syncMode === 'push' ? 'AMC Excel Push' : (syncMode === 'pull' ? 'AMC Dashboard Pull' : 'AMC Two-Way Sync'));
       const prospectiveAudit = {
         id: 0,
         at: nowISO(),
@@ -4518,10 +4538,6 @@ async function handleApi(request, env, url, ctx) {
       const pushErrMsg = pushFailed ? describeAmcPushError(pushRes.reason) : '';
       const ts = nowISO();
       const latestCfg = await loadAmcExcelConfig(db, env);
-      if (opts.skipSaveIfNewer && latestCfg.lastSyncedAt && latestCfg.lastSyncedAt > syncStartIso) {
-        const skipBundle = await loadAmcBundle();
-        return { ok: true, skippedStale: true, added: merged.added, updated: merged.updated, tasksAdded: merged.tasksAdded, tasksUpdated: merged.tasksUpdated, pushed: Boolean(pushRes.pushed), sites: skipBundle.sites, tasks: skipBundle.tasks, auditLogs: skipBundle.auditLogs, summary: skipBundle.summary, excelSync: skipBundle.excelSync };
-      }
 
       if (pushFailed) {
         latestCfg.lastError = pushErrMsg;
@@ -4546,6 +4562,7 @@ async function handleApi(request, env, url, ctx) {
       latestCfg.sourceUrl = cfg.sourceUrl;
       latestCfg.disconnected = false;
       latestCfg.fileName = pulled.fileName || latestCfg.fileName || DEFAULT_AMC_DRIVE_FILE_NAME;
+      latestCfg.remoteMimeType = pushRes.mimeType || pulled.mimeType || latestCfg.remoteMimeType || '';
       latestCfg.lastCheckedAt = ts;
       if (!pushFailed) {
         latestCfg.lastSyncedAt = ts;
@@ -4559,7 +4576,7 @@ async function handleApi(request, env, url, ctx) {
         latestCfg.lastRemoteModifiedAt = pushRes.modifiedTime || pulled.modifiedTime || '';
         latestCfg.lastSyncedSiteSnapshot = snaps.siteSnapshot;
         latestCfg.lastSyncedTaskSnapshot = snaps.taskSnapshot;
-        latestCfg.lastError = '';
+        if (syncMode !== 'pull' || !hadLocalChanges) latestCfg.lastError = '';
       }
       latestCfg.lastSyncSummary = summaryText;
       await saveAmcExcelConfig(db, latestCfg);
@@ -4586,19 +4603,101 @@ async function handleApi(request, env, url, ctx) {
       };
     }
 
+    async function syncAmcAutoIfNeeded(opts = {}) {
+      const forceCheck = Boolean(opts.forceCheck);
+      const maxAgeMs = Number.isFinite(opts.maxAgeMs) ? opts.maxAgeMs : 10000;
+      const fetchImpl = opts.fetchImpl || (env && env.AMC_SYNC_FETCH) || fetch;
+      await ensureAmcSeeded(db, user.name);
+      const cfg = await loadAmcExcelConfig(db, env);
+      if (!cfg.configured || cfg.disconnected || !cfg.fileId) return { checked: false, autoPulled: false };
+      const hasMock = Boolean(env && env.AMC_SYNC_FETCH);
+      const hasSA = Boolean(env && env.GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON && String(env.GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON).trim());
+      if (!hasMock && !hasSA) return { checked: false, autoPulled: false };
+      const lastCheckedMs = cfg.lastCheckedAt ? Date.parse(cfg.lastCheckedAt) : 0;
+      if (!forceCheck && lastCheckedMs && (Date.now() - lastCheckedMs) < maxAgeMs) {
+        return { checked: false, autoPulled: false };
+      }
+      let remoteMeta;
+      try {
+        remoteMeta = await fetchAmcRemoteWorkbook(cfg, env, { fetch: fetchImpl, metaOnly: true });
+      } catch (e) {
+        try {
+          const errCfg = await loadAmcExcelConfig(db, env);
+          errCfg.lastCheckedAt = nowISO();
+          errCfg.lastError = (e && (e.message || e.code)) || 'Could not reach Google Drive.';
+          await saveAmcExcelConfig(db, errCfg);
+        } catch (_) {}
+        return { checked: true, autoPulled: false, error: (e && (e.code || e.message)) || 'REMOTE_CHECK_FAILED' };
+      }
+      const latestRemoteCheck = remoteMeta.remoteChecksum || '';
+      const metaModified = remoteMeta.modifiedTime || '';
+      const isRemoteAhead = Boolean(
+        (cfg.lastRemoteChecksum && latestRemoteCheck && latestRemoteCheck !== cfg.lastRemoteChecksum) ||
+        (metaModified && cfg.lastRemoteModifiedAt && metaModified !== cfg.lastRemoteModifiedAt) ||
+        (cfg.lastRemoteSeenChecksum && cfg.lastRemoteChecksum && cfg.lastRemoteSeenChecksum !== cfg.lastRemoteChecksum) ||
+        (!cfg.lastSyncedAt && (latestRemoteCheck || metaModified))
+      );
+      cfg.lastCheckedAt = nowISO();
+      if (remoteMeta.fileName) cfg.lastRemoteName = remoteMeta.fileName;
+      if (remoteMeta.mimeType) cfg.remoteMimeType = remoteMeta.mimeType;
+      if (latestRemoteCheck) cfg.lastRemoteSeenChecksum = latestRemoteCheck;
+      await saveAmcExcelConfig(db, cfg);
+      if (!isRemoteAhead) return { checked: true, autoPulled: false };
+
+      const preBundle = await loadAmcBundle();
+      const hasLocalEdits = Boolean(cfg.lastSyncedFingerprint && preBundle.currentFingerprint !== cfg.lastSyncedFingerprint)
+        || Boolean((cfg.deletedSiteKeys || []).length || (cfg.deletedTaskIds || []).length)
+        || (!cfg.lastSyncedAt && preBundle.sites.some((s) => {
+          const by = String(s.updatedBy || '').trim().toLowerCase();
+          return by && by !== 'system' && by !== 'seed';
+        }))
+        || (!cfg.lastSyncedAt && (preBundle.tasks.length > 0 || preBundle.workEntries.length > 0));
+      const autoMode = hasLocalEdits ? 'two_way' : 'pull';
+      try {
+        const res = await executeAmcTwoWaySync({
+          mode: autoMode,
+          quietLog: true,
+          skipSaveIfNewer: true,
+          fetchImpl,
+          autoReason: autoMode === 'pull' ? 'auto.pull' : 'auto.two_way'
+        });
+        const changedCount = (res.added || 0) + (res.updated || 0) + (res.tasksAdded || 0) + (res.tasksUpdated || 0);
+        return {
+          checked: true,
+          autoPulled: Boolean(!res.skippedStale && changedCount > 0),
+          changedCount,
+          mode: autoMode,
+          summary: (res.excelSync && res.excelSync.lastSyncSummary) || ''
+        };
+      } catch (err) {
+        return { checked: true, autoPulled: false, error: (err && err.message) || 'Auto-sync failed' };
+      }
+    }
+
     function scheduleAmcAutoPush(reason) {
-      if (!env || !env.GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON) return;
+      if (!env || (!env.GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON && !env.AMC_SYNC_FETCH)) return;
       if (!ctx || typeof ctx.waitUntil !== 'function') return;
       ctx.waitUntil((async () => {
         try {
           const cfg = await loadAmcExcelConfig(db, env);
           if (!cfg.configured || cfg.disconnected || !cfg.fileId) return;
-          await executeAmcTwoWaySync({ quietLog: true, skipSaveIfNewer: true, reason });
-        } catch (_) {}
+          await executeAmcTwoWaySync({ quietLog: true, skipSaveIfNewer: true, autoReason: reason, reason });
+        } catch (err) {
+          try {
+            const cur = await loadAmcExcelConfig(db, env);
+            cur.lastCheckedAt = nowISO();
+            cur.lastError = (err && err.message) || 'Auto-push to Google Drive failed.';
+            await saveAmcExcelConfig(db, cur);
+            await touchSyncState(db, 'amc');
+          } catch (_) {}
+        }
       })());
     }
 
     if (parts[0] === 'amc' && parts.length === 1 && method === 'GET') {
+      if (url.searchParams.get('skipSync') !== '1') {
+        await syncAmcAutoIfNeeded({ forceCheck: url.searchParams.get('fresh') === '1', maxAgeMs: 10000 });
+      }
       const bundle = await loadAmcBundle();
       const statusQ = String(url.searchParams.get('status') || '').trim();
       const amcQ = String(url.searchParams.get('amc') || '').trim();
@@ -4693,8 +4792,18 @@ async function handleApi(request, env, url, ctx) {
 
     if (parts[0] === 'amc' && parts[1] === 'excel' && parts[2] === 'status' && method === 'GET') {
       const checkRemote = url.searchParams.get('fresh') === '1';
-      const bundle = await loadAmcBundle({ checkRemote });
-      return json({ excelSync: bundle.excelSync, summary: bundle.summary });
+      let autoPullRes = { checked: false, autoPulled: false };
+      if (checkRemote && url.searchParams.get('autoPull') !== '0') {
+        autoPullRes = await syncAmcAutoIfNeeded({ forceCheck: true });
+      }
+      const bundle = await loadAmcBundle({ checkRemote: checkRemote && !autoPullRes.checked });
+      return json({
+        excelSync: bundle.excelSync,
+        summary: bundle.summary,
+        autoPulled: Boolean(autoPullRes.autoPulled),
+        autoPulledSummary: autoPullRes.summary || '',
+        autoPullChangedCount: autoPullRes.changedCount || 0
+      });
     }
 
     if (parts[0] === 'amc' && parts[1] === 'excel' && parts[2] === 'config' && method === 'PUT') {
@@ -4703,6 +4812,7 @@ async function handleApi(request, env, url, ctx) {
       const body = await readBody(request);
       const current = await loadAmcExcelConfig(db, env);
       if (body.reconnectDefault === true) {
+        const fileChanged = current.fileId && current.fileId !== DEFAULT_AMC_DRIVE_FILE_ID;
         const reconnected = resolveEffectiveAmcExcelConfig({
           ...current,
           fileId: '',
@@ -4711,11 +4821,21 @@ async function handleApi(request, env, url, ctx) {
           fileName: '',
           disconnected: false,
           customOverride: false,
+          ...(fileChanged ? {
+            lastSyncedAt: '',
+            lastRemoteChecksum: '',
+            lastRemoteSeenChecksum: '',
+            lastRemoteModifiedAt: '',
+            lastSyncedSiteSnapshot: {},
+            lastSyncedTaskSnapshot: {},
+            lastError: ''
+          } : {}),
           lastCheckedAt: nowISO()
         }, env);
         await saveAmcExcelConfig(db, reconnected);
         await recordAmcAudit(db, user, 'excel.connected', 'AMC Excel Sync', 'Re-connected default Google Drive workbook', reconnected.fileName || reconnected.fileId);
         await touchSyncState(db, 'amc');
+        if (body.checkNow === true) await syncAmcAutoIfNeeded({ forceCheck: true });
         const bundle = await loadAmcBundle({ checkRemote: body.checkNow === true });
         return json({ ok: true, excelSync: bundle.excelSync, config: reconnected });
       }
@@ -4724,7 +4844,9 @@ async function handleApi(request, env, url, ctx) {
           fileId: '', sourceType: 'none', sourceUrl: '', fileName: '',
           disconnected: true, customOverride: false,
           lastSyncedAt: '', lastExportedAt: current.lastExportedAt || '', lastCheckedAt: nowISO(),
-          lastSyncedFingerprint: '', lastRemoteChecksum: '', lastRemoteModifiedAt: '', lastSyncSummary: 'Disconnected'
+          lastSyncedFingerprint: '', lastRemoteChecksum: '', lastRemoteSeenChecksum: '', lastRemoteModifiedAt: '',
+          lastSyncedSiteSnapshot: {}, lastSyncedTaskSnapshot: {}, lastError: '',
+          lastSyncSummary: 'Disconnected'
         });
         await recordAmcAudit(db, user, 'excel.disconnected', 'AMC Excel Sync', 'Disconnected external AMC Excel / Google Sheet', '');
         const bundle = await loadAmcBundle();
@@ -4736,13 +4858,24 @@ async function handleApi(request, env, url, ctx) {
       } catch (e) {
         return json({ error: 'Paste a valid Google Sheets link, Google Drive file link, or Drive File ID.' }, 400);
       }
+      const fileChanged = current.fileId && current.fileId !== src.fileId;
       const next = Object.assign({}, current, {
         fileId: src.fileId,
         sourceType: src.sourceType,
         sourceUrl: src.sourceUrl,
         disconnected: false,
         customOverride: src.fileId !== DEFAULT_AMC_DRIVE_FILE_ID,
-        fileName: String(body.fileName || current.fileName || '').trim().slice(0, 140),
+        fileName: fileChanged ? String(body.fileName || '').trim().slice(0, 140) : String(body.fileName || current.fileName || '').trim().slice(0, 140),
+        ...(fileChanged ? {
+          lastSyncedAt: '',
+          lastRemoteChecksum: '',
+          lastRemoteSeenChecksum: '',
+          lastRemoteModifiedAt: '',
+          remoteMimeType: '',
+          lastSyncedSiteSnapshot: {},
+          lastSyncedTaskSnapshot: {},
+          lastError: ''
+        } : {}),
         lastCheckedAt: nowISO()
       });
       await saveAmcExcelConfig(db, next);
@@ -4763,8 +4896,13 @@ async function handleApi(request, env, url, ctx) {
       });
       const ts = nowISO();
       const cfg = await loadAmcExcelConfig(db, env);
+      const exportSnaps = buildAmcSnapshotMap({ sites: bundle.sites, tasks: bundle.tasks });
       cfg.lastExportedAt = ts;
-      cfg.lastSyncedFingerprint = bundle.currentFingerprint;
+      cfg.lastExportedSiteSnapshot = exportSnaps.siteSnapshot;
+      cfg.lastExportedTaskSnapshot = exportSnaps.taskSnapshot;
+      if (!cfg.configured || !cfg.fileId) {
+        cfg.lastSyncedFingerprint = bundle.currentFingerprint;
+      }
       await saveAmcExcelConfig(db, cfg);
       await recordAmcAudit(db, user, 'excel.exported', 'AMC Excel Backup', 'Downloaded 6-sheet AMC Excel workbook (' + bundle.sites.length + ' sites)', '');
       return new Response(bytes, {
@@ -4807,13 +4945,16 @@ async function handleApi(request, env, url, ctx) {
         return json({ error: 'Could not read Excel sheet. Make sure it has Site Name / Site / Customer columns.' }, 400);
       }
       const cfg = await loadAmcExcelConfig(db, env);
-      const merged = await mergeImportedAmcBundle(parsed, 'Excel upload: ' + fileName, cfg);
+      const merged = await mergeImportedAmcBundle(parsed, 'Excel upload: ' + fileName, cfg, { isManualImport: true });
       const bundle = await loadAmcBundle();
-      cfg.lastSyncedAt = nowISO();
-      cfg.lastSyncedFingerprint = bundle.currentFingerprint;
-      const snaps = buildAmcSnapshotMap({ sites: bundle.sites, tasks: bundle.tasks });
-      cfg.lastSyncedSiteSnapshot = snaps.siteSnapshot;
-      cfg.lastSyncedTaskSnapshot = snaps.taskSnapshot;
+      const willAutoPush = Boolean(cfg.configured && !cfg.disconnected && cfg.fileId && ((env && env.GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON) || (env && env.AMC_SYNC_FETCH)));
+      if (!willAutoPush) {
+        cfg.lastSyncedAt = nowISO();
+        cfg.lastSyncedFingerprint = bundle.currentFingerprint;
+        const snaps = buildAmcSnapshotMap({ sites: bundle.sites, tasks: bundle.tasks });
+        cfg.lastSyncedSiteSnapshot = snaps.siteSnapshot;
+        cfg.lastSyncedTaskSnapshot = snaps.taskSnapshot;
+      }
       cfg.lastSyncSummary = 'Imported ' + fileName + ': +' + merged.added + ' added, ~' + merged.updated + ' updated';
       await saveAmcExcelConfig(db, cfg);
       await recordAmcAudit(db, user, 'excel.imported', 'AMC Excel Import', cfg.lastSyncSummary, parsed.sheetName || '');

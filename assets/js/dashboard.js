@@ -3980,6 +3980,7 @@
   let amcWorkbookReturnPending = false;
   let amcLastRemoteCheckAt = 0;
   let amcPostMutationTimer = null;
+  let amcPostMutationAttempt = 0;
   let amcNextManual = false;
 
   const AMC_STATUS_LABELS = {
@@ -4305,6 +4306,7 @@
       if (sync.configured && wbUrl) {
         modalDriveLink.href = wbUrl;
         modalDriveLink.hidden = false;
+        modalDriveLink.textContent = sync.isGoogleSheet ? 'Open Google Sheet ↗' : 'Open in Drive ↗';
       } else {
         modalDriveLink.removeAttribute('href');
         modalDriveLink.hidden = true;
@@ -4805,6 +4807,10 @@
       const st = await api.getAmcExcelStatus(true);
       amcLastRemoteCheckAt = Date.now();
       if (st && st.excelSync) amcExcelSync = st.excelSync;
+      if (st && st.autoPulled) {
+        await refreshAmcPanel(true);
+        if (st.autoPulledSummary) toast('Auto-synced from Excel: ' + st.autoPulledSummary, 'ok');
+      }
       return amcExcelSync;
     } catch (_) {
       return null;
@@ -4814,21 +4820,29 @@
     }
   }
 
-  function scheduleAmcPostMutationRefresh() {
+  function scheduleAmcPostMutationRefresh(resetAttempts = false) {
+    if (resetAttempts) amcPostMutationAttempt = 0;
     if (amcPostMutationTimer) clearTimeout(amcPostMutationTimer);
-    amcPostMutationTimer = setTimeout(() => {
+    const delayMs = amcPostMutationAttempt === 0 ? 2500 : 4500;
+    amcPostMutationTimer = setTimeout(async () => {
       amcPostMutationTimer = null;
-      if (!document.hidden && $('panel-amc')?.classList.contains('on')) {
-        checkAmcExcelStatus(true);
+      if (document.hidden || !$('panel-amc')?.classList.contains('on')) return;
+      amcPostMutationAttempt += 1;
+      const st = await checkAmcExcelStatus(true);
+      if (st && st.dashboardChanged && !st.lastError && amcPostMutationAttempt < 2) {
+        scheduleAmcPostMutationRefresh(false);
+      } else {
+        amcPostMutationAttempt = 0;
       }
-    }, 2600);
+    }, delayMs);
   }
 
-  async function refreshAmcPanel(skipAutoCheck = false) {
+  async function refreshAmcPanel(skipAutoCheck = false, opts = {}) {
     const body = $('amcTableBody');
     const reqId = ++amcLoadReq;
     try {
-      const r = await api.listAmc();
+      const listParams = (opts && opts.fresh) ? { fresh: true } : (skipAutoCheck ? { skipSync: '1' } : {});
+      const r = await api.listAmc(listParams);
       if (reqId !== amcLoadReq) return;
       amcContracts = Array.isArray(r && r.contracts) ? r.contracts : [];
       amcTasks = Array.isArray(r && r.tasks) ? r.tasks : [];
@@ -4851,9 +4865,10 @@
       renderAmcTasks();
       renderAmcOverview();
       renderAmcReportsAndAudit();
+      if (amcExcelSync && !amcExcelSync.dashboardChanged) amcPostMutationAttempt = 0;
       if (!skipAutoCheck && amcExcelSync && amcExcelSync.configured) {
         checkAmcExcelStatus(false);
-        if (amcExcelSync.dashboardChanged) scheduleAmcPostMutationRefresh();
+        if (amcExcelSync.dashboardChanged && !amcExcelSync.lastError) scheduleAmcPostMutationRefresh(true);
       }
     } catch (err) {
       if (reqId !== amcLoadReq) return;
@@ -5434,7 +5449,7 @@
     });
     $('btnAmcAdd')?.addEventListener('click', () => openAmcDialog(null));
     $('btnAmcAssignTask')?.addEventListener('click', () => openAmcTaskDialog(null, ''));
-    $('btnAmcRefresh')?.addEventListener('click', refreshAmcPanel);
+    $('btnAmcRefresh')?.addEventListener('click', () => refreshAmcPanel(false, { fresh: true }));
     $('btnAmcExcelSync')?.addEventListener('click', openAmcExcelDialog);
     $('btnAmcBannerConfig')?.addEventListener('click', openAmcExcelDialog);
     $('amcClose')?.addEventListener('click', () => closeDialog('amcDialog'));
@@ -5713,8 +5728,10 @@
         const base64 = amcBase64FromBuffer(buf);
         const res = await api.importAmcExcel({ fileName: file.name, base64 });
         if (res && res.excelSync) amcExcelSync = res.excelSync;
-        toast((res && res.summary) || 'AMC Excel imported', 'ok');
-        if ($('amcExcelMsg')) $('amcExcelMsg').textContent = (res && res.summary) || 'Imported successfully.';
+        const summaryMsg = (res && res.excelSync && res.excelSync.lastSyncSummary)
+          || ('Imported ' + file.name + ': +' + ((res && res.added) || 0) + ' added, ~' + ((res && res.updated) || 0) + ' updated');
+        toast(summaryMsg, 'ok');
+        if ($('amcExcelMsg')) $('amcExcelMsg').textContent = summaryMsg;
         await refreshAmcPanel();
       } catch (err) {
         if ($('amcExcelMsg')) $('amcExcelMsg').textContent = err.message || 'Import failed';
@@ -6539,8 +6556,11 @@
         if (tokens[k] && tokens[k] !== lastSyncTokens[k]) changed.push(k);
       });
       lastSyncTokens = Object.assign({}, tokens);
-      if (!changed.length) return;
+      const amcChangedLocally = changed.includes('amc');
       for (const scope of changed) await applySyncScope(scope, true);
+      if (!amcChangedLocally && $('panel-amc')?.classList.contains('on') && amcExcelSync && amcExcelSync.configured && !amcSyncInFlight && (Date.now() - amcLastRemoteCheckAt >= 12000)) {
+        checkAmcExcelStatus(false);
+      }
     } catch (err) {
       if (err && err.status === 401) {
         setAuthMode('login');
