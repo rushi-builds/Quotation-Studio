@@ -1338,3 +1338,191 @@ export async function uploadFieldPhotoToDrive(dataUrl, meta = {}, env = {}, opti
     folder: folder.name || PHOTO_FOLDER_NAME
   };
 }
+
+/* -------------------------------------------------------------------------
+   Full data backup into the company Drive.
+
+   The live database stays in D1 — that is what every screen reads, and it is
+   the only place that can answer a query. This is the office's own copy of all
+   of it, in the same Drive they already open: one folder `KTM Backups`, one
+   workbook with a sheet per table, plus the same data as JSON so it can be
+   restored or inspected without Excel.
+
+   Sensitive rows (session tokens, password reset codes, TOTP secrets, throttles)
+   are never exported; the caller decides which tables and columns travel.
+   ------------------------------------------------------------------------- */
+const BACKUP_FOLDER_NAME = "KTM Backups";
+const XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+
+async function resolveBackupFolder(env, fetchImpl, token) {
+  const explicit = driveId(env && env.GOOGLE_DRIVE_BACKUP_FOLDER_ID);
+  if (explicit) return { id: explicit, name: BACKUP_FOLDER_NAME, created: false };
+  const root = amcRootFolderId(env);
+  if (!root) return null;
+  const cacheKey = "backup-folder::" + root;
+  const cached = driveCache.get(cacheKey);
+  if (cached) return cached;
+  const existing = await driveFind(fetchImpl, token, BACKUP_FOLDER_NAME, "application/vnd.google-apps.folder", root);
+  const folder = existing || await driveCreate(fetchImpl, token, BACKUP_FOLDER_NAME, "application/vnd.google-apps.folder", root);
+  driveCache.set(cacheKey, folder);
+  return folder;
+}
+
+function backupStamp(when) {
+  const d = when ? new Date(when) : new Date();
+  const t = Number.isNaN(d.getTime()) ? new Date() : d;
+  const pad = (n) => String(n).padStart(2, "0");
+  return t.getUTCFullYear() + "-" + pad(t.getUTCMonth() + 1) + "-" + pad(t.getUTCDate()) +
+    "_" + pad(t.getUTCHours()) + pad(t.getUTCMinutes());
+}
+function backupSheetName(name) {
+  return String(name || "table").replace(/[\\/?*\[\]:]/g, "-").slice(0, 31) || "table";
+}
+function backupCellValue(value) {
+  if (value == null) return "";
+  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") return value;
+  if (value instanceof ArrayBuffer) return "<binary " + value.byteLength + " bytes>";
+  if (Array.isArray(value) || ArrayBuffer.isView(value)) return "<binary " + (value.byteLength || value.length) + " bytes>";
+  try { return JSON.stringify(value); } catch (_) { return String(value); }
+}
+
+/** One workbook, one sheet per table, plus a "_Read me" sheet that lists the
+ *  tables and how many rows each one held when the copy was taken. */
+export function buildBackupWorkbookBytes(tables, meta = {}) {
+  const map = tables && typeof tables === "object" ? tables : {};
+  const names = Object.keys(map).sort();
+  let totalRows = 0;
+  const readme = [
+    ["KTM Studio - full data backup"],
+    ["Exported (UTC)", String(meta.exportedAt || "")],
+    ["Taken by", String(meta.by || "Scheduled job")],
+    [""],
+    ["Sheet", "Rows"]
+  ];
+  for (const name of names) {
+    totalRows += Array.isArray(map[name] && map[name].rows) ? map[name].rows.length : 0;
+  }
+  for (const name of names) {
+    readme.push([backupSheetName(name), Array.isArray(map[name] && map[name].rows) ? map[name].rows.length : 0]);
+  }
+  readme.push([""], ["Total rows", totalRows]);
+  readme.push([""], ["Passwords, session tokens and one-time codes are never included in this copy."]);
+
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(readme), "_Read me");
+  for (const name of names) {
+    const t = map[name] || {};
+    const rows = Array.isArray(t.rows) ? t.rows : [];
+    const columns = (Array.isArray(t.columns) ? t.columns : []).filter((c) => c && c !== "__proto__");
+    const header = columns.length ? columns : ["(empty)"];
+    const aoa = [header].concat(rows.map((r) => header.map((c) => backupCellValue(r ? r[c] : ""))));
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), backupSheetName(name));
+  }
+  return new Uint8Array(XLSX.write(wb, { type: "array", bookType: "xlsx" }));
+}
+
+export function buildBackupJsonBytes(tables, meta = {}) {
+  const body = {
+    app: "quotation-studio",
+    exportedAt: String(meta.exportedAt || ""),
+    by: String(meta.by || "Scheduled job"),
+    note: "Passwords, session tokens and one-time codes are not included.",
+    tables: tables && typeof tables === "object" ? tables : {}
+  };
+  return new TextEncoder().encode(JSON.stringify(body));
+}
+
+async function driveUploadBytes(fetchImpl, token, spec = {}) {
+  const bytes = spec.bytes instanceof Uint8Array ? spec.bytes : new Uint8Array(spec.bytes || []);
+  if (!bytes.length) throw catalogError("EMPTY_UPLOAD");
+  const boundary = "ktmbackup" + Math.random().toString(36).slice(2) + Date.now().toString(36);
+  const encoder = new TextEncoder();
+  const metaPart = {
+    name: spec.name,
+    mimeType: spec.mimeType,
+    appProperties: spec.appProperties || { source: "ktm-backup" }
+  };
+  if (Array.isArray(spec.parents) && spec.parents.length) metaPart.parents = spec.parents;
+  const head = encoder.encode(
+    "--" + boundary + "\r\n" +
+    "Content-Type: application/json; charset=UTF-8\r\n\r\n" +
+    JSON.stringify(metaPart) + "\r\n" +
+    "--" + boundary + "\r\n" +
+    "Content-Type: " + (spec.mimeType || "application/octet-stream") + "\r\n\r\n"
+  );
+  const tail = encoder.encode("\r\n--" + boundary + "--\r\n");
+  const body = concatBytes([head, bytes, tail]);
+  const params = new URLSearchParams({ uploadType: "multipart", supportsAllDrives: "true", fields: "id,name,webViewLink,size" });
+  const out = await driveApi(fetchImpl, token, "/upload/drive/v3/files?" + params.toString(), {
+    method: "POST",
+    headers: { "Content-Type": "multipart/related; boundary=" + boundary },
+    body,
+    signal: abortAfter(30000)
+  });
+  if (!out || !out.id) throw catalogError("UPLOAD_FAILED");
+  return {
+    id: out.id,
+    name: out.name || spec.name,
+    url: out.webViewLink || ("https://drive.google.com/file/d/" + out.id + "/view"),
+    bytes: bytes.length
+  };
+}
+
+/** Upload the whole database snapshot (workbook + JSON) into `KTM Backups`.
+ *  Never throws: the caller reports the reason instead of failing a request. */
+export async function backupDatabaseToDrive(snapshot, env = {}, options = {}) {
+  const tables = (snapshot && snapshot.tables) || (snapshot && typeof snapshot === "object" ? snapshot : {});
+  const meta = options.meta || {};
+  let sa = null;
+  try { sa = JSON.parse(String((env && env.GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON) || "")); } catch (_) { sa = null; }
+  if (!sa || !sa.client_email) return { uploaded: false, reason: "NO_SERVICE_ACCOUNT" };
+  const fetchImpl = options.fetch || fetch;
+  let token;
+  try { token = await serviceAccountToken(sa, fetchImpl, DRIVE_RW_SCOPE); }
+  catch (_) { return { uploaded: false, reason: "WRITE_SCOPE_UNAVAILABLE" }; }
+  let folder = null;
+  try { folder = await resolveBackupFolder(env, fetchImpl, token); } catch (_) { folder = null; }
+  if (!folder) return { uploaded: false, reason: "NO_BACKUP_FOLDER" };
+
+  const exportedAt = meta.exportedAt || new Date().toISOString();
+  const by = String(meta.by || "Scheduled job").slice(0, 80);
+  const stamp = backupStamp(exportedAt);
+  const names = Object.keys(tables);
+  const rowCount = names.reduce((sum, n) => sum + ((tables[n] && Array.isArray(tables[n].rows)) ? tables[n].rows.length : 0), 0);
+  const files = [];
+  try {
+    files.push(await driveUploadBytes(fetchImpl, token, {
+      name: "KTM-Data-Backup_" + stamp + ".xlsx",
+      mimeType: XLSX_MIME,
+      parents: [folder.id],
+      bytes: buildBackupWorkbookBytes(tables, { exportedAt, by }),
+      appProperties: { source: "ktm-backup", kind: "workbook", stamp }
+    }));
+    files.push(await driveUploadBytes(fetchImpl, token, {
+      name: "KTM-Data-Backup_" + stamp + ".json",
+      mimeType: "application/json",
+      parents: [folder.id],
+      bytes: buildBackupJsonBytes(tables, { exportedAt, by }),
+      appProperties: { source: "ktm-backup", kind: "json", stamp }
+    }));
+  } catch (e) {
+    return {
+      uploaded: false,
+      reason: String((e && (e.code || e.message)) || "UPLOAD_FAILED").slice(0, 120),
+      files,
+      folderId: folder.id,
+      folderUrl: "https://drive.google.com/drive/folders/" + folder.id
+    };
+  }
+  return {
+    uploaded: true,
+    folder: folder.name || BACKUP_FOLDER_NAME,
+    folderId: folder.id,
+    folderUrl: "https://drive.google.com/drive/folders/" + folder.id,
+    files,
+    exportedAt,
+    by,
+    tables: names.length,
+    rows: rowCount
+  };
+}

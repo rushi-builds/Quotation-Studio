@@ -26,6 +26,7 @@ import {
   fetchAmcRemoteWorkbook,
   pushAmcWorkbookToGoogle,
   uploadFieldPhotoToDrive,
+  backupDatabaseToDrive,
   isAmcDriveConfigured,
   normalizeAmcStatusLabel,
   normalizeAmcSubsidy,
@@ -448,6 +449,118 @@ async function saveAmcExcelConfig(db, nextCfg) {
     JSON.stringify(nextCfg), ts
   );
   return nextCfg;
+}
+
+/* ---------------------------------------------------------------------------
+   Full data backup into the company Drive (ktmenergyexperts@gmail.com).
+
+   D1 stays the live database — every screen reads it, and Drive cannot answer
+   a query. This is the office's own copy: once a day the whole database is
+   written into `KTM Backups` as one workbook (a sheet per table) plus the same
+   data as JSON.
+
+   Sessions, password-reset codes, TOTP secrets and auth throttles are never
+   exported, and `users.password_hash` is dropped, so a leaked backup link does
+   not hand anyone a login.
+   ------------------------------------------------------------------------- */
+const DRIVE_BACKUP_KEY = 'drive_backup_state';
+const BACKUP_SKIP_TABLES = new Set([
+  'sessions',
+  'access_tokens',
+  'password_resets',
+  'totp_secrets',
+  'auth_throttles',
+  'oauth_attempts',
+  'oauth_identities',
+  'oauth_rate_limits',
+  'assistant_usage',
+  'site_geo_cache',
+  'site_resource_cache',
+  'excel_product_catalog_cache'
+]);
+/* Photo bytes would turn the workbook into a megabytes-long blob; the field
+   photos themselves already live on Drive as real files. */
+const BACKUP_HIDE_COLUMNS = { users: ['password_hash'], gallery_blobs: ['data'] };
+
+function backupCellValue(value) {
+  if (value == null) return '';
+  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') return value;
+  if (value instanceof ArrayBuffer) return '<binary ' + value.byteLength + ' bytes>';
+  if (Array.isArray(value) || ArrayBuffer.isView(value)) return '<binary ' + (value.byteLength || value.length) + ' bytes>';
+  try { return JSON.stringify(value); } catch (_) { return String(value); }
+}
+
+async function collectBackupTables(db) {
+  const list = await all(db, "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' ORDER BY name");
+  const tables = {};
+  let totalRows = 0;
+  for (const entry of list || []) {
+    const name = String((entry && entry.name) || '');
+    if (!/^[a-z0-9_]+$/i.test(name) || BACKUP_SKIP_TABLES.has(name)) continue;
+    const hidden = new Set(BACKUP_HIDE_COLUMNS[name] || []);
+    let rows = [];
+    try { rows = await all(db, 'SELECT * FROM ' + name); } catch (_) { continue; }
+    const columns = [];
+    const seen = new Set();
+    for (const r of rows || []) {
+      for (const key of Object.keys(r || {})) {
+        if (hidden.has(key) || seen.has(key)) continue;
+        seen.add(key);
+        columns.push(key);
+      }
+    }
+    tables[name] = {
+      columns,
+      rows: (rows || []).map((r) => {
+        const out = {};
+        for (const c of columns) out[c] = backupCellValue(r[c]);
+        return out;
+      })
+    };
+    totalRows += tables[name].rows.length;
+  }
+  return { tables, totalRows };
+}
+
+async function readDriveBackupState(db) {
+  try {
+    await ensureAppSettings(db);
+    const row = await one(db, 'SELECT value FROM app_settings WHERE key = ?', DRIVE_BACKUP_KEY);
+    if (row && row.value) return JSON.parse(row.value);
+  } catch (_) {}
+  return null;
+}
+async function saveDriveBackupState(db, state) {
+  try {
+    await ensureAppSettings(db);
+    await run(
+      db,
+      `INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+      DRIVE_BACKUP_KEY, JSON.stringify(state), nowISO()
+    );
+  } catch (_) {}
+}
+
+async function runDriveBackup(db, env, user) {
+  const at = nowISO();
+  const by = (user && user.name) || 'Scheduled job';
+  if (!isAmcDriveConfigured(env)) {
+    const skipped = { ok: false, reason: 'DRIVE_NOT_CONFIGURED', at, by };
+    await saveDriveBackupState(db, skipped);
+    return skipped;
+  }
+  try {
+    const snapshot = await collectBackupTables(db);
+    const res = await backupDatabaseToDrive(snapshot, env, { meta: { exportedAt: at, by } });
+    const out = Object.assign({ ok: Boolean(res && res.uploaded), at, by, rows: snapshot.totalRows }, res);
+    await saveDriveBackupState(db, out);
+    return out;
+  } catch (err) {
+    const failed = { ok: false, reason: String((err && (err.code || err.message)) || 'BACKUP_FAILED').slice(0, 120), at, by };
+    await saveDriveBackupState(db, failed);
+    return failed;
+  }
 }
 
 const ARS_PERMISSION_KEYS = [
@@ -4601,6 +4714,20 @@ async function handleApi(request, env, url, ctx) {
       return json({ excelSync: bundle.excelSync, summary: bundle.summary });
     }
 
+    /* Whole-database copy into the company Drive. GET = last result, POST = run it now. */
+    if (parts[0] === 'amc' && parts[1] === 'drive' && parts[2] === 'backup' && parts.length === 3 && method === 'GET') {
+      if (!canAmcSitesWrite && !canAdmin) return json({ error: 'Your role cannot view the Drive backup status.' }, 403);
+      return json({ backup: await readDriveBackupState(db), configured: isAmcDriveConfigured(env) });
+    }
+
+    if (parts[0] === 'amc' && parts[1] === 'drive' && parts[2] === 'backup' && parts.length === 3 && method === 'POST') {
+      if (!canAmcSitesWrite && !canAdmin) return json({ error: 'Your role cannot run a Drive backup.' }, 403);
+      const outcome = await runDriveBackup(db, env, user);
+      await logActivity(db, request, user, 'drive.backup', 'settings', 'drive_backup', 'KTM Backups',
+        outcome.ok ? 'Full data backup uploaded (' + (outcome.rows || 0) + ' rows)' : 'Backup skipped: ' + (outcome.reason || 'FAILED'));
+      return json({ backup: outcome }, outcome.ok ? 200 : 502);
+    }
+
     if (parts[0] === 'amc' && parts[1] === 'excel' && parts[2] === 'config' && method === 'PUT') {
       if (!canAmcSitesWrite && !canAdmin) return json({ error: 'Your role or ARS policy cannot configure AMC Excel sync.' }, 403);
       await ensureAmcSeeded(db, user.name);
@@ -7597,6 +7724,19 @@ export default {
     } catch (err) {
       return workerEscape(request, err);
     }
+  },
+  /* Daily cron (wrangler [triggers]) — the whole database goes to `KTM Backups`
+     in the company Drive. Nothing here is allowed to reject: a failed backup
+     must never show up as a Worker error on the next request. */
+  async scheduled(event, env, ctx) {
+    const job = (async () => {
+      const db = getDb(env);
+      if (!db) return null;
+      return runDriveBackup(db, env, null);
+    })().catch(() => null);
+    if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(job);
+    else await job;
+    return null;
   }
 };
 

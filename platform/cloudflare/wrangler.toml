@@ -57,3 +57,12 @@ GOOGLE_DRIVE_PRODUCT_CATALOG_FILE_ID = "17V9Os-1ZV-_0dpoHQwvTcNwLdAdQz_Gh"
 GOOGLE_DRIVE_ROOT_FOLDER_ID = ""
 # "link" = photo links open for anyone with the link; "private" = folder rules only.
 GOOGLE_DRIVE_PHOTO_SHARE = "link"
+
+# --- Daily full-data backup -------------------------------------------------
+# Once a day the whole database is copied into "KTM Backups" inside the folder
+# above: one workbook (a sheet per table) + the same data as JSON. Passwords,
+# session tokens, reset codes and TOTP secrets are never exported.
+# Optional: point the backups at their own folder with GOOGLE_DRIVE_BACKUP_FOLDER_ID.
+[triggers]
+# 20:00 UTC = 01:30 IST. Manual run: POST /api/amc/drive/backup
+crons = ["0 20 * * *"]
