@@ -1062,19 +1062,56 @@
     if (gal) gal.addEventListener('change', onPhotoPicked);
   }
 
+  function locateNow() {
+    return new Promise(function (resolve) {
+      if (!navigator.geolocation) { resolve(null); return; }
+      var done = false;
+      var finish = function (v) { if (!done) { done = true; resolve(v); } };
+      var timer = setTimeout(function () { finish(null); }, 7000);
+      try {
+        navigator.geolocation.getCurrentPosition(function (pos) {
+          clearTimeout(timer);
+          finish({
+            lat: pos.coords.latitude,
+            lng: pos.coords.longitude,
+            accuracy: pos.coords.accuracy || 0,
+            at: new Date().toISOString()
+          });
+        }, function () { clearTimeout(timer); finish(null); },
+        { enableHighAccuracy: true, timeout: 6500, maximumAge: 20000 });
+      } catch (_) { clearTimeout(timer); finish(null); }
+    });
+  }
+
+  function geoForShot() {
+    var g = state.geo;
+    var age = g && g.at ? Date.now() - new Date(g.at).getTime() : Infinity;
+    if (g && age < 90000) return Promise.resolve(g);
+    return locateNow().then(function (loc) {
+      if (loc) {
+        state.geo = loc;
+        state.geoNote = '';
+        return loc;
+      }
+      return g || null;
+    });
+  }
+
   function onPhotoPicked(ev) {
     var input = ev.target;
     var files = Array.prototype.slice.call(input.files || []);
     if (files.length) {
       toast(files.length > 1 ? 'Adding ' + files.length + ' photos…' : 'Preparing photo…');
-      var geo = state.geo;
       var added = 0;
+      var geoP = geoForShot();
       var chain = Promise.resolve();
       files.forEach(function (file) {
         chain = chain.then(function () {
-          return compress(file, geo, photoMeta()).then(function (dataUrl) {
-            state.photos.push({ label: 'After', caption: '', dataUrl: dataUrl, geo: geo || null });
-            added++;
+          return geoP.then(function (geo) {
+            return compress(file, geo, photoMeta()).then(function (dataUrl) {
+              state.photos.push({ label: 'After', caption: '', dataUrl: dataUrl, geo: geo || null });
+              added++;
+            });
           }).catch(function () {});
         });
       });
@@ -1133,22 +1170,45 @@
     return t.replace(/[\s·,]+$/, '') + '…';
   }
 
+  function wrapText(ctx, text, maxW, maxLines) {
+    var words = String(text).split(/\s+/).filter(Boolean);
+    var out = [];
+    var line = '';
+    for (var i = 0; i < words.length; i++) {
+      var next = line ? line + ' ' + words[i] : words[i];
+      if (!line || ctx.measureText(next).width <= maxW) { line = next; continue; }
+      out.push(line);
+      line = words[i];
+      if (out.length === maxLines - 1) {
+        line = words.slice(i).join(' ');
+        break;
+      }
+    }
+    if (line) out.push(line);
+    if (!out.length) out.push('');
+    if (out.length > maxLines) out = out.slice(0, maxLines);
+    out[out.length - 1] = fitText(ctx, out[out.length - 1], maxW);
+    return out;
+  }
+
   /* The geotag lives in the pixels, not only in the database: the photo that
-     reaches the office already says where and when it was taken. It is a
-     translucent strip at the bottom — day, date, time, site, place and the GPS
-     fix — drawn over a gradient that fades to nothing, so no part of the image
-     is hidden behind a solid block. */
+     reaches the office already says where and when it was taken — day, date,
+     time, site, place and the GPS fix that the phone actually reported. Nothing
+     is painted over the picture: the type is white with a soft shadow and a
+     scrim that fades to clear, so the whole frame stays visible and only a long
+     line wraps or shortens instead of running off the edge. */
   function stampPhoto(canvas, geo, meta) {
     try {
       var ctx = canvas.getContext('2d');
       var w = canvas.width;
       var h = canvas.height;
       var at = (meta && meta.at) || new Date();
-      var base = Math.max(11, Math.round(w * 0.023));
+      var base = Math.max(12, Math.round(w * 0.025));
       var small = Math.max(10, Math.round(base * 0.84));
-      var pad = Math.round(base * 0.9);
-      var gap = Math.round(base * 0.3);
+      var pad = Math.round(base * 0.85);
+      var gap = Math.round(base * 0.26);
       var maxW = w - pad * 2;
+      var FONT = ' system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
 
       var day = at.toLocaleDateString([], { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' });
       var time = at.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
@@ -1158,33 +1218,52 @@
           (geo.accuracy ? ' · ±' + Math.round(geo.accuracy) + ' m' : '')
         : 'GPS not available';
 
-      var rows = [{ t: day + '  ·  ' + time, size: base, weight: '700' }];
-      if (place) rows.push({ t: place, size: small, weight: '600' });
-      rows.push({ t: gps, size: small, weight: '600' });
-
-      var boxH = pad * 2 + rows.reduce(function (n, r) { return n + Math.round(r.size * 1.2) + gap; }, 0);
-      var top = h - boxH;
-
-      /* Clear at its top edge: the picture stays visible, only the line behind
-         the text darkens enough for white type to be readable. */
-      var grad = ctx.createLinearGradient(0, top - base, 0, h);
-      grad.addColorStop(0, 'rgba(6, 12, 24, 0)');
-      grad.addColorStop(0.4, 'rgba(6, 12, 24, 0.38)');
-      grad.addColorStop(1, 'rgba(6, 12, 24, 0.72)');
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, top - base, w, boxH + base);
-
       ctx.textBaseline = 'alphabetic';
-      ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
-      ctx.shadowBlur = Math.round(base * 0.5);
+      ctx.font = '700 ' + base + 'px' + FONT;
+      var rows = [{ lines: [fitText(ctx, day + '  ·  ' + time, maxW)], size: base, weight: '700' }];
+      if (place) {
+        ctx.font = '600 ' + small + 'px' + FONT;
+        rows.push({ lines: wrapText(ctx, place, maxW, 2), size: small, weight: '600' });
+      }
+      ctx.font = '600 ' + small + 'px' + FONT;
+      rows.push({ lines: wrapText(ctx, gps, maxW, 1), size: small, weight: '600' });
+
+      var blockH = rows.reduce(function (n, r) {
+        return n + r.lines.length * Math.round(r.size * 1.22) + gap;
+      }, 0);
+      var boxH = pad * 2 + blockH;
+      var top = h - boxH;
+      var fade = Math.round(base * 2.2);
+
+      /* Barely-there scrim: clear at the top, a quarter dark only at the very
+         bottom edge, so the photo itself stays visible; the shadow on the type
+         is what makes it readable over sand, sky or a white terrace. */
+      var scrim = ctx.createLinearGradient(0, top - fade, 0, h);
+      scrim.addColorStop(0, 'rgba(6, 12, 24, 0)');
+      scrim.addColorStop(0.5, 'rgba(6, 12, 24, 0.2)');
+      scrim.addColorStop(1, 'rgba(6, 12, 24, 0.38)');
+      ctx.fillStyle = scrim;
+      ctx.fillRect(0, top - fade, w, boxH + fade);
+
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.9)';
+      ctx.shadowBlur = Math.round(base * 1.1);
+      ctx.shadowOffsetY = Math.max(1, Math.round(base * 0.1));
       var y = top + pad + base;
       rows.forEach(function (r) {
-        ctx.font = r.weight + ' ' + r.size + 'px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
-        ctx.fillStyle = '#ffffff';
-        ctx.fillText(fitText(ctx, r.t, maxW), pad, y);
-        y += Math.round(r.size * 1.2) + gap;
+        ctx.font = r.weight + ' ' + r.size + 'px' + FONT;
+        r.lines.forEach(function (line) {
+          ctx.lineWidth = Math.max(2.5, Math.round(r.size * 0.19));
+          ctx.strokeStyle = 'rgba(4, 9, 18, 0.45)';
+          ctx.strokeText(line, pad, y);
+          ctx.fillStyle = '#ffffff';
+          ctx.fillText(line, pad, y);
+          y += Math.round(r.size * 1.22);
+        });
+        y += gap;
       });
+      ctx.shadowColor = 'transparent';
       ctx.shadowBlur = 0;
+      ctx.shadowOffsetY = 0;
     } catch (_) { /* a browser without canvas text still keeps the raw photo */ }
   }
 
