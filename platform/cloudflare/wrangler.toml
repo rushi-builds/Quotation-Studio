@@ -40,7 +40,9 @@ GEMINI_ENABLED = "true"
 GEMINI_MODEL = "gemini-3.1-flash-lite"
 
 # Mirrors the live version's dashboard vars so wrangler deploys do not wipe them.
-ADMIN_EMAIL = "rushidhumal.04@gmail.com"
+# Company mailbox is the system admin (owner decision, 2026-11-30): everything
+# the app writes now belongs to ktmenergyexperts@gmail.com, not a personal mail.
+ADMIN_EMAIL = "ktmenergyexperts@gmail.com"
 OWNER_EMAIL = "ktmenergyexperts@gmail.com"
 OAUTH_GOOGLE_ENABLED = "false"
 OAUTH_PUBLIC_ORIGIN = "https://qs-studio-rushi.ktmenergyexperts.workers.dev"
