@@ -600,6 +600,7 @@
     document.querySelector('.main')?.scrollTo?.(0, 0);
     if (preferId && name === 'send') fillSendSelect(preferId);
     if (preferId && name === 'publish') fillPublishSelect(preferId);
+    try { history.replaceState(null, '', '/' + name); } catch (e) {}
     document.querySelectorAll('.panel').forEach((p) => p.classList.remove('on'));
     const sideActive = QUOTATIONS_GROUP_PANELS.has(name) ? 'proposals' : name;
     document.querySelectorAll('.nav-item[data-panel]').forEach((n) => {
@@ -3290,7 +3291,8 @@
         showApp();
         await refreshAll();
         pollSyncState({ initOnly: true });
-        const handoff = new URLSearchParams(location.search), panel = handoff.get('panel'), id = handoff.get('proposal');
+        const _pathPanel = (location.pathname || '/').replace(/^\\/+/, '').replace(/\\.html$/, '');
+        const handoff = new URLSearchParams(location.search), panel = handoff.get('panel') || (['home','proposals','amc','tasks','activity','feedback','reports','send','publish','gallery','sales','settings'].includes(_pathPanel) ? _pathPanel : null), id = handoff.get('proposal');
         if (panel === 'settings') showSettings(handoff.get('section') || 'profile');
         if (['home','proposals','amc','tasks','activity','feedback','reports','send','publish','gallery','sales'].includes(panel)) {
           if (!id || allProposals.some(p=>p.id===id)) showPanel(panel,id);
