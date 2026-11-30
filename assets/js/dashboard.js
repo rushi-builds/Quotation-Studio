@@ -600,6 +600,7 @@
     document.querySelector('.main')?.scrollTo?.(0, 0);
     if (preferId && name === 'send') fillSendSelect(preferId);
     if (preferId && name === 'publish') fillPublishSelect(preferId);
+    try { history.replaceState(null, '', '/' + name); } catch (e) {}
     document.querySelectorAll('.panel').forEach((p) => p.classList.remove('on'));
     const sideActive = QUOTATIONS_GROUP_PANELS.has(name) ? 'proposals' : name;
     document.querySelectorAll('.nav-item[data-panel]').forEach((n) => {
