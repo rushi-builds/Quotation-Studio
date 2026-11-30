@@ -2513,12 +2513,38 @@ const PUBLIC_HTML = new Set([
    login design preview have no production purpose and stay dark unless the
    operator explicitly enables dev routes on a trusted local machine. */
 const DEV_HTML = new Set(['drop-bag-ref.html', 'preview-solar-login.html']);
+const DASHBOARD_CLEAN_PATHS = new Set([
+  '/dashboard', '/home', '/overview',
+  '/proposals', '/quotations', '/quotes',
+  '/amc',
+  '/sales', '/growth', '/pulse',
+  '/tasks', '/followups',
+  '/activity', '/feedback',
+  '/send', '/publish',
+  '/reports', '/analytics',
+  '/project-gallery',
+  '/settings', '/profile', '/security', '/connections',
+  '/users', '/team', '/sessions'
+]);
+const PAGE_CLEAN_PATHS = {
+  '/quotation': '/quotation.html',
+  '/studio': '/quotation.html',
+  '/gallery': '/gallery.html',
+  '/field': '/field.html',
+  '/portal': '/portal.html',
+  '/share': '/share.html',
+  '/oauth-complete': '/oauth-complete.html',
+  '/login': '/index.html',
+  '/signin': '/index.html'
+};
 function devRoutesEnabled() {
   return process.env.QS_ENABLE_DEV_ROUTES === '1';
 }
 function isPublicPath(urlPath) {
   const clean = String(urlPath || '').split('?')[0];
-  if (clean === '/' || clean === '/dashboard' || clean === '/field') return true;
+  const trimmed = clean.length > 1 ? clean.replace(/\/+$/, '') : clean;
+  const lower = trimmed.toLowerCase();
+  if (clean === '/' || DASHBOARD_CLEAN_PATHS.has(lower) || Object.prototype.hasOwnProperty.call(PAGE_CLEAN_PATHS, lower)) return true;
   if (clean.startsWith('/assets/')) return true;
   if (clean.startsWith('/platform/data/gallery/')) return false;
   if (clean.startsWith('/tmp/bag-reference/')) return devRoutesEnabled();
@@ -6787,10 +6813,21 @@ function serveStatic(req, res, urlPath) {
   if (!isPublicPath(urlPath)) {
     return send(res, 404, 'Not found', { 'Content-Type': 'text/plain; charset=utf-8' });
   }
+  const trimmed = urlPath.length > 1 ? urlPath.replace(/\/+$/, '') : urlPath;
+  const lower = trimmed.toLowerCase();
+  const isCleanRoute = DASHBOARD_CLEAN_PATHS.has(lower) || Object.prototype.hasOwnProperty.call(PAGE_CLEAN_PATHS, lower);
+  if (isCleanRoute && urlPath !== trimmed) {
+    const rawUrl = String(req.url || '');
+    const qIdx = rawUrl.indexOf('?');
+    const search = qIdx >= 0 ? rawUrl.slice(qIdx) : '';
+    res.writeHead(302, { Location: lower + search, 'Cache-Control': 'no-store' });
+    res.end();
+    return;
+  }
   let rel = urlPath === '/' ? '/index.html' : urlPath;
-  /* dashboard & field app pretty paths */
-  if (rel === '/dashboard') rel = '/dashboard.html';
-  if (rel === '/field') rel = '/field.html';
+  /* dashboard, studio & field app pretty paths */
+  if (DASHBOARD_CLEAN_PATHS.has(lower)) rel = '/dashboard.html';
+  else if (Object.prototype.hasOwnProperty.call(PAGE_CLEAN_PATHS, lower)) rel = PAGE_CLEAN_PATHS[lower];
   const full = safePath(rel);
   if (!full) return send(res, 400, 'Bad path');
   fs.stat(full, (err, st) => {
