@@ -1108,6 +1108,64 @@ const NOTIFY_KINDS = {
   pdf_download_requested: { kind: 'pdf', title: 'PDF download requested' }
 };
 
+/* ---------- Field visits ----------
+   An engineer also goes where there is no AMC site at all: a new lead, a survey
+   before a quotation, a one-off complaint, a measurement trip. Those visits are
+   his own log, so they live in their own table and never touch an AMC schedule,
+   the AMC sheet or the office's visit plan. */
+const FIELD_VISITS_DDL = `CREATE TABLE IF NOT EXISTS field_visits (
+  id            TEXT PRIMARY KEY,
+  uid           TEXT NOT NULL,
+  by_name       TEXT NOT NULL DEFAULT '',
+  visit_date    TEXT NOT NULL,
+  visit_type    TEXT NOT NULL DEFAULT 'Survey',
+  customer_name TEXT NOT NULL DEFAULT '',
+  phone         TEXT NOT NULL DEFAULT '',
+  place         TEXT NOT NULL DEFAULT '',
+  lat           REAL,
+  lng           REAL,
+  accuracy      REAL,
+  note          TEXT NOT NULL DEFAULT '',
+  photos_json   TEXT NOT NULL DEFAULT '[]',
+  created_at    TEXT NOT NULL
+)`;
+const fieldVisitSchemas = new WeakMap();
+async function ensureFieldVisitSchema(db) {
+  let pending = fieldVisitSchemas.get(db);
+  if (!pending) {
+    pending = (async () => {
+      await run(db, FIELD_VISITS_DDL);
+      await run(db, 'CREATE INDEX IF NOT EXISTS idx_field_visits_uid ON field_visits (uid, visit_date DESC)');
+    })();
+    fieldVisitSchemas.set(db, pending);
+    pending.catch(() => fieldVisitSchemas.delete(db));
+  }
+  await pending;
+}
+function fieldVisitOut(row) {
+  let photos = [];
+  try { photos = JSON.parse(row.photos_json || '[]'); } catch (_) { photos = []; }
+  return {
+    id: row.id,
+    byName: row.by_name || '',
+    visitDate: row.visit_date,
+    type: row.visit_type,
+    customerName: row.customer_name,
+    phone: row.phone,
+    place: row.place,
+    geo: (row.lat || row.lng) ? { lat: row.lat, lng: row.lng, accuracy: row.accuracy || 0 } : null,
+    note: row.note,
+    photos: (Array.isArray(photos) ? photos : []).map((p) => ({
+      label: (p && p.label) || 'Site',
+      caption: (p && p.caption) || '',
+      geo: (p && p.geo) || null,
+      drive: (p && p.drive) || null
+    })),
+    photosCount: (Array.isArray(photos) ? photos : []).length,
+    createdAt: row.created_at
+  };
+}
+
 /* ---------- tiny helpers ---------- */
 function nowISO() { return new Date().toISOString(); }
 function uid(prefix) {
@@ -4927,6 +4985,125 @@ async function handleApi(request, env, url, ctx) {
         summary: finalBundle.summary,
         excelSync: finalBundle.excelSync
       });
+    }
+
+    /* Place name for a freshly-read GPS fix, so the engineer never types an
+       address on site: the browser only talks to this origin, the lookup is done
+       here. A failure is normal (no network, unknown area) and stays quiet. */
+    if (parts[0] === 'geo' && parts[1] === 'reverse' && parts.length === 2 && method === 'GET') {
+      const lat = Number(url.searchParams.get('lat'));
+      const lng = Number(url.searchParams.get('lng'));
+      if (!isFinite(lat) || !isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
+        return json({ error: 'A valid latitude and longitude are required.' }, 400);
+      }
+      let place = '';
+      try {
+        const geoRes = await fetch('https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=' +
+          lat.toFixed(6) + '&longitude=' + lng.toFixed(6) + '&localityLanguage=en',
+          { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(6000) });
+        if (geoRes.ok) {
+          const g = await geoRes.json();
+          const bits = [
+            g.locality || g.city || '',
+            (g.city && g.locality && g.city !== g.locality) ? g.city : '',
+            g.principalSubdivision || '',
+            g.postcode || ''
+          ].map((s) => String(s || '').trim());
+          place = bits.filter((s, i) => s && bits.indexOf(s) === i).join(', ');
+        }
+      } catch (_) { place = ''; }
+      return json({ place, coords: lat.toFixed(5) + ', ' + lng.toFixed(5) });
+    }
+
+    /* A field visit: survey, new lead, measurement trip or a one-off service at a
+       place that has no AMC site. Own rows only unless the role sees everything. */
+    if (parts[0] === 'field-visits' && parts.length === 1) {
+      if (!canAmcWorkRecord && !canAmcSitesWrite && !canAdmin) {
+        return json({ error: 'Your role cannot record field visits.' }, 403);
+      }
+      await ensureFieldVisitSchema(db);
+      if (method === 'GET') {
+        const rows = await all(db,
+          'SELECT * FROM field_visits WHERE (? IS NULL OR uid = ?) ORDER BY visit_date DESC, created_at DESC LIMIT 200',
+          scope, scope);
+        return json({ visits: (rows || []).map(fieldVisitOut) });
+      }
+      if (method !== 'POST') return json({ error: 'Method not allowed' }, 405);
+      const body = await readBody(request);
+      const visitDate = String(body.visitDate || body.date || nowISO().slice(0, 10)).slice(0, 20);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(visitDate)) return json({ error: 'Enter a valid visit date (YYYY-MM-DD).' }, 400);
+      /* Same 36 hours of slack as the AMC work entry: an IST date is already
+         "tomorrow" in UTC late at night. */
+      if (visitDate > new Date(Date.now() + 36 * 3600e3).toISOString().slice(0, 10)) {
+        return json({ error: 'A field visit cannot be dated in the future.' }, 400);
+      }
+      const customerName = String(body.customerName || body.customer || '').trim().slice(0, 140);
+      if (!customerName) return json({ error: 'Enter the customer or party name for this visit.' }, 400);
+      const visitType = String(body.visitType || body.type || 'Survey').trim().slice(0, 60) || 'Survey';
+      const phone = String(body.phone || '').trim().slice(0, 40);
+      const place = String(body.place || body.location || '').trim().slice(0, 180);
+      const note = String(body.note || '').trim().slice(0, 1500);
+      const photoGeo = cleanPhotoGeo(body.geo);
+
+      const rawPhotos = Array.isArray(body.photos) ? body.photos : [];
+      if (rawPhotos.length > 6) return json({ error: 'Maximum 6 photos per field visit.' }, 400);
+      const photos = [];
+      let totalChars = 0;
+      for (const p of rawPhotos) {
+        if (!p || typeof p.dataUrl !== 'string') continue;
+        const dUrl = p.dataUrl.trim();
+        if (!/^data:image\/(?:jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(dUrl)) {
+          return json({ error: 'Photos must be valid PNG, JPG, or WebP images.' }, 400);
+        }
+        if (dUrl.length > 480000) return json({ error: 'Each photo must stay under ~350 KB.' }, 413);
+        totalChars += dUrl.length;
+        if (totalChars > 1500000) return json({ error: 'Total photo size per visit must stay under about 1.1 MB.' }, 413);
+        photos.push({
+          label: ['Before', 'After', 'Issue', 'Site'].includes(p.label) ? p.label : 'Site',
+          caption: String(p.caption || '').trim().slice(0, 120),
+          geo: cleanPhotoGeo(p.geo) || photoGeo,
+          dataUrl: dUrl
+        });
+      }
+
+      const visitId = uid('fv');
+      /* The same company Drive folder as site photos, so a survey picture is
+         findable next to the AMC ones. Best-effort: the visit is stored anyway. */
+      if (photos.length && isAmcDriveConfigured(env)) {
+        const shotAt = nowISO();
+        const uploads = await Promise.all(photos.map((p, idx) =>
+          uploadFieldPhotoToDrive(p.dataUrl, {
+            siteCode: 'FIELD',
+            siteName: [customerName, visitType].filter(Boolean).join(' — '),
+            label: p.label,
+            index: idx + 1,
+            takenAt: shotAt
+          }, env).catch(() => ({ uploaded: false }))
+        ));
+        uploads.forEach((r, idx) => {
+          if (r && r.uploaded) photos[idx].drive = { id: r.id, url: r.url, thumb: r.thumb };
+        });
+      }
+      const stored = photos.map((p) => ({
+        label: p.label, caption: p.caption, geo: p.geo, drive: p.drive || null
+      }));
+      const ts = nowISO();
+      await run(db,
+        'INSERT INTO field_visits (id, uid, by_name, visit_date, visit_type, customer_name, phone, place, lat, lng, accuracy, note, photos_json, created_at)' +
+        ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        visitId, user.id, user.name || '', visitDate, visitType, customerName, phone, place,
+        photoGeo ? photoGeo.lat : null, photoGeo ? photoGeo.lng : null, photoGeo ? (photoGeo.accuracy || 0) : null,
+        note, JSON.stringify(stored), ts);
+      try {
+        await logActivity(db, request, user, 'field.visit_logged', 'field_visit', visitId, customerName, visitType + ' · ' + visitDate + (stored.length ? ' · ' + stored.length + ' photo(s)' : ''));
+      } catch (_) { /* the log is never a reason to lose the visit */ }
+      return json({ visit: fieldVisitOut({
+        id: visitId, by_name: user.name || '', visit_date: visitDate, visit_type: visitType,
+        customer_name: customerName, phone, place,
+        lat: photoGeo ? photoGeo.lat : null, lng: photoGeo ? photoGeo.lng : null,
+        accuracy: photoGeo ? (photoGeo.accuracy || 0) : null,
+        note, photos_json: JSON.stringify(stored), created_at: ts
+      }) }, 201);
     }
 
     if (parts[0] === 'amc' && parts[1] === 'tasks' && parts.length === 2 && method === 'POST') {

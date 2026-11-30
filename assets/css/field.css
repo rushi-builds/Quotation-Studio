@@ -79,6 +79,16 @@ input, select, textarea {
   padding: 13px 14px; min-height: 48px; width: 100%;
 }
 textarea { min-height: 84px; resize: vertical; }
+/* Selects were the one boxy, OS-drawn control left: same rounded card as the
+   text fields, with the caret drawn by the sheet instead of the platform. */
+select {
+  appearance: none; -webkit-appearance: none;
+  background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%236B7A90' stroke-width='2.2' stroke-linecap='round'%3E%3Cpath d='m6 9.5 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: right 13px center; background-size: 15px;
+  padding-right: 38px; font-weight: 600;
+}
+.chk select, .shot select { background-image: none; }
+.opt { font-style: normal; font-weight: 500; color: var(--muted); }
 input:focus, select:focus, textarea:focus {
   outline: none; border-color: var(--brand); box-shadow: 0 0 0 3px rgba(242, 129, 29, .16);
 }
@@ -674,6 +684,27 @@ input[readonly] { background: #F6F8FC; color: var(--muted); }
 .sched input, .sched select { width: 100%; font-size: 15px; }
 .sched .opt { font-style: normal; font-weight: 500; color: var(--muted); }
 .center-note { text-align: center; }
+
+/* ---------- field visits (survey / lead / one-off service) ---------- */
+.wide-cta {
+  width: 100%; margin: 2px 0 14px;
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+}
+.wide-cta svg { width: 18px; height: 18px; }
+.mini-btn {
+  border: 1px solid #D7E0EB; background: #fff; color: var(--brand-dark);
+  font: inherit; font-size: 12px; font-weight: 700; border-radius: 999px;
+  padding: 6px 12px; min-height: 0;
+}
+.mini-btn:active { background: #FFF4E8; }
+.chip-opt {
+  font-style: normal; font-size: 11px; font-weight: 700; color: #64748B;
+  background: #F2F5FA; border: 1px solid #E1E8F1; border-radius: 999px; padding: 2px 10px;
+}
+.fv-card { display: block; }
+.fv-note { margin: 8px 0 0; font-size: 13px; line-height: 1.45; color: #3C4A63; }
+.fv-bad { color: #B4342C; }
+.chk-custom { grid-column: 1 / -1; margin-top: 6px; min-height: 40px; font-size: 13px; }
 #workNote {
   min-height: 90px; border-radius: 10px; padding: 12px; font-size: 13.5px;
   border-color: #DDE5EF; background: #fff;

@@ -10,6 +10,7 @@
   var $ = function (sel, root) { return (root || document).querySelector(sel); };
   var CACHE_KEY = 'ktmFieldCache.v1';
   var QUEUE_KEY = 'ktmFieldQueue.v1';
+  var FV_KEY = 'ktmFieldVisits.v1';
   var SEEN_KEY = 'ktmFieldNotifSeen.v1';
   var MAX_PHOTOS = 6;
   var THEME_KEY = 'ktmFieldTheme';
@@ -105,9 +106,13 @@
     photos: [],
     geo: null,
     geoNote: '',
+    fieldVisits: [],
+    fieldPhotos: [],
+    fvGeo: null,
     busy: false,
     loadedOnce: false,
-    syncing: false
+    syncing: false,
+    syncingField: false
   };
 
   function pad(n) { return String(n).padStart(2, '0'); }
@@ -218,7 +223,8 @@
         tasks: bundle.tasks || [],
         sites: bundle.sites || bundle.contracts || [],
         entries: bundle.workEntries || [],
-        permissions: bundle.permissions || {}
+        permissions: bundle.permissions || {},
+        fieldVisits: bundle.fieldVisits || state.fieldVisits || []
       }));
     } catch (_) { /* a full phone storage only costs the offline copy */ }
   }
@@ -399,6 +405,7 @@
     state.tasks = bundle.tasks || [];
     state.entries = bundle.workEntries || [];
     state.permissions = bundle.permissions || {};
+    if (bundle.fieldVisits) state.fieldVisits = bundle.fieldVisits;
     var sites = {};
     (bundle.sites || bundle.contracts || []).forEach(function (s) { sites[s.id] = s; });
     state.sites = sites;
@@ -412,7 +419,7 @@
       applyBundle(bundle);
       saveCache(bundle);
       setOffline(false);
-      return flushQueue();
+      return flushQueue().then(loadFieldVisits).then(flushFieldVisits);
     }).catch(function (err) {
       var cached = readCache();
       if (cached) {
@@ -631,6 +638,7 @@
     if (sitesBar) sitesBar.hidden = state.tab !== 'sites';
     if (state.tab === 'sites') { renderSites(); return; }
     if (state.tab === 'scheduled') { renderScheduled(); return; }
+    if (state.tab === 'field') { renderField(); return; }
     if (state.tab === 'cleaned') { renderCleaned(); return; }
     renderToday();
   }
@@ -1044,6 +1052,330 @@
     });
   }
 
+  /* ---------- field visits: survey, lead, one-off service ----------
+     An engineer also goes where no AMC site exists — a new lead, a survey before
+     a quotation, a measurement trip, a one-off complaint. Those live in their own
+     log (own table on the server, own outbox on the phone), so the AMC list, the
+     schedule and the office sheet stay exactly as they were. */
+  function readFvQueue() {
+    try { return JSON.parse(localStorage.getItem(FV_KEY) || '[]'); } catch (_) { return []; }
+  }
+  function writeFvQueue(items) {
+    try { localStorage.setItem(FV_KEY, JSON.stringify(items)); } catch (_) {}
+  }
+
+  function loadFieldVisits() {
+    return api('/field-visits').then(function (res) {
+      state.fieldVisits = (res && res.visits) || [];
+      var cached = readCache();
+      if (cached) { cached.fieldVisits = state.fieldVisits; saveCache(cached); }
+      if (state.tab === 'field') render();
+    }).catch(function () {});
+  }
+
+  function fvPendingCard(q) {
+    var p = q.payload || {};
+    return '<div class="card tone-sched fv-card"><div class="card-top"><div>' +
+      '<div class="site-code">' + esc(dayMonth(p.visitDate || todayISO())) + '</div>' +
+      '<h3>' + esc(p.customerName || 'Field visit') + '</h3>' +
+      (p.place ? '<div class="site-meta-line">' + esc(p.place) + '</div>' : '') +
+      '</div><span class="due ' + (q.error ? 'due-overdue' : 'due-soon') + '">' +
+        (q.error ? 'Refused' : 'Waiting') + '</span></div>' +
+      '<div class="chips"><span class="chip type">' + esc(p.visitType || 'Visit') + '</span>' +
+        ((p.photos || []).length ? '<span class="chip by">' + p.photos.length + ' photo' + (p.photos.length > 1 ? 's' : '') + '</span>' : '') +
+      '</div>' +
+      (q.error ? '<p class="fv-note fv-bad">' + esc(q.error) + '</p>' : '') + '</div>';
+  }
+
+  function fvCard(v) {
+    var chips = '<span class="chip type">' + esc(v.type || 'Visit') + '</span>' +
+      '<span class="chip sched">' + esc(dayLabel(v.visitDate)) + '</span>' +
+      (v.photosCount ? '<span class="chip by">' + v.photosCount + ' photo' + (v.photosCount > 1 ? 's' : '') + '</span>' : '');
+    var drive = (v.photos || []).filter(function (p) { return p && p.drive && p.drive.url; })[0];
+    return '<div class="card fv-card"><div class="card-top"><div>' +
+      '<div class="site-code">' + esc(dayMonth(v.visitDate)) + '</div>' +
+      '<h3>' + esc(v.customerName || 'Field visit') + '</h3>' +
+      (v.place ? '<div class="site-meta-line">' + esc(v.place) + '</div>' : '') +
+      '</div>' + (v.phone ? '<a class="link-btn" href="tel:' + esc(v.phone) + '">Call</a>' : '') + '</div>' +
+      '<div class="chips">' + chips + '</div>' +
+      (v.note ? '<p class="fv-note">' + esc(v.note) + '</p>' : '') +
+      '<div class="card-meta">' +
+        '<span>Logged by <b>' + esc(isMeName(v.byName) ? 'you' : (v.byName || 'engineer')) + '</b></span>' +
+        (drive ? '<a class="link-btn small" href="' + esc(drive.drive.url) + '" target="_blank" rel="noopener">Photos in Drive</a>' : '') +
+      '</div></div>';
+  }
+
+  function renderField() {
+    var rows = state.fieldVisits || [];
+    var pending = readFvQueue();
+    var html = listHead(rows.length + ' field visit' + (rows.length === 1 ? '' : 's'), 'survey · lead · service', true);
+    html += '<button class="btn primary wide-cta" type="button" data-new-visit>' +
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>' +
+      'Log a field visit</button>';
+    if (pending.length) {
+      html += listHead('Waiting to upload · ' + pending.length, 'on this phone');
+      html += pending.map(fvPendingCard).join('');
+    }
+    html += rows.map(fvCard).join('');
+    $('#list').innerHTML = html;
+    setEmpty(rows.length || pending.length ? ''
+      : 'A survey, a new lead or a one-off service at a place that has no AMC site — log it here. A photo is optional.');
+    wireRefresh();
+  }
+
+  function fieldPlaceFromGeo(loc, done) {
+    if (!loc) { done(''); return; }
+    api('/geo/reverse?lat=' + loc.lat + '&lng=' + loc.lng).then(function (res) {
+      done((res && res.place) || (loc.lat.toFixed(4) + ', ' + loc.lng.toFixed(4)));
+    }).catch(function () { done(loc.lat.toFixed(4) + ', ' + loc.lng.toFixed(4)); });
+  }
+
+  /* The place is read from the phone and typed into the box by itself; the
+     engineer only corrects it when the GPS lands on the wrong lane. */
+  function fillFieldPlace() {
+    var line = $('#fvGeoLine');
+    if (line) { line.className = 'geo-line'; line.textContent = 'Getting your location…'; }
+    locateNow().then(function (loc) {
+      if (!loc) {
+        if (line) { line.className = 'geo-line off'; line.textContent = 'Location unavailable — type the place yourself.'; }
+        return;
+      }
+      state.fvGeo = loc;
+      fieldPlaceFromGeo(loc, function (place) {
+        var input = $('#fvPlace');
+        if (input && !input.value.trim() && place) input.value = place;
+        if (line) {
+          line.className = 'geo-line ok';
+          line.textContent = 'Location ' + loc.lat.toFixed(5) + ', ' + loc.lng.toFixed(5) +
+            (loc.accuracy ? ' · ±' + Math.round(loc.accuracy) + ' m' : '');
+        }
+      });
+    });
+  }
+
+  function renderFieldPhotos() {
+    var grid = $('#fvPhotoGrid');
+    if (!grid) return;
+    var list = state.fieldPhotos;
+    var empty = list.length ? '' :
+      '<div class="shot-empty"><i class="shot-ico">' + CAM_ICON + '</i>' +
+        '<b>No photo — that is fine</b>' +
+        '<small>Add one only if it helps: the roof, the meter, the reading.</small>' +
+        '<div class="photo-btns">' +
+          '<label class="btn dark small shot-btn">' + CAM_ICON + 'Take photo' +
+            '<input id="fvCam" type="file" accept="image/*" capture="environment" hidden></label>' +
+          '<label class="btn ghost small shot-btn">' + GAL_ICON + 'Gallery' +
+            '<input id="fvGal" type="file" accept="image/*" multiple hidden></label>' +
+        '</div></div>';
+    var adders = list.length ?
+      '<div class="shot-add-row">' +
+        '<label class="shot-add">' + CAM_ICON + '<span>Add photo</span>' +
+          '<input id="fvCam" type="file" accept="image/*" capture="environment" hidden></label>' +
+        '<label class="shot-add">' + GAL_ICON + '<span>From gallery</span>' +
+          '<input id="fvGal" type="file" accept="image/*" multiple hidden></label>' +
+      '</div>' : '';
+    grid.innerHTML = empty + list.map(function (p, i) {
+      return '<div class="shot">' +
+        '<button type="button" class="shot-img" data-view-photo="' + i + '" aria-label="View photo">' +
+          '<img alt="Field photo ' + (i + 1) + '" src="' + p.dataUrl + '"></button>' +
+        '<button type="button" class="shot-x" data-drop-fv="' + i + '" aria-label="Remove photo">✕</button>' +
+        '<span class="shot-geo' + (p.geo ? '' : ' off') + '">' + (p.geo ? 'GPS' : 'No GPS') + '</span>' +
+        '</div>';
+    }).join('') + adders;
+    var cam = $('#fvCam');
+    var gal = $('#fvGal');
+    if (cam) cam.addEventListener('change', onFieldPhotoPicked);
+    if (gal) gal.addEventListener('change', onFieldPhotoPicked);
+  }
+
+  function onFieldPhotoPicked(ev) {
+    var input = ev.target;
+    var files = Array.prototype.slice.call(input.files || []);
+    if (files.length) {
+      toast(files.length > 1 ? 'Adding ' + files.length + ' photos…' : 'Preparing photo…');
+      var added = 0;
+      var geoP = geoForShot();
+      var chain = Promise.resolve();
+      files.forEach(function (file) {
+        chain = chain.then(function () {
+          return geoP.then(function (geo) {
+            var meta = {
+              site: ($('#fvName') && $('#fvName').value || '').trim(),
+              place: ($('#fvPlace') && $('#fvPlace').value || '').trim(),
+              at: new Date()
+            };
+            return compress(file, geo, meta).then(function (dataUrl) {
+              state.fieldPhotos.push({ label: 'Site', caption: '', dataUrl: dataUrl, geo: geo || null });
+              added++;
+            });
+          }).catch(function () {});
+        });
+      });
+      chain.then(function () {
+        renderFieldPhotos();
+        if (added) toast(added > 1 ? added + ' photos added' : 'Photo added', 'good');
+        else toast('That photo could not be read.', 'bad');
+      });
+    }
+    try { input.value = ''; } catch (_) {}
+  }
+
+  function openFieldForm() {
+    state.current = null;
+    state.fieldPhotos = [];
+    state.fvGeo = null;
+    $('#sheetTitle').textContent = 'Field visit';
+    $('#sheetSub').textContent = 'Survey, new lead or one-off service';
+    $('#sheetBody').innerHTML =
+      '<div class="field"><span>Visit date</span>' +
+        '<input id="fvDate" type="date" max="' + todayISO() + '" value="' + todayISO() + '"></div>' +
+      '<div class="field"><span>What was this visit for?</span>' +
+        '<select id="fvType">' +
+          '<option>Survey / measurement</option>' +
+          '<option>New lead enquiry</option>' +
+          '<option>Regular visit</option>' +
+          '<option>Service / issue fix</option>' +
+          '<option>Installation support</option>' +
+          '<option value="__custom__">＋ Custom…</option>' +
+        '</select>' +
+        '<input id="fvTypeCustom" type="text" placeholder="Type the visit type" hidden></div>' +
+      '<div class="field"><span>Customer / party</span>' +
+        '<input id="fvName" type="text" placeholder="Name, company or society"></div>' +
+      '<div class="field"><span>Phone <em class="opt">(optional)</em></span>' +
+        '<input id="fvPhone" type="tel" inputmode="tel" placeholder="10-digit number"></div>' +
+      '<div class="field"><div class="fld-head"><span>Place</span>' +
+        '<button class="mini-btn" type="button" data-act="fv-locate">Use my location</button></div>' +
+        '<div class="geo-line" id="fvGeoLine">Getting your location…</div>' +
+        '<input id="fvPlace" type="text" placeholder="Area, city"></div>' +
+      '<div class="field"><span>Note <em class="opt">(optional)</em></span>' +
+        '<textarea id="fvNote" placeholder="Roof type, meter reading, what the customer asked…"></textarea></div>' +
+      '<div class="field"><div class="fld-head"><span>Photos</span><em class="chip-opt">Optional</em></div>' +
+        '<div class="photos" id="fvPhotoGrid"></div>' +
+        '<p class="hint">No photo is fine — the visit is saved either way.</p></div>';
+    $('#sheetActions').innerHTML =
+      '<button class="btn primary" data-act="fv-submit" type="button">Save field visit</button>' +
+      '<button class="btn-plain" data-close type="button">Cancel</button>';
+    $('#sheet').hidden = false;
+    renderFieldPhotos();
+    var typeSel = $('#fvType');
+    if (typeSel) {
+      typeSel.addEventListener('change', function () {
+        var box = $('#fvTypeCustom');
+        if (!box) return;
+        box.hidden = typeSel.value !== '__custom__';
+        if (!box.hidden) try { box.focus(); } catch (_) {}
+      });
+    }
+    fillFieldPlace();
+  }
+
+  function queueFieldVisit(payload) {
+    var item = {
+      id: 'fv' + Date.now() + Math.random().toString(16).slice(2, 6),
+      payload: Object.assign({}, payload),
+      createdAt: new Date().toISOString()
+    };
+    var photos = payload.photos || [];
+    return Promise.all(photos.map(function (p, i) {
+      if (!p || !p.dataUrl) return Promise.resolve(p);
+      var photoId = item.id + '-' + i;
+      return photoPut(photoId, p.dataUrl).then(function () {
+        return { label: p.label || 'Site', caption: p.caption || '', geo: p.geo || null, photoId: photoId };
+      }).catch(function () { return p; });
+    })).then(function (list) {
+      item.payload.photos = list;
+      var items = readFvQueue();
+      items.push(item);
+      writeFvQueue(items);
+      toast('Saved on the phone — will upload when online', 'good');
+      setOffline(!navigator.onLine);
+    });
+  }
+
+  function sendFieldVisit(payload) {
+    if (!navigator.onLine) return queueFieldVisit(payload);
+    return api('/field-visits', { method: 'POST', body: payload }).then(function (res) {
+      if (res && res.visit) {
+        state.fieldVisits = [res.visit].concat((state.fieldVisits || []).filter(function (v) { return v.id !== res.visit.id; }));
+        var cached = readCache();
+        if (cached) { cached.fieldVisits = state.fieldVisits; saveCache(cached); }
+      }
+      return res;
+    }).catch(function (err) {
+      if (err && err.status && err.status >= 400 && err.status < 500) throw err;
+      return queueFieldVisit(payload);
+    });
+  }
+
+  function submitFieldVisit() {
+    var typeSel = $('#fvType');
+    var type = typeSel ? typeSel.value : 'Survey';
+    if (type === '__custom__') {
+      type = (($('#fvTypeCustom') && $('#fvTypeCustom').value) || '').trim() || 'Field visit';
+    }
+    var name = (($('#fvName') && $('#fvName').value) || '').trim();
+    if (!name) { toast('Write the customer or party name.', 'bad'); return; }
+    var payload = {
+      visitDate: ((($('#fvDate') && $('#fvDate').value) || todayISO())).slice(0, 10),
+      visitType: type.slice(0, 60),
+      customerName: name.slice(0, 140),
+      phone: (($('#fvPhone') && $('#fvPhone').value) || '').trim(),
+      place: (($('#fvPlace') && $('#fvPlace').value) || '').trim(),
+      note: (($('#fvNote') && $('#fvNote').value) || '').trim(),
+      geo: state.fvGeo || null,
+      photos: state.fieldPhotos
+    };
+    var btn = $('#sheetActions [data-act="fv-submit"]');
+    if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
+    sendFieldVisit(payload).then(function () {
+      closeSheet();
+      toast('Field visit saved', 'good');
+      state.tab = 'field';
+      Array.prototype.forEach.call(document.querySelectorAll('.tab'), function (t) {
+        t.classList.toggle('on', t.getAttribute('data-tab') === 'field');
+      });
+      render();
+    }).catch(function (err) {
+      if (btn) { btn.disabled = false; btn.textContent = 'Save field visit'; }
+      toast((err && err.message) || 'Could not save the field visit', 'bad');
+    });
+  }
+
+  function flushFieldVisits() {
+    var items = readFvQueue();
+    if (!items.length || !navigator.onLine || state.syncingField) return Promise.resolve();
+    state.syncingField = true;
+    var chain = Promise.resolve();
+    items.forEach(function (item) {
+      chain = chain.then(function () {
+        if (item.error) return;
+        return hydratePayload(item.payload).then(function (payload) {
+          if (!payload) throw Object.assign(new Error('A photo for this visit is no longer on the phone.'), { status: 422 });
+          return api('/field-visits', { method: 'POST', body: payload });
+        }).then(function () {
+          writeFvQueue(readFvQueue().filter(function (q) { return q.id !== item.id; }));
+          return dropQueuedPhotos(item);
+        }).catch(function (err) {
+          if (err.status && err.status >= 400 && err.status < 500) {
+            writeFvQueue(readFvQueue().map(function (q) {
+              if (q.id === item.id) q.error = err.message;
+              return q;
+            }));
+          } else {
+            throw err;
+          }
+        });
+      });
+    });
+    return chain.then(function () {
+      state.syncingField = false;
+      return loadFieldVisits();
+    }).catch(function () {
+      state.syncingField = false;
+      if (state.tab === 'field') render();
+    });
+  }
+
   /* ---------- complete form ---------- */
   var CHECK_ITEMS = [
     ['modules', 'Module cleaning'],
@@ -1059,7 +1391,8 @@
     ['Issue found', 'Issue found']
   ];
   var CHK_TONE = {
-    'Checked – OK': 'ok', 'Cleaned': 'ok', 'Under review': 'rev', 'Issue found': 'issue', 'N/A (Visit only)': 'na'
+    'Checked – OK': 'ok', 'Cleaned': 'ok', 'Under review': 'rev', 'Issue found': 'issue',
+    'N/A (Visit only)': 'na', '__custom__': 'rev'
   };
   var TICK_ICON = '<svg class="chk-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.6 4.4 4.4L19 7"/></svg>';
   var CARET_ICON = '<svg class="chk-car" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9.5 6 6 6-6"/></svg>';
@@ -1069,13 +1402,15 @@
       ? '<option value="N/A (Visit only)">N/A (Visit only)</option>'
       : CHECK_OPTIONS.map(function (o) {
           return '<option value="' + o[0] + '">' + o[1] + '</option>';
-        }).join('');
+        }).join('') + '<option value="__custom__">＋ Custom…</option>';
     var tone = disabled ? 'na' : 'ok';
     return '<div class="check-row"><span class="chk-label">' + esc(label) + '</span>' +
       '<span class="chk chk-' + tone + '">' + TICK_ICON +
         '<select data-chk="' + key + '" aria-label="' + esc(label) + '"' + (disabled ? ' disabled' : '') + '>' + opts + '</select>' +
         CARET_ICON +
-      '</span></div>';
+      '</span>' +
+      (disabled ? '' : '<input class="chk-custom" data-chk-custom="' + key + '" type="text" placeholder="Type what you found" hidden>') +
+      '</div>';
   }
   function syncChk(select) {
     var wrap = select.closest('.chk');
@@ -1102,7 +1437,13 @@
         '<textarea id="workNote" placeholder="Add any observations, panel condition, or remarks..."></textarea></div>';
 
     Array.prototype.forEach.call(document.querySelectorAll('[data-chk]'), function (s) {
-      s.addEventListener('change', function () { syncChk(s); });
+      s.addEventListener('change', function () {
+        syncChk(s);
+        var box = document.querySelector('[data-chk-custom="' + s.getAttribute('data-chk') + '"]');
+        if (!box) return;
+        box.hidden = s.value !== '__custom__';
+        if (!box.hidden) try { box.focus(); } catch (_) {}
+      });
     });
     renderPhotos();
     setGeoLine(state.geoNote || 'Getting the site location…');
@@ -1544,7 +1885,13 @@
     var t = state.current;
     var checklist = {};
     document.querySelectorAll('[data-chk]').forEach(function (sel) {
-      checklist[sel.getAttribute('data-chk')] = sel.value;
+      var key = sel.getAttribute('data-chk');
+      if (sel.value === '__custom__') {
+        var box = document.querySelector('[data-chk-custom="' + key + '"]');
+        checklist[key] = ((box && box.value) || '').trim().slice(0, 80) || 'Checked – OK';
+      } else {
+        checklist[key] = sel.value;
+      }
     });
     var note = ($('#workNote') && $('#workNote').value || '').trim();
     if (!state.photos.length) {
@@ -1641,6 +1988,7 @@
     });
 
     $('#list').addEventListener('click', function (ev) {
+      if (ev.target.closest('[data-new-visit]')) { openFieldForm(); return; }
       var siteCard = ev.target.closest('[data-site]');
       if (siteCard) { openSite(siteCard.getAttribute('data-site')); return; }
       var card = ev.target.closest('[data-task]');
@@ -1653,6 +2001,11 @@
       var shot = ev.target.closest('[data-view-photo]');
       if (shot) {
         var idx = Number(shot.getAttribute('data-view-photo'));
+        if (shot.closest('#fvPhotoGrid')) {
+          var fp = state.fieldPhotos[idx];
+          if (fp) openPhotoView(fp.dataUrl, 'Field visit photo', fp.geo);
+          return;
+        }
         var inForm = shot.closest('#photoGrid');
         if (inForm) {
           var p = state.photos[idx];
@@ -1664,6 +2017,12 @@
               (photo.entry.byName || '') + ' · ' + dayMonth(photo.entry.workDate || localDateOf(photo.entry.at)), photo.geo);
           }
         }
+        return;
+      }
+      var dropFv = ev.target.closest('[data-drop-fv]');
+      if (dropFv) {
+        state.fieldPhotos.splice(Number(dropFv.getAttribute('data-drop-fv')), 1);
+        renderFieldPhotos();
         return;
       }
       var drop = ev.target.closest('[data-drop-photo]');
@@ -1682,6 +2041,8 @@
       else if (act === 'complete') renderCompleteForm();
       else if (act === 'submit-complete') submitComplete();
       else if (act === 'submit-hold') submitHold();
+      else if (act === 'fv-submit') submitFieldVisit();
+      else if (act === 'fv-locate') fillFieldPlace();
     });
     $('#sheet').addEventListener('change', function (ev) {
       var sel = ev.target.closest('[data-photo-label]');
@@ -1742,7 +2103,7 @@
         flushQueue();
       });
     }
-    window.addEventListener('online', function () { updateNet(); flushQueue(); });
+    window.addEventListener('online', function () { updateNet(); flushQueue(); flushFieldVisits(); });
     window.addEventListener('offline', function () { updateNet(); renderQueue(); });
     document.addEventListener('keydown', function (ev) {
       if (ev.key !== 'Escape') return;
