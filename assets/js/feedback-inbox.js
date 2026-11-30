@@ -190,6 +190,9 @@
       statCard('Needs a reply', s.fresh, freshNote, 'is-quiet') +
       statCard('Average rating', s.avgRating == null ? '—' : s.avgRating + '/5', ratingNote, 'is-green') +
       statCard('Project likes', (s.likes && s.likes.total) || 0, likeNote, 'is-plain');
+    if (window.QSDash && typeof window.QSDash.animateCards === 'function') {
+      window.QSDash.animateCards(host);
+    }
   }
 
   function noteHtml(item) {

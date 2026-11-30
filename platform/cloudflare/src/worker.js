@@ -340,11 +340,16 @@ async function nextAmcSiteCode(db) {
   }
   return 'S-' + String(maxN + 1).padStart(3, '0');
 }
+const amcSeededDbs = new WeakSet();
 async function ensureAmcSeeded(db, actorName) {
+  if (amcSeededDbs.has(db)) return false;
   await ensureAmcSchema(db);
   await ensureAppSettings(db);
   const flag = await one(db, 'SELECT value FROM app_settings WHERE key = ?', 'amc_sites_seeded_v1');
-  if (flag && flag.value === '1') return false;
+  if (flag && flag.value === '1') {
+    amcSeededDbs.add(db);
+    return false;
+  }
   const cntRow = await one(db, 'SELECT COUNT(*) AS c FROM amc_contracts');
   const existingCount = Number(cntRow && cntRow.c) || 0;
   const ts = nowISO();
@@ -383,6 +388,7 @@ async function ensureAmcSeeded(db, actorName) {
      ON CONFLICT(key) DO UPDATE SET value='1', updated_at=excluded.updated_at`,
     ts
   );
+  amcSeededDbs.add(db);
   return true;
 }
 async function recordAmcAudit(db, user, action, entity, summary, details, siteId = '', taskId = '') {
@@ -1684,6 +1690,7 @@ const OWN_SCOPE_EVENT = '(? IS NULL OR e.owner_id = ?)';
 function proposalRevision(row) {
   return Number(row.revision) || 1;
 }
+const PROPOSAL_SUMMARY_COLS = 'id, ref, title, status, version_label, revision, capacity, customer_name, customer_id, local_id, created_at, updated_at, sent_at, accepted_at';
 function proposalSummary(p) {
   return {
     id: p.id,
@@ -4034,7 +4041,7 @@ async function handleApi(request, env, url, ctx) {
     const accessActor=u=>u&&({id:u.id,name:u.name,manager:requireRole(u,'owner',env),writer:requireRole(u,'sales',env)});
     const accessStore=d1AccessStore(db,accessActor,{
       companyMetrics:async()=>companyMetrics(await all(db,'SELECT status FROM proposals'),await all(db,'SELECT status,due_at FROM tasks')),
-      companyFinance:async()=>quotedFinance(await all(db,'SELECT * FROM proposals'),proposalQuotedValue),
+      companyFinance:async()=>quotedFinance(await all(db,'SELECT status, capacity, form_json FROM proposals'),proposalQuotedValue),
       companyFollowups:async()=>(await all(db,"SELECT * FROM tasks ORDER BY due_at IS NULL,due_at ASC LIMIT 200")).map(publicTask)
     });
     if(parts[0]==='workspace'){
@@ -5556,7 +5563,11 @@ async function handleApi(request, env, url, ctx) {
     }
 
     if (parts[0] === 'dashboard' && parts[1] === 'summary' && method === 'GET') {
-      const mine = await all(db, 'SELECT * FROM proposals WHERE ' + OWN_SCOPE, scope, user.id);
+      const [mine, unreadRow, openTasks] = await Promise.all([
+        all(db, 'SELECT ' + PROPOSAL_SUMMARY_COLS + ' FROM proposals WHERE ' + OWN_SCOPE, scope, user.id),
+        one(db, 'SELECT COUNT(*) AS c FROM notifications WHERE ' + OWN_SCOPE + ' AND read_at IS NULL', scope, user.id),
+        all(db, "SELECT due_at FROM tasks WHERE " + OWN_SCOPE + " AND status = 'open'", scope, user.id)
+      ]);
       const counts = { total: mine.length, draft: 0, ready: 0, accepted: 0, sent: 0, won: 0, lost: 0, byStatus: {} };
       mine.forEach((p) => {
         const s = p.status || 'draft';
@@ -5567,16 +5578,6 @@ async function handleApi(request, env, url, ctx) {
         if (s === 'rejected') counts.lost++;
         if (s === 'sent' || s === 'viewed' || s === 'negotiation') counts.sent++;
       });
-      const unreadRow = await one(
-        db,
-        'SELECT COUNT(*) AS c FROM notifications WHERE ' + OWN_SCOPE + ' AND read_at IS NULL',
-        scope, user.id
-      );
-      const openTasks = await all(
-        db,
-        "SELECT * FROM tasks WHERE " + OWN_SCOPE + " AND status = 'open'",
-        scope, user.id
-      );
       const overdue = openTasks.filter((t) => t.due_at && Date.parse(t.due_at) < Date.now()).length;
       counts.unreadNotifications = Number(unreadRow && unreadRow.c) || 0;
       counts.openTasks = openTasks.length;
@@ -5592,7 +5593,7 @@ async function handleApi(request, env, url, ctx) {
     if (parts[0] === 'proposals' && parts.length === 1 && method === 'GET') {
       const list = await all(
         db,
-        'SELECT * FROM proposals WHERE ' + OWN_SCOPE + ' ORDER BY updated_at DESC',
+        'SELECT ' + PROPOSAL_SUMMARY_COLS + ' FROM proposals WHERE ' + OWN_SCOPE + ' ORDER BY updated_at DESC',
         scope, user.id
       );
       return json({ proposals: list.map(proposalSummary) });
@@ -6413,7 +6414,15 @@ async function handleApi(request, env, url, ctx) {
     }
 
     if (parts[0] === 'reports' && parts[1] === 'summary' && method === 'GET') {
-      const mine = await all(db, 'SELECT * FROM proposals WHERE ' + OWN_SCOPE, scope, user.id);
+      const [mine, mySends, myEvents, published, tokens, openTasks, pricingAllowed] = await Promise.all([
+        all(db, 'SELECT status, capacity, form_json FROM proposals WHERE ' + OWN_SCOPE, scope, user.id),
+        all(db, 'SELECT state, share_clicked_at FROM sends WHERE ' + OWN_SCOPE, scope, user.id),
+        all(db, 'SELECT event_type FROM portal_events WHERE ' + OWN_SCOPE, scope, user.id),
+        one(db, 'SELECT COUNT(*) AS c FROM proposal_versions WHERE ' + OWN_SCOPE, scope, user.id),
+        all(db, 'SELECT revoked_at, expires_at FROM access_tokens WHERE ' + OWN_SCOPE, scope, user.id),
+        all(db, "SELECT due_at FROM tasks WHERE " + OWN_SCOPE + " AND status = 'open'", scope, user.id),
+        canViewAnalytics ? accessService.pricingAccess(accessStore, accessActor(user)) : Promise.resolve(false)
+      ]);
       const byStatus = {};
       let quotedKnown = 0, quotedSum = 0, quotedMissing = 0;
       mine.forEach((p) => {
@@ -6423,27 +6432,13 @@ async function handleApi(request, env, url, ctx) {
         if (v != null) { quotedKnown += 1; quotedSum += v; }
         else quotedMissing += 1;
       });
-      const mySends = await all(db, 'SELECT * FROM sends WHERE ' + OWN_SCOPE, scope, user.id);
-      const myEvents = await all(db, 'SELECT * FROM portal_events WHERE ' + OWN_SCOPE, scope, user.id);
       const opens = myEvents.filter((e) => e.event_type === 'link_opened').length;
       const prefetches = myEvents.filter((e) => e.event_type === 'suspected_prefetch').length;
       const surveys = myEvents.filter((e) => e.event_type === 'survey_requested').length;
       const pdfs = myEvents.filter((e) => e.event_type === 'pdf_download_requested').length;
       const shareClicks = mySends.filter((s) => s.state === 'share_clicked' || s.share_clicked_at).length;
-      const published = await one(
-        db,
-        'SELECT COUNT(*) AS c FROM proposal_versions WHERE ' + OWN_SCOPE,
-        scope, user.id
-      );
-      const tokens = await all(db, 'SELECT * FROM access_tokens WHERE ' + OWN_SCOPE, scope, user.id);
       const activeLinks = tokens.filter(tokenIsActive).length;
-      const openTasks = await all(
-        db,
-        "SELECT * FROM tasks WHERE " + OWN_SCOPE + " AND status = 'open'",
-        scope, user.id
-      );
       const overdueTasks = openTasks.filter((t) => t.due_at && Date.parse(t.due_at) < Date.now()).length;
-      const pricingAllowed = canViewAnalytics && await accessService.pricingAccess(accessStore, accessActor(user));
       return json({
         generatedAt: nowISO(),
         role: user.role,
@@ -7224,16 +7219,21 @@ async function handleApi(request, env, url, ctx) {
     if (parts[0] === 'admin' && parts[1] === 'stats' && method === 'GET') {
       if (!canManageTeam(user, env, arsRules)) return json({ error: 'Insufficient access' }, 403);
       try {
-        const memberCount = await one(db, 'SELECT COUNT(*) AS n FROM users');
-        const proposalCount = await one(db, 'SELECT COUNT(*) AS n FROM proposals');
-        const activeSessions = await one(db, "SELECT COUNT(*) AS n FROM sessions WHERE expires_at > ?", nowISO());
-        let activityToday = 0;
-        try {
-          await ensureActivityLogSchema(db);
-          const recentActivity = await one(db, 'SELECT COUNT(*) AS n FROM activity_logs WHERE created_at > ?', new Date(Date.now() - 864e5).toISOString());
-          activityToday = Number((recentActivity && recentActivity.n) || 0);
-        } catch (_) {}
-        const proposalsByStatus = await all(db, 'SELECT status, COUNT(*) AS n FROM proposals GROUP BY status');
+        const nowIsoStr = nowISO();
+        const sinceIsoStr = new Date(Date.now() - 864e5).toISOString();
+        const [memberCount, proposalCount, activeSessions, activityToday, proposalsByStatus] = await Promise.all([
+          one(db, 'SELECT COUNT(*) AS n FROM users'),
+          one(db, 'SELECT COUNT(*) AS n FROM proposals'),
+          one(db, "SELECT COUNT(*) AS n FROM sessions WHERE expires_at > ?", nowIsoStr),
+          (async () => {
+            try {
+              await ensureActivityLogSchema(db);
+              const r = await one(db, 'SELECT COUNT(*) AS n FROM activity_logs WHERE created_at > ?', sinceIsoStr);
+              return Number((r && r.n) || 0);
+            } catch (_) { return 0; }
+          })(),
+          all(db, 'SELECT status, COUNT(*) AS n FROM proposals GROUP BY status')
+        ]);
         const statusMap = {};
         (proposalsByStatus || []).forEach((r) => { statusMap[r.status] = r.n; });
         return json({

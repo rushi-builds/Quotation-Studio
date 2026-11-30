@@ -6878,5 +6878,20 @@ html[data-theme="dark"] .amc-dlg-badge {
   #panel-amc .amc-workspace-actions { flex-wrap: wrap; flex: 1 1 100%; margin-left: 0; }
 }
 
+/* Tabular figures on KPI & stat card numbers so smooth count-up never shifts card width */
+#homeBody .kpi2 span b,
+#homeBody .prow > b.pn,
+#adminStatsWidget .stat-value,
+#propStats .chip b,
+#amcKpis .amc-kpi strong,
+#panel-reports .report-metric strong,
+#repEngagement .engagement-tile strong,
+#biBody .gh-metric strong,
+#biBody .bi-donut-center strong,
+#feedbackStats .fb-stat strong {
+  font-variant-numeric: tabular-nums;
+}
+
+
 
 
