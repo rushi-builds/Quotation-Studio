@@ -17,7 +17,7 @@
         document.documentElement.dataset.theme = t === "dark" ? "dark" : "light";
       })();
     </script>
-      <link rel="stylesheet" href="assets/css/dashboard.css?v=fast-kpi1" />
+      <link rel="stylesheet" href="assets/css/dashboard.css?v=quote-cards1" />
       <link rel="stylesheet" href="assets/css/dashboard-pearl.css?v=workspace7-ai4" />
       <link rel="stylesheet" href="assets/css/quotation-library.css?v=library1" />
         <link rel="stylesheet" href="assets/css/quote-summary.css" />
@@ -324,7 +324,7 @@
                 </button>
               </div>
             </div>
-            <div id="propStats" class="stat-chips"></div>
+            <div id="propStats" class="stat-chips quote-kpis"></div>
             <section class="card quote-library" aria-label="Quotation library">
               <div class="library-views" role="group" aria-label="Quick quotation filters">
                 <button type="button" data-quote-view="" aria-pressed="true">All quotations</button>
@@ -348,6 +348,8 @@
                 <label class="library-select">Stage<select id="filterStatus" aria-label="Filter quotations">
                   <option value="">All quotations</option>
                   <option value="active">Active quotations</option>
+                  <option value="in_progress">In progress</option>
+                  <option value="with_customer">With customer</option>
                   <option value="waiting">Sent or viewed</option>
                   <option value="this_month">Created this month</option>
                   <option value="draft">Draft</option>
@@ -357,6 +359,7 @@
                   <option value="viewed">Viewed</option>
                   <option value="negotiation">Negotiation</option>
                   <option value="accepted">Accepted</option>
+                  <option value="closed">Closed</option>
                   <option value="rejected">Rejected</option>
                   <option value="expired">Expired</option>
                   <option value="archived">Archived</option>
@@ -2551,7 +2554,7 @@
 
     <div id="toast" role="status"></div>
       <script defer src="assets/js/platform-api.js?v=fast-kpi1"></script>
-      <script defer src="assets/js/dashboard.js?v=fast-kpi2"></script>
+      <script defer src="assets/js/dashboard.js?v=quote-cards1"></script>
       <script defer src="assets/js/dashboard-home.js?v=fast-kpi1"></script>
     <script defer src="assets/js/finance.js?v=finance-fixes1"></script>
     <script defer src="assets/js/equipment.js?v=workspace7-ai4"></script>

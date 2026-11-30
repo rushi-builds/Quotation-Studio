@@ -89,6 +89,7 @@ await test('dashboard.js uses non-blocking skipSync AMC load, 4s sync poll, and 
     configurable: true
   });
   w.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
+  w.scrollTo = () => {};
   w.performance.now = () => nowMs;
   w.requestAnimationFrame = (cb) => {
     const id = rafQueue.length + 1;
@@ -163,6 +164,40 @@ await test('dashboard.js uses non-blocking skipSync AMC load, 4s sync poll, and 
   // Re-running animateCards without value change must NOT reset to 0 on background sync
   w.QSDash.animateCards(homeBody);
   assert.equal(kpiInt.textContent, '10', 'unchanged card number stays steady on background sync');
+
+  // Verify 5 Quotations KPI cards (#propStats) render, count-up, and filter cleanly
+  w.QSDash.setProposals([
+    { id: 'q1', ref: 'KTM-01', customer: 'A', status: 'draft', capacity: '5', createdAt: '2026-11-01T00:00:00Z', updatedAt: '2026-11-01T00:00:00Z' },
+    { id: 'q2', ref: 'KTM-02', customer: 'B', status: 'ready', capacity: '8', createdAt: '2026-11-02T00:00:00Z', updatedAt: '2026-11-02T00:00:00Z' },
+    { id: 'q3', ref: 'KTM-03', customer: 'C', status: 'sent', capacity: '10', createdAt: '2026-11-03T00:00:00Z', updatedAt: '2026-11-03T00:00:00Z' },
+    { id: 'q4', ref: 'KTM-04', customer: 'D', status: 'accepted', capacity: '12', createdAt: '2026-11-04T00:00:00Z', updatedAt: '2026-11-04T00:00:00Z' },
+    { id: 'q5', ref: 'KTM-05', customer: 'E', status: 'archived', capacity: '6', createdAt: '2026-11-05T00:00:00Z', updatedAt: '2026-11-05T00:00:00Z' },
+    { id: 'q6', ref: 'KTM-06', customer: 'F', status: 'draft', capacity: '15', createdAt: '2026-11-06T00:00:00Z', updatedAt: '2026-11-06T00:00:00Z' }
+  ]);
+  w.QSDash.show('proposals');
+  const quoteCards = w.document.querySelectorAll('#propStats .quote-kpi-card');
+  assert.equal(quoteCards.length, 5, 'Quotations renders 5 KPI cards');
+  assert.ok(w.document.getElementById('propStats').textContent.includes('Showing 6 of 6'), 'Total card pill shows Showing 6 of 6');
+  assert.ok(w.document.getElementById('propStats').textContent.includes('Drafting'), 'In progress card pill shows Drafting');
+  assert.ok(w.document.getElementById('propStats').textContent.includes('Sent for review'), 'With customer card pill shows Sent for review');
+  assert.ok(w.document.getElementById('propStats').textContent.includes('Approved'), 'Accepted card pill shows Approved');
+  assert.ok(w.document.getElementById('propStats').textContent.includes('Archived'), 'Closed card pill shows Archived');
+
+  for (let step = 1; step <= 70; step++) {
+    nowMs += 20;
+    const batch = rafQueue.splice(0, rafQueue.length).filter((x) => !x.cancelled);
+    for (const item of batch) item.cb(nowMs);
+  }
+  assert.equal(w.document.getElementById('quoteStatTotal').textContent, '6');
+  assert.equal(w.document.getElementById('quoteStatInProgress').textContent, '3');
+  assert.equal(w.document.getElementById('quoteStatWithCustomer').textContent, '1');
+  assert.equal(w.document.getElementById('quoteStatAccepted').textContent, '1');
+  assert.equal(w.document.getElementById('quoteStatClosed').textContent, '1');
+
+  // Clicking "In progress" card filters table to 3 rows while keeping all 5 card totals visible
+  w.document.querySelector('#propStats [data-quote-kpi="in_progress"]').click();
+  assert.equal(w.document.getElementById('filterStatus').value, 'in_progress');
+  assert.ok(w.document.getElementById('propStats').textContent.includes('Showing 3 of 6'), 'Total card pill updates to Showing 3 of 6 when filtered');
 
   dom.window.close();
 });

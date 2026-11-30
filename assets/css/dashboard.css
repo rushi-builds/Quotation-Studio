@@ -6882,6 +6882,7 @@ html[data-theme="dark"] .amc-dlg-badge {
 #homeBody .kpi2 span b,
 #homeBody .prow > b.pn,
 #adminStatsWidget .stat-value,
+#propStats .quote-kpi-val,
 #propStats .chip b,
 #amcKpis .amc-kpi strong,
 #panel-reports .report-metric strong,
@@ -6890,6 +6891,140 @@ html[data-theme="dark"] .amc-dlg-badge {
 #biBody .bi-donut-center strong,
 #feedbackStats .fb-stat strong {
   font-variant-numeric: tabular-nums;
+}
+
+/* Quotations 5-Card KPI Strip (taller, well-proportioned cards) */
+#propStats.quote-kpis {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 14px;
+  margin: 0 0 22px;
+}
+.quote-kpi-card {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  min-height: 118px;
+  padding: 20px 20px 18px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  text-align: left;
+  color: var(--text);
+  cursor: pointer;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease, transform 0.18s ease;
+}
+.quote-kpi-card:hover {
+  transform: translateY(-1px);
+  border-color: #cbd5e1;
+  box-shadow: 0 10px 24px rgba(15, 23, 42, 0.06);
+}
+html[data-theme="dark"] .quote-kpi-card:hover {
+  border-color: #3b4f6b;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.24);
+}
+.quote-kpi-card.is-active {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px rgba(22, 39, 62, 0.08), var(--shadow);
+}
+html[data-theme="dark"] .quote-kpi-card.is-active {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px rgba(229, 182, 100, 0.18);
+}
+.quote-kpi-main {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-self: stretch;
+  gap: 16px;
+  min-width: 0;
+  flex: 1;
+}
+.quote-kpi-label {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.055em;
+  text-transform: uppercase;
+  color: var(--muted);
+  line-height: 1.3;
+}
+.quote-kpi-bottom {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.quote-kpi-val {
+  font-size: 28px;
+  font-weight: 700;
+  letter-spacing: -0.04em;
+  line-height: 1;
+  color: var(--text);
+}
+.quote-kpi-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+.quote-kpi-pill b {
+  font-weight: 700;
+  color: #0f172a;
+}
+.quote-kpi-ico {
+  width: 42px;
+  height: 42px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.quote-kpi-pill.is-slate { background: #f1f5f9; color: #475569; }
+.quote-kpi-ico.is-slate  { background: #eef2f6; color: #334155; }
+.quote-kpi-pill.is-amber { background: #fef3c7; color: #b45309; }
+.quote-kpi-ico.is-amber  { background: #fef3c7; color: #b45309; }
+.quote-kpi-pill.is-blue  { background: #eef2f7; color: #475569; }
+.quote-kpi-ico.is-blue   { background: #e8eef7; color: #3b5984; }
+.quote-kpi-pill.is-green { background: #dcfce7; color: #15803d; }
+.quote-kpi-ico.is-green  { background: #dcfce7; color: #15803d; }
+.quote-kpi-pill.is-muted { background: #f1f5f9; color: #64748b; }
+.quote-kpi-ico.is-muted  { background: #f1f5f9; color: #64748b; }
+
+html[data-theme="dark"] .quote-kpi-pill b { color: #f8fafc; }
+html[data-theme="dark"] .quote-kpi-pill.is-slate,
+html[data-theme="dark"] .quote-kpi-ico.is-slate  { background: rgba(148, 163, 184, 0.14); color: #cbd5e1; }
+html[data-theme="dark"] .quote-kpi-pill.is-amber,
+html[data-theme="dark"] .quote-kpi-ico.is-amber  { background: rgba(245, 158, 11, 0.16); color: #fcd34d; }
+html[data-theme="dark"] .quote-kpi-pill.is-blue,
+html[data-theme="dark"] .quote-kpi-ico.is-blue   { background: rgba(96, 165, 250, 0.15); color: #bfdbfe; }
+html[data-theme="dark"] .quote-kpi-pill.is-green,
+html[data-theme="dark"] .quote-kpi-ico.is-green  { background: rgba(34, 197, 94, 0.16); color: #86efac; }
+html[data-theme="dark"] .quote-kpi-pill.is-muted,
+html[data-theme="dark"] .quote-kpi-ico.is-muted  { background: rgba(148, 163, 184, 0.12); color: #94a3b8; }
+
+@media (max-width: 1320px) {
+  #propStats.quote-kpis {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (max-width: 820px) {
+  #propStats.quote-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 520px) {
+  #propStats.quote-kpis {
+    grid-template-columns: 1fr;
+  }
 }
 
 
