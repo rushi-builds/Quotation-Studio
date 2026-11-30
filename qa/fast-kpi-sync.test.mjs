@@ -202,5 +202,86 @@ await test('dashboard.js uses non-blocking skipSync AMC load, 4s sync poll, and 
   dom.window.close();
 });
 
+await test('Overview #homeBody renders multi-pillar Solar EPC Command Center (Solar Sites/AMC, Sales/Marketing, Inverters/PV/BESS, Alerts & AI)', async () => {
+  const html = fs.readFileSync(path.join(ROOT, 'dashboard.html'), 'utf8');
+  const dom = new JSDOM(html, { url: 'http://localhost:8788/dashboard.html', pretendToBeVisual: true, runScripts: 'outside-only' });
+  const w = dom.window;
+  let now = 3000;
+  w.performance.now = () => now;
+  const rafQueue = [];
+  w.requestAnimationFrame = (cb) => { rafQueue.push(cb); return rafQueue.length; };
+  w.cancelAnimationFrame = () => {};
+  w.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
+  w.scrollTo = () => {};
+  w.fetch = async () => ({ status: 200, ok: true, headers: { get: () => 'application/json' }, text: async () => '{}' });
+  w.PlatformAPI = {
+    getStoredToken: () => 'tok',
+    setToken: () => {},
+    me: async () => ({ authenticated: true, user: { id: 'u1', email: 'owner@example.com', name: 'Owner', role: 'owner' } }),
+    listProposals: async () => ({ proposals: [] }),
+    listNotifications: async () => ({ unread: 1, notifications: [{ id: 'n1', title: 'Inverter warranty check', unread: true }] }),
+    listTasks: async () => ({ tasks: [{ id: 't1', proposalId: 'p1', status: 'open', title: 'Site commissioning call', dueAt: '2099-01-01T10:00:00Z' }] }),
+    listActivity: async () => ({ activity: [
+      { id: 'a1', type: 'link_opened', proposalTitle: 'SunGrid Corp', proposalId: 'p1', createdAt: '2026-11-30T09:00:00Z' },
+      { id: 'a2', type: 'pdf_download_requested', proposalTitle: 'SunGrid Corp', proposalId: 'p1', createdAt: '2026-11-30T09:30:00Z' },
+    ] }),
+    reportSummary: async () => ({
+      value: { quotedSum: 9876, proposalsWithValue: 2 },
+      engagement: { linkOpens: 4, pdfDownloadRequests: 2, surveyRequests: 1 },
+    }),
+    health: async () => ({ ok: true }),
+    syncState: async () => ({ serverTime: 1, scopes: {} }),
+  };
+  w.EquipmentStore = {
+    cat: () => ({
+      modules: [{ id: 'm1', brand: 'Waaree', model: 'TOPCon 580Wp' }],
+      inverters: [{ id: 'i1', brand: 'Sungrow', model: 'SG50CX-P2' }],
+      batteries: [{ id: 'b1', brand: 'LFP', model: '10kWh BESS' }],
+      structures: [{ id: 's1', type: 'Elevated GI' }],
+    }),
+  };
+
+  w.eval(fs.readFileSync(path.join(ROOT, 'assets/js/dashboard.js'), 'utf8'));
+  w.eval(fs.readFileSync(path.join(ROOT, 'assets/js/dashboard-home.js'), 'utf8'));
+  await new Promise((r) => setTimeout(r, 40));
+
+  w.QSDash.setProposals([
+    { id: 'p1', status: 'sent', customer: 'SunGrid Corp', capacity: 50, ref: 'KTM-501', updatedAt: '2026-11-30T10:00:00Z' },
+    { id: 'p2', status: 'accepted', customer: 'Apex Mills', capacity: 120, ref: 'KTM-502', updatedAt: '2026-11-30T11:00:00Z' },
+  ]);
+  await w.QSDashHome.refresh(true);
+
+  while (rafQueue.length) {
+    now += 1400;
+    const batch = rafQueue.splice(0, rafQueue.length);
+    batch.forEach((fn) => fn(now));
+  }
+
+  const home = w.document.getElementById('homeBody');
+  assert.equal(home.querySelectorAll('.kpi2').length, 4, 'Overview preserves exact 4 .kpi2 cards');
+  assert.equal(home.querySelectorAll('.cmd-tile').length, 6, 'Overview renders 6 cross-business Command Hub cards');
+  assert.equal(home.querySelectorAll('.hc').length, 4, 'Overview preserves exact 4 .hc intelligence cards');
+
+  const text = home.textContent;
+  assert.ok(text.includes('Solar Sites & AMC Fleet'), 'Includes Solar Sites & AMC Fleet module');
+  assert.ok(text.includes('Sales, Leads & Channels'), 'Includes Sales, Leads & Channels module');
+  assert.ok(text.includes('Inverters, PV & BESS Tech'), 'Includes Inverters, PV & BESS Tech clean-tech module');
+  assert.ok(text.includes('Project Gallery & Reviews'), 'Includes Project Gallery & Reviews module');
+  assert.ok(text.includes('Studio AI & Live Alerts'), 'Includes Studio AI & Live Alerts module');
+  assert.ok(text.includes('Waaree'), 'Renders PV module brands');
+  assert.ok(text.includes('Sungrow'), 'Renders Inverter brands');
+  assert.ok(text.includes('9,876'), 'Preserves Indian-formatted quoted pipeline value');
+  assert.ok(text.includes('Opened the quotation'), 'Preserves customer activity event labels');
+  assert.ok(text.includes('SunGrid Corp'), 'Renders recent active project customer');
+
+  // Navigation from Command Hub tiles switches active workspace panel cleanly
+  home.querySelector('.cmd-tile[data-go="amc"]').click();
+  assert.equal(w.document.getElementById('panel-amc').classList.contains('on'), true, 'Clicking Solar Sites & AMC tile opens AMC panel');
+  home.querySelector('.cmd-tile[data-go="sales"]').click();
+  assert.equal(w.document.getElementById('panel-sales').classList.contains('on'), true, 'Clicking Sales, Leads & Channels tile opens Sales panel');
+
+  dom.window.close();
+});
+
 console.log('\n' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);

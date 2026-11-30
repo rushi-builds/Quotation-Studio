@@ -59,15 +59,42 @@
   const go = (attr, v) => 'data-' + attr + '="' + esc(v) + '"';
   function card(title, link, linkAct, body, cls) { return '<section class="card hc ' + (cls || '') + '"><div class="card-head"><h2>' + title + '</h2>' + (link ? '<button type="button" class="vall" ' + linkAct + '>' + link + ' →</button>' : '') + '</div>' + body + '</section>'; }
   const empty = (m) => '<div class="hempty"><span class="empty-icon" aria-hidden="true">◇</span>' + m + '</div>';
+  const SOLAR_ICON = {
+    fleet: 'M12 3v2m6.36.64-1.41 1.41M21 12h-2M5.05 7.05 3.64 5.64M5 12H3m4.5 4h9l1.5 5H6l1.5-5zM8.5 16l-.8 5m7.8-5 .8 5M6.8 18.5h10.4M12 7a4 4 0 0 1 4 4H8a4 4 0 0 1 4-4z',
+    inverter: 'M4 5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5zm4 4h8m-5 4 2-2-1 4 3-2',
+    growth: 'M3 17l6-6 4 4 7-7M14 8h6v6M3 21h18',
+    megaphone: 'M3 11l14-5v12L3 13v-2zm14-2a3 3 0 0 1 0 6M6 13.5V19a1.5 1.5 0 0 0 3 0v-4.5',
+    battery: 'M6 7h11a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2zm15 3v4M10 10l-1.5 2h3L10 14',
+    radar: 'M12 12m-2 0a2 2 0 1 0 4 0 2 2 0 1 0-4 0M16.24 7.76a6 6 0 0 1 0 8.49m-8.48-.01a6 6 0 0 1 0-8.49m11.31-2.82a10 10 0 0 1 0 14.14m-14.14 0a10 10 0 0 1 0-14.14',
+    sparkles: 'M12 3l1.8 4.2L18 9l-4.2 1.8L12 15l-1.8-4.2L6 9l4.2-1.8L12 3zm7 11 .9 2.1L22 17l-2.1.9L19 20l-.9-2.1L16 17l2.1-.9L19 14z'
+  };
   function render() {
     const root = $('homeBody'); if (!root) return;
     const u = D.user() || {}, P = D.proposals(), now = new Date(), cust = (p) => p.customer || 'Untitled';
     const active = P.filter((p) => !CLOSED.includes(p.status || 'draft'));
     const open = X.tasks.filter((t) => t.status === 'open');
     const overdue = open.filter((t) => t.overdue), dueToday = open.filter((t) => t.dueAt && sameDay(new Date(t.dueAt), now));
-    const mStart = new Date(now.getFullYear(), now.getMonth(), 1);
-    const thisM = P.filter((p) => { const d = new Date(p.createdAt); return d >= mStart && d <= now; }).length;
-    const waiting = P.filter((p) => ['sent', 'viewed'].includes(p.status)), unread = X.unread;
+    const waiting = P.filter((p) => ['sent', 'viewed', 'negotiation'].includes(p.status)), unread = X.unread;
+    const amcSum = (D.amcSummary && D.amcSummary()) || null;
+    const amcList = (D.amcContracts && D.amcContracts()) || [];
+    const amcTotalSites = Number((amcSum && (amcSum.totalSites ?? amcSum.total)) || amcList.length || 0);
+    const amcActiveSites = Number((amcSum && (amcSum.activeAmc ?? amcSum.active)) || amcList.filter((s) => s.amcStatus === 'Active' || s.status === 'active').length || 0);
+    const amcOverdueVisits = Number((amcSum && amcSum.overdueVisits) || 0);
+    const amcOpenVisits = Math.max(Number((amcSum && amcSum.openTasks) || 0), Number((amcSum && amcSum.serviceDueThisMonth) || 0));
+    const amcFleetKw = amcList.reduce((sum, s) => {
+      const n = parseFloat(String(s.capacityKw || s.capacity || '').replace(/[^\d.]/g, ''));
+      return sum + (Number.isFinite(n) ? n : 0);
+    }, 0);
+    let modCount = 24, invCount = 18;
+    try {
+      const cat = window.EquipmentStore && typeof window.EquipmentStore.cat === 'function' ? window.EquipmentStore.cat() : null;
+      if (cat) {
+        if (Array.isArray(cat.modules) && cat.modules.length) modCount = cat.modules.length;
+        if (Array.isArray(cat.inverters) && cat.inverters.length) invCount = cat.inverters.length;
+      }
+    } catch (_) {}
+    const projCount = Array.isArray(window.PROJECTS) && window.PROJECTS.length ? window.PROJECTS.length : 10;
+
     if ($('quotationsNavBadge')) {
       $('quotationsNavBadge').textContent = active.length > 99 ? '99+' : String(active.length);
       $('quotationsNavBadge').hidden = !active.length;
@@ -85,36 +112,137 @@
       $('userAv').textContent = (u.name || 'U').trim().charAt(0).toUpperCase();
     }
     if ($('homeDate')) $('homeDate').textContent = now.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'short', year: 'numeric' });
-    if ($('homeSub')) $('homeSub').textContent = P.length ? 'Here’s what’s moving in your workspace today.' : 'Your next great customer conversation starts here.';
+    if ($('homeSub')) $('homeSub').textContent = 'Solar EPC operations, O&M plant fleet, sales channels, inverter tech stack & live alerts — in one command center.';
+
     const kpi = (ic, c, label, val, hint, act) => '<button type="button" class="kpi2 ' + c + '" ' + act + '><span class="kic">' + svg(ic) + '</span><span><i>' + label + '</i><b>' + val + '</b><em>' + hint + '</em></span></button>';
     const reportValue = X.report && X.report.value;
+    const eng = (X.report && X.report.engagement) || {};
     const quoted = reportValue && reportValue.quotedSum;
-    const priced = reportValue && reportValue.proposalsWithValue || 0;
+    const priced = (reportValue && reportValue.proposalsWithValue) || 0;
+    const signalTotal = Number(eng.linkOpens || 0) + Number(eng.pdfDownloadRequests || 0) + Number(eng.surveyRequests || 0) + waiting.length;
+    const alertTotal = failures.has('tasks') ? '—' : (dueToday.length + overdue.length + amcOverdueVisits);
+
     const kpis =
-      kpi(ICON.proposals, 'c-blue', 'Active quotations', active.length, P.length + ' saved in total', go('status', 'active')) +
-      kpi(ICON.reports, 'c-violet', 'Quoted value', failures.has('report') ? '—' : priced && Number.isFinite(Number(quoted)) ? inr(Number(quoted)) : '—', failures.has('report') ? 'Unable to load' : X.report?.pricingRestricted ? 'Restricted · request pricing access' : priced + ' priced · all quotations, not revenue', go('go', 'reports')) +
-      kpi(ICON.proposals, 'c-teal', 'Created this month', thisM, 'Based on creation date', go('status', 'this_month')) +
-      kpi(ICON.tasks, 'c-amber', 'Follow-ups due today', failures.has('tasks') ? '—' : dueToday.length, failures.has('tasks') ? 'Unable to load' : overdue.length + ' overdue overall', go('tasks', 'today'));
+      kpi(SOLAR_ICON.fleet, 'c-emerald', 'Solar fleet & AMC sites', amcTotalSites > 0 ? amcTotalSites : active.length, amcTotalSites > 0 ? (amcActiveSites + ' active AMC' + (amcFleetKw > 0 ? ' · ' + Math.round(amcFleetKw) + ' kWp fleet' : ' · O&M tracked')) : (P.length + ' solar projects in workspace'), go('go', 'amc')) +
+      kpi(ICON.reports, 'c-violet', 'Commercial pipeline', failures.has('report') ? '—' : priced && Number.isFinite(Number(quoted)) ? inr(Number(quoted)) : '—', failures.has('report') ? 'Unable to load' : X.report?.pricingRestricted ? 'Restricted · request pricing access' : (active.length + ' active · ' + priced + ' priced proposals'), go('go', 'reports')) +
+      kpi(SOLAR_ICON.megaphone, 'c-blue', 'Sales & customer reach', failures.has('report') ? waiting.length : signalTotal, (eng.surveyRequests || 0) + ' surveys · ' + (eng.linkOpens || 0) + ' portal opens · ' + waiting.length + ' sent', go('go', 'sales')) +
+      kpi(SOLAR_ICON.radar, 'c-amber', 'Live alerts & queue', alertTotal, failures.has('tasks') ? 'Unable to load' : (overdue.length + ' overdue tasks · ' + amcOverdueVisits + ' overdue site visits'), go('tasks', 'today'));
+
+    const hubTile = (tone, tag, title, desc, pill, ic, act) =>
+      '<button type="button" class="cmd-tile is-' + tone + '" ' + act + '>' +
+        '<div class="cmd-tile-top">' +
+          '<span class="cmd-tile-ico is-' + tone + '" aria-hidden="true">' + svg(ic) + '</span>' +
+          '<span class="cmd-tile-pill is-' + tone + '">' + esc(pill) + '</span>' +
+        '</div>' +
+        '<div class="cmd-tile-body">' +
+          '<span class="cmd-tile-tag">' + esc(tag) + '</span>' +
+          '<strong>' + esc(title) + '</strong>' +
+          '<small>' + esc(desc) + '</small>' +
+        '</div>' +
+      '</button>';
+
+    const launchpad =
+      '<div class="cmd-section-head"><span>SOLAR EPC COMMAND MODULES</span><em>Jump straight into operations, growth, hardware engineering or field alerts</em></div>' +
+      '<div class="cmd-launchpad">' +
+        hubTile('emerald', 'Plant O&M · Sites', 'Solar Sites & AMC Fleet', 'Master solar plants, module cleaning schedules & field engineer visits', amcTotalSites ? (amcActiveSites + '/' + amcTotalSites + ' Active') : 'Site Master', SOLAR_ICON.fleet, go('go', 'amc')) +
+        hubTile('blue', 'CRM · Marketing', 'Sales, Leads & Channels', 'Action desk, Instagram, LinkedIn & website conversion analytics', waiting.length ? (waiting.length + ' In Review') : 'Live Pulse', SOLAR_ICON.growth, go('go', 'sales')) +
+        hubTile('amber', 'Hardware · Clean Tech', 'Inverters, PV & BESS Tech', 'TOPCon bifacial modules, string/hybrid inverters, LFP storage & structures', modCount + ' PV · ' + invCount + ' Inv', SOLAR_ICON.inverter, 'data-href="quotation.html"') +
+        hubTile('violet', 'Engineering · ROI', 'Proposal & Pricing Studio', 'kWp system sizing, PM Surya Ghar subsidy, EMI cashflow & branded PDFs', active.length + ' Active', ICON.proposals, go('go', 'proposals')) +
+        hubTile('teal', 'Brand · Installations', 'Project Gallery & Reviews', 'Commissioned rooftop, carport & industrial solar portfolio + customer ratings', projCount + '+ Sites', ICON.gallery, go('go', 'gallery')) +
+        hubTile('rose', 'AI · Telemetry Alerts', 'Studio AI & Live Alerts', 'Instant solar costing assistant, portal link opens & customer survey alerts', unread ? (unread + ' Unread') : 'AI Ready', SOLAR_ICON.sparkles, 'data-ai-open="1"') +
+      '</div>';
+
     const prow = (n, t, s, act, c) => '<button type="button" class="prow" ' + act + '><b class="pn ' + c + '">' + n + '</b><span><strong>' + t + '</strong><i>' + s + '</i></span><u>›</u></button>';
-    const prio = prow(failures.has('tasks') ? '—' : overdue.length, 'Follow-ups overdue', 'Open tasks past their due time', go('tasks', 'overdue'), 'r') +
-      prow(failures.has('tasks') ? '—' : dueToday.length, 'Follow-ups due today', 'All open tasks scheduled for today', go('tasks', 'today'), 'a') +
-      prow(waiting.length, 'Sent or viewed quotations', 'Staff-marked status', go('status', 'waiting'), 'v') +
-      prow(failures.has('notes') ? '—' : unread, 'Unread notifications', failures.has('notes') ? 'Unable to load' : 'Recorded workspace alerts', go('go', 'activity'), 'b');
-    const acts = D.orderedActivity(X.activity).filter((e) => ['link_opened', 'pdf_download_requested', 'survey_requested', 'interest_recorded', 'section_view'].includes(e.type)).slice().sort((a,b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)).slice(0, 5);
-    const actHtml = acts.length ? acts.map((e) => '<button type="button" class="arow" ' + (e.proposalId ? go('open', e.proposalId) : go('go', 'activity')) + '><span class="av sm">' + esc((e.proposalTitle || '?').trim().charAt(0).toUpperCase()) + '</span><span><strong>' + esc(String(e.proposalTitle || 'Quotation').replace(/\s[—-]\s[\d.]+ kWp$/, '')) + '</strong><i>' + EVT[e.type] + '</i></span><em>' + ago(e.createdAt) + '</em></button>').join('') : empty('No customer activity yet.');
+    const prio =
+      prow(failures.has('tasks') ? '—' : overdue.length, 'Overdue sales follow-ups', 'Customer calls & reminders past due time', go('tasks', 'overdue'), 'r') +
+      prow(amcOverdueVisits || amcOpenVisits, amcOverdueVisits > 0 ? 'Overdue AMC site visits' : 'Scheduled AMC cleaning & visits', amcOverdueVisits > 0 ? 'Plant O&M visits needing immediate dispatch' : 'Upcoming preventive cleaning & inverter checks', go('go', 'amc'), amcOverdueVisits > 0 ? 'r' : 'a') +
+      prow(waiting.length, 'Proposals with customers', 'Sent, viewed or in active negotiation', go('status', 'waiting'), 'v') +
+      prow(failures.has('notes') ? '—' : unread, 'Unread system & portal alerts', failures.has('notes') ? 'Unable to load' : 'Access requests, portal opens & team updates', go('go', 'activity'), 'b');
+
+    const evtBadge = { link_opened: ['OPENED', 'is-blue'], pdf_download_requested: ['PDF', 'is-violet'], survey_requested: ['SURVEY', 'is-emerald'], interest_recorded: ['INTEREST', 'is-amber'], section_view: ['VIEWED', 'is-teal'] };
+    const acts = D.orderedActivity(X.activity).filter((e) => ['link_opened', 'pdf_download_requested', 'survey_requested', 'interest_recorded', 'section_view'].includes(e.type)).slice().sort((a,b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)).slice(0, 4);
+    const signalStrip =
+      '<div class="cmd-signal-pills">' +
+        '<button type="button" class="cmd-sig-pill is-blue" ' + go('go', 'activity') + '><b>' + (eng.linkOpens || 0) + '</b><span>Link opens</span></button>' +
+        '<button type="button" class="cmd-sig-pill is-violet" ' + go('go', 'reports') + '><b>' + (eng.pdfDownloadRequests || 0) + '</b><span>PDF downloads</span></button>' +
+        '<button type="button" class="cmd-sig-pill is-emerald" ' + go('go', 'feedback') + '><b>' + (eng.surveyRequests || 0) + '</b><span>Survey & feedback</span></button>' +
+      '</div>';
+    const actHtml = signalStrip + (acts.length ? acts.map((e) => {
+      const b = evtBadge[e.type] || ['SIGNAL', 'is-blue'];
+      return '<button type="button" class="arow" ' + (e.proposalId ? go('open', e.proposalId) : go('go', 'activity')) + '><span class="av sm">' + esc((e.proposalTitle || '?').trim().charAt(0).toUpperCase()) + '</span><span><strong>' + esc(String(e.proposalTitle || 'Quotation').replace(/\s[—-]\s[\d.]+ kWp$/, '')) + '</strong><i>' + EVT[e.type] + '</i></span><span class="cmd-evt-tag ' + b[1] + '">' + b[0] + ' · ' + esc(ago(e.createdAt)) + '</span></button>';
+    }).join('') : empty('No customer portal signals yet — share a quotation link to track live opens & survey requests.'));
+
+    const amcPct = amcTotalSites > 0 ? Math.min(100, Math.round((amcActiveSites / amcTotalSites) * 100)) : 100;
+    const techMatrix =
+      '<div class="cmd-tech-col">' +
+        '<div class="cmd-subhead"><span>SOLAR TECH & FLEET HEALTH</span><button type="button" class="vall" data-href="quotation.html">Open Studio →</button></div>' +
+        '<div class="cmd-tech-grid">' +
+          '<button type="button" class="cmd-tech-item is-emerald" data-href="quotation.html">' +
+            '<span class="cmd-tech-ico is-emerald">' + svg(SOLAR_ICON.fleet) + '</span>' +
+            '<div><strong>TOPCon & Bifacial PV</strong><small>' + modCount + ' catalog models · Waaree, Adani, Premier, Vikram</small></div>' +
+          '</button>' +
+          '<button type="button" class="cmd-tech-item is-amber" data-href="quotation.html">' +
+            '<span class="cmd-tech-ico is-amber">' + svg(SOLAR_ICON.inverter) + '</span>' +
+            '<div><strong>String & Hybrid Inverters</strong><small>' + invCount + ' grid/hybrid units · Sungrow, Growatt, Fronius, Huawei</small></div>' +
+          '</button>' +
+          '<button type="button" class="cmd-tech-item is-blue" data-href="quotation.html">' +
+            '<span class="cmd-tech-ico is-blue">' + svg(SOLAR_ICON.battery) + '</span>' +
+            '<div><strong>LFP BESS & Elevated Roofs</strong><small>Lithium storage, zero-export DG sync & leak-proof carports</small></div>' +
+          '</button>' +
+          '<button type="button" class="cmd-tech-item is-violet" ' + go('go', 'amc') + '>' +
+            '<span class="cmd-tech-ico is-violet">' + svg(ICON.amc) + '</span>' +
+            '<div class="cmd-fleet-meter"><strong>Plant O&M Coverage · ' + (amcTotalSites ? amcPct + '%' : 'Ready') + '</strong><small>' + (amcTotalSites ? (amcActiveSites + ' of ' + amcTotalSites + ' sites under active AMC · ' + amcOpenVisits + ' scheduled visits') : 'Site master, cleaning logs & engineer dispatch') + '</small><span class="cmd-bar"><i style="width:' + amcPct + '%"></i></span></div>' +
+          '</button>' +
+        '</div>' +
+      '</div>';
+
+    const rq = P.slice().sort((a,b) => String(b.updatedAt).localeCompare(String(a.updatedAt))).slice(0, 4);
+    const dealsCol =
+      '<div class="cmd-deals-col">' +
+        '<div class="cmd-subhead"><span>RECENT ACTIVE PROJECTS</span><button type="button" class="vall" ' + go('status', '') + '>All quotations →</button></div>' +
+        (rq.length ? '<div class="cmd-deal-list">' + rq.map((p) =>
+          '<div class="cmd-deal-row">' +
+            '<span class="client-icon" aria-hidden="true">' + esc(cust(p).slice(0,2).toUpperCase()) + '</span>' +
+            '<div class="cmd-deal-meta">' +
+              '<button type="button" class="record-link" ' + go('open', p.id) + '>' + esc(cust(p)) + '</button>' +
+              '<small>' + esc(p.ref || 'Draft ref') + (p.capacity ? ' · ' + esc(p.capacity) + ' kWp' : '') + '</small>' +
+            '</div>' +
+            '<span class="badge ' + esc(p.status || 'draft') + '">' + esc(LABEL[p.status || 'draft'] || p.status) + '</span>' +
+          '</div>'
+        ).join('') + '</div>' : empty('No solar proposals yet — create one to start sizing.')) +
+      '</div>';
+
     const byId = (id) => P.find((p) => p.id === id);
-    const fu = open.slice().sort((a,b) => (Date.parse(a.dueAt) || Infinity) - (Date.parse(b.dueAt) || Infinity)).slice(0, 5), fuHtml = fu.length ? '<table class="data tight"><thead><tr><th>Customer</th><th>Task</th><th>Due</th><th>Quotation</th><th></th></tr></thead><tbody>' + fu.map((t) => { const p = byId(t.proposalId); return '<tr><td><button type="button" class="record-link" ' + (p ? go('open', p.id) : go('go', 'tasks')) + '>' + esc(p ? cust(p) : '—') + '</button></td><td><button type="button" class="record-link" data-task-focus="' + esc(t.id) + '">' + esc(t.title) + '</button></td><td class="' + (t.overdue ? 'late' : '') + '">' + esc(dueLabel(t.dueAt)) + '</td><td class="mono">' + esc(p ? p.ref || '—' : '—') + '</td><td>' + ((D.canEdit && D.canEdit()) ? '<button type="button" class="btn btn-secondary btn-sm" data-done="' + esc(t.id) + '">Complete</button>' : '') + '</td></tr>'; }).join('') + '</tbody></table>' : empty('No open follow-ups.');
-    const rq = P.slice().sort((a,b) => String(b.updatedAt).localeCompare(String(a.updatedAt))).slice(0, 6);
-    const rqHtml = rq.length ? '<div class="table-wrap"><table class="data tight"><thead><tr><th>Customer / reference</th><th>System</th><th>Status</th><th>Last updated</th></tr></thead><tbody>' + rq.map(p =>
-      '<tr><td><div class="quote-client"><span class="client-icon" aria-hidden="true">' + esc(cust(p).slice(0,2).toUpperCase()) + '</span><div><button type="button" class="record-link" ' + go('open',p.id) + '>' + esc(cust(p)) + '</button><small>' + esc(p.ref || 'No reference') + '</small></div></div></td><td>' + esc(p.capacity ? p.capacity + ' kWp' : '—') + '</td><td><span class="badge ' + esc(p.status || 'draft') + '">' + esc(LABEL[p.status || 'draft'] || p.status) + '</span></td><td>' + esc(p.updatedAt ? new Date(p.updatedAt).toLocaleString() : '—') + '</td></tr>'
-    ).join('') + '</tbody></table></div>' : empty('No quotations yet.');
+    const fu = open.slice().sort((a,b) => (Date.parse(a.dueAt) || Infinity) - (Date.parse(b.dueAt) || Infinity)).slice(0, 4);
+    const fuHtml = fu.length
+      ? '<div class="cmd-task-grid">' + fu.map((t) => {
+          const p = byId(t.proposalId);
+          return (
+            '<div class="cmd-task-card' + (t.overdue ? ' is-overdue' : '') + '">' +
+              '<div class="cmd-task-main">' +
+                '<button type="button" class="record-link cmd-task-title" data-task-focus="' + esc(t.id) + '">' + esc(t.title) + '</button>' +
+                '<div class="cmd-task-sub">' +
+                  '<span class="cmd-due-pill' + (t.overdue ? ' late' : '') + '">' + esc(dueLabel(t.dueAt)) + '</span>' +
+                  (p ? '<button type="button" class="cmd-cust-link" ' + go('open', p.id) + '>' + esc(cust(p)) + (p.ref ? ' · ' + esc(p.ref) : '') + '</button>' : '<span>General workspace follow-up</span>') +
+                '</div>' +
+              '</div>' +
+              ((D.canEdit && D.canEdit()) ? '<button type="button" class="btn btn-secondary btn-sm" data-done="' + esc(t.id) + '">Complete</button>' : '') +
+            '</div>'
+          );
+        }).join('') + '</div>'
+      : empty('All clear — no pending follow-ups in your queue.');
+
     const problem = key => '<div class="home-error" role="status">Unable to load ' + esc(key) + '. <button type="button" class="vall" data-retry>Retry</button></div>';
     const errorNote = failures.size ? '<div class="home-error" role="status">Some data is unavailable. <button type="button" class="vall" data-retry>Retry</button></div>' : '';
-    const html = errorNote + '<div class="kpis">' + kpis + '</div><div class="hgrid">' +
-      card('Needs your attention', '', '', prio, '') +
-      card('Latest customer signals', 'View all', go('go','activity'), failures.has('activity') ? problem('customer activity') : actHtml, '') +
-      card('Pick up where you left off', 'View all', go('status',''), rqHtml, 'w2') +
-      card('Your next conversations', 'View all', go('tasks','all'), failures.has('tasks') ? problem('follow-ups') : '<div class="table-wrap">' + fuHtml + '</div>', 'w2') + '</div>';
+    const html = errorNote +
+      '<div class="kpis">' + kpis + '</div>' +
+      launchpad +
+      '<div class="hgrid">' +
+        card('Smart alerts & priority radar', 'Follow-ups', go('tasks', 'all'), prio, '') +
+        card('Customer & marketing signals', 'Activity', go('go', 'activity'), failures.has('activity') ? problem('customer activity') : actHtml, '') +
+        card('Engineering tech stack & active projects', 'Sales & CRM', go('go', 'sales'), '<div class="cmd-split-body">' + techMatrix + dealsCol + '</div>', 'w2') +
+        card('Today’s follow-up & dispatch queue', 'View all', go('tasks', 'all'), failures.has('tasks') ? problem('follow-ups') : fuHtml, 'w2') +
+      '</div>';
     document.dispatchEvent(new CustomEvent('qs:workspace-updated'));
     if (root.__h === html) return; root.__h = html; root.innerHTML = html;
     if (D.animateCards) D.animateCards(root);
@@ -131,6 +259,8 @@
     const t = e.target.closest('#homeBody [data-open],#bellDrop [data-open]'); if (t) { D.open(t.getAttribute('data-open')); return; }
     const s = e.target.closest('#homeBody [data-status]'); if (s) { D.filterStatus(s.getAttribute('data-status')); return; }
     const g = e.target.closest('#homeBody [data-go]'); if (g) { D.show(g.getAttribute('data-go')); return; }
+    const hr = e.target.closest('#homeBody [data-href]'); if (hr) { location.href = hr.getAttribute('data-href'); return; }
+    const ai = e.target.closest('#homeBody [data-ai-open]'); if (ai) { if ($('assistantPanel')?.hidden) $('assistantLauncher')?.click(); $('assistantPrompt')?.focus(); return; }
   });
   $('btnNewFollowup').addEventListener('click', () => { D.showTasks('all'); setTimeout(() => $('taskTitle') && $('taskTitle').focus(), 50); });
   $('btnUserChip').addEventListener('click', () => D.show('settings'));
