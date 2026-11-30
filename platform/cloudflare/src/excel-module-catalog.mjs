@@ -852,9 +852,26 @@ export function parseAmcWorkbook(input) {
   };
 }
 
+const photoDriveUrl = (p) => (p && p.drive && typeof p.drive.url === "string") ? p.drive.url : "";
+
 export function buildAmcWorkbookRows({ sites = [], tasks = [], workEntries = [], auditLogs = [], users = [] }) {
+  /* Every photo the field app uploads lands in the connected Google Drive. The
+     workbook only carries the link, so the sheet stays small while the office
+     can still open the original from the row. "Last Photo" on Sites Master is
+     the newest photo for that site, which is what the AMC team asks for. */
+  const lastPhotoBySite = new Map();
+  for (const w of workEntries) {
+    const photos = Array.isArray(w.photos) ? w.photos : [];
+    const link = photos.map(photoDriveUrl).find(Boolean);
+    if (!link) continue;
+    for (const key of [String(w.siteId || ""), String(w.siteCode || "")]) {
+      if (!key) continue;
+      const prev = lastPhotoBySite.get(key);
+      if (!prev || String(w.at || "") >= String(prev.at || "")) lastPhotoBySite.set(key, { at: w.at || "", link, count: photos.length });
+    }
+  }
   const siteRows = [
-    ["Sr No", "Site Code", "Site Name", "Customer", "Phone", "Location", "Capacity (kWp)", "Subsidy", "AMC Status", "AMC Start", "AMC End", "Service Scope", "Visit Frequency", "Last Visit", "Next Visit", "Visits Count", "Assigned To", "Remarks", "Source", "Updated At", "Updated By", "ID"]
+    ["Sr No", "Site Code", "Site Name", "Customer", "Phone", "Location", "Capacity (kWp)", "Subsidy", "AMC Status", "AMC Start", "AMC End", "Service Scope", "Visit Frequency", "Last Visit", "Next Visit", "Visits Count", "Assigned To", "Remarks", "Source", "Updated At", "Updated By", "ID", "Last Photo"]
   ];
   sites.forEach((s, i) => {
     siteRows.push([
@@ -879,7 +896,8 @@ export function buildAmcWorkbookRows({ sites = [], tasks = [], workEntries = [],
       s.sourceLabel || "",
       s.updatedAt || "",
       s.updatedBy || "",
-      s.id || ""
+      s.id || "",
+      (lastPhotoBySite.get(String(s.id || "")) || lastPhotoBySite.get(String(s.siteCode || "")) || {}).link || ""
     ]);
   });
   const taskRows = [
@@ -895,16 +913,18 @@ export function buildAmcWorkbookRows({ sites = [], tasks = [], workEntries = [],
     ]);
   });
   const workRows = [
-    ["Sr No", "Entry ID", "Task ID", "Site Code", "Site Name", "Action", "Summary", "Hold Reason", "Module Cleaning", "Inverter & String", "ACDB / DCDB", "Earthing & Structure", "Photos Count", "Recorded By", "Timestamp"]
+    ["Sr No", "Entry ID", "Task ID", "Site Code", "Site Name", "Action", "Summary", "Hold Reason", "Module Cleaning", "Inverter & String", "ACDB / DCDB", "Earthing & Structure", "Photos Count", "Recorded By", "Timestamp", "Photo 1", "Photo 2", "Photo 3", "Photo 4", "Photo 5", "Photo 6"]
   ];
   workEntries.forEach((w, i) => {
     const chk = w.checklist && typeof w.checklist === "object" ? w.checklist : {};
     const photos = Array.isArray(w.photos) ? w.photos : [];
+    const links = photos.map(photoDriveUrl);
     workRows.push([
       i + 1,
       w.id || "", w.taskId || "", w.siteCode || "", w.siteName || "", w.action || "",
       w.summary || "", w.holdReason || "", chk.modules || "", chk.inverter || "",
-      chk.acdb || "", chk.earthing || "", photos.length, w.byName || "", w.at || ""
+      chk.acdb || "", chk.earthing || "", photos.length, w.byName || "", w.at || "",
+      links[0] || "", links[1] || "", links[2] || "", links[3] || "", links[4] || "", links[5] || ""
     ]);
   });
   const auditRows = [
@@ -951,10 +971,10 @@ export function buildAmcWorkbookBytes(data) {
     if (Array.isArray(widths)) ws["!cols"] = widths.map((wch) => ({ wch }));
     return ws;
   };
-  XLSX.utils.book_append_sheet(wb, makeSheet(siteRows, [6, 10, 34, 22, 15, 18, 14, 14, 18, 12, 12, 22, 15, 12, 12, 12, 18, 34, 20, 22, 18, 16]), "Sites Master");
+  XLSX.utils.book_append_sheet(wb, makeSheet(siteRows, [6, 10, 34, 22, 15, 18, 14, 14, 18, 12, 12, 22, 15, 12, 12, 12, 18, 34, 20, 22, 18, 16, 40]), "Sites Master");
   XLSX.utils.book_append_sheet(wb, makeSheet(teamRows, [6, 26, 16, 20, 30, 18, 12, 14, 12, 12]), "Team Members");
   XLSX.utils.book_append_sheet(wb, makeSheet(taskRows, [6, 16, 10, 30, 16, 20, 12, 14, 20, 14, 24, 22, 22, 22, 18, 30]), "Visits & Cleaning");
-  XLSX.utils.book_append_sheet(wb, makeSheet(workRows, [6, 16, 16, 10, 28, 12, 34, 22, 18, 18, 18, 20, 12, 18, 22]), "Work & Photo Log");
+  XLSX.utils.book_append_sheet(wb, makeSheet(workRows, [6, 16, 16, 10, 28, 12, 34, 22, 18, 18, 18, 20, 12, 18, 22, 40, 40, 40, 40, 40, 40]), "Work & Photo Log");
   XLSX.utils.book_append_sheet(wb, makeSheet(auditRows, [6, 22, 18, 14, 24, 34, 38]), "Audit Trail");
   const out = XLSX.write(wb, { type: "array", bookType: "xlsx" });
   return new Uint8Array(out);
@@ -1050,8 +1070,7 @@ export async function fetchAmcRemoteWorkbook(config, env = {}, options = {}) {
 }
 
 export async function pushAmcWorkbookToGoogle(config, data, env = {}, options = {}) {
-  const fileId = String((config && config.fileId) || "").trim();
-  if (!/^[A-Za-z0-9_-]{12,200}$/.test(fileId)) return { pushed: false, reason: "NO_FILE_ID" };
+  let fileId = String((config && config.fileId) || "").trim();
   let sa = null;
   if (env && env.GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON) {
     try { sa = JSON.parse(String(env.GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON)); } catch (_) { sa = null; }
@@ -1063,6 +1082,17 @@ export async function pushAmcWorkbookToGoogle(config, data, env = {}, options = 
     token = await serviceAccountToken(sa, fetchImpl, DRIVE_RW_SCOPE);
   } catch (_) {
     return { pushed: false, reason: "WRITE_SCOPE_UNAVAILABLE" };
+  }
+  /* No file connected yet: when the company shared one folder with the service
+     account, the workbook is created inside that folder on the first push, so
+     the office never has to make the sheet by hand. */
+  let createdFileId = "";
+  if (!/^[A-Za-z0-9_-]{12,200}$/.test(fileId)) {
+    let ensured = null;
+    try { ensured = await ensureAmcWorkbookFile(env, fetchImpl, token); } catch (_) { ensured = null; }
+    if (!ensured) return { pushed: false, reason: "NO_FILE_ID" };
+    fileId = ensured.id;
+    if (ensured.created) createdFileId = ensured.id;
   }
   const headers = { Authorization: "Bearer " + token };
   const metaUrl = new URL("/drive/v3/files/" + encodeURIComponent(fileId), GOOGLE_API_ORIGIN);
@@ -1104,7 +1134,7 @@ export async function pushAmcWorkbookToGoogle(config, data, env = {}, options = 
       redirect: "manual"
     });
     if (!batchRes.ok) return { pushed: false, reason: "SHEETS_BATCH_WRITE_FAILED" };
-    return { pushed: true, mode: "google_sheets_api", modifiedTime: new Date().toISOString() };
+    return { pushed: true, mode: "google_sheets_api", fileId, createdFileId, modifiedTime: new Date().toISOString() };
   }
   const bytes = buildAmcWorkbookBytes(data);
   const uploadUrl = GOOGLE_API_ORIGIN + "/upload/drive/v3/files/" + encodeURIComponent(fileId) + "?uploadType=media&supportsAllDrives=true";
@@ -1120,5 +1150,191 @@ export async function pushAmcWorkbookToGoogle(config, data, env = {}, options = 
   });
   if (!upRes.ok) return { pushed: false, reason: "DRIVE_UPLOAD_FORBIDDEN" };
   const upMeta = await upRes.json().catch(() => ({}));
-  return { pushed: true, mode: "drive_media", modifiedTime: upMeta.modifiedTime || new Date().toISOString(), remoteChecksum: upMeta.md5Checksum || "" };
+  return { pushed: true, mode: "drive_media", fileId, createdFileId, modifiedTime: upMeta.modifiedTime || new Date().toISOString(), remoteChecksum: upMeta.md5Checksum || "" };
+}
+
+/* -------------------------------------------------------------------------
+   Field photos on Google Drive.
+
+   The office keeps everything in the company Drive (ktmenergyexperts@gmail.com),
+   not a personal one. One folder is shared with the service account as Editor:
+   `GOOGLE_DRIVE_ROOT_FOLDER_ID`, or explicitly `GOOGLE_DRIVE_PHOTO_FOLDER_ID`.
+   Inside it the worker keeps a "KTM Field Photos" folder and files every photo
+   as `<site code>_<site>_<date>_<time>_<label>.jpg`. Links are written into the
+   AMC workbook so the sheet shows which photo belongs to which visit.
+   ------------------------------------------------------------------------- */
+const PHOTO_FOLDER_NAME = "KTM Field Photos";
+const AMC_WORKBOOK_NAME = "KTM AMC Master";
+const driveCache = new Map();
+
+function driveId(value) {
+  const s = String(value || "").trim();
+  return /^[A-Za-z0-9_-]{10,200}$/.test(s) ? s : "";
+}
+function driveEsc(value) {
+  return String(value || "").replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+}
+async function driveApi(fetchImpl, token, path, init = {}) {
+  const res = await fetchImpl(GOOGLE_API_ORIGIN + path, {
+    ...init,
+    headers: { Authorization: "Bearer " + token, ...(init.headers || {}) },
+    signal: init.signal || abortAfter(12000),
+    redirect: "manual"
+  });
+  if (!res.ok) {
+    let detail = "";
+    try { detail = String((await res.json()).error?.message || "").slice(0, 200); } catch (_) {}
+    throw catalogError("DRIVE_" + res.status + (detail ? ": " + detail : ""));
+  }
+  if (res.status === 204) return {};
+  try { return await res.json(); } catch (_) { return {}; }
+}
+async function driveFind(fetchImpl, token, name, mimeType, parentId) {
+  const clauses = ["name = '" + driveEsc(name) + "'", "trashed = false"];
+  if (mimeType) clauses.push("mimeType = '" + mimeType + "'");
+  if (parentId) clauses.push("'" + parentId + "' in parents");
+  const q = new URLSearchParams({
+    q: clauses.join(" and "),
+    fields: "files(id,name,mimeType,webViewLink)",
+    pageSize: "5",
+    supportsAllDrives: "true",
+    includeItemsFromAllDrives: "true"
+  });
+  const out = await driveApi(fetchImpl, token, "/drive/v3/files?" + q.toString());
+  const hit = (out.files || [])[0];
+  return hit ? { id: hit.id, name: hit.name, mimeType: hit.mimeType, url: hit.webViewLink || "", created: false } : null;
+}
+async function driveCreate(fetchImpl, token, name, mimeType, parentId) {
+  const q = new URLSearchParams({ fields: "id,name,mimeType,webViewLink", supportsAllDrives: "true" });
+  const body = { name, mimeType };
+  if (parentId) body.parents = [parentId];
+  const created = await driveApi(fetchImpl, token, "/drive/v3/files?" + q.toString(), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body)
+  });
+  return { id: created.id, name: created.name || name, mimeType: created.mimeType || mimeType, url: created.webViewLink || "", created: true };
+}
+function amcRootFolderId(env) {
+  return driveId(env && env.GOOGLE_DRIVE_ROOT_FOLDER_ID) || driveId(env && env.GOOGLE_DRIVE_AMC_PARENT_FOLDER_ID);
+}
+export function isAmcDriveConfigured(env) {
+  return Boolean(driveId(env && env.GOOGLE_DRIVE_AMC_FILE_ID) || amcRootFolderId(env));
+}
+async function ensureAmcWorkbookFile(env, fetchImpl, token) {
+  const explicit = driveId(env && env.GOOGLE_DRIVE_AMC_FILE_ID);
+  if (explicit) return { id: explicit, created: false };
+  const root = amcRootFolderId(env);
+  if (!root) return null;
+  const cacheKey = "amc-sheet::" + root;
+  const cached = driveCache.get(cacheKey);
+  if (cached) return cached;
+  const existing = await driveFind(fetchImpl, token, AMC_WORKBOOK_NAME, "application/vnd.google-apps.spreadsheet", root);
+  const file = existing || await driveCreate(fetchImpl, token, AMC_WORKBOOK_NAME, "application/vnd.google-apps.spreadsheet", root);
+  driveCache.set(cacheKey, file);
+  return file;
+}
+async function resolvePhotoFolder(env, fetchImpl, token) {
+  const explicit = driveId(env && env.GOOGLE_DRIVE_PHOTO_FOLDER_ID);
+  if (explicit) return { id: explicit, name: PHOTO_FOLDER_NAME, created: false };
+  const root = amcRootFolderId(env);
+  if (!root) return null;
+  const cacheKey = "photo-folder::" + root;
+  const cached = driveCache.get(cacheKey);
+  if (cached) return cached;
+  const existing = await driveFind(fetchImpl, token, PHOTO_FOLDER_NAME, "application/vnd.google-apps.folder", root);
+  const folder = existing || await driveCreate(fetchImpl, token, PHOTO_FOLDER_NAME, "application/vnd.google-apps.folder", root);
+  driveCache.set(cacheKey, folder);
+  return folder;
+}
+function photoFileName(meta = {}) {
+  const pad = (n) => String(n).padStart(2, "0");
+  const at = meta.takenAt ? new Date(meta.takenAt) : new Date();
+  const when = Number.isNaN(at.getTime()) ? new Date() : at;
+  const date = when.getUTCFullYear() + "-" + pad(when.getUTCMonth() + 1) + "-" + pad(when.getUTCDate());
+  const time = pad(when.getUTCHours()) + "" + pad(when.getUTCMinutes());
+  const code = String(meta.siteCode || "SITE").replace(/[^A-Za-z0-9-]+/g, "-").slice(0, 24) || "SITE";
+  const site = String(meta.siteName || "").replace(/[^A-Za-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "Site";
+  const label = String(meta.label || "Site").replace(/[^A-Za-z]+/g, "") || "Site";
+  const n = Number(meta.index) || 1;
+  return code + "_" + site + "_" + date + "_" + time + "_" + label + (n > 1 ? "-" + n : "") + ".jpg";
+}
+function concatBytes(parts) {
+  let total = 0;
+  for (const p of parts) total += p.length;
+  const out = new Uint8Array(total);
+  let at = 0;
+  for (const p of parts) { out.set(p, at); at += p.length; }
+  return out;
+}
+
+/** Upload one stamped field photo into the company Drive folder.
+ *  Returns { uploaded, id, url, thumb } or { uploaded: false, reason }. */
+export async function uploadFieldPhotoToDrive(dataUrl, meta = {}, env = {}, options = {}) {
+  const m = String(dataUrl || "").match(/^data:(image\/(?:jpeg|jpg|png|webp));base64,([A-Za-z0-9+/=]+)$/i);
+  if (!m) return { uploaded: false, reason: "BAD_IMAGE" };
+  let sa = null;
+  try { sa = JSON.parse(String((env && env.GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON) || "")); } catch (_) { sa = null; }
+  if (!sa || !sa.client_email) return { uploaded: false, reason: "NO_SERVICE_ACCOUNT" };
+  const fetchImpl = options.fetch || fetch;
+  let token;
+  try { token = await serviceAccountToken(sa, fetchImpl, DRIVE_RW_SCOPE); }
+  catch (_) { return { uploaded: false, reason: "WRITE_SCOPE_UNAVAILABLE" }; }
+  let folder = null;
+  try { folder = await resolvePhotoFolder(env, fetchImpl, token); } catch (_) { folder = null; }
+  if (!folder) return { uploaded: false, reason: "NO_PHOTO_FOLDER" };
+  if (String(meta.bytes || "").length > 6000000) return { uploaded: false, reason: "TOO_LARGE" };
+
+  const mime = m[1].toLowerCase() === "image/jpg" ? "image/jpeg" : m[1].toLowerCase();
+  const binary = atob(m[2]);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  if (!bytes.length || bytes.length > 6000000) return { uploaded: false, reason: "TOO_LARGE" };
+
+  const name = photoFileName(Object.assign({}, meta, { takenAt: meta.takenAt || new Date().toISOString() }));
+  const boundary = "ktmphoto" + Math.random().toString(36).slice(2) + Date.now().toString(36);
+  const encoder = new TextEncoder();
+  const head = encoder.encode(
+    "--" + boundary + "\r\n" +
+    "Content-Type: application/json; charset=UTF-8\r\n\r\n" +
+    JSON.stringify({ name, parents: [folder.id], mimeType: mime, appProperties: { source: "ktm-field", siteCode: String(meta.siteCode || "").slice(0, 60) } }) + "\r\n" +
+    "--" + boundary + "\r\n" +
+    "Content-Type: " + mime + "\r\n\r\n"
+  );
+  const tail = encoder.encode("\r\n--" + boundary + "--\r\n");
+  const body = concatBytes([head, bytes, tail]);
+  const params = new URLSearchParams({ uploadType: "multipart", supportsAllDrives: "true", fields: "id,name,webViewLink" });
+  let up;
+  try {
+    up = await driveApi(fetchImpl, token, "/upload/drive/v3/files?" + params.toString(), {
+      method: "POST",
+      headers: { "Content-Type": "multipart/related; boundary=" + boundary },
+      body,
+      signal: abortAfter(20000)
+    });
+  } catch (e) {
+    return { uploaded: false, reason: String((e && e.message) || "UPLOAD_FAILED").slice(0, 120) };
+  }
+  if (!up || !up.id) return { uploaded: false, reason: "UPLOAD_FAILED" };
+
+  /* The office opens these links from Excel/Sheets, so they have to work for a
+     signed-in viewer without extra sharing. Set GOOGLE_DRIVE_PHOTO_SHARE=private
+     to keep the folder's own permissions instead. */
+  if (String(env && env.GOOGLE_DRIVE_PHOTO_SHARE || "link").toLowerCase() !== "private") {
+    try {
+      await driveApi(fetchImpl, token, "/drive/v3/files/" + encodeURIComponent(up.id) + "/permissions?supportsAllDrives=true", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ role: "reader", type: "anyone" })
+      });
+    } catch (_) { /* link still opens for the shared folder's members */ }
+  }
+  const driveUrl = up.webViewLink || ("https://drive.google.com/file/d/" + up.id + "/view");
+  return {
+    uploaded: true,
+    id: up.id,
+    url: driveUrl,
+    thumb: "https://drive.google.com/thumbnail?id=" + encodeURIComponent(up.id) + "&sz=w800",
+    folder: folder.name || PHOTO_FOLDER_NAME
+  };
 }

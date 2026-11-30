@@ -789,7 +789,15 @@
             '<span>' + esc(p.label || 'Photo') + '</span>' +
             (geo ? '<em>GPS</em>' : '') +
             '</button>';
-        }).join('') + '</div></div>';
+        }).join('') + '</div>' +
+          (photos.some(function (p) { return p.drive && p.drive.url; })
+            ? '<p class="hint">' + photos.map(function (p, i) {
+                return p.drive && p.drive.url
+                  ? '<a href="' + esc(p.drive.url) + '" target="_blank" rel="noopener">Drive ' + (i + 1) + '</a>'
+                  : '';
+              }).filter(Boolean).join(' · ') + ' · originals saved in the company Drive</p>'
+            : '') +
+        '</div>';
     }
 
     if (entries.length) {

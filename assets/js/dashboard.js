@@ -4389,6 +4389,11 @@
           '<div class="micro muted">' + escapeHtml((w.workDate || String(w.at || '').slice(0, 10)) + ' · By ' + (w.byName || w.createdByName || 'Engineer')) + '</div>' +
           (w.note ? '<div class="micro" style="margin-top:4px;">' + escapeHtml(w.note) + '</div>' : '') +
           photosHtml +
+          ((w.photos || []).some((p) => p && p.drive && p.drive.url)
+            ? '<div class="micro" style="margin-top:4px;">' + w.photos.map((p, i) => (p && p.drive && p.drive.url)
+                ? '<a href="' + escapeHtml(p.drive.url) + '" target="_blank" rel="noopener">Drive photo ' + (i + 1) + '</a>'
+                : '').filter(Boolean).join(' · ') + '</div>'
+            : '') +
           amcPhotoGeoLinks(w.photos) +
         '</div>';
       }).join('') : '<p class="muted micro">No field work logged yet.</p>';

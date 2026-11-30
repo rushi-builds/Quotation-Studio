@@ -25,6 +25,8 @@ import {
   computeAmcFingerprint,
   fetchAmcRemoteWorkbook,
   pushAmcWorkbookToGoogle,
+  uploadFieldPhotoToDrive,
+  isAmcDriveConfigured,
   normalizeAmcStatusLabel,
   normalizeAmcSubsidy,
   normalizeAmcScope,
@@ -411,12 +413,10 @@ async function recordAmcAudit(db, user, action, entity, summary, details, siteId
 /* The team's live AMC Google Sheet. It is pre-linked so the dashboard pulls the
    sheet without anyone pasting a link; sharing it with another file still wins.
    Editor/Viewer sharing covers reads; writes need the service account. */
-const AMC_DEFAULT_SHEET = {
-  fileId: '1Zd1lzpiBqCLzHmOsLlibMVrLXcTLktc4',
-  sourceType: 'gsheet',
-  sourceUrl: 'https://docs.google.com/spreadsheets/d/1Zd1lzpiBqCLzHmOsLlibMVrLXcTLktc4',
-  fileName: 'KTM AMC Sites (Google Sheet)'
-};
+/* No hardcoded fallback workbook: data belongs in the company Drive
+   (ktmenergyexperts@gmail.com), connected through GOOGLE_DRIVE_AMC_FILE_ID or
+   GOOGLE_DRIVE_ROOT_FOLDER_ID. A personal sheet must never be picked silently. */
+const AMC_DEFAULT_SHEET = { fileId: '', sourceType: 'none', sourceUrl: '', fileName: '' };
 async function loadAmcExcelConfig(db) {
   await ensureAppSettings(db);
   const row = await one(db, 'SELECT value FROM app_settings WHERE key = ?', 'amc_excel_config');
@@ -4300,7 +4300,7 @@ async function handleApi(request, env, url, ctx) {
       let remoteChanged = false;
       let dashboardChanged = false;
       let remoteError = '';
-      if (excelCfg.fileId || (env && env.GOOGLE_DRIVE_AMC_FILE_ID)) {
+      if (excelCfg.fileId || isAmcDriveConfigured(env)) {
         const effectiveCfg = Object.assign({}, excelCfg, {
           fileId: excelCfg.fileId || String((env && env.GOOGLE_DRIVE_AMC_FILE_ID) || '').trim(),
           sourceType: excelCfg.fileId ? excelCfg.sourceType : 'gdrive'
@@ -4348,7 +4348,7 @@ async function handleApi(request, env, url, ctx) {
         currentFingerprint,
         excelCfg,
         excelSync: {
-          configured: Boolean(excelCfg.fileId || (env && env.GOOGLE_DRIVE_AMC_FILE_ID)),
+          configured: Boolean(excelCfg.fileId || isAmcDriveConfigured(env)),
           /* The sheet is readable only by this address: the office needs it to
              share the file with the worker. It is an address, never the key. */
           pushReady: Boolean(amcServiceAccountEmail(env)),
@@ -4474,7 +4474,7 @@ async function handleApi(request, env, url, ctx) {
       try {
         const cfg = await loadAmcExcelConfig(db);
         const fileId = String((cfg && cfg.fileId) || (env && env.GOOGLE_DRIVE_AMC_FILE_ID) || '').trim();
-        if (!fileId || !(env && env.GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON)) return;
+        if (!(fileId || isAmcDriveConfigured(env)) || !(env && env.GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON)) return;
         const bundle = await loadAmcBundle();
         const teamForPush = await all(db, 'SELECT name, email, role, role_custom, department, phone, disabled, created_at, last_seen FROM users ORDER BY name ASC');
         const res = await pushAmcWorkbookToGoogle(Object.assign({}, cfg, { fileId }), {
@@ -4486,7 +4486,8 @@ async function handleApi(request, env, url, ctx) {
         }, env);
         if (res && res.pushed) {
           await saveAmcExcelConfig(db, Object.assign({}, cfg, {
-            fileId,
+            fileId: res.fileId || fileId,
+            sourceType: res.fileId && res.fileId !== fileId ? 'gdrive' : (cfg.sourceType || 'gdrive'),
             lastSyncedAt: nowISO(),
             lastCheckedAt: nowISO(),
             lastRemoteModifiedAt: res.modifiedTime || '',
@@ -4730,10 +4731,32 @@ async function handleApi(request, env, url, ctx) {
         fileId: cfg.fileId || String((env && env.GOOGLE_DRIVE_AMC_FILE_ID) || '').trim(),
         sourceType: cfg.fileId ? cfg.sourceType : 'gdrive'
       });
+      const fetchImpl = (env && env.AMC_SYNC_FETCH) || fetch;
+      /* First sync on a freshly shared company folder: the workbook does not
+         exist yet, so it is created there before the first pull. An explicit
+         disconnect (sourceType 'none') is respected and never auto-recreated. */
+      if (!effectiveCfg.fileId && isAmcDriveConfigured(env)) {
+        const seedBundle = await loadAmcBundle();
+        const seedTeam = await all(db, 'SELECT name, email, role, role_custom, department, phone, disabled, created_at, last_seen FROM users ORDER BY name ASC');
+        const created = await pushAmcWorkbookToGoogle({ fileId: '' }, {
+          sites: seedBundle.sites,
+          tasks: seedBundle.tasks,
+          workEntries: seedBundle.workEntries,
+          auditLogs: seedBundle.auditLogs,
+          users: seedTeam || []
+        }, env, { fetch: fetchImpl });
+        if (!created.pushed || !created.fileId) {
+          return json({
+            error: 'Could not create the AMC workbook in the company Drive. Share the folder with the service account as Editor, then try again.',
+            reason: created.reason || ''
+          }, 502);
+        }
+        effectiveCfg.fileId = created.fileId;
+        effectiveCfg.sourceType = 'gdrive';
+      }
       if (!effectiveCfg.fileId) {
         return json({ error: 'No separate AMC Google Sheet or Drive Excel file connected yet.' }, 400);
       }
-      const fetchImpl = (env && env.AMC_SYNC_FETCH) || fetch;
       let pulled;
       try {
         pulled = await fetchAmcRemoteWorkbook(effectiveCfg, env, { fetch: fetchImpl });
@@ -5006,6 +5029,32 @@ async function handleApi(request, env, url, ctx) {
       /* Proof of work: a cleaning is not closed from an empty gallery. */
       if (kind === 'complete' && !cleanPhotos.length) {
         return json({ error: 'Attach at least one photo of the cleaned site before completing this visit.' }, 400);
+      }
+
+      /* Every photo also lands in the company Drive (ktmenergyexperts@gmail.com)
+         with a readable name, so the AMC sheet can carry its link and the office
+         keeps the original outside this database. A Drive problem must never
+         stop an engineer from closing a visit, so each upload is best-effort. */
+      let driveState = 'not-configured';
+      if (cleanPhotos.length && isAmcDriveConfigured(env)) {
+        const shotAt = nowISO();
+        const uploads = await Promise.all(cleanPhotos.map((p, idx) =>
+          uploadFieldPhotoToDrive(p.dataUrl, {
+            siteCode: site.site_code || '',
+            siteName: site.site_name || site.customer_name || '',
+            label: p.label,
+            index: idx + 1,
+            takenAt: shotAt
+          }, env).catch(() => ({ uploaded: false }))
+        ));
+        let okCount = 0;
+        uploads.forEach((r, idx) => {
+          if (r && r.uploaded) {
+            cleanPhotos[idx].drive = { id: r.id, url: r.url, thumb: r.thumb };
+            okCount += 1;
+          }
+        });
+        driveState = okCount === cleanPhotos.length ? 'saved' : (okCount ? 'partial' : 'failed');
       }
 
       const ts = nowISO();
