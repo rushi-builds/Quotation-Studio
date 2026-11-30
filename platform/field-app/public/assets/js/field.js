@@ -833,6 +833,7 @@
     }).catch(function () {}).then(function () { task._photosLoading = false; });
   }
   function closeSheet() {
+    closeDd(null);
     $('#sheet').hidden = true;
     state.current = null;
     state.photos = [];
@@ -973,6 +974,98 @@
   }
   function closePhotoView() { $('#photoView').hidden = true; }
 
+  /* ---------- dropdown ----------
+     The phone's own picker drew a grey system list over the sheet. This one is
+     part of the sheet: rounded panel, an icon per choice, the picked row filled
+     brand-blue with a tick, and a last row to type something the list missed. */
+  var DD_CHEV = '<svg class="dd-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 10.4 4-4.2 4 4.2"/><path d="m8 13.6 4 4.2 4-4.2"/></svg>';
+  var DD_CHECK = '<svg class="dd-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.6 4.4 4.4L19 7"/></svg>';
+  var DD_PENCIL = '<svg class="dd-pencil" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19.4 8.6a2 2 0 0 0 0-2.8l-1.2-1.2a2 2 0 0 0-2.8 0L4 16Z"/><path d="m14.6 6.4 3 3"/></svg>';
+  var DD_VISIT = '<svg class="dd-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.4" y="4.8" width="17.2" height="15.4" rx="3.2"/><path d="M8 2.9v3.8M16 2.9v3.8M3.4 9.6h17.2"/><path d="m9 14.9 2 2 4-4.2"/></svg>';
+  var DD_CLEAN = '<svg class="dd-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 20.2h15"/><path d="M6.8 16.2h10.4l.9 2.6H5.9Z"/><path d="M9.2 16.2V9.4M14.8 16.2V9.4"/><path d="M8 6.6c0-1.2 1-2.2 2.2-2.2h3.6c1.2 0 2.2 1 2.2 2.2v1.2H8Z"/></svg>';
+  var DD_PLUS = '<svg class="dd-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" aria-hidden="true"><path d="M12 5.5v13M5.5 12h13"/></svg>';
+
+  /* items: [{ value, label, icon }]. allowCustom appends the free-text row. */
+  function ddMarkup(id, items, current, allowCustom) {
+    var picked = null;
+    items.forEach(function (it) { if (it.value === current) picked = it; });
+    if (!picked) picked = items[0];
+    var rows = items.map(function (it) {
+      var on = it.value === picked.value;
+      return '<button type="button" class="dd-opt' + (on ? ' on' : '') + '" role="option" aria-selected="' + (on ? 'true' : 'false') + '"' +
+        ' data-dd-opt data-value="' + esc(it.value) + '">' +
+        (it.icon || '') + '<span class="dd-text">' + esc(it.label) + '</span>' + DD_CHECK + '</button>';
+    }).join('');
+    if (allowCustom) {
+      rows += '<button type="button" class="dd-opt dd-opt-custom" role="option" aria-selected="false" data-dd-opt data-value="__custom__">' +
+        DD_PLUS + '<span class="dd-text">Custom — type your own…</span>' + DD_PENCIL + '</button>';
+    }
+    return '<div class="dd" id="' + id + '" data-dd data-dd-picked="' + esc(picked.value) + '">' +
+      '<button type="button" class="dd-btn" data-dd-btn aria-haspopup="listbox" aria-expanded="false">' +
+        '<span class="dd-value" data-dd-value>' + esc(picked.label) + '</span>' + DD_CHEV + '</button>' +
+      '<div class="dd-menu" role="listbox" hidden>' + rows + '</div>' +
+      (allowCustom ? '<input class="dd-input" data-dd-input type="text" placeholder="Type the visit type" hidden>' : '') +
+      '</div>';
+  }
+  /* The chosen value: the typed text once Custom is picked, else the row value. */
+  function ddValue(id) {
+    var box = document.getElementById(id);
+    if (!box) return '';
+    var input = $('[data-dd-input]', box);
+    if (input && !input.hidden) return (input.value || '').trim();
+    return box.getAttribute('data-dd-picked') || '';
+  }
+  function closeDd(except) {
+    Array.prototype.forEach.call(document.querySelectorAll('[data-dd].open'), function (w) {
+      if (w === except) return;
+      w.classList.remove('open');
+      var menu = $('.dd-menu', w);
+      if (menu) menu.hidden = true;
+      var btn = $('[data-dd-btn]', w);
+      if (btn) btn.setAttribute('aria-expanded', 'false');
+    });
+  }
+  function wireDropdowns() {
+    document.addEventListener('click', function (ev) {
+      var btn = ev.target.closest('[data-dd-btn]');
+      if (btn) {
+        var wrap = btn.closest('[data-dd]');
+        var wasOpen = wrap.classList.contains('open');
+        closeDd(wrap);
+        wrap.classList.toggle('open', !wasOpen);
+        btn.setAttribute('aria-expanded', wasOpen ? 'false' : 'true');
+        $('.dd-menu', wrap).hidden = wasOpen;
+        return;
+      }
+      var opt = ev.target.closest('[data-dd-opt]');
+      if (opt) {
+        var box = opt.closest('[data-dd]');
+        var val = opt.getAttribute('data-value');
+        Array.prototype.forEach.call(box.querySelectorAll('[data-dd-opt]'), function (o) {
+          var on = o === opt;
+          o.classList.toggle('on', on);
+          o.setAttribute('aria-selected', on ? 'true' : 'false');
+        });
+        box.setAttribute('data-dd-picked', val);
+        var input = $('[data-dd-input]', box);
+        var label = $('[data-dd-value]', box);
+        if (val === '__custom__') {
+          if (input) { input.hidden = false; try { input.focus(); } catch (_) {} }
+          if (label) label.textContent = 'Custom — type below';
+        } else {
+          if (input) input.hidden = true;
+          var text = opt.querySelector('.dd-text');
+          if (label) label.textContent = text ? text.textContent : '';
+        }
+        box.classList.remove('open');
+        $('.dd-menu', box).hidden = true;
+        $('[data-dd-btn]', box).setAttribute('aria-expanded', 'false');
+        return;
+      }
+      closeDd(null);
+    });
+  }
+
   /* A site on its own, without a scheduled visit: the engineer can still see
      everything and, if their role allows it, put a visit on today. */
   function openSite(siteId) {
@@ -1014,22 +1107,26 @@
           '<label>Date<input id="schDate" type="date" min="' + todayISO() + '" value="' + todayISO() + '"></label>' +
           '<label>Time <em class="opt">(optional)</em><input id="schTime" type="time"></label>' +
         '</div>' +
-        '<label>Visit type<select id="schType">' +
-          '<option value="Visit">Visit — check, measure or fix an issue</option>' +
-          '<option value="Cleaning">Cleaning — panel wash</option>' +
-        '</select></label>' +
+        '<div class="sched-field"><span>Visit type</span>' +
+          ddMarkup('schTypeDd', [
+            { value: 'Visit', label: 'Visit — check, measure or fix an issue', icon: DD_VISIT },
+            { value: 'Cleaning', label: 'Cleaning — panel wash', icon: DD_CLEAN }
+          ], 'Visit', true) +
+        '</div>' +
         '<p class="hint">Pick the day and time. The engineer sees it under Scheduled.</p></div>';
     }
     $('#siteBody').innerHTML = body;
 
     if (canManage()) {
-      $('#siteActions').innerHTML = '<button class="btn primary" data-act="schedule-site" type="button">Schedule this visit</button>';
+      $('#siteActions').innerHTML = '<button class="btn primary" data-act="schedule-site" type="button"><span>Schedule this visit</span>' +
+        '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 12h14"/><path d="m13 6.5 5.5 5.5L13 17.5"/></svg></button>';
     } else {
       $('#siteActions').innerHTML = '<p class="muted center-note">The office schedules visits. Call them if this site needs one soon.</p>';
     }
     $('#siteSheet').hidden = false;
   }
   function closeSite() {
+    closeDd(null);
     $('#siteSheet').hidden = true;
     state.currentSite = null;
   }
@@ -1040,12 +1137,20 @@
     var me = state.user || {};
     var dateEl = $('#schDate');
     var timeEl = $('#schTime');
-    var typeEl = $('#schType');
     var plannedDate = ((dateEl && dateEl.value) || '').trim() || todayISO();
     if (!/^\d{4}-\d{2}-\d{2}$/.test(plannedDate)) { toast('Pick the date of the visit.', 'bad'); return; }
     if (plannedDate < todayISO()) { toast('That day has passed — pick today or a later date.', 'bad'); return; }
     var plannedTime = ((timeEl && timeEl.value) || '').trim();
-    var taskType = (typeEl && typeEl.value) || 'Visit';
+    /* The AMC schedule understands two kinds of job, so a typed type is kept as
+       the visit's note while the task itself stays a Visit. */
+    var taskType = ddValue('schTypeDd') || 'Visit';
+    var customType = '';
+    if (taskType === '__custom__') {
+      var customBox = $('#schTypeDd [data-dd-input]');
+      customType = ((customBox && customBox.value) || '').trim().slice(0, 60);
+      if (!customType) { toast('Type the visit type, or pick Visit or Cleaning.', 'bad'); return; }
+      taskType = 'Visit';
+    }
     var btn = $('#siteActions [data-act="schedule-site"]');
     var btnText = btn ? btn.textContent : '';
     if (btn) { btn.disabled = true; btn.textContent = 'Scheduling…'; }
@@ -1056,6 +1161,7 @@
         taskType: taskType,
         plannedDate: plannedDate,
         plannedTime: plannedTime,
+        notes: customType ? (customType + ' (custom visit type)') : '',
         assigneeId: me.id,
         assigneeName: me.name
       }
@@ -1065,7 +1171,7 @@
       Array.prototype.forEach.call(document.querySelectorAll('.tab'), function (t) {
         t.classList.toggle('on', t.getAttribute('data-tab') === state.tab);
       });
-      toast(taskType + ' on ' + dayLabel(plannedDate) + (time12(plannedTime) ? ' · ' + time12(plannedTime) : '') + ' — assigned to you', 'good');
+      toast((customType || taskType) + ' on ' + dayLabel(plannedDate) + (time12(plannedTime) ? ' · ' + time12(plannedTime) : '') + ' — assigned to you', 'good');
       return load();
     }).catch(function (err) {
       if (btn) { btn.disabled = false; btn.textContent = btnText || 'Schedule this visit'; }
@@ -1251,15 +1357,14 @@
       '<div class="field"><span>Visit date</span>' +
         '<input id="fvDate" type="date" max="' + todayISO() + '" value="' + todayISO() + '"></div>' +
       '<div class="field"><span>What was this visit for?</span>' +
-        '<select id="fvType">' +
-          '<option>Survey / measurement</option>' +
-          '<option>New lead enquiry</option>' +
-          '<option>Regular visit</option>' +
-          '<option>Service / issue fix</option>' +
-          '<option>Installation support</option>' +
-          '<option value="__custom__">＋ Custom…</option>' +
-        '</select>' +
-        '<input id="fvTypeCustom" type="text" placeholder="Type the visit type" hidden></div>' +
+        ddMarkup('fvTypeDd', [
+          { value: 'Survey / measurement', label: 'Survey / measurement', icon: DD_VISIT },
+          { value: 'New lead enquiry', label: 'New lead enquiry', icon: DD_PLUS },
+          { value: 'Regular visit', label: 'Regular visit', icon: DD_VISIT },
+          { value: 'Service / issue fix', label: 'Service / issue fix', icon: DD_CLEAN },
+          { value: 'Installation support', label: 'Installation support', icon: DD_CLEAN }
+        ], 'Survey / measurement', true) +
+      '</div>' +
       '<div class="field"><span>Customer / party</span>' +
         '<input id="fvName" type="text" placeholder="Name, company or society"></div>' +
       '<div class="field"><span>Phone <em class="opt">(optional)</em></span>' +
@@ -1278,15 +1383,6 @@
       '<button class="btn-plain" data-close type="button">Cancel</button>';
     $('#sheet').hidden = false;
     renderFieldPhotos();
-    var typeSel = $('#fvType');
-    if (typeSel) {
-      typeSel.addEventListener('change', function () {
-        var box = $('#fvTypeCustom');
-        if (!box) return;
-        box.hidden = typeSel.value !== '__custom__';
-        if (!box.hidden) try { box.focus(); } catch (_) {}
-      });
-    }
     fillFieldPlace();
   }
 
@@ -1329,11 +1425,8 @@
   }
 
   function submitFieldVisit() {
-    var typeSel = $('#fvType');
-    var type = typeSel ? typeSel.value : 'Survey';
-    if (type === '__custom__') {
-      type = (($('#fvTypeCustom') && $('#fvTypeCustom').value) || '').trim() || 'Field visit';
-    }
+    var type = ddValue('fvTypeDd') || 'Survey';
+    if (!type || type === '__custom__') type = 'Field visit';
     var name = (($('#fvName') && $('#fvName').value) || '').trim();
     if (!name) { toast('Write the customer or party name.', 'bad'); return; }
     var payload = {
@@ -1940,6 +2033,7 @@
 
   /* ---------- wiring ---------- */
   function wireStatic() {
+    wireDropdowns();
     $('#loginForm').addEventListener('submit', function (ev) {
       ev.preventDefault();
       var btn = $('#loginBtn');
@@ -2130,6 +2224,7 @@
     window.addEventListener('offline', function () { updateNet(); renderQueue(); });
     document.addEventListener('keydown', function (ev) {
       if (ev.key !== 'Escape') return;
+      if (document.querySelector('[data-dd].open')) { closeDd(null); return; }
       if (!$('#photoView').hidden) { closePhotoView(); return; }
       if (!$('#notif').hidden) { closeNotifs(); return; }
       if (!$('#siteSheet').hidden) { closeSite(); return; }

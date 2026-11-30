@@ -731,6 +731,52 @@ input[readonly] { background: #F6F8FC; color: var(--muted); }
 .fv-note { margin: 8px 0 0; font-size: 13px; line-height: 1.45; color: #3C4A63; }
 .fv-bad { color: #B4342C; }
 .chk-custom { grid-column: 1 / -1; margin-top: 6px; min-height: 40px; font-size: 13px; }
+
+/* ---------- dropdown (sheet's own picker) ---------- */
+.dd { display: grid; gap: 0; }
+.dd-btn {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  width: 100%; min-height: 52px; padding: 0 14px;
+  background: #fff; border: 1px solid #D7E0EB; border-radius: 12px;
+  color: var(--ink); font: inherit; font-size: 15px; font-weight: 600; text-align: left;
+}
+.dd.open .dd-btn { border-color: var(--brand); box-shadow: 0 0 0 3px rgba(242, 129, 29, .16); }
+.dd-value { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dd-chev { width: 18px; height: 18px; flex: none; color: #8A98AD; }
+.dd-menu {
+  margin-top: 6px; padding: 6px; display: grid; gap: 2px;
+  background: #fff; border: 1px solid #E3E9F2; border-radius: 14px;
+  box-shadow: 0 14px 34px rgba(15, 27, 51, .14);
+}
+.dd-opt {
+  display: flex; align-items: center; gap: 10px;
+  width: 100%; min-height: 46px; padding: 0 12px;
+  background: transparent; border: 0; border-radius: 10px;
+  color: #1B2740; font: inherit; font-size: 14.5px; font-weight: 500; text-align: left;
+}
+.dd-opt:active { background: #F1F5FB; }
+.dd-text { flex: 1; min-width: 0; }
+.dd-ico { width: 18px; height: 18px; flex: none; color: #7C8AA0; }
+.dd-check { width: 17px; height: 17px; flex: none; opacity: 0; color: #fff; }
+.dd-opt.on { background: #2563EB; color: #fff; font-weight: 600; }
+.dd-opt.on .dd-ico, .dd-opt.on .dd-check { color: #fff; }
+.dd-opt.on .dd-check { opacity: 1; }
+.dd-opt-custom { margin-top: 4px; background: #F6F8FB; color: #33425C; font-weight: 600; }
+.dd-opt-custom .dd-check { display: none; }
+.dd-pencil { width: 17px; height: 17px; flex: none; color: #7C8AA0; }
+.dd-input { margin-top: 8px; }
+.sched-field { display: grid; gap: 4px; }
+.sched-field > span { font-size: 12px; font-weight: 600; color: var(--muted); }
+
+:root[data-theme="dark"] .dd-btn,
+:root[data-theme="dark"] .dd-menu { background: #182134; border-color: var(--line); color: var(--ink); }
+:root[data-theme="dark"] .dd-menu { box-shadow: 0 14px 34px rgba(0, 0, 0, .5); }
+:root[data-theme="dark"] .dd-opt { color: var(--ink); }
+:root[data-theme="dark"] .dd-opt:active { background: #202C42; }
+:root[data-theme="dark"] .dd-opt-custom { background: #131B2A; color: var(--ink-soft); }
+:root[data-theme="dark"] .dd-opt.on { background: #2563EB; color: #fff; }
+:root[data-theme="dark"] .dd-ico, :root[data-theme="dark"] .dd-pencil, :root[data-theme="dark"] .dd-chev { color: #93A1B6; }
+:root[data-theme="dark"] .dd-opt.on .dd-ico, :root[data-theme="dark"] .dd-opt.on .dd-check { color: #fff; }
 #workNote {
   min-height: 90px; border-radius: 10px; padding: 12px; font-size: 13.5px;
   border-color: #DDE5EF; background: #fff;
