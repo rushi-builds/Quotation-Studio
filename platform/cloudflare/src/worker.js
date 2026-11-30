@@ -7663,7 +7663,7 @@ async function serve(request, env, ctx) {
         '<meta name="twitter:description" content="' + esc(description) + '">' +
         '<meta name="twitter:image" content="' + esc(image) + '">' +
         '<meta http-equiv="refresh" content="0;url=' + esc(page) + '">' +
-        '<link rel="icon" href="/assets/images/ktm-logo-light.png" type="image/png">' +
+        '<link rel="icon" href="/favicon.ico?v=20261130-transparent-max" type="image/x-icon">' +
         '<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0C1E30;' +
         'color:#fff;font-family:system-ui,-apple-system,Segoe UI,sans-serif;text-align:center}' +
         'img{width:min(640px,86vw);border-radius:18px;box-shadow:0 24px 60px #0006;margin-bottom:20px}' +

@@ -49,7 +49,7 @@ rm(PUB);
 mkdir(path.join(PUB, 'assets'));
 
 const files = [
-  'index.html', 'dashboard.html', 'quotation.html',
+  'favicon.ico', 'index.html', 'dashboard.html', 'quotation.html',
   'portal.html', 'feedback-preview.html', 'share.html', 'gallery.html', 'oauth-complete.html',
   'field.html', 'manifest.webmanifest', 'sw.js'
 ];
