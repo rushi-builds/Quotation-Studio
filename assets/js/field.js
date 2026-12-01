@@ -559,7 +559,7 @@
       '<div class="chips">' + chips.join('') + '</div>' +
       '<div class="card-meta">' +
         '<span>' + (done ? 'Cleaned by <b>' + esc(t.completedByName || t.lastByName || 'engineer') + '</b>'
-          : 'Engineer <b>' + esc(t.assignedName ? (isMeName(t.assignedName) ? 'you' : t.assignedName) : 'unassigned') + '</b>') + '</span>' +
+          : 'Assigned to <b>' + esc(t.assignedName ? (isMeName(t.assignedName) ? 'you' : t.assignedName) : 'unassigned') + '</b>') + '</span>' +
         (done && t.completedAt ? '<span>' + esc(timeOf(t.completedAt)) + '</span>' : '') +
         (photos ? '<span>' + photos + ' photo' + (photos > 1 ? 's' : '') + '</span>' : '') +
       '</div></button>';
@@ -708,7 +708,7 @@
       var site = siteNameOf(t);
       var when = scheduledWhen(t);
       var by = t.createdByName ? ' · scheduled by ' + (isMeName(t.createdByName) ? 'you' : t.createdByName) : '';
-      var who = t.assignedName ? (isMeName(t.assignedName) ? 'you' : t.assignedName) : 'unassigned';
+      var who = t.assignedName ? (isMeName(t.assignedName) ? 'you' : t.assignedName) : 'nobody yet';
       if (t.status === 'Done') {
         if (t.completedAt && Date.now() - Date.parse(t.completedAt) < 3 * 864e5 && !isMeName(t.completedByName || t.lastByName)) {
           items.push({ key: 'done:' + t.id, tone: 'done', at: t.completedAt, task: t,
@@ -720,13 +720,13 @@
       var d = dueInfo(t);
       if (d.tone === 'overdue') {
         items.push({ key: 'late:' + t.id, tone: 'overdue', at: t.scheduledDate, task: t,
-          title: d.label + ' · ' + site, body: when + by + ' · for ' + who });
+          title: d.label + ' · ' + site, body: when + by + ' · assigned to ' + who });
       } else if (d.tone === 'today') {
         items.push({ key: 'today:' + t.id, tone: 'today', at: t.scheduledDate, task: t,
-          title: 'Due today · ' + site, body: when + by + ' · for ' + who });
+          title: 'Due today · ' + site, body: when + by + ' · assigned to ' + who });
       } else if (d.tone === 'soon') {
         items.push({ key: 'soon:' + t.id, tone: 'soon', at: t.scheduledDate, task: t,
-          title: d.label + ' · ' + site, body: when + by + ' · for ' + who });
+          title: d.label + ' · ' + site, body: when + by + ' · assigned to ' + who });
       }
       if (t.status === 'Hold') {
         items.push({ key: 'hold:' + t.id, tone: 'hold', at: t.updatedAt || t.scheduledDate, task: t,
@@ -734,7 +734,7 @@
       }
       if (t.createdAt && Date.now() - Date.parse(t.createdAt) < 3 * 864e5) {
         items.push({ key: 'new:' + t.id, tone: 'new', at: t.createdAt, task: t,
-          title: 'New job · ' + site, body: when + by + ' · for ' + who });
+          title: 'New job · ' + site, body: when + by + ' · assigned to ' + who });
       }
     });
     var rank = { overdue: 0, today: 1, hold: 2, soon: 3, new: 4, done: 5 };
@@ -891,11 +891,11 @@
       fact('Scheduled', scheduledWhen(t), 'blue', 'calendar') +
       fact('Status', t.status, stTone, 'status') +
       fact('Scheduled by', (t.createdByName || 'Office') + (t.createdAt ? ' · ' + dayMonth(localDateOf(t.createdAt)) : ''), 'violet', 'office') +
-      fact('Engineer', t.assignedName || 'Unassigned', 'teal', 'engineer') +
+      fact('Assigned to', t.assignedName || 'Unassigned', 'teal', 'engineer') +
       fact('Visit type', t.type, 'indigo', 'tag') +
       fact('Location', place || 'Not set', 'amber', 'pin') +
       fact('Capacity', t.capacityKw ? t.capacityKw + ' kWp' : '—', 'cyan', 'bolt') +
-      fact('Phone', phone || '—', 'green', 'phone') +
+      fact('Customer phone', phone || '—', 'green', 'phone') +
       '</div>';
 
     body += '<div class="actions-line">' +
@@ -1094,8 +1094,8 @@
       fact('Capacity', s.capacityKw ? s.capacityKw + ' kWp' : '—', 'cyan', 'bolt') +
       fact('AMC', [s.amcStatus, s.planType].filter(Boolean).join(' · ') || '—', 'green', 'status') +
       fact('Next service', s.nextServiceAt ? dayMonth(s.nextServiceAt) : '—', 'blue', 'calendar') +
-      fact('Engineer', s.assignedName || 'Unassigned', 'violet', 'engineer') +
-      fact('Phone', phone || '—', 'teal', 'phone') +
+      fact('Site engineer', s.assignedName || 'Unassigned', 'violet', 'engineer') +
+      fact('Customer phone', phone || '—', 'teal', 'phone') +
       fact('Scope', s.serviceScope || '—', 'indigo', 'doc') +
       '</div>';
     body += '<div class="maps-line">' +
@@ -1128,7 +1128,7 @@
             { value: 'Cleaning', label: 'Cleaning — panel wash', icon: DD_CLEAN }
           ], 'Visit', true) +
         '</div>' +
-        '<p class="hint">Pick the day and time. The engineer sees it under Scheduled.</p></div>';
+        '<p class="hint">Pick the day and time. You schedule it and it is assigned to you — the office can reassign it.</p></div>';
     }
     $('#siteBody').innerHTML = body;
 
