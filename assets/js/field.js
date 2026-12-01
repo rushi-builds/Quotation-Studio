@@ -801,6 +801,7 @@
     state.photos = [];
     state.geo = null;
     state.geoNote = '';
+    $('#sheetActions').classList.remove('fv-actions');
     $('#sheetTitle').textContent = siteNameOf(task);
     var stTone = /done/i.test(task.status) ? 'done' : (/hold/i.test(task.status) ? 'hold' : (task.status ? 'prog' : ''));
     $('#sheetSub').innerHTML =
@@ -834,6 +835,9 @@
   }
   function closeSheet() {
     closeDd(null);
+    /* The field form asks for a two-column footer; every other sheet wants the
+       plain stacked one. Dropping the class here keeps them apart. */
+    $('#sheetActions').classList.remove('fv-actions');
     $('#sheet').hidden = true;
     state.current = null;
     state.photos = [];
@@ -860,7 +864,8 @@
     tag: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.6V5.4A1.4 1.4 0 0 1 5.4 4h7.2l7.4 7.4a1.6 1.6 0 0 1 0 2.3l-5.3 5.3a1.6 1.6 0 0 1-2.3 0Z"/><circle cx="8.6" cy="8.6" r="1.5"/></svg>',
     pin: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s7-6.2 7-11a7 7 0 1 0-14 0c0 4.8 7 11 7 11Z"/><circle cx="12" cy="10" r="2.6"/></svg>',
     bolt: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13.4 2.8 5.6 13.4h5l-1 7.8 7.8-10.6h-5Z"/></svg>',
-    phone: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6.2 3.8h3l1.5 3.6-2 1.4a11 11 0 0 0 6.5 6.5l1.4-2 3.6 1.5v3a1.9 1.9 0 0 1-2.1 1.9A16.6 16.6 0 0 1 4.3 5.9 1.9 1.9 0 0 1 6.2 3.8Z"/></svg>'
+    phone: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6.2 3.8h3l1.5 3.6-2 1.4a11 11 0 0 0 6.5 6.5l1.4-2 3.6 1.5v3a1.9 1.9 0 0 1-2.1 1.9A16.6 16.6 0 0 1 4.3 5.9 1.9 1.9 0 0 1 6.2 3.8Z"/></svg>',
+    doc: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6.4 3.4h7.2l4.6 4.6v12.6a1.4 1.4 0 0 1-1.4 1.4H6.4A1.4 1.4 0 0 1 5 20.6V4.8a1.4 1.4 0 0 1 1.4-1.4Z"/><path d="M13.4 3.6v4.8h4.6M8.8 12.4h6.4M8.8 16h4.2"/></svg>'
   };
   function fact(k, v, tone, icon) {
     return '<div class="fact f-' + (tone || 'slate') + '">' +
@@ -984,6 +989,10 @@
   var DD_VISIT = '<svg class="dd-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.4" y="4.8" width="17.2" height="15.4" rx="3.2"/><path d="M8 2.9v3.8M16 2.9v3.8M3.4 9.6h17.2"/><path d="m9 14.9 2 2 4-4.2"/></svg>';
   var DD_CLEAN = '<svg class="dd-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 20.2h15"/><path d="M6.8 16.2h10.4l.9 2.6H5.9Z"/><path d="M9.2 16.2V9.4M14.8 16.2V9.4"/><path d="M8 6.6c0-1.2 1-2.2 2.2-2.2h3.6c1.2 0 2.2 1 2.2 2.2v1.2H8Z"/></svg>';
   var DD_PLUS = '<svg class="dd-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" aria-hidden="true"><path d="M12 5.5v13M5.5 12h13"/></svg>';
+  var DD_PEOPLE = '<svg class="dd-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9.2" cy="8.4" r="3.1"/><path d="M3.6 19.4c0-2.9 2.5-4.9 5.6-4.9s5.6 2 5.6 4.9"/><path d="M16.1 6.2a3 3 0 0 1 .1 5.5"/><path d="M17.3 14.9c2 .5 3.2 2.2 3.2 4.4"/></svg>';
+  var DD_CALENDAR = '<svg class="dd-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.6" y="5.2" width="16.8" height="15" rx="3"/><path d="M8.2 3v4M15.8 3v4M3.6 10h16.8"/></svg>';
+  var DD_WRENCH = '<svg class="dd-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.4 3.4a5 5 0 0 0-4 7.8l-6 6a2 2 0 0 0 2.8 2.8l6-6a5 5 0 0 0 6.6-6.4l-2.6 2.6-2.6-.7-.7-2.6Z"/></svg>';
+  var DD_SOLAR = '<svg class="dd-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.2 13.4h15.6l-1.6-6.2H5.8Z"/><path d="M8.2 7.2 6.9 13.4M12.6 7.2l-.5 6.2M16.8 7.2l-1.3 6.2"/><path d="M12 13.4V18M8.6 20.4h6.8"/></svg>';
 
   /* items: [{ value, label, icon }]. allowCustom appends the free-text row. */
   function ddMarkup(id, items, current, allowCustom) {
@@ -1082,27 +1091,33 @@
       .sort(function (a, b) { return String(b.at).localeCompare(String(a.at)); }).slice(0, 6);
 
     var body = '<div class="facts">' +
-      fact('Capacity', s.capacityKw ? s.capacityKw + ' kWp' : '—') +
-      fact('AMC', [s.amcStatus, s.planType].filter(Boolean).join(' · ') || '—') +
-      fact('Next service', s.nextServiceAt ? dayMonth(s.nextServiceAt) : '—') +
-      fact('Engineer', s.assignedName || 'Unassigned') +
-      fact('Phone', phone || '—') +
-      fact('Scope', s.serviceScope || '—') +
+      fact('Capacity', s.capacityKw ? s.capacityKw + ' kWp' : '—', 'cyan', 'bolt') +
+      fact('AMC', [s.amcStatus, s.planType].filter(Boolean).join(' · ') || '—', 'green', 'status') +
+      fact('Next service', s.nextServiceAt ? dayMonth(s.nextServiceAt) : '—', 'blue', 'calendar') +
+      fact('Engineer', s.assignedName || 'Unassigned', 'violet', 'engineer') +
+      fact('Phone', phone || '—', 'teal', 'phone') +
+      fact('Scope', s.serviceScope || '—', 'indigo', 'doc') +
       '</div>';
-    body += '<div class="actions-line">' +
-      (phone ? '<a class="link-btn" href="tel:' + esc(phone) + '">Call customer</a>' : '') +
-      '<a class="link-btn" href="' + esc(maps) + '" target="_blank" rel="noopener">Open in Maps</a></div>';
+    body += '<div class="maps-line">' +
+      '<a class="maps-pill" href="' + esc(maps) + '" target="_blank" rel="noopener">' +
+        '<svg class="mp-pin" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2.6a6.6 6.6 0 0 0-6.6 6.6c0 4.7 5.5 10.7 6.1 11.3a.8.8 0 0 0 1 0c.6-.6 6.1-6.6 6.1-11.3A6.6 6.6 0 0 0 12 2.6Zm0 9.3a2.7 2.7 0 1 1 0-5.4 2.7 2.7 0 0 1 0 5.4Z"/></svg>' +
+        '<span>Open in Maps</span>' +
+        '<svg class="mp-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h13"/><path d="m12.5 6.5 5.5 5.5-5.5 5.5"/></svg></a>' +
+      (phone ? '<a class="call-pill" href="tel:' + esc(phone) + '" aria-label="Call customer">' + FIC.phone + '</a>' : '') +
+      '</div>';
     if (s.remarks) body += '<p class="site-note">' + esc(s.remarks) + '</p>';
     if (visits.length) {
-      body += '<p class="label-sm">Recent visits</p><ul class="visit-list">' + visits.map(function (e) {
-        return '<li><span>' + esc(kindLabel(e.kind)) + '</span><span>' +
-          esc(dayLabel(e.workDate || localDateOf(e.at))) + '</span></li>';
-      }).join('') + '</ul>';
+      body += '<div class="rv-wrap"><p class="rv-head">Recent visits (completed)</p><ul class="rv-list">' +
+        visits.map(function (e) {
+          return '<li class="rv rv-' + esc(e.kind) + '"><i class="rv-dot"></i>' +
+            '<div class="rv-body"><b>' + esc(kindLabel(e.kind)) + '</b>' +
+            '<time>' + esc(dayLabel(e.workDate || localDateOf(e.at))) + '</time></div></li>';
+        }).join('') + '</ul></div>';
     }
     /* A visit is not always today: the office picks any day and time, and says
        whether it is a check visit or a panel cleaning. */
     if (canManage()) {
-      body += '<div class="field sched"><span>New visit</span>' +
+      body += '<div class="field sched site-sched"><span>New visit</span>' +
         '<div class="sched-grid">' +
           '<label>Date<input id="schDate" type="date" min="' + todayISO() + '" value="' + todayISO() + '"></label>' +
           '<label>Time <em class="opt">(optional)</em><input id="schTime" type="time"></label>' +
@@ -1118,7 +1133,7 @@
     $('#siteBody').innerHTML = body;
 
     if (canManage()) {
-      $('#siteActions').innerHTML = '<button class="btn primary" data-act="schedule-site" type="button"><span>Schedule this visit</span>' +
+      $('#siteActions').innerHTML = '<button class="btn primary site-cta" data-act="schedule-site" type="button"><span>Schedule this visit</span>' +
         '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 12h14"/><path d="m13 6.5 5.5 5.5L13 17.5"/></svg></button>';
     } else {
       $('#siteActions').innerHTML = '<p class="muted center-note">The office schedules visits. Call them if this site needs one soon.</p>';
@@ -1232,21 +1247,36 @@
       '</div></div>';
   }
 
+  var FV_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6.2" y="4.4" width="11.6" height="16.2" rx="2.4"/><rect x="9" y="2.6" width="6" height="3.6" rx="1.3"/><path d="M9.4 11.4h5.2M9.4 15h3.4"/></svg>';
+  var FV_ADD = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
+
   function renderField() {
     var rows = state.fieldVisits || [];
     var pending = readFvQueue();
-    var html = listHead(rows.length + ' field visit' + (rows.length === 1 ? '' : 's'), 'survey · lead · service', true);
-    html += '<button class="btn primary wide-cta" type="button" data-new-visit>' +
-      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>' +
-      'Log a field visit</button>';
+    /* Nothing logged yet: one card that explains the tab and offers the single
+       action, instead of an empty list with a button floating above it. */
+    if (!rows.length && !pending.length) {
+      $('#list').innerHTML =
+        '<div class="fv-empty-card">' +
+          '<span class="fv-empty-badge">' + FV_ICON + '</span>' +
+          '<h3>No visits logged yet</h3>' +
+          '<p>Record site surveys, new leads, or one-off service checks — photos optional.</p>' +
+          '<button class="btn primary" type="button" data-new-visit>' + FV_ADD + 'Log a visit</button>' +
+        '</div>' +
+        '<p class="fv-foot-note"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.4"/><circle cx="12" cy="7.9" r="1" fill="currentColor" stroke="none"/></svg>' +
+          'A visit can be saved even without internet or photos.</p>';
+      setEmpty('');
+      return;
+    }
+    var html = listHead(rows.length + ' visit' + (rows.length === 1 ? '' : 's'), 'survey · lead · service', true);
+    html += '<button class="btn primary wide-cta" type="button" data-new-visit>' + FV_ADD + 'Log a visit</button>';
     if (pending.length) {
       html += listHead('Waiting to upload · ' + pending.length, 'on this phone');
       html += pending.map(fvPendingCard).join('');
     }
     html += rows.map(fvCard).join('');
     $('#list').innerHTML = html;
-    setEmpty(rows.length || pending.length ? ''
-      : 'A survey, a new lead or a one-off service at a place that has no AMC site — log it here. A photo is optional.');
+    setEmpty('');
     wireRefresh();
   }
 
@@ -1285,13 +1315,14 @@
     if (!grid) return;
     var list = state.fieldPhotos;
     var empty = list.length ? '' :
-      '<div class="shot-empty"><i class="shot-ico">' + CAM_ICON + '</i>' +
-        '<b>No photo — that is fine</b>' +
-        '<small>Add one only if it helps: the roof, the meter, the reading.</small>' +
-        '<div class="photo-btns">' +
-          '<label class="btn dark small shot-btn">' + CAM_ICON + 'Take photo' +
+      '<div class="photo-empty">' +
+        '<div class="pe-top"><i class="pe-ico">' + CAM_ICON + '</i>' +
+          '<div class="pe-txt"><b>No photos yet</b>' +
+            '<small>Optional — add the roof, the meter or the reading if it helps.</small></div></div>' +
+        '<div class="pe-btns">' +
+          '<label class="btn dark small pe-btn">' + CAM_ICON + 'Take photo' +
             '<input id="fvCam" type="file" accept="image/*" capture="environment" hidden></label>' +
-          '<label class="btn ghost small shot-btn">' + GAL_ICON + 'Gallery' +
+          '<label class="btn ghost small pe-btn">' + GAL_ICON + 'Gallery' +
             '<input id="fvGal" type="file" accept="image/*" multiple hidden></label>' +
         '</div></div>';
     var adders = list.length ?
@@ -1353,37 +1384,80 @@
     state.fvGeo = null;
     $('#sheetTitle').textContent = 'Field visit';
     $('#sheetSub').textContent = 'Survey, new lead or one-off service';
+    var chips = ['RCC Roof', 'Tin shed', 'Meter Reading', 'Shadow Check'].map(function (c) {
+      return '<button type="button" class="note-chip" data-note-chip="' + esc(c) + '">' + esc(c) + '</button>';
+    }).join('') + '<button type="button" class="note-chip note-chip-add" data-note-add>＋ Add</button>';
     $('#sheetBody').innerHTML =
-      '<div class="field"><span>Visit date</span>' +
-        '<input id="fvDate" type="date" max="' + todayISO() + '" value="' + todayISO() + '"></div>' +
-      '<div class="field"><span>What was this visit for?</span>' +
-        ddMarkup('fvTypeDd', [
-          { value: 'Survey / measurement', label: 'Survey / measurement', icon: DD_VISIT },
-          { value: 'New lead enquiry', label: 'New lead enquiry', icon: DD_PLUS },
-          { value: 'Regular visit', label: 'Regular visit', icon: DD_VISIT },
-          { value: 'Service / issue fix', label: 'Service / issue fix', icon: DD_CLEAN },
-          { value: 'Installation support', label: 'Installation support', icon: DD_CLEAN }
-        ], 'Survey / measurement', true) +
+      '<div class="fv-grid">' +
+        '<label class="fv-col"><span>Visit date</span>' +
+          '<input id="fvDate" type="date" max="' + todayISO() + '" value="' + todayISO() + '"></label>' +
+        '<div class="fv-col"><span>What was this visit for?</span>' +
+          ddMarkup('fvTypeDd', [
+            { value: 'Survey / measurement', label: 'Survey / measurement', icon: DD_VISIT },
+            { value: 'New lead enquiry', label: 'New lead enquiry', icon: DD_PEOPLE },
+            { value: 'Regular visit', label: 'Regular visit', icon: DD_CALENDAR },
+            { value: 'Service / issue fix', label: 'Service / issue fix', icon: DD_WRENCH },
+            { value: 'Installation support', label: 'Installation support', icon: DD_SOLAR }
+          ], 'Survey / measurement', true) +
+        '</div>' +
       '</div>' +
-      '<div class="field"><span>Customer / party</span>' +
-        '<input id="fvName" type="text" placeholder="Name, company or society"></div>' +
-      '<div class="field"><span>Phone <em class="opt">(optional)</em></span>' +
-        '<input id="fvPhone" type="tel" inputmode="tel" placeholder="10-digit number"></div>' +
+      '<div class="fv-grid">' +
+        '<label class="fv-col"><span>Customer / party</span>' +
+          '<input id="fvName" type="text" placeholder="Name, company or society"></label>' +
+        '<label class="fv-col"><span>Phone <em class="opt">(optional)</em></span>' +
+          '<span class="phone-wrap"><i>+91</i>' +
+            '<input id="fvPhone" type="tel" inputmode="numeric" maxlength="10" placeholder="10-digit number"></span></label>' +
+      '</div>' +
       '<div class="field"><div class="fld-head"><span>Place</span>' +
-        '<button class="mini-btn" type="button" data-act="fv-locate">Use my location</button></div>' +
+        '<button class="mini-btn orange" type="button" data-act="fv-locate"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.1"/><circle cx="12" cy="12" r="8.2"/><path d="M12 1.8v2.4M12 19.8v2.4M1.8 12h2.4M19.8 12h2.4"/></svg>Use my location</button></div>' +
         '<div class="geo-line" id="fvGeoLine">Getting your location…</div>' +
         '<input id="fvPlace" type="text" placeholder="Area, city"></div>' +
       '<div class="field"><span>Note <em class="opt">(optional)</em></span>' +
+        '<div class="note-chips">' + chips + '</div>' +
+        '<input class="note-chip-input" id="fvChipInput" type="text" placeholder="Type a note chip and press enter" hidden>' +
         '<textarea id="fvNote" placeholder="Roof type, meter reading, what the customer asked…"></textarea></div>' +
       '<div class="field"><div class="fld-head"><span>Photos</span><em class="chip-opt">Optional</em></div>' +
-        '<div class="photos" id="fvPhotoGrid"></div>' +
-        '<p class="hint">No photo is fine — the visit is saved either way.</p></div>';
+        '<div class="photos" id="fvPhotoGrid"></div></div>';
+    $('#sheetActions').classList.add('fv-actions');
     $('#sheetActions').innerHTML =
-      '<button class="btn primary" data-act="fv-submit" type="button">Save field visit</button>' +
-      '<button class="btn-plain" data-close type="button">Cancel</button>';
+      '<button class="btn-plain" data-close type="button">Cancel</button>' +
+      '<button class="btn primary" data-act="fv-submit" type="button">Save field visit</button>';
     $('#sheet').hidden = false;
     renderFieldPhotos();
     fillFieldPlace();
+    /* Quick note chips: one tap writes the usual roof/reading remark into the
+       note, and “＋ Add” keeps a chip the engineer types himself. */
+    function addNote(text) {
+      var note = $('#fvNote');
+      if (!note || !text) return;
+      var clean = note.value.trim().replace(/[\s,]+$/, '');
+      note.value = clean ? clean + ', ' + text : text;
+    }
+    Array.prototype.forEach.call(document.querySelectorAll('[data-note-chip]'), function (chip) {
+      chip.addEventListener('click', function () { addNote(chip.getAttribute('data-note-chip')); });
+    });
+    var addChip = $('[data-note-add]');
+    if (addChip) addChip.addEventListener('click', function () {
+      var box = $('#fvChipInput');
+      if (box) { box.hidden = false; try { box.focus(); } catch (_) {} }
+    });
+    var chipInput = $('#fvChipInput');
+    if (chipInput) chipInput.addEventListener('keydown', function (ev) {
+      if (ev.key !== 'Enter') return;
+      ev.preventDefault();
+      addNote(chipInput.value.trim());
+      chipInput.value = '';
+      chipInput.hidden = true;
+    });
+  }
+
+  /* The field shows a +91 plate beside the box, so a bare 10-digit number is
+     stored with the country code, and anything already typed stays as it is. */
+  function fvPhoneValue() {
+    var raw = (($('#fvPhone') && $('#fvPhone').value) || '').trim().replace(/[\s-]/g, '');
+    if (!raw) return '';
+    if (/^\d{10}$/.test(raw)) return '+91' + raw;
+    return raw;
   }
 
   function queueFieldVisit(payload) {
@@ -1433,7 +1507,7 @@
       visitDate: ((($('#fvDate') && $('#fvDate').value) || todayISO())).slice(0, 10),
       visitType: type.slice(0, 60),
       customerName: name.slice(0, 140),
-      phone: (($('#fvPhone') && $('#fvPhone').value) || '').trim(),
+      phone: fvPhoneValue(),
       place: (($('#fvPlace') && $('#fvPlace').value) || '').trim(),
       note: (($('#fvNote') && $('#fvNote').value) || '').trim(),
       geo: state.fvGeo || null,

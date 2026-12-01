@@ -7,12 +7,11 @@
    next time they open the app (or come back to it), and the cache is only the
    offline fallback. A new worker activates immediately and the page reloads
    itself once, so nobody is ever left on an old build. */
-var CACHE = 'ktm-field-v34';
+var CACHE = 'ktm-field-v35';
 var SHELL = [
-  '/index.html',
-  '/',
-  '/assets/css/field.css?v=34',
-  '/assets/js/field.js?v=34',
+  '/field.html',
+  '/assets/css/field.css?v=35',
+  '/assets/js/field.js?v=35',
   '/assets/js/theme-init.js',
   '/manifest.webmanifest',
   '/assets/images/ktm-logo-field-trim.png',
@@ -59,7 +58,7 @@ self.addEventListener('fetch', function (event) {
   var url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
   if (url.pathname.indexOf('/api/') === 0) return;
-  var isShell = url.pathname === '/index.html' || url.pathname === '/' ||
+  var isShell = url.pathname === '/field.html' || url.pathname === '/field' ||
     SHELL.indexOf(url.pathname) !== -1;
   if (!isShell) return;
   /* Network first, so a new deploy lands immediately; the cache is the offline fallback. */
@@ -72,7 +71,7 @@ self.addEventListener('fetch', function (event) {
       return response;
     }).catch(function () {
       return caches.match(request, { ignoreSearch: true }).then(function (hit) {
-        return hit || caches.match('/index.html', { ignoreSearch: true });
+        return hit || caches.match('/field.html', { ignoreSearch: true });
       });
     })
   );
