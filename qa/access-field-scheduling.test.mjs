@@ -534,41 +534,48 @@ test('Local Server Parity + Optional Chromium E2E: Dashboard Access Control/AMC 
       await page.click('#teamTabArs');
       await page.waitForSelector('#arsCardBody:not([hidden])');
 
-      // Verify Department dropdown has + Custom… and zero [object Object]
-      const deptOptTexts = await page.locator('#arsDesignerDept option').allTextContents();
-      assert.ok(deptOptTexts.includes('+ Custom…'), 'Department dropdown includes + Custom…');
+      // Verify clean header: no Role dropdown (#arsDesignerRole) and no bottom button row (#btnArsAddDept / #btnArsAddRole)
+      assert.equal(await page.locator('#arsDesignerRole').count(), 0, 'Role dropdown removed from Access Control header');
+      assert.equal(await page.locator('#btnArsAddDept, #btnArsAddRole, .ars-designer-actions').count(), 0, 'Bottom action button row removed');
+
+      // Verify Department custom dropdown opens & has custom department typing input at the bottom
+      await page.click('#arsDeptDropdownBtn');
+      await page.waitForSelector('#arsDeptDropdownMenu:not([hidden])');
+      const deptOptTexts = await page.locator('#arsDeptDropdownList .ars-dept-opt-name').allTextContents();
       assert.ok(!deptOptTexts.some((t) => t.includes('[object Object]')), 'Zero [object Object] in Department dropdown');
+      await page.fill('#arsDeptCustomInput', 'Solar O&M');
+      await page.click('#arsDeptCustomAddBtn');
+      await page.waitForFunction(() => document.getElementById('arsDeptDropdownLabel')?.textContent?.trim() === 'Solar O&M');
+      assert.equal(await page.inputValue('#arsDesignerDept'), 'Solar O&M');
 
-      // Select + Custom… in Department dropdown -> adds "Solar O&M"
-      await page.selectOption('#arsDesignerDept', '__add_custom_dept__');
-      await page.waitForSelector('#arsNewDeptName');
-      await page.fill('#arsNewDeptName', 'Solar O&M');
-      await page.click('#arsInlineSaveBtn');
-      await page.waitForFunction(() => document.getElementById('arsDesignerDept')?.value === 'Solar O&M');
+      // Verify Platform defaults to Dashboard (cloud.ktmenergyexperts.co.in) and updates everything when switched to Field App
+      assert.equal(await page.inputValue('#arsDesignerSurface'), 'dashboard');
+      assert.ok((await page.locator('#arsPlatformContextBar').textContent()).includes('cloud.ktmenergyexperts.co.in'));
+      assert.equal(await page.locator('#arsDesignerSwitches [data-designer-key="quotationsWrite"]').count(), 1);
+      assert.equal(await page.locator('#arsDesignerSwitches [data-designer-key="fieldAppLogin"]').count(), 0);
 
-      // Select + Custom… in Role dropdown -> adds "Field Supervisor"
-      await page.selectOption('#arsDesignerRole', '__add_custom_role__');
-      await page.waitForSelector('#arsNewRoleName');
-      await page.fill('#arsNewRoleName', 'Field Supervisor');
-      await page.selectOption('#arsNewRoleBase', 'site_engineer');
-      await page.click('#arsInlineSaveBtn');
-      await page.waitForFunction(() => (document.getElementById('arsDesignerScopeBadge')?.textContent || '').includes('Role rule'));
-
-      // Filter Platform dropdown to Field App -> shows Field App permissions cleanly
+      // Switch Platform to Field App -> cards, context bar, and blank add-access card all update immediately
       await page.selectOption('#arsDesignerSurface', 'field');
-      assert.ok((await page.locator('#arsDesignerSwitches [data-designer-key="fieldAppLogin"]').count()) === 1);
-      assert.ok((await page.locator('#arsDesignerSwitches [data-designer-key="fieldAssignOthers"]').count()) === 1);
+      assert.ok((await page.locator('#arsPlatformContextBar').textContent()).includes('app.ktmenergyexperts.co.in'));
+      assert.equal(await page.locator('#arsDesignerSwitches [data-designer-key="fieldAppLogin"]').count(), 1);
+      assert.equal(await page.locator('#arsDesignerSwitches [data-designer-key="fieldAssignOthers"]').count(), 1);
       assert.equal(await page.locator('#arsDesignerSwitches [data-designer-key="quotationsWrite"]').count(), 0);
-      await page.selectOption('#arsDesignerSurface', 'all');
+      assert.ok((await page.locator('#arsDesignerSwitches #btnArsAddControl').textContent()).includes('Field App'));
 
-      // Click + Custom Access Card tile inside #arsDesignerSwitches -> create & delete card
-      await page.click('#arsCreateCustomCardTile');
-      await page.waitForSelector('#arsNewCtrlLabel');
+      // Switch back to Dashboard & click the blank last card (#btnArsAddControl) inside #arsDesignerSwitches -> inline add & delete
+      await page.selectOption('#arsDesignerSurface', 'dashboard');
+      await page.click('#arsDesignerSwitches #btnArsAddControl');
+      await page.waitForSelector('#arsDesignerSwitches #arsInlineAddCard #arsNewCtrlLabel');
       await page.fill('#arsNewCtrlLabel', 'Gallery Gate');
       await page.fill('#arsNewCtrlDesc', 'Restricts gallery panel');
       await page.selectOption('#arsNewCtrlGate', 'panel:gallery');
       await page.click('#arsInlineSaveBtn');
       await page.waitForSelector('#arsDesignerSwitches [data-del-ctrl]');
+      // Switching to Field App hides the Dashboard-scoped custom card; switching back shows it
+      await page.selectOption('#arsDesignerSurface', 'field');
+      assert.equal(await page.locator('#arsDesignerSwitches [data-del-ctrl]').count(), 0);
+      await page.selectOption('#arsDesignerSurface', 'dashboard');
+      assert.equal(await page.locator('#arsDesignerSwitches [data-del-ctrl]').count(), 1);
       await page.click('#arsDesignerSwitches [data-del-ctrl]');
       await page.waitForFunction(() => document.querySelectorAll('#arsDesignerSwitches [data-del-ctrl]').length === 0);
 

@@ -17,7 +17,7 @@
         document.documentElement.dataset.theme = t === "dark" ? "dark" : "light";
       })();
     </script>
-      <link rel="stylesheet" href="assets/css/dashboard.css?v=solar-cmd3" />
+      <link rel="stylesheet" href="assets/css/dashboard.css?v=ars-v3" />
       <link rel="stylesheet" href="assets/css/dashboard-pearl.css?v=workspace7-ai4" />
       <link rel="stylesheet" href="assets/css/quotation-library.css?v=library1" />
         <link rel="stylesheet" href="assets/css/quote-summary.css" />
@@ -1747,7 +1747,7 @@
                     <div class="ars-intro">
                       <div>
                         <strong>Access Control</strong>
-                        <p class="micro muted">Manage Dashboard (cloud.ktmenergyexperts.co.in) and Field App (app.ktmenergyexperts.co.in) permissions by department, role, or individual member.</p>
+                        <p class="micro muted">Manage Dashboard (cloud.ktmenergyexperts.co.in) and Field App (app.ktmenergyexperts.co.in) permissions by department or individual member.</p>
                       </div>
                       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
                         <span id="arsVersionBadge" class="count-pill" hidden>v1</span>
@@ -1761,17 +1761,26 @@
                         <div class="ars-designer-controls">
                           <label class="ars-ctrl-label">Platform
                             <select id="arsDesignerSurface" class="input input-sm">
-                              <option value="all">All (Dashboard + Field App)</option>
                               <option value="dashboard">Dashboard · cloud.ktmenergyexperts.co.in</option>
                               <option value="field">Field App · app.ktmenergyexperts.co.in</option>
+                              <option value="all">All Platforms (Dashboard + Field App)</option>
                             </select>
                           </label>
-                          <label class="ars-ctrl-label">Department
-                            <select id="arsDesignerDept" class="input input-sm"></select>
-                          </label>
-                          <label class="ars-ctrl-label">Role
-                            <select id="arsDesignerRole" class="input input-sm"></select>
-                          </label>
+                          <div class="ars-ctrl-label ars-dept-dropdown-wrap" id="arsDeptDropdownWrap">
+                            <span>Department</span>
+                            <select id="arsDesignerDept" class="ars-sr-select" tabindex="-1" aria-label="Department"></select>
+                            <button type="button" id="arsDeptDropdownBtn" class="input input-sm ars-dept-trigger" aria-haspopup="listbox" aria-expanded="false">
+                              <span id="arsDeptDropdownLabel">Management</span>
+                              <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 7.5 5 5 5-5"/></svg>
+                            </button>
+                            <div id="arsDeptDropdownMenu" class="ars-dept-menu" role="listbox" hidden>
+                              <div id="arsDeptDropdownList" class="ars-dept-menu-list"></div>
+                              <div class="ars-dept-menu-footer">
+                                <input type="text" id="arsDeptCustomInput" class="input input-sm" maxlength="40" placeholder="+ Type custom department…" autocomplete="off">
+                                <button type="button" id="arsDeptCustomAddBtn" class="btn btn-sm btn-primary">Add</button>
+                              </div>
+                            </div>
+                          </div>
                           <label class="ars-ctrl-label">Scope target
                             <select id="arsDesignerTarget" class="input input-sm">
                               <option value="__dept__">Everyone in department</option>
@@ -1779,20 +1788,14 @@
                           </label>
                           <span id="arsDesignerScopeBadge" class="count-pill">Department policy</span>
                         </div>
-                        <div class="ars-designer-actions">
-                          <button type="button" id="btnArsRemoveCustomScope" class="btn btn-sm btn-danger-soft" hidden>Remove custom</button>
-                          <button type="button" id="btnArsAddDept" class="btn btn-sm btn-secondary">+ Department</button>
-                          <button type="button" id="btnArsAddRole" class="btn btn-sm btn-secondary">+ Role</button>
-                          <button type="button" id="btnArsAddControl" class="btn btn-sm btn-secondary">+ Custom access</button>
-                        </div>
                       </div>
 
-                      <div id="arsInlineCreator" class="ars-inline-creator" hidden></div>
+                      <div id="arsPlatformContextBar" class="ars-platform-context"></div>
 
                       <div id="arsDesignerSwitches" class="ars-switch-grid"></div>
 
                       <div class="ars-designer-footer">
-                        <p id="arsDesignerHint" class="micro muted">Changes apply to the selected department, role, or member once saved.</p>
+                        <p id="arsDesignerHint" class="micro muted">Changes apply to the selected department or member once saved.</p>
                         <div style="display:flex;gap:8px;align-items:center;">
                           <button type="button" id="btnArsDesignerReset" class="btn btn-sm btn-ghost">Reset to inherit</button>
                           <button type="button" id="btnArsDesignerSave" class="btn btn-sm btn-primary">Save policy</button>
@@ -2597,8 +2600,8 @@
     </dialog>
 
     <div id="toast" role="status"></div>
-      <script defer src="assets/js/platform-api.js?v=fast-kpi1"></script>
-      <script defer src="assets/js/dashboard.js?v=solar-cmd3"></script>
+      <script defer src="assets/js/platform-api.js?v=ars-v3"></script>
+      <script defer src="assets/js/dashboard.js?v=ars-v3"></script>
       <script defer src="assets/js/dashboard-home.js?v=solar-cmd2"></script>
     <script defer src="assets/js/finance.js?v=finance-fixes1"></script>
     <script defer src="assets/js/equipment.js?v=workspace7-ai4"></script>
