@@ -574,6 +574,22 @@ const ARS_PERMISSION_KEYS = [
   'analytics'
 ];
 const ARS_SYSTEM_EXTRA_KEYS = ['login', 'teamAccess'];
+/* Per-scope tab visibility. A checked hide key removes that sidebar tab for the
+   department or member it is set on. Admins/Owners always keep every tab. */
+const ARS_TAB_META = [
+  { key: 'hideHome', panel: 'home', label: 'Overview' },
+  { key: 'hideProposals', panel: 'proposals', label: 'Quotations' },
+  { key: 'hideAmc', panel: 'amc', label: 'AMC & Maintenance' },
+  { key: 'hideTasks', panel: 'tasks', label: 'Follow-ups' },
+  { key: 'hideActivity', panel: 'activity', label: 'Customer activity' },
+  { key: 'hideFeedback', panel: 'feedback', label: 'Feedback' },
+  { key: 'hideSend', panel: 'send', label: 'Sharing' },
+  { key: 'hideGallery', panel: 'gallery', label: 'Project gallery' },
+  { key: 'hideReports', panel: 'reports', label: 'Analytics' },
+  { key: 'hideSales', panel: 'sales', label: 'Studio Pulse' },
+  { key: 'hideSettings', panel: 'settings', label: 'Settings' }
+];
+const ARS_HIDE_KEYS = ARS_TAB_META.map((t) => t.key);
 const ARS_CUSTOM_CONTROL_MAX = 12;
 const ARS_EXTRA_META = [
   { key: 'login', label: 'Portal Access', description: 'Allow this member or department to sign in to Quotation Studio (Admins & Owners cannot be paused)' },
@@ -603,7 +619,7 @@ const ARS_DEPT_DEFAULTS = {
 };
 function normalizeCustomControls(list) {
   if (!Array.isArray(list)) return [];
-  const seen = new Set([...ARS_PERMISSION_KEYS, ...ARS_SYSTEM_EXTRA_KEYS, 'amcWrite']);
+  const seen = new Set([...ARS_PERMISSION_KEYS, ...ARS_SYSTEM_EXTRA_KEYS, ...ARS_HIDE_KEYS, 'amcWrite']);
   const out = [];
   for (const item of list) {
     if (!item || typeof item !== 'object') continue;
@@ -662,6 +678,9 @@ function cleanArsRuleMap(v, customControls) {
     if (typeof v[p] === 'boolean') clean[p] = v[p];
   }
   for (const p of ARS_SYSTEM_EXTRA_KEYS) {
+    if (typeof v[p] === 'boolean') clean[p] = v[p];
+  }
+  for (const p of ARS_HIDE_KEYS) {
     if (typeof v[p] === 'boolean') clean[p] = v[p];
   }
   if (Array.isArray(customControls)) {
@@ -759,6 +778,25 @@ function resolveArsPermissions(user, rules, env) {
       sources[key] = inhSource;
     }
   }
+  for (const tk of ARS_TAB_META) {
+    const key = tk.key;
+    if (isBoss) {
+      inherited[key] = false;
+      effective[key] = false;
+      sources[key] = 'role';
+      continue;
+    }
+    let inh = typeof deptRule[key] === 'boolean' ? deptRule[key] : false;
+    let inhSource = typeof deptRule[key] === 'boolean' ? 'department' : 'role';
+    inherited[key] = inh;
+    if (typeof indivRule[key] === 'boolean') {
+      effective[key] = indivRule[key];
+      sources[key] = 'individual';
+    } else {
+      effective[key] = inh;
+      sources[key] = inhSource;
+    }
+  }
   for (const cc of norm.customControls) {
     const key = cc.key;
     if (isBoss) {
@@ -788,7 +826,7 @@ function diffIndividualArsRules(user, requested, rules, env) {
   const resolved = resolveArsPermissions(user, norm, env);
   const out = {};
   const src = cleanArsRuleMap(requested, norm.customControls);
-  const allKeys = [...ARS_PERMISSION_KEYS, ...ARS_SYSTEM_EXTRA_KEYS, ...norm.customControls.map((c) => c.key)];
+  const allKeys = [...ARS_PERMISSION_KEYS, ...ARS_SYSTEM_EXTRA_KEYS, ...ARS_HIDE_KEYS, ...norm.customControls.map((c) => c.key)];
   for (const key of allKeys) {
     if (typeof src[key] === 'boolean' && src[key] !== resolved.inherited[key]) {
       out[key] = src[key];
@@ -6667,6 +6705,7 @@ async function handleApi(request, env, url, ctx) {
           version: arsRules.version || 1,
           permissions: ARS_PERMISSIONS_META,
           extraPermissions: ARS_EXTRA_META,
+          tabs: ARS_TAB_META,
           customControls: arsRules.customControls || [],
           customDepts: arsRules.customDepts || [],
           customRoles: arsRules.customRoles || [],
@@ -6684,6 +6723,7 @@ async function handleApi(request, env, url, ctx) {
         departments: DEPARTMENTS,
         permissions: ARS_PERMISSIONS_META,
         extraPermissions: ARS_EXTRA_META,
+        tabs: ARS_TAB_META,
         customControls: arsRules.customControls || [],
         customDepts: arsRules.customDepts || [],
         customRoles: arsRules.customRoles || [],
@@ -6740,7 +6780,7 @@ async function handleApi(request, env, url, ctx) {
         if (!label) return json({ error: 'Control name is required.' }, 400);
         const key = String(body.key || label.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '')).slice(0, 40);
         if (!key || key.length < 2) return json({ error: 'Enter a valid control name.' }, 400);
-        if ([...ARS_PERMISSION_KEYS, ...ARS_SYSTEM_EXTRA_KEYS, 'amcWrite'].includes(key) ||
+        if ([...ARS_PERMISSION_KEYS, ...ARS_SYSTEM_EXTRA_KEYS, ...ARS_HIDE_KEYS, 'amcWrite'].includes(key) ||
             nextRules.customControls.some((c) => c.key === key)) {
           return json({ error: 'An access control with that key already exists.' }, 409);
         }

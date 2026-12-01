@@ -5411,6 +5411,18 @@ html[data-theme="dark"] .sec-pw-rules li.ok::before { border-color: #4ade80; bac
   gap: 10px;
   margin-top: 12px;
 }
+.ars-tabs-block {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.ars-tabs-head {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  flex-wrap: wrap;
+}
+.ars-tabs-head strong { font-size: 13px; }
 .ars-switch-card {
   display: flex;
   align-items: center;

@@ -185,7 +185,21 @@
       arsPerm('allProposals') === true || canAnalytics() ||
       !!(user.isAdmin || user.isSystemAdmin);
   }
+  /* Tabs an admin hides for this member in Roles & Access. The server resolves
+     these hide keys (department then individual); we only honour them here. */
+  const HIDE_KEY_BY_PANEL = {
+    home: 'hideHome', proposals: 'hideProposals', amc: 'hideAmc', tasks: 'hideTasks',
+    activity: 'hideActivity', feedback: 'hideFeedback', send: 'hideSend', publish: 'hideSend',
+    gallery: 'hideGallery', reports: 'hideReports', sales: 'hideSales', settings: 'hideSettings'
+  };
+  function isPanelHidden(name) {
+    if (!user) return false;
+    if (user.isAdmin || user.isSystemAdmin) return false;
+    const key = HIDE_KEY_BY_PANEL[name];
+    return !!key && arsPerm(key) === true;
+  }
   function canUsePanel(name) {
+    if (isPanelHidden(name)) return false;
     if (name === 'amc') return canUseAmcSection();
     if (name === 'send' || name === 'publish') return canExportShare();
     if (name === 'sales') return canAnalytics();
@@ -666,6 +680,11 @@
 
   // One Settings router, shared by the sidebar, direct links and Pulse shortcuts.
   function showSettings(section = 'profile', focus = false) {
+    if (isPanelHidden('settings')) {
+      toast('Your access does not include this section. Ask an admin.', 'err');
+      showPanel('home');
+      return;
+    }
     const buttons = [...document.querySelectorAll('[data-settings]')];
     if (!buttons.some(b => b.dataset.settings === section && !b.hidden)) section = 'profile';
     const adminMode = section === 'team' || section === 'activity' || section === 'sessions';
@@ -5367,6 +5386,32 @@
           } catch (err) {
             toast(err.message || 'Could not remove control', 'err');
           }
+        });
+      });
+    }
+
+    /* Tab visibility for the selected scope (department or member). */
+    const tabsGrid = $('arsDesignerTabs');
+    if (tabsGrid) {
+      const tabList = arsPayload.tabs || [];
+      tabsGrid.innerHTML = tabList.map((tab) => {
+        const hidden = !!arsDesignerDraft[tab.key];
+        const locked = memberIsPriv;
+        return '<label class="ars-switch-card' + (hidden ? ' is-on' : '') + (locked ? ' is-locked' : '') + '">' +
+          '<div class="ars-switch-meta">' +
+            '<strong>' + escapeHtml(tab.label) + '</strong>' +
+            '<span class="muted micro">Hide this tab from the sidebar</span>' +
+          '</div>' +
+          '<div class="ars-switch-right">' +
+            '<input type="checkbox" class="ars-designer-cb" data-designer-key="' + escapeHtml(tab.key) + '"' + (hidden ? ' checked' : '') + (locked ? ' disabled' : '') + '>' +
+          '</div>' +
+        '</label>';
+      }).join('') || '<p class="muted micro">Tab list unavailable. Refresh rules.</p>';
+      tabsGrid.querySelectorAll('.ars-designer-cb').forEach((cb) => {
+        cb.addEventListener('change', () => {
+          const k = cb.getAttribute('data-designer-key');
+          arsDesignerDraft[k] = !!cb.checked;
+          cb.closest('.ars-switch-card')?.classList.toggle('is-on', !!cb.checked);
         });
       });
     }
