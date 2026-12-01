@@ -2215,8 +2215,9 @@ function normalizeCustomControls(list) {
     seen.add(key);
     const label = String(item.label || key).trim().slice(0, 48) || key;
     const description = String(item.description || '').trim().slice(0, 140);
-    const rawSurface = String(item.surface || 'dashboard').trim().toLowerCase();
-    const surface = ARS_CUSTOM_SURFACES.has(rawSurface) ? rawSurface : 'dashboard';
+    const inferredSurface = key.startsWith('fld_') ? 'field' : key.startsWith('all_') ? 'both' : 'dashboard';
+    const rawSurface = String(item.surface || inferredSurface).trim().toLowerCase();
+    const surface = ARS_CUSTOM_SURFACES.has(rawSurface) ? rawSurface : inferredSurface;
     const rawGate = String(item.gate || 'custom').trim();
     const gate = ARS_CUSTOM_GATES.has(rawGate) ? rawGate : 'custom';
     out.push({ key, label, description, surface, gate, defaultEnabled: item.defaultEnabled === true });
