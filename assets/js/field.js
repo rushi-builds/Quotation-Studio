@@ -2441,12 +2441,12 @@
       return '<ol class="ig-ol">' +
         '<li>Tap the <b>Share</b> button in Safari\u2019s toolbar <span class="ig-share">\u21e5</span></li>' +
         '<li>Choose <b>Add to Home Screen</b></li>' +
-        '<li>Tap <b>Add</b> \u2014 the KTM Field icon appears on your home screen</li>' +
+        '<li>Tap <b>Add</b> - the KTM Field icon appears on your home screen</li>' +
         '</ol>';
     }
     if (isIos()) {
       return '<ol class="ig-ol">' +
-        '<li>Open <b>app.ktmenergyexperts.co.in</b> in <b>Safari</b> \u2014 Chrome on iPhone cannot install apps</li>' +
+        '<li>Open <b>app.ktmenergyexperts.co.in</b> in <b>Safari</b> - Chrome on iPhone cannot install apps</li>' +
         '<li>Tap <b>Share</b>, then <b>Add to Home Screen</b></li>' +
         '</ol>';
     }
@@ -2476,10 +2476,10 @@
       return;
     }
     if (isIos()) {
-      lead.textContent = 'Add KTM Field to your home screen \u2014 it then opens full screen, like a normal app.';
+      lead.textContent = 'Add KTM Field to your home screen - it then opens full screen, like a normal app.';
       btn.hidden = true;
     } else if (inAppBrowser()) {
-      lead.textContent = 'This window cannot add the app \u2014 open the link in a browser to install it.';
+      lead.textContent = 'This window cannot add the app - open the link in a browser to install it.';
       btn.hidden = true;
     } else {
       lead.textContent = 'Install KTM Field for full-screen, offline site work.';
