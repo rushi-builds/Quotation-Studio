@@ -75,6 +75,7 @@
     user: null,
     tasks: [],
     sites: {},
+    engineers: [],
     entries: [],
     permissions: {},
     tab: 'today',
@@ -87,6 +88,11 @@
   function todayISO() {
     var d = new Date();
     return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+  }
+  function addDaysISO(iso, days) {
+    var raw = /^\d{4}-\d{2}-\d{2}$/.test(String(iso || '')) ? iso : todayISO();
+    var ms = Date.parse(raw + 'T00:00:00Z');
+    return new Date(ms + Math.max(0, Number(days) || 0) * 86400000).toISOString().slice(0, 10);
   }
   function esc(v) {
     return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) {
@@ -114,13 +120,24 @@
   /* ---------- api ---------- */
   function api(path, opts) {
     opts = opts || {};
-    var init = { method: opts.method || 'GET', credentials: 'same-origin' };
+    var headers = { 'X-KTM-Surface': 'field' };
+    var init = { method: opts.method || 'GET', credentials: 'same-origin', headers: headers };
     if (opts.body) {
-      init.headers = { 'Content-Type': 'application/json' };
+      headers['Content-Type'] = 'application/json';
       init.body = JSON.stringify(opts.body);
     }
     return fetch('/api' + path, init).then(function (res) {
       return res.json().catch(function () { return {}; }).then(function (data) {
+        if (res.status === 403 && data && data.code === 'FIELD_APP_DISABLED') {
+          try { localStorage.removeItem(CACHE_KEY); } catch (_) {}
+          state.user = null;
+          showLogin();
+          var errBox = $('#loginError');
+          if (errBox) {
+            errBox.textContent = data.error || 'Field App access is disabled for your account.';
+            errBox.hidden = false;
+          }
+        }
         if (!res.ok) {
           var err = new Error(data.error || ('Request failed (' + res.status + ')'));
           err.status = res.status;
@@ -240,10 +257,16 @@
   function applyBundle(bundle) {
     state.tasks = bundle.tasks || [];
     state.entries = bundle.workEntries || [];
+    state.engineers = bundle.engineers || [];
     state.permissions = bundle.permissions || {};
     var sites = {};
     (bundle.sites || bundle.contracts || []).forEach(function (s) { sites[s.id] = s; });
     state.sites = sites;
+    var schedBtn = $('#btnFieldSchedule');
+    if (schedBtn) {
+      var p = state.permissions || {};
+      schedBtn.hidden = !(p.canTasksAssign || p.canFieldAssignOthers || p.canFieldScheduleSelf);
+    }
     render();
   }
 
@@ -264,12 +287,16 @@
     });
   }
 
-  /* Engineers see their own visits; managers and admins see everything. */
+  /* Engineers see their own visits plus visits shared with them or Everyone; managers and View-All see everything. */
   function visibleTasks() {
-    var canManage = state.permissions && (state.permissions.canTasksAssign || state.permissions.isBoss);
-    if (canManage) return state.tasks;
+    var canSeeAll = state.permissions && (state.permissions.canFieldViewAll || state.permissions.canTasksAssign || state.permissions.isBoss);
+    if (canSeeAll) return state.tasks;
     var myId = state.user && state.user.id;
-    return state.tasks.filter(function (t) { return !t.assignedTo || t.assignedTo === myId; });
+    return state.tasks.filter(function (t) {
+      if (t.visibilityMode === 'everyone') return true;
+      if (Array.isArray(t.visibleTo) && myId && t.visibleTo.indexOf(myId) !== -1) return true;
+      return Boolean(t.assignedTo && t.assignedTo === myId);
+    });
   }
 
   function tasksForTab() {
@@ -285,7 +312,7 @@
       open = open.filter(function (t) { return !t.scheduledDate || t.scheduledDate <= today; });
     }
     return open.sort(function (a, b) {
-      return String(a.scheduledDate || '').localeCompare(String(b.scheduledDate || ''));
+      return String(a.dueDate || a.scheduledDate || '').localeCompare(String(b.dueDate || b.scheduledDate || ''));
     });
   }
 
@@ -294,12 +321,16 @@
     var list = $('#list');
     var items = tasksForTab();
     var pending = readQueue();
-    var today = todayISO();
     list.innerHTML = items.map(function (t) {
       var queued = pending.some(function (q) { return q.payload && q.payload.taskId === t.id; });
+      var due = t.dueDate || t.scheduledDate || '';
+      var dur = Math.max(1, Number(t.durationDays) || 1);
       var chips = [];
       chips.push('<span class="chip type">' + esc(t.type) + '</span>');
       chips.push('<span class="chip ' + statusClass(t.status) + '">' + esc(t.status) + '</span>');
+      if (dur > 1 && due > t.scheduledDate) chips.push('<span class="chip">' + dur + 'd · last ' + esc(dayLabel(due)) + '</span>');
+      if (t.visibilityMode === 'everyone') chips.push('<span class="chip done">Everyone</span>');
+      else if (t.visibilityMode === 'selected') chips.push('<span class="chip scheduled">Shared</span>');
       if (t.isOverdue) chips.push('<span class="chip overdue">Overdue</span>');
       if (queued) chips.push('<span class="chip progress">Waiting to sync</span>');
       if (t.photosCount) chips.push('<span class="chip">' + t.photosCount + ' photo' + (t.photosCount > 1 ? 's' : '') + '</span>');
@@ -394,13 +425,22 @@
     var maps = 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent([t.siteName, t.location, site.city].filter(Boolean).join(', '));
     var entries = entriesFor(t.id);
 
+    var due = t.dueDate || t.scheduledDate || '';
+    var dur = Math.max(1, Number(t.durationDays) || 1);
+    var visTxt = t.visibilityMode === 'everyone'
+      ? 'Everyone'
+      : t.visibilityMode === 'selected'
+        ? ((t.visibleNames && t.visibleNames.length) ? t.visibleNames.join(', ') : 'Selected')
+        : ('Only ' + (t.assignedName || 'Assigned'));
+
     var body = '<div class="facts">' +
       '<div><span class="k">Scheduled</span><span class="v">' + esc(dayLabel(t.scheduledDate)) + '</span></div>' +
+      '<div><span class="k">Complete by</span><span class="v">' + esc(dayLabel(due)) + (dur > 1 ? ' (' + dur + 'd)' : '') + '</span></div>' +
       '<div><span class="k">Status</span><span class="v">' + esc(t.status) + '</span></div>' +
       '<div><span class="k">Visit type</span><span class="v">' + esc(t.type) + '</span></div>' +
-      '<div><span class="k">Frequency</span><span class="v">' + esc(t.visitFreq || 'Not set') + '</span></div>' +
       '<div><span class="k">Capacity</span><span class="v">' + esc(t.capacityKw ? t.capacityKw + ' kWp' : '—') + '</span></div>' +
       '<div><span class="k">Engineer</span><span class="v">' + esc(t.assignedName || 'Unassigned') + '</span></div>' +
+      '<div><span class="k">Visible in app</span><span class="v">' + esc(visTxt) + '</span></div>' +
       '</div>';
 
     body += '<div class="actions-line">' +
@@ -679,14 +719,131 @@
       else if (darkQuery.addListener) darkQuery.addListener(onScheme);
     }
 
-    document.querySelectorAll('.tab').forEach(function (tab) {
+    document.querySelectorAll('.tab[data-tab]').forEach(function (tab) {
       tab.addEventListener('click', function () {
-        document.querySelectorAll('.tab').forEach(function (t) { t.classList.remove('on'); });
+        document.querySelectorAll('.tab[data-tab]').forEach(function (t) { t.classList.remove('on'); });
         tab.classList.add('on');
         state.tab = tab.getAttribute('data-tab');
         render();
       });
     });
+
+    function renderFSchedMembers() {
+      var canOthers = !!(state.permissions && (state.permissions.canTasksAssign || state.permissions.canFieldAssignOthers));
+      var mode = canOthers ? ($('#fSchedVisibility').value || 'assigned') : 'assigned';
+      $('#fSchedMembersWrap').hidden = mode !== 'selected';
+      if (mode !== 'selected') return;
+      var primaryId = $('#fSchedAssignee').value || '';
+      $('#fSchedMembersList').innerHTML = (state.engineers || []).map(function (m) {
+        var isPrim = m.id === primaryId;
+        return '<label class="switch"><span>' + esc(m.name || 'Member') + (isPrim ? ' (Primary)' : '') + '</span>' +
+          '<input type="checkbox" value="' + esc(m.id) + '"' + (isPrim ? ' checked disabled' : '') + '></label>';
+      }).join('');
+    }
+
+    function openScheduleSheet() {
+      var siteList = Object.keys(state.sites || {}).map(function (k) { return state.sites[k]; });
+      if (!siteList.length) { toast('No AMC sites found yet.'); return; }
+      $('#fSchedSite').innerHTML = siteList.map(function (s) {
+        return '<option value="' + esc(s.id) + '">' + esc((s.siteCode ? s.siteCode + ' · ' : '') + (s.siteName || s.customerName || 'Site')) + '</option>';
+      }).join('');
+      var start = todayISO();
+      $('#fSchedDate').value = start;
+      $('#fSchedDuration').value = '1';
+      $('#fSchedDueDate').min = start;
+      $('#fSchedDueDate').value = start;
+      $('#fSchedNotes').value = '';
+      var canOthers = !!(state.permissions && (state.permissions.canTasksAssign || state.permissions.canFieldAssignOthers));
+      var assignSel = $('#fSchedAssignee');
+      if (canOthers) {
+        assignSel.disabled = false;
+        assignSel.innerHTML = (state.engineers || []).map(function (m) {
+          return '<option value="' + esc(m.id) + '" data-name="' + esc(m.name || '') + '">' + esc(m.name || 'Engineer') + '</option>';
+        }).join('');
+        if (state.user && state.user.id) assignSel.value = state.user.id;
+        $('#fSchedVisWrap').hidden = false;
+        $('#fSchedVisibility').value = 'assigned';
+      } else {
+        var meId = (state.user && state.user.id) || '';
+        var meName = (state.user && state.user.name) || 'Me';
+        assignSel.innerHTML = '<option value="' + esc(meId) + '" data-name="' + esc(meName) + '">Myself (' + esc(meName) + ')</option>';
+        assignSel.disabled = true;
+        $('#fSchedVisWrap').hidden = true;
+        $('#fSchedVisibility').value = 'assigned';
+      }
+      renderFSchedMembers();
+      $('#scheduleSheet').hidden = false;
+    }
+
+    function closeScheduleSheet() { $('#scheduleSheet').hidden = true; }
+
+    if ($('#btnFieldSchedule')) $('#btnFieldSchedule').addEventListener('click', openScheduleSheet);
+    if ($('#scheduleSheet')) {
+      $('#scheduleSheet').addEventListener('click', function (ev) {
+        if (ev.target.closest('[data-close-sched]')) closeScheduleSheet();
+      });
+      $('#fSchedVisibility').addEventListener('change', renderFSchedMembers);
+      $('#fSchedAssignee').addEventListener('change', renderFSchedMembers);
+      $('#fSchedDate').addEventListener('change', function () {
+        var s = $('#fSchedDate').value || todayISO();
+        var d = Math.max(1, Math.round(Number($('#fSchedDuration').value) || 1));
+        $('#fSchedDueDate').min = s;
+        $('#fSchedDueDate').value = addDaysISO(s, d - 1);
+      });
+      $('#fSchedDuration').addEventListener('input', function () {
+        var s = $('#fSchedDate').value || todayISO();
+        var d = Math.max(1, Math.round(Number($('#fSchedDuration').value) || 1));
+        $('#fSchedDueDate').value = addDaysISO(s, d - 1);
+      });
+      $('#fSchedDueDate').addEventListener('change', function () {
+        var s = $('#fSchedDate').value || todayISO();
+        var due = $('#fSchedDueDate').value || s;
+        if (due < s) { $('#fSchedDueDate').value = s; $('#fSchedDuration').value = '1'; return; }
+        var days = Math.max(1, Math.round((Date.parse(due + 'T00:00:00Z') - Date.parse(s + 'T00:00:00Z')) / 86400000) + 1);
+        $('#fSchedDuration').value = String(days);
+      });
+      $('#fSchedSave').addEventListener('click', function () {
+        var canOthers = !!(state.permissions && (state.permissions.canTasksAssign || state.permissions.canFieldAssignOthers));
+        var assignSel = $('#fSchedAssignee');
+        var assignedTo = assignSel.value || (state.user && state.user.id) || '';
+        var opt = assignSel.options[assignSel.selectedIndex];
+        var assignedName = (opt && opt.getAttribute('data-name')) || (state.user && state.user.name) || '';
+        var plannedDate = $('#fSchedDate').value || todayISO();
+        var durationDays = Math.max(1, Math.round(Number($('#fSchedDuration').value) || 1));
+        var dueDate = $('#fSchedDueDate').value || addDaysISO(plannedDate, durationDays - 1);
+        var visibilityMode = canOthers ? ($('#fSchedVisibility').value || 'assigned') : 'assigned';
+        var visibleTo = visibilityMode === 'selected'
+          ? Array.prototype.map.call(document.querySelectorAll('#fSchedMembersList input[type="checkbox"]:checked'), function (cb) { return cb.value; })
+          : (assignedTo ? [assignedTo] : []);
+        var btn = $('#fSchedSave');
+        btn.disabled = true;
+        api('/amc/tasks', {
+          method: 'POST',
+          body: {
+            siteId: $('#fSchedSite').value,
+            taskType: $('#fSchedType').value || 'Cleaning',
+            type: $('#fSchedType').value || 'Cleaning',
+            plannedDate: plannedDate,
+            scheduledDate: plannedDate,
+            dueDate: dueDate,
+            durationDays: durationDays,
+            visibilityMode: visibilityMode,
+            visibleTo: visibleTo,
+            assignedTo: assignedTo,
+            assignedName: assignedName,
+            notes: $('#fSchedNotes').value.trim()
+          }
+        }).then(function () {
+          closeScheduleSheet();
+          toast('Visit scheduled', 'good');
+          return load();
+        }).catch(function (err) {
+          toast((err && err.message) || 'Could not schedule visit', 'bad');
+        }).then(function () {
+          btn.disabled = false;
+        });
+      });
+    }
 
     $('#list').addEventListener('click', function (ev) {
       var card = ev.target.closest('[data-task]');

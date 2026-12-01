@@ -622,7 +622,7 @@ async function runBrowserSuite(origin) {
       await page.locator('#amcTasksToolbarFilters').isVisible() &&
       await page.locator('#amcSitesToolbarFilters').isHidden());
 
-    await page.locator('#amcTasksCards button[data-task-act="report"]').first().click();
+    await page.locator('#amcTasksCards .amc-task-actions button[data-task-act="report"]').first().click();
     await page.waitForSelector('#amcReportDialog[open]');
     await page.waitForFunction(() => (document.getElementById('amcPrintableReport')?.textContent || '').includes('KTM Energy Experts'));
     check('Customer Service Report modal renders branded KTM report, checklist & photo', (await page.locator('#amcPrintableReport').textContent()).includes('All 180 kWp modules washed cleanly') && (await page.locator('#amcPrintableReport .amc-pdf-photos img').count()) === 1);
@@ -680,7 +680,7 @@ async function runBrowserSuite(origin) {
     await page.waitForFunction(() => (document.getElementById('amcAuditBody')?.textContent || '').includes('Complete'));
     check('Reports & Audit tab displays immutable Who-Did-What audit trail', true);
 
-    await page.reload();
+    await page.goto(origin + '/dashboard.html');
     await page.waitForSelector('.kpi2');
     await page.click('.side-nav > .nav-item[data-panel="amc"]');
     await page.waitForSelector('#amcTableBody tr[data-amc-id]');

@@ -435,22 +435,27 @@ CREATE INDEX IF NOT EXISTS idx_amc_next_service ON amc_contracts(next_service_at
 CREATE INDEX IF NOT EXISTS idx_amc_site_code ON amc_contracts(site_code);
 
 CREATE TABLE IF NOT EXISTS amc_tasks (
-  id              TEXT PRIMARY KEY,
-  site_id         TEXT NOT NULL REFERENCES amc_contracts(id) ON DELETE CASCADE,
-  task_type       TEXT NOT NULL DEFAULT 'Visit' CHECK (task_type IN ('Visit', 'Cleaning')),
-  planned_date    TEXT NOT NULL,
-  assignee_id     TEXT NOT NULL DEFAULT '',
-  assignee_name   TEXT NOT NULL DEFAULT '',
-  status          TEXT NOT NULL DEFAULT 'Scheduled' CHECK (status IN ('Scheduled', 'In progress', 'Hold', 'Done')),
-  hold_reason     TEXT NOT NULL DEFAULT '',
-  started_at      TEXT,
-  completed_at    TEXT,
-  notes           TEXT NOT NULL DEFAULT '',
-  created_by_id   TEXT NOT NULL DEFAULT '',
-  created_by_name TEXT NOT NULL DEFAULT '',
-  created_at      TEXT NOT NULL,
-  updated_by_name TEXT NOT NULL DEFAULT '',
-  updated_at      TEXT NOT NULL
+  id                 TEXT PRIMARY KEY,
+  site_id            TEXT NOT NULL REFERENCES amc_contracts(id) ON DELETE CASCADE,
+  task_type          TEXT NOT NULL DEFAULT 'Visit' CHECK (task_type IN ('Visit', 'Cleaning')),
+  planned_date       TEXT NOT NULL,
+  due_date           TEXT NOT NULL DEFAULT '',
+  duration_days      INTEGER NOT NULL DEFAULT 1,
+  visibility_mode    TEXT NOT NULL DEFAULT 'assigned',
+  visible_to_json    TEXT NOT NULL DEFAULT '[]',
+  visible_names_json TEXT NOT NULL DEFAULT '[]',
+  assignee_id        TEXT NOT NULL DEFAULT '',
+  assignee_name      TEXT NOT NULL DEFAULT '',
+  status             TEXT NOT NULL DEFAULT 'Scheduled' CHECK (status IN ('Scheduled', 'In progress', 'Hold', 'Done')),
+  hold_reason        TEXT NOT NULL DEFAULT '',
+  started_at         TEXT,
+  completed_at       TEXT,
+  notes              TEXT NOT NULL DEFAULT '',
+  created_by_id      TEXT NOT NULL DEFAULT '',
+  created_by_name    TEXT NOT NULL DEFAULT '',
+  created_at         TEXT NOT NULL,
+  updated_by_name    TEXT NOT NULL DEFAULT '',
+  updated_at         TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_amc_tasks_site ON amc_tasks(site_id);
 CREATE INDEX IF NOT EXISTS idx_amc_tasks_assignee ON amc_tasks(assignee_id);

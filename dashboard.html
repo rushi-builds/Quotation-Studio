@@ -1747,7 +1747,7 @@
                     <div class="ars-intro">
                       <div>
                         <strong>Access Control</strong>
-                        <p class="micro muted">Set permissions by department or override them for an individual member. Individual overrides take priority over department policies and can be reset anytime.</p>
+                        <p class="micro muted">Manage Dashboard (cloud.ktmenergyexperts.co.in) and Field App (app.ktmenergyexperts.co.in) permissions by department, role, or individual member.</p>
                       </div>
                       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
                         <span id="arsVersionBadge" class="count-pill" hidden>v1</span>
@@ -1759,8 +1759,18 @@
                     <section class="ars-designer-card" id="arsDesignerCard">
                       <div class="ars-designer-head">
                         <div class="ars-designer-controls">
+                          <label class="ars-ctrl-label">Platform
+                            <select id="arsDesignerSurface" class="input input-sm">
+                              <option value="all">All (Dashboard + Field App)</option>
+                              <option value="dashboard">Dashboard · cloud.ktmenergyexperts.co.in</option>
+                              <option value="field">Field App · app.ktmenergyexperts.co.in</option>
+                            </select>
+                          </label>
                           <label class="ars-ctrl-label">Department
                             <select id="arsDesignerDept" class="input input-sm"></select>
+                          </label>
+                          <label class="ars-ctrl-label">Role
+                            <select id="arsDesignerRole" class="input input-sm"></select>
                           </label>
                           <label class="ars-ctrl-label">Scope target
                             <select id="arsDesignerTarget" class="input input-sm">
@@ -1770,9 +1780,10 @@
                           <span id="arsDesignerScopeBadge" class="count-pill">Department policy</span>
                         </div>
                         <div class="ars-designer-actions">
+                          <button type="button" id="btnArsRemoveCustomScope" class="btn btn-sm btn-danger-soft" hidden>Remove custom</button>
                           <button type="button" id="btnArsAddDept" class="btn btn-sm btn-secondary">+ Department</button>
-                          <button type="button" id="btnArsAddRole" class="btn btn-sm btn-secondary">+ Role preset</button>
-                          <button type="button" id="btnArsAddControl" class="btn btn-sm btn-secondary">+ Add control</button>
+                          <button type="button" id="btnArsAddRole" class="btn btn-sm btn-secondary">+ Role</button>
+                          <button type="button" id="btnArsAddControl" class="btn btn-sm btn-secondary">+ Custom access</button>
                         </div>
                       </div>
 
@@ -1781,7 +1792,7 @@
                       <div id="arsDesignerSwitches" class="ars-switch-grid"></div>
 
                       <div class="ars-designer-footer">
-                        <p id="arsDesignerHint" class="micro muted">Changes apply to the selected department or member once saved.</p>
+                        <p id="arsDesignerHint" class="micro muted">Changes apply to the selected department, role, or member once saved.</p>
                         <div style="display:flex;gap:8px;align-items:center;">
                           <button type="button" id="btnArsDesignerReset" class="btn btn-sm btn-ghost">Reset to inherit</button>
                           <button type="button" id="btnArsDesignerSave" class="btn btn-sm btn-primary">Save policy</button>
@@ -2237,7 +2248,7 @@
     <dialog id="amcTaskDialog" class="member-dialog" aria-label="Assign AMC Visit or Cleaning">
       <button type="button" class="dlg-close" id="amcTaskClose" aria-label="Close">×</button>
       <h2 id="amcTaskDialogTitle">Assign Visit / Cleaning</h2>
-      <p class="sub">Schedule a field engineer for site inspection or module cleaning.</p>
+      <p class="sub">Schedule a site inspection or cleaning with timeline window and Field App login visibility.</p>
       <div class="amc-form-grid">
         <label style="grid-column:1 / -1;">Solar Site
           <select id="amcTaskSite" class="input"></select>
@@ -2248,12 +2259,37 @@
             <option value="Visit">Visit</option>
           </select>
         </label>
-        <label>Planned Date
+        <label>Start / Planned Date
           <input type="date" id="amcTaskDate" class="input">
         </label>
-        <label style="grid-column:1 / -1;">Assign Engineer
+        <label>Timeline (Days)
+          <input type="number" id="amcTaskDuration" class="input" min="1" max="365" step="1" value="1">
+        </label>
+        <label>Complete By (Last Date)
+          <input type="date" id="amcTaskDueDate" class="input">
+        </label>
+        <div class="amc-timeline-chips" style="grid-column:1 / -1;">
+          <span class="micro muted">Quick timeline:</span>
+          <button type="button" class="amc-dur-chip" data-dur-days="1">Same day (1d)</button>
+          <button type="button" class="amc-dur-chip" data-dur-days="2">2 days</button>
+          <button type="button" class="amc-dur-chip" data-dur-days="3">3 days</button>
+          <button type="button" class="amc-dur-chip" data-dur-days="5">5 days</button>
+          <button type="button" class="amc-dur-chip" data-dur-days="7">7 days</button>
+        </div>
+        <label>Primary Engineer
           <select id="amcTaskAssignee" class="input"></select>
         </label>
+        <label>App Login Visibility
+          <select id="amcTaskVisibility" class="input">
+            <option value="assigned">Only Assigned Engineer</option>
+            <option value="selected">Selected Team Members</option>
+            <option value="everyone">Everyone (All Logins)</option>
+          </select>
+        </label>
+        <div id="amcTaskVisibleWrap" class="amc-visible-picker" style="grid-column:1 / -1;" hidden>
+          <div class="micro muted">Select which team members will see and can update this visit in their Field App login:</div>
+          <div id="amcTaskVisibleList" class="amc-visible-grid"></div>
+        </div>
         <label id="amcTaskStatusWrap" style="grid-column:1 / -1;" hidden>Task Status
           <select id="amcTaskStatus" class="input">
             <option value="Scheduled">Scheduled</option>

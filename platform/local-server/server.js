@@ -1795,13 +1795,125 @@ function publicAmcWorkEntry(w, siteLookup) {
     photos: Array.isArray(photos) ? photos : []
   };
 }
+const AMC_VISIBILITY_MODES = new Set(['assigned', 'selected', 'everyone']);
+function amcIsoAddDays(isoDate, deltaDays) {
+  const ms = Date.parse(String(isoDate || '') + 'T00:00:00Z');
+  if (!Number.isFinite(ms)) return String(isoDate || '');
+  return new Date(ms + (Number(deltaDays) || 0) * 86400000).toISOString().slice(0, 10);
+}
+function normalizeAmcTaskTimeline(plannedDate, rawDueDate, rawDurationDays) {
+  const dueClean = rawDueDate != null ? String(rawDueDate).trim().slice(0, 20) : '';
+  if (dueClean) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dueClean)) {
+      return { ok: false, error: 'Enter a valid last completion date (YYYY-MM-DD).' };
+    }
+    if (dueClean < plannedDate) {
+      return { ok: false, error: 'Last completion date cannot be earlier than the planned start date.' };
+    }
+    const startMs = Date.parse(plannedDate + 'T00:00:00Z');
+    const dueMs = Date.parse(dueClean + 'T00:00:00Z');
+    const days = Math.max(1, Math.round((dueMs - startMs) / 86400000) + 1);
+    if (days > 365) return { ok: false, error: 'Task timeline cannot exceed 365 days.' };
+    return { ok: true, dueDate: dueClean, durationDays: days };
+  }
+  if (rawDurationDays != null && rawDurationDays !== '') {
+    const n = Math.round(Number(rawDurationDays));
+    if (!Number.isFinite(n) || n < 1 || n > 365) {
+      return { ok: false, error: 'Timeline duration must be between 1 and 365 days.' };
+    }
+    return { ok: true, dueDate: amcIsoAddDays(plannedDate, n - 1), durationDays: n };
+  }
+  return { ok: true, dueDate: plannedDate, durationDays: 1 };
+}
+function amcParseStringArray(raw) {
+  if (Array.isArray(raw)) return raw.map((x) => String(x || '').trim()).filter(Boolean);
+  if (!raw || typeof raw !== 'string') return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.map((x) => String(x || '').trim()).filter(Boolean) : [];
+  } catch (_) {
+    return [];
+  }
+}
+function amcResolveVisibilityLocal(db, rawMode, rawVisibleTo, assigneeId, assigneeName) {
+  const modeStr = String(rawMode || 'assigned').trim().toLowerCase();
+  const mode = AMC_VISIBILITY_MODES.has(modeStr) ? modeStr : 'assigned';
+  if (mode === 'everyone') {
+    return { ok: true, visibilityMode: 'everyone', visibleTo: [], visibleNames: [] };
+  }
+  if (mode === 'selected') {
+    const incoming = Array.isArray(rawVisibleTo) ? rawVisibleTo : [];
+    const wantedIds = [];
+    const seen = new Set();
+    if (assigneeId) { seen.add(assigneeId); wantedIds.push(assigneeId); }
+    for (const rawId of incoming) {
+      const cleanId = String(rawId || '').trim().slice(0, 80);
+      if (!cleanId || seen.has(cleanId)) continue;
+      seen.add(cleanId);
+      wantedIds.push(cleanId);
+      if (wantedIds.length >= 40) break;
+    }
+    if (!wantedIds.length) {
+      return { ok: false, error: 'Select at least one team member who should see this visit.' };
+    }
+    const visibleTo = [];
+    const visibleNames = [];
+    for (const uidVal of wantedIds) {
+      const u = (db.users || []).find((x) => x.id === uidVal);
+      if (!u || Number(u.disabled || 0) === 1) continue;
+      visibleTo.push(u.id);
+      visibleNames.push(u.name);
+    }
+    if (!visibleTo.length) {
+      return { ok: false, error: 'Selected team members were not found or are deactivated.' };
+    }
+    return { ok: true, visibilityMode: 'selected', visibleTo, visibleNames };
+  }
+  return {
+    ok: true,
+    visibilityMode: 'assigned',
+    visibleTo: assigneeId ? [assigneeId] : [],
+    visibleNames: assigneeId && assigneeName && assigneeName !== 'Unassigned' ? [assigneeName] : []
+  };
+}
+function amcCanUserSeeTask(pubTask, user, userPerms, canAdmin) {
+  if (!pubTask || !user) return false;
+  if (canAdmin || (userPerms && (userPerms.amcTasksAssign || userPerms.fieldViewAll || userPerms.fieldAssignOthers))) return true;
+  const mode = pubTask.visibilityMode || 'assigned';
+  if (mode === 'everyone') return true;
+  if (pubTask.assignedTo && pubTask.assignedTo === user.id) return true;
+  if (pubTask.createdById && pubTask.createdById === user.id) return true;
+  if (Array.isArray(pubTask.visibleTo) && pubTask.visibleTo.includes(user.id)) return true;
+  return false;
+}
+function amcCanUserActOnTaskRow(taskRow, user, userPerms, canAdmin) {
+  if (!taskRow || !user) return false;
+  if (canAdmin || (userPerms && (userPerms.amcTasksAssign || userPerms.fieldAssignOthers))) return true;
+  if (!userPerms || !userPerms.amcWorkRecord) return false;
+  const mode = String(taskRow.visibility_mode || 'assigned');
+  if (mode === 'everyone') return true;
+  if (taskRow.assignee_id && taskRow.assignee_id === user.id) return true;
+  if (mode === 'selected') {
+    const list = amcParseStringArray(taskRow.visible_to_json);
+    if (list.includes(user.id)) return true;
+  }
+  return false;
+}
 function publicAmcTask(t, siteLookup, workByTask, todayStr) {
   const site = (siteLookup && siteLookup.get(t.site_id)) || {};
   const entries = (workByTask && workByTask.get(t.id)) || [];
   const lastEntry = entries.length ? entries[entries.length - 1] : null;
   const status = t.status || 'Scheduled';
   const planned = String(t.planned_date || '');
-  const isOverdue = Boolean(planned && planned < todayStr && status !== 'Done');
+  const dueDate = String(t.due_date || planned || '');
+  const durationDays = Math.max(1, Number(t.duration_days) || (dueDate && planned && dueDate >= planned
+    ? Math.round((Date.parse(dueDate + 'T00:00:00Z') - Date.parse(planned + 'T00:00:00Z')) / 86400000) + 1
+    : 1));
+  const visibilityMode = AMC_VISIBILITY_MODES.has(String(t.visibility_mode || '')) ? String(t.visibility_mode) : 'assigned';
+  const visibleTo = amcParseStringArray(t.visible_to_json);
+  const visibleNames = amcParseStringArray(t.visible_names_json);
+  const effectiveDue = dueDate || planned;
+  const isOverdue = Boolean(effectiveDue && effectiveDue < todayStr && status !== 'Done');
   const photosCount = entries.reduce((sum, e) => sum + ((e.photos && e.photos.length) || 0), 0);
   return {
     id: t.id,
@@ -1816,6 +1928,11 @@ function publicAmcTask(t, siteLookup, workByTask, todayStr) {
     visitFreq: site.visitFreq || 'Not set',
     type: t.task_type || 'Visit',
     scheduledDate: planned,
+    dueDate,
+    durationDays,
+    visibilityMode,
+    visibleTo,
+    visibleNames,
     assignedTo: t.assignee_id || '',
     assignedName: t.assignee_name || '',
     status,
@@ -2035,35 +2152,56 @@ const ARS_PERMISSION_KEYS = [
   'amcTasksAssign',
   'amcWorkRecord',
   'galleryWrite',
-  'analytics'
+  'analytics',
+  'fieldAppLogin',
+  'fieldScheduleSelf',
+  'fieldAssignOthers',
+  'fieldViewAll'
 ];
 const ARS_SYSTEM_EXTRA_KEYS = ['login', 'teamAccess'];
-const ARS_CUSTOM_CONTROL_MAX = 12;
+const ARS_CUSTOM_CONTROL_MAX = 24;
+const ARS_CUSTOM_SURFACES = new Set(['dashboard', 'field', 'both']);
+const ARS_CUSTOM_GATES = new Set([
+  'custom',
+  'panel:proposals',
+  'panel:amc',
+  'panel:sales',
+  'panel:reports',
+  'panel:gallery',
+  'action:amcExcelSync',
+  'action:proposalDelete',
+  'action:fieldEditTask',
+  'action:fieldCustomerReport'
+]);
 const ARS_EXTRA_META = [
-  { key: 'login', label: 'Portal Access', description: 'Allow this member or department to sign in to Quotation Studio (Admins & Owners cannot be paused)' },
-  { key: 'teamAccess', label: 'Team Delegate', description: 'Allow delegating team list, departments & access approvals (Admins/Owners retain power & role guard control)' }
+  { key: 'login', label: 'Portal Access', surface: 'dashboard', description: 'Allow signing in to Quotation Studio Dashboard (cloud.ktmenergyexperts.co.in)' },
+  { key: 'teamAccess', label: 'Team Delegate', surface: 'dashboard', description: 'Allow delegating team list, departments & access approvals (Admins/Owners retain power & role guard control)' }
 ];
 const ARS_PERMISSIONS_META = [
-  { key: 'allProposals', label: 'All Quotes', description: 'View team-wide quotations, tasks & reports instead of own records only' },
-  { key: 'quotationsWrite', label: 'Quotes Write', description: 'Create, edit, duplicate, update statuses & manage follow-ups' },
-  { key: 'exportShare', label: 'Share / PDF', description: 'Publish versions, create customer links, send & export feedback CSV' },
-  { key: 'amcSitesWrite', label: 'AMC Sites', description: 'Add & edit AMC sites, contracts & sync the AMC Excel/Google Sheet' },
-  { key: 'amcTasksAssign', label: 'Assign Visits', description: 'Assign, edit & schedule cleaning/visit tasks for field engineers' },
-  { key: 'amcWorkRecord', label: 'Field Work', description: 'Start, hold, resume & complete assigned visits/cleanings & upload site photos' },
-  { key: 'galleryWrite', label: 'Gallery Write', description: 'Upload & delete project gallery photos' },
-  { key: 'analytics', label: 'Analytics', description: 'View Sales & CRM analytics & quoted revenue totals' }
+  { key: 'allProposals', label: 'All Quotes', surface: 'dashboard', description: 'View team-wide quotations, tasks & reports instead of own records only' },
+  { key: 'quotationsWrite', label: 'Quotes Write', surface: 'dashboard', description: 'Create, edit, duplicate, update statuses & manage follow-ups' },
+  { key: 'exportShare', label: 'Share / PDF', surface: 'dashboard', description: 'Publish versions, create customer links, send & export feedback CSV' },
+  { key: 'amcSitesWrite', label: 'AMC Sites', surface: 'dashboard', description: 'Add & edit AMC sites, contracts & sync the AMC Excel/Google Sheet' },
+  { key: 'amcTasksAssign', label: 'Assign Visits', surface: 'dashboard', description: 'Assign, edit & schedule cleaning/visit tasks for field engineers on Dashboard' },
+  { key: 'amcWorkRecord', label: 'Field Work & Photos', surface: 'both', description: 'Start, hold, resume & complete assigned visits/cleanings & upload site photos' },
+  { key: 'galleryWrite', label: 'Gallery Write', surface: 'dashboard', description: 'Upload & delete project gallery photos' },
+  { key: 'analytics', label: 'Analytics', surface: 'dashboard', description: 'View Sales & CRM analytics & quoted revenue totals' },
+  { key: 'fieldAppLogin', label: 'App Login', surface: 'field', description: 'Sign in & open the KTM Field App (app.ktmenergyexperts.co.in)' },
+  { key: 'fieldScheduleSelf', label: 'App Self-Schedule', surface: 'field', description: 'Create & schedule new visit/cleaning tasks for self inside the Field App' },
+  { key: 'fieldAssignOthers', label: 'App Team Schedule', surface: 'field', description: 'Schedule visits for other engineers, selected logins, or Everyone from the Field App' },
+  { key: 'fieldViewAll', label: 'App View All Work', surface: 'field', description: 'View all scheduled & completed visits across all engineers inside the Field App' }
 ];
 const ARS_ROLE_DEFAULTS = {
-  admin:         { allProposals: true,  quotationsWrite: true,  exportShare: true,  amcSitesWrite: true,  amcTasksAssign: true,  amcWorkRecord: true,  galleryWrite: true,  analytics: true,  login: true, teamAccess: true  },
-  owner:         { allProposals: true,  quotationsWrite: true,  exportShare: true,  amcSitesWrite: true,  amcTasksAssign: true,  amcWorkRecord: true,  galleryWrite: true,  analytics: true,  login: true, teamAccess: true  },
-  manager:       { allProposals: true,  quotationsWrite: true,  exportShare: true,  amcSitesWrite: true,  amcTasksAssign: true,  amcWorkRecord: true,  galleryWrite: true,  analytics: true,  login: true, teamAccess: false },
-  sales:         { allProposals: false, quotationsWrite: true,  exportShare: true,  amcSitesWrite: true,  amcTasksAssign: true,  amcWorkRecord: true,  galleryWrite: true,  analytics: true,  login: true, teamAccess: false },
-  production:    { allProposals: false, quotationsWrite: true,  exportShare: true,  amcSitesWrite: true,  amcTasksAssign: true,  amcWorkRecord: true,  galleryWrite: true,  analytics: false, login: true, teamAccess: false },
-  site_engineer: { allProposals: false, quotationsWrite: false, exportShare: false, amcSitesWrite: false, amcTasksAssign: false, amcWorkRecord: true,  galleryWrite: true,  analytics: false, login: true, teamAccess: false },
-  viewer:        { allProposals: false, quotationsWrite: false, exportShare: false, amcSitesWrite: false, amcTasksAssign: false, amcWorkRecord: false, galleryWrite: false, analytics: false, login: true, teamAccess: false }
+  admin:         { allProposals: true,  quotationsWrite: true,  exportShare: true,  amcSitesWrite: true,  amcTasksAssign: true,  amcWorkRecord: true,  galleryWrite: true,  analytics: true,  fieldAppLogin: true,  fieldScheduleSelf: true,  fieldAssignOthers: true,  fieldViewAll: true,  login: true, teamAccess: true  },
+  owner:         { allProposals: true,  quotationsWrite: true,  exportShare: true,  amcSitesWrite: true,  amcTasksAssign: true,  amcWorkRecord: true,  galleryWrite: true,  analytics: true,  fieldAppLogin: true,  fieldScheduleSelf: true,  fieldAssignOthers: true,  fieldViewAll: true,  login: true, teamAccess: true  },
+  manager:       { allProposals: true,  quotationsWrite: true,  exportShare: true,  amcSitesWrite: true,  amcTasksAssign: true,  amcWorkRecord: true,  galleryWrite: true,  analytics: true,  fieldAppLogin: true,  fieldScheduleSelf: true,  fieldAssignOthers: true,  fieldViewAll: true,  login: true, teamAccess: false },
+  sales:         { allProposals: false, quotationsWrite: true,  exportShare: true,  amcSitesWrite: true,  amcTasksAssign: true,  amcWorkRecord: true,  galleryWrite: true,  analytics: true,  fieldAppLogin: true,  fieldScheduleSelf: true,  fieldAssignOthers: false, fieldViewAll: false, login: true, teamAccess: false },
+  production:    { allProposals: false, quotationsWrite: true,  exportShare: true,  amcSitesWrite: true,  amcTasksAssign: true,  amcWorkRecord: true,  galleryWrite: true,  analytics: false, fieldAppLogin: true,  fieldScheduleSelf: true,  fieldAssignOthers: false, fieldViewAll: false, login: true, teamAccess: false },
+  site_engineer: { allProposals: false, quotationsWrite: false, exportShare: false, amcSitesWrite: false, amcTasksAssign: false, amcWorkRecord: true,  galleryWrite: true,  analytics: false, fieldAppLogin: true,  fieldScheduleSelf: true,  fieldAssignOthers: false, fieldViewAll: false, login: true, teamAccess: false },
+  viewer:        { allProposals: false, quotationsWrite: false, exportShare: false, amcSitesWrite: false, amcTasksAssign: false, amcWorkRecord: false, galleryWrite: false, analytics: false, fieldAppLogin: false, fieldScheduleSelf: false, fieldAssignOthers: false, fieldViewAll: false, login: true, teamAccess: false }
 };
 const ARS_DEPT_DEFAULTS = {
-  'Site Engineer': { allProposals: false, quotationsWrite: false, exportShare: false, amcSitesWrite: false, amcTasksAssign: false, amcWorkRecord: true, galleryWrite: true, analytics: false }
+  'Site Engineer': { allProposals: false, quotationsWrite: false, exportShare: false, amcSitesWrite: false, amcTasksAssign: false, amcWorkRecord: true, galleryWrite: true, analytics: false, fieldAppLogin: true, fieldScheduleSelf: true, fieldAssignOthers: false, fieldViewAll: false }
 };
 function normalizeCustomControls(list) {
   if (!Array.isArray(list)) return [];
@@ -2077,7 +2215,11 @@ function normalizeCustomControls(list) {
     seen.add(key);
     const label = String(item.label || key).trim().slice(0, 48) || key;
     const description = String(item.description || '').trim().slice(0, 140);
-    out.push({ key, label, description, defaultEnabled: item.defaultEnabled === true });
+    const rawSurface = String(item.surface || 'dashboard').trim().toLowerCase();
+    const surface = ARS_CUSTOM_SURFACES.has(rawSurface) ? rawSurface : 'dashboard';
+    const rawGate = String(item.gate || 'custom').trim();
+    const gate = ARS_CUSTOM_GATES.has(rawGate) ? rawGate : 'custom';
+    out.push({ key, label, description, surface, gate, defaultEnabled: item.defaultEnabled === true });
     if (out.length >= ARS_CUSTOM_CONTROL_MAX) break;
   }
   return out;
@@ -2096,7 +2238,7 @@ function normalizeCustomDepts(list) {
   }
   return out;
 }
-function normalizeCustomRoles(list) {
+function normalizeCustomRoles(list, customControls) {
   if (!Array.isArray(list)) return [];
   const reserved = new Set(['admin', 'owner', 'manager', 'sales', 'editor', 'production', 'site_engineer', 'viewer', 'custom']);
   const seen = new Set();
@@ -2108,9 +2250,16 @@ function normalizeCustomRoles(list) {
     const rawId = String(item.id || label.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '')).slice(0, 40);
     if (!rawId || reserved.has(rawId) || seen.has(rawId)) continue;
     seen.add(rawId);
-    const baseRole = ['manager', 'sales', 'viewer'].includes(String(item.baseRole || '').toLowerCase()) ? String(item.baseRole).toLowerCase() : 'sales';
-    out.push({ id: rawId, label, baseRole, description: String(item.description || '').trim().slice(0, 140) });
-    if (out.length >= 20) break;
+    const baseRole = ['manager', 'sales', 'site_engineer', 'viewer'].includes(String(item.baseRole || '').toLowerCase())
+      ? String(item.baseRole).toLowerCase()
+      : 'sales';
+    const entry = { id: rawId, label, baseRole, description: String(item.description || '').trim().slice(0, 140) };
+    if (item.permissions && typeof item.permissions === 'object') {
+      const cleanPerms = cleanArsRuleMap(item.permissions, customControls);
+      if (Object.keys(cleanPerms).length) entry.permissions = cleanPerms;
+    }
+    out.push(entry);
+    if (out.length >= 24) break;
   }
   return out;
 }
@@ -2135,11 +2284,29 @@ function cleanArsRuleMap(v, customControls) {
   }
   return clean;
 }
+function normalizeArsRoleKey(raw) {
+  const cleaned = String(raw || '').trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40);
+  if (cleaned === 'editor') return 'sales';
+  return cleaned;
+}
 function normalizeArsRules(raw) {
   const src = raw && typeof raw === 'object' ? raw : {};
   const customControls = normalizeCustomControls(src.customControls);
   const customDepts = normalizeCustomDepts(src.customDepts);
-  const customRoles = normalizeCustomRoles(src.customRoles);
+  const customRoles = normalizeCustomRoles(src.customRoles, customControls);
+  const roles = {};
+  const srcRoles = src.roles && typeof src.roles === 'object' ? src.roles : {};
+  for (const [rk, rv] of Object.entries(srcRoles)) {
+    const rKey = normalizeArsRoleKey(rk);
+    if (!rKey || rKey === 'admin' || rKey === 'owner' || !rv || typeof rv !== 'object') continue;
+    const clean = cleanArsRuleMap(rv, customControls);
+    if (Object.keys(clean).length) roles[rKey] = clean;
+  }
+  for (const cr of customRoles) {
+    if (cr.permissions && !roles[cr.id]) {
+      roles[cr.id] = Object.assign({}, cr.permissions);
+    }
+  }
   const departments = {};
   const srcDepts = src.departments && typeof src.departments === 'object' ? src.departments : {};
   for (const [k, v] of Object.entries(srcDepts)) {
@@ -2158,6 +2325,7 @@ function normalizeArsRules(raw) {
   const ver = Number(src.version);
   return {
     version: Number.isFinite(ver) && ver >= 1 ? Math.floor(ver) : 1,
+    roles,
     departments,
     individuals,
     customControls,
@@ -2177,13 +2345,31 @@ function saveArsRules(db, rules) {
   db.ars_access = clean;
   return clean;
 }
+function matchUserCustomRole(user, normRules) {
+  if (!user || !normRules || !Array.isArray(normRules.customRoles)) return null;
+  const rawRole = String(user.role || '').trim().toLowerCase();
+  const rawCustom = String(user.role_custom || user.roleCustom || '').trim();
+  if (rawRole && rawRole !== 'custom') {
+    const byId = normRules.customRoles.find((cr) => cr.id === rawRole);
+    if (byId) return byId;
+  }
+  if (rawCustom) {
+    const slug = normalizeArsRoleKey(rawCustom);
+    return normRules.customRoles.find((cr) => cr.id === slug || cr.label.toLowerCase() === rawCustom.toLowerCase()) || null;
+  }
+  return null;
+}
 function resolveArsPermissions(user, rules) {
   const role = permissionRole(user);
   const dept = departmentValue(user && user.department);
   const norm = normalizeArsRules(rules);
-  const baseRoleDef = ARS_ROLE_DEFAULTS[role] || ARS_ROLE_DEFAULTS.sales;
-  const deptPreset = (role !== 'admin' && role !== 'owner' && role !== 'manager' && dept && ARS_DEPT_DEFAULTS[dept]) || null;
+  const matchedCustom = role !== 'admin' && role !== 'owner' ? matchUserCustomRole(user, norm) : null;
+  const effectiveRoleKey = matchedCustom ? matchedCustom.id : normalizeArsRoleKey(role);
+  const baseRoleKey = matchedCustom ? matchedCustom.baseRole : role;
+  const baseRoleDef = ARS_ROLE_DEFAULTS[baseRoleKey] || ARS_ROLE_DEFAULTS.sales;
+  const deptPreset = (!matchedCustom && role !== 'admin' && role !== 'owner' && role !== 'manager' && dept && ARS_DEPT_DEFAULTS[dept]) || null;
   const roleDef = deptPreset ? Object.assign({}, baseRoleDef, deptPreset) : baseRoleDef;
+  const roleRule = (effectiveRoleKey && norm.roles && norm.roles[effectiveRoleKey]) || (matchedCustom && matchedCustom.permissions) || {};
   const deptRule = (dept && norm.departments[dept]) || {};
   const indivRule = (user && user.id && norm.individuals[user.id]) || {};
   const isBoss = roleRank(role) >= roleRank('owner');
@@ -2199,6 +2385,10 @@ function resolveArsPermissions(user, rules) {
     }
     let inh = Boolean(roleDef[key]);
     let inhSource = 'role';
+    if (typeof roleRule[key] === 'boolean') {
+      inh = roleRule[key];
+      inhSource = 'role';
+    }
     if (typeof deptRule[key] === 'boolean') {
       inh = deptRule[key];
       inhSource = 'department';
@@ -2223,8 +2413,16 @@ function resolveArsPermissions(user, rules) {
       sources[key] = 'role';
       continue;
     }
-    let inh = typeof deptRule[key] === 'boolean' ? deptRule[key] : defVal;
-    let inhSource = typeof deptRule[key] === 'boolean' ? 'department' : 'role';
+    let inh = defVal;
+    let inhSource = 'role';
+    if (typeof roleRule[key] === 'boolean') {
+      inh = roleRule[key];
+      inhSource = 'role';
+    }
+    if (typeof deptRule[key] === 'boolean') {
+      inh = deptRule[key];
+      inhSource = 'department';
+    }
     inherited[key] = inh;
     if (typeof indivRule[key] === 'boolean') {
       effective[key] = indivRule[key];
@@ -2242,8 +2440,16 @@ function resolveArsPermissions(user, rules) {
       sources[key] = 'role';
       continue;
     }
-    let inh = typeof deptRule[key] === 'boolean' ? deptRule[key] : Boolean(cc.defaultEnabled);
-    let inhSource = typeof deptRule[key] === 'boolean' ? 'department' : 'role';
+    let inh = Boolean(cc.defaultEnabled);
+    let inhSource = 'role';
+    if (typeof roleRule[key] === 'boolean') {
+      inh = roleRule[key];
+      inhSource = 'role';
+    }
+    if (typeof deptRule[key] === 'boolean') {
+      inh = deptRule[key];
+      inhSource = 'department';
+    }
     inherited[key] = inh;
     if (typeof indivRule[key] === 'boolean') {
       effective[key] = indivRule[key];
@@ -2253,10 +2459,21 @@ function resolveArsPermissions(user, rules) {
       sources[key] = inhSource;
     }
   }
+  const gates = {};
+  for (const cc of norm.customControls) {
+    if (!cc.gate || cc.gate === 'custom') continue;
+    const allowed = Boolean(effective[cc.key]);
+    if (gates[cc.gate] === undefined) gates[cc.gate] = allowed;
+    else gates[cc.gate] = gates[cc.gate] && allowed;
+  }
   inherited.amcWrite = Boolean(inherited.amcSitesWrite || inherited.amcTasksAssign || inherited.amcWorkRecord);
   effective.amcWrite = Boolean(effective.amcSitesWrite || effective.amcTasksAssign || effective.amcWorkRecord);
   sources.amcWrite = sources.amcSitesWrite || sources.amcWorkRecord || 'role';
-  return { effective, inherited, sources, role, department: dept };
+  return { effective, inherited, sources, gates, customControls: norm.customControls, role, roleId: effectiveRoleKey, department: dept };
+}
+function checkArsCustomGate(resolved, gateName, baseAllowed = true) {
+  if (!resolved || !resolved.gates || resolved.gates[gateName] === undefined) return baseAllowed;
+  return Boolean(resolved.gates[gateName]);
 }
 function diffIndividualArsRules(user, requested, rules) {
   const norm = normalizeArsRules(rules);
@@ -2333,6 +2550,8 @@ function publicUser(u, arsRules) {
     seesAll: sees,
     permissions: resolved.effective,
     capabilities: resolved.effective,
+    arsGates: resolved.gates || {},
+    customControls: resolved.customControls || [],
     hasPhoto,
     photoAt,
     avatarUrl: hasPhoto ? ('/api/avatar/' + encodeURIComponent(u.id) + '?v=' + (photoAt || 1)) : '',
@@ -2895,9 +3114,15 @@ async function handleApi(req, res, url) {
         return sendJson(res, 403, { error: 'This account has been disabled by your administrator.', code: 'ACCOUNT_DISABLED' });
       }
       const arsRules = loadArsRules(db);
-      if (!isAdminEmail(user) && roleRank(permissionRole(user)) < roleRank('owner') &&
-          resolveArsPermissions(user, arsRules).effective.login === false) {
-        return sendJson(res, 403, { error: 'Portal sign-in for your account is currently paused by your administrator.', code: 'LOGIN_PAUSED' });
+      const loginPerms = resolveArsPermissions(user, arsRules).effective;
+      const loginIsField = String(req.headers['x-ktm-surface'] || '').toLowerCase() === 'field' || url.searchParams.get('surface') === 'field';
+      if (!isAdminEmail(user) && roleRank(permissionRole(user)) < roleRank('owner')) {
+        if (loginIsField && loginPerms.fieldAppLogin === false) {
+          return sendJson(res, 403, { error: 'Field App sign-in is disabled for your account by your administrator.', code: 'FIELD_APP_DISABLED' });
+        }
+        if (!loginIsField && loginPerms.login === false) {
+          return sendJson(res, 403, { error: 'Portal sign-in for your account is currently paused by your administrator.', code: 'LOGIN_PAUSED' });
+        }
       }
       const ttlMs = remember ? SESSION_DAYS * 864e5 : SESSION_HOURS_SHORT * 3600 * 1000;
       const sess = createSession(db, user, ttlMs, req);
@@ -3572,18 +3797,54 @@ async function handleApi(req, res, url) {
     if (!user) return sendJson(res, 401, { error: 'Sign in required' });
 
     const arsRules = loadArsRules(db);
-    const userPerms = resolveArsPermissions(user, arsRules).effective;
+    const arsResolved = resolveArsPermissions(user, arsRules);
+    const userPerms = arsResolved.effective;
     const canWrite = !!userPerms.quotationsWrite;
     const canExportShare = !!userPerms.exportShare;
     const canAmcSitesWrite = !!userPerms.amcSitesWrite;
     const canAmcTasksAssign = !!userPerms.amcTasksAssign;
     const canAmcWorkRecord = !!userPerms.amcWorkRecord;
+    const canFieldAppLogin = userPerms.fieldAppLogin !== false;
+    const canFieldScheduleSelf = !!userPerms.fieldScheduleSelf;
+    const canFieldAssignOthers = !!userPerms.fieldAssignOthers;
+    const canFieldViewAll = !!userPerms.fieldViewAll;
+    const canFieldEditTask = canAmcTasksAssign || canFieldAssignOthers || (arsResolved.gates && arsResolved.gates['action:fieldEditTask'] === true);
     const canAmcDelete = requireRole(user, 'manager');
     const canWriteAmc = canAmcSitesWrite;
     const canWriteGallery = !!userPerms.galleryWrite;
     const canViewAnalytics = !!userPerms.analytics;
     const canAdmin = canManageTeam(user, arsRules);
     const canPower = canManagePower(user);
+    const isFieldSurface = String(req.headers['x-ktm-surface'] || '').toLowerCase() === 'field' || url.searchParams.get('surface') === 'field';
+    if (isFieldSurface && !canPower && !canFieldAppLogin && parts[0] !== 'auth') {
+      return sendJson(res, 403, { error: 'Field App access is disabled for your account. Contact your Admin to enable App Login in Access Control.', code: 'FIELD_APP_DISABLED' });
+    }
+    if (!canPower) {
+      if (parts[0] === 'proposals' && !checkArsCustomGate(arsResolved, 'panel:proposals', true)) {
+        return sendJson(res, 403, { error: 'Quotations access is restricted for your account by a custom Access Control policy.', code: 'CUSTOM_CONTROL_DENIED' });
+      }
+      if (parts[0] === 'proposals' && parts[1] && parts.length === 2 && method === 'DELETE' && !checkArsCustomGate(arsResolved, 'action:proposalDelete', true)) {
+        return sendJson(res, 403, { error: 'Deleting quotations is disabled for your account by Access Control.', code: 'CUSTOM_CONTROL_DENIED' });
+      }
+      if (parts[0] === 'amc' && !isFieldSurface && !checkArsCustomGate(arsResolved, 'panel:amc', true)) {
+        return sendJson(res, 403, { error: 'AMC panel access is restricted for your account by Access Control.', code: 'CUSTOM_CONTROL_DENIED' });
+      }
+      if (parts[0] === 'amc' && parts[1] === 'excel' && method !== 'GET' && !checkArsCustomGate(arsResolved, 'action:amcExcelSync', true)) {
+        return sendJson(res, 403, { error: 'AMC Excel import/sync is disabled for your account by Access Control.', code: 'CUSTOM_CONTROL_DENIED' });
+      }
+      if (parts[0] === 'amc' && parts[1] === 'report' && !checkArsCustomGate(arsResolved, 'action:fieldCustomerReport', true)) {
+        return sendJson(res, 403, { error: 'Customer service report access is disabled for your account by Access Control.' });
+      }
+      if (parts[0] === 'reports' && !checkArsCustomGate(arsResolved, 'panel:reports', true)) {
+        return sendJson(res, 403, { error: 'Reports & Analytics access is restricted for your account by Access Control.' });
+      }
+      if (parts[0] === 'crm' && !checkArsCustomGate(arsResolved, 'panel:sales', true)) {
+        return sendJson(res, 403, { error: 'Sales & CRM access is restricted for your account by Access Control.' });
+      }
+      if (parts[0] === 'gallery' && method !== 'GET' && !checkArsCustomGate(arsResolved, 'panel:gallery', true)) {
+        return sendJson(res, 403, { error: 'Gallery management is restricted for your account by Access Control.' });
+      }
+    }
     /* Owner-sees-all + ARS allProposals — parity with the worker's OWN_SCOPE SQL guard. */
     const scope = userPerms.allProposals ? null : String((user && user.id) || '');
 
@@ -4266,15 +4527,20 @@ async function handleApi(req, res, url) {
         }
         return true;
       });
+      const visibleTasks = bundle.tasks.filter((t) => amcCanUserSeeTask(t, user, userPerms, canAdmin));
+      const visibleTaskIds = new Set(visibleTasks.map((t) => t.id));
+      const seesAllAmcTasks = Boolean(canAdmin || canAmcTasksAssign || canFieldViewAll || canFieldAssignOthers);
       /* Photos stay out of the list payload (see the Worker); the timeline loads them per task. */
-      const listWorkEntries = bundle.workEntries.map((e) => Object.assign({}, e, {
-        photos: [],
-        photoCount: Array.isArray(e.photos) ? e.photos.length : 0
-      }));
+      const listWorkEntries = bundle.workEntries
+        .filter((e) => seesAllAmcTasks || !e.taskId || visibleTaskIds.has(e.taskId))
+        .map((e) => Object.assign({}, e, {
+          photos: [],
+          photoCount: Array.isArray(e.photos) ? e.photos.length : 0
+        }));
       return sendJson(res, 200, {
         contracts,
         sites: contracts,
-        tasks: bundle.tasks,
+        tasks: visibleTasks,
         workEntries: listWorkEntries,
         auditLogs: bundle.auditLogs,
         engineers: bundle.engineers,
@@ -4285,6 +4551,11 @@ async function handleApi(req, res, url) {
           canSitesWrite: canAmcSitesWrite,
           canTasksAssign: canAmcTasksAssign,
           canWorkRecord: canAmcWorkRecord,
+          canFieldAppLogin,
+          canFieldScheduleSelf,
+          canFieldAssignOthers,
+          canFieldViewAll,
+          canFieldEditTask,
           canDelete: canAmcDelete,
           isBoss: canAdmin || requireRole(user, 'manager')
         },
@@ -4555,7 +4826,10 @@ async function handleApi(req, res, url) {
     }
 
     if (parts[0] === 'amc' && parts[1] === 'tasks' && parts.length === 2 && method === 'POST') {
-      if (!canAmcTasksAssign) return sendJson(res, 403, { error: 'Your role or ARS policy cannot assign AMC visits or cleanings.' });
+      const canAssignAny = Boolean(canAmcTasksAssign || canFieldAssignOthers);
+      if (!canAssignAny && !canFieldScheduleSelf) {
+        return sendJson(res, 403, { error: 'Your role or ARS policy cannot assign AMC visits or cleanings.' });
+      }
       await ensureLocalAmcSeeded(db);
       const body = await readBody(req);
       const siteId = String(body.siteId || '').trim();
@@ -4568,9 +4842,23 @@ async function handleApi(req, res, url) {
       }
       const plannedDate = String(body.plannedDate || body.scheduledDate || nowISO().slice(0, 10)).slice(0, 20);
       if (!/^\d{4}-\d{2}-\d{2}$/.test(plannedDate)) return sendJson(res, 400, { error: 'Enter a valid planned date (YYYY-MM-DD).' });
-      const assigneeId = String(body.assigneeId || body.assignedTo || '').trim().slice(0, 80);
+      const timeline = normalizeAmcTaskTimeline(plannedDate, body.dueDate != null ? body.dueDate : body.endDate, body.durationDays);
+      if (!timeline.ok) return sendJson(res, 400, { error: timeline.error });
+
+      let assigneeId = String(body.assigneeId || body.assignedTo || '').trim().slice(0, 80);
       let assigneeName = String(body.assigneeName || body.assignedName || '').trim().slice(0, 120);
-      if (assigneeId) {
+      if (!canAssignAny) {
+        if (assigneeId && assigneeId !== user.id) {
+          return sendJson(res, 403, { error: 'You only have self-scheduling access. Ask your Admin to enable "App Team Schedule" in Access Control to assign others.' });
+        }
+        const reqMode = String(body.visibilityMode || 'assigned').trim().toLowerCase();
+        const reqVis = Array.isArray(body.visibleTo) ? body.visibleTo.filter((x) => String(x || '').trim() && String(x).trim() !== user.id) : [];
+        if (reqMode !== 'assigned' || reqVis.length > 0) {
+          return sendJson(res, 403, { error: 'You only have self-scheduling access and cannot broadcast visits to other logins.' });
+        }
+        assigneeId = user.id;
+        assigneeName = user.name;
+      } else if (assigneeId) {
         /* The name always comes from the users table; the browser cannot nominate someone else. */
         const eng = (db.users || []).find((u) => u.id === assigneeId);
         if (!eng) return sendJson(res, 400, { error: 'The selected team member was not found.' });
@@ -4579,11 +4867,16 @@ async function handleApi(req, res, url) {
         assigneeName = eng.name;
       }
       if (!assigneeName) assigneeName = 'Unassigned';
+      const vis = amcResolveVisibilityLocal(db, canAssignAny ? body.visibilityMode : 'assigned', body.visibleTo, assigneeId, assigneeName);
+      if (!vis.ok) return sendJson(res, 400, { error: vis.error });
+
       const ts = nowISO();
       const taskId = uid('amct');
       const notes = String(body.notes || '').trim().slice(0, 1000);
       db.amc_tasks.push({
         id: taskId, site_id: site.id, task_type: taskType, planned_date: plannedDate,
+        due_date: timeline.dueDate, duration_days: timeline.durationDays,
+        visibility_mode: vis.visibilityMode, visible_to_json: JSON.stringify(vis.visibleTo), visible_names_json: JSON.stringify(vis.visibleNames),
         assignee_id: assigneeId, assignee_name: assigneeName, status: 'Scheduled', hold_reason: '',
         started_at: null, completed_at: null, notes, created_by_id: user.id, created_by_name: user.name,
         created_at: ts, updated_by_name: user.name, updated_at: ts
@@ -4598,24 +4891,35 @@ async function handleApi(req, res, url) {
       if (siteTouched) {
         site.updated_at = ts; site.updated_by = user.name;
       }
+      const rangeNote = timeline.durationDays > 1 ? ' (' + plannedDate + ' → ' + timeline.dueDate + ', ' + timeline.durationDays + 'd)' : ' on ' + plannedDate;
+      const visNote = vis.visibilityMode === 'everyone'
+        ? ' [Visible: Everyone]'
+        : vis.visibilityMode === 'selected'
+          ? ' [Visible: ' + vis.visibleNames.join(', ') + ']'
+          : '';
       recordLocalAmcAudit(db, user, 'task.created', (site.site_code ? site.site_code + ' ' : '') + (site.site_name || site.customer_name),
-        'Assigned ' + taskType + ' on ' + plannedDate + ' to ' + assigneeName, notes, site.id, taskId);
+        'Assigned ' + taskType + rangeNote + ' to ' + assigneeName + visNote, notes, site.id, taskId);
       logActivity(db, req, user, 'amc.task_assigned', 'amc_task', taskId, site.site_name || site.customer_name, taskType + ' → ' + assigneeName + ' (' + plannedDate + ')');
       touchSyncState(db, 'amc');
       saveDb(db);
       scheduleLocalAmcAutoPush('task.created');
       const bundle = await loadLocalAmcBundle();
+      const visibleTasks = bundle.tasks.filter((x) => amcCanUserSeeTask(x, user, userPerms, canAdmin));
       return sendJson(res, 201, {
         task: bundle.tasks.find((t) => t.id === taskId),
-        tasks: bundle.tasks, summary: bundle.summary, auditLogs: bundle.auditLogs, excelSync: bundle.excelSync
+        tasks: visibleTasks, summary: bundle.summary, auditLogs: bundle.auditLogs, excelSync: bundle.excelSync
       });
     }
 
     if (parts[0] === 'amc' && parts[1] === 'tasks' && parts[2] && parts.length === 3 && method === 'PUT') {
-      if (!canAmcTasksAssign) return sendJson(res, 403, { error: 'Your role or ARS policy cannot edit AMC visit/cleaning tasks.' });
       await ensureLocalAmcSeeded(db);
       const t = (db.amc_tasks || []).find((x) => x.id === parts[2]);
       if (!t) return sendJson(res, 404, { error: 'AMC task not found.' });
+      const canAssignAny = Boolean(canAmcTasksAssign || canFieldEditTask);
+      const canEditOwnSelfTask = Boolean(!canAssignAny && canFieldScheduleSelf && t.created_by_id === user.id && t.assignee_id === user.id);
+      if (!canAssignAny && !canEditOwnSelfTask) {
+        return sendJson(res, 403, { error: 'Your role or ARS policy cannot edit AMC visit/cleaning tasks.' });
+      }
       const site = (db.amc_contracts || []).find((s) => s.id === t.site_id);
       const body = await readBody(req);
       const taskType = body.taskType != null ? String(body.taskType).trim() : (body.type != null ? String(body.type).trim() : t.task_type);
@@ -4625,15 +4929,34 @@ async function handleApi(req, res, url) {
       }
       const plannedDate = body.plannedDate != null ? String(body.plannedDate).slice(0, 20) : (body.scheduledDate != null ? String(body.scheduledDate).slice(0, 20) : t.planned_date);
       if (!/^\d{4}-\d{2}-\d{2}$/.test(plannedDate)) return sendJson(res, 400, { error: 'Enter a valid planned date (YYYY-MM-DD).' });
+
+      let dueInput = body.dueDate !== undefined ? body.dueDate : body.endDate;
+      let durInput = body.durationDays;
+      if (dueInput === undefined && durInput === undefined) {
+        if (t.due_date && t.due_date >= plannedDate && plannedDate === t.planned_date) {
+          dueInput = t.due_date;
+        } else {
+          durInput = Math.max(1, Number(t.duration_days) || 1);
+        }
+      }
+      const timeline = normalizeAmcTaskTimeline(plannedDate, dueInput, durInput);
+      if (!timeline.ok) return sendJson(res, 400, { error: timeline.error });
+
       const nextStatus = body.status != null ? String(body.status).trim() : t.status;
       if (!AMC_TASK_STATUSES.has(nextStatus)) {
         return sendJson(res, 400, { error: 'Task status must be Scheduled, In progress, Hold, or Done.' });
       }
       const rawAssigneeId = body.assigneeId !== undefined ? body.assigneeId : body.assignedTo;
       const rawAssigneeName = body.assigneeName !== undefined ? body.assigneeName : body.assignedName;
-      const assigneeId = rawAssigneeId !== undefined ? String(rawAssigneeId || '').trim().slice(0, 80) : t.assignee_id;
+      let assigneeId = rawAssigneeId !== undefined ? String(rawAssigneeId || '').trim().slice(0, 80) : t.assignee_id;
       let assigneeName = rawAssigneeName !== undefined ? String(rawAssigneeName || '').trim().slice(0, 120) : t.assignee_name;
-      if (rawAssigneeId !== undefined && !assigneeId) {
+      if (!canAssignAny) {
+        if (assigneeId && assigneeId !== user.id) {
+          return sendJson(res, 403, { error: 'You only have self-scheduling access and cannot reassign visits to other engineers.' });
+        }
+        assigneeId = user.id;
+        assigneeName = user.name;
+      } else if (rawAssigneeId !== undefined && !assigneeId) {
         assigneeName = 'Unassigned';
       } else if (assigneeId && assigneeId !== t.assignee_id) {
         const eng = (db.users || []).find((u) => u.id === assigneeId);
@@ -4645,12 +4968,26 @@ async function handleApi(req, res, url) {
         const eng = (db.users || []).find((u) => u.id === assigneeId);
         if (eng && eng.name) assigneeName = eng.name;
       }
+      const nextVisMode = canAssignAny
+        ? (body.visibilityMode !== undefined ? body.visibilityMode : (t.visibility_mode || 'assigned'))
+        : 'assigned';
+      const nextVisList = canAssignAny
+        ? (body.visibleTo !== undefined ? body.visibleTo : amcParseStringArray(t.visible_to_json))
+        : [user.id];
+      const vis = amcResolveVisibilityLocal(db, nextVisMode, nextVisList, assigneeId, assigneeName);
+      if (!vis.ok) return sendJson(res, 400, { error: vis.error });
+
       const prevStatus = t.status;
       const wasDone = prevStatus === 'Done';
       const nowDone = nextStatus === 'Done';
       const ts = nowISO();
       t.task_type = taskType;
       t.planned_date = plannedDate;
+      t.due_date = timeline.dueDate;
+      t.duration_days = timeline.durationDays;
+      t.visibility_mode = vis.visibilityMode;
+      t.visible_to_json = JSON.stringify(vis.visibleTo);
+      t.visible_names_json = JSON.stringify(vis.visibleNames);
       t.assignee_id = assigneeId;
       t.assignee_name = assigneeName || 'Unassigned';
       t.status = nextStatus;
@@ -4698,10 +5035,11 @@ async function handleApi(req, res, url) {
       saveDb(db);
       scheduleLocalAmcAutoPush('task.updated');
       const bundle = await loadLocalAmcBundle();
+      const visibleTasks = bundle.tasks.filter((x) => amcCanUserSeeTask(x, user, userPerms, canAdmin));
       return sendJson(res, 200, {
         task: bundle.tasks.find((x) => x.id === t.id),
         sites: bundle.sites, contracts: bundle.sites,
-        tasks: bundle.tasks, workEntries: bundle.workEntries,
+        tasks: visibleTasks, workEntries: bundle.workEntries,
         summary: bundle.summary, auditLogs: bundle.auditLogs, excelSync: bundle.excelSync
       });
     }
@@ -4796,10 +5134,8 @@ async function handleApi(req, res, url) {
       if (!task) return sendJson(res, 404, { error: 'AMC task not found.' });
       const site = (db.amc_contracts || []).find((s) => s.id === task.site_id);
       if (!site) return sendJson(res, 404, { error: 'Site not found.' });
-      if (!canAmcTasksAssign && !canAdmin) {
-        if (!task.assignee_id || task.assignee_id !== user.id) {
-          return sendJson(res, 403, { error: 'Field workers can only update visits and cleanings assigned to them.' });
-        }
+      if (!amcCanUserActOnTaskRow(task, user, userPerms, canAdmin)) {
+        return sendJson(res, 403, { error: 'Field workers can only update visits and cleanings assigned to them.' });
       }
       if (task.status === 'Done') return sendJson(res, 409, { error: 'This task is already completed. Recorded completion entries are immutable.' });
       if (kind === 'start' && task.status !== 'Scheduled') return sendJson(res, 400, { error: 'Task can only be started from Scheduled state.' });
@@ -4876,10 +5212,11 @@ async function handleApi(req, res, url) {
       saveDb(db);
       scheduleLocalAmcAutoPush('work.' + kind);
       const bundle = await loadLocalAmcBundle();
+      const visibleTasks = bundle.tasks.filter((x) => amcCanUserSeeTask(x, user, userPerms, canAdmin));
       return sendJson(res, 201, {
         ok: true, entry: bundle.workEntries.find((w) => w.id === entryId),
         task: bundle.tasks.find((t) => t.id === task.id), site: bundle.siteMap.get(site.id),
-        tasks: bundle.tasks, workEntries: bundle.workEntries, auditLogs: bundle.auditLogs,
+        tasks: visibleTasks, workEntries: bundle.workEntries, auditLogs: bundle.auditLogs,
         summary: bundle.summary, excelSync: bundle.excelSync
       });
     }
@@ -6134,9 +6471,12 @@ async function handleApi(req, res, url) {
       if (!canPower) return sendJson(res, 403, { error: 'Only full Admin or Owner can manage custom access controls.' });
       const body = await readBody(req);
       const nextRules = normalizeArsRules(arsRules);
-      const removeKey = body.removeKey ? String(body.removeKey).trim() : '';
+      const removeKey = body.removeKey
+        ? String(body.removeKey).trim()
+        : (body.action === 'remove' && body.key ? String(body.key).trim() : '');
       if (removeKey) {
         nextRules.customControls = nextRules.customControls.filter((c) => c.key !== removeKey);
+        for (const r of Object.values(nextRules.roles || {})) delete r[removeKey];
         for (const d of Object.values(nextRules.departments)) delete d[removeKey];
         for (const i of Object.values(nextRules.individuals)) delete i[removeKey];
       } else {
@@ -6149,11 +6489,15 @@ async function handleApi(req, res, url) {
           return sendJson(res, 409, { error: 'An access control with that key already exists.' });
         }
         if (nextRules.customControls.length >= ARS_CUSTOM_CONTROL_MAX) {
-          return sendJson(res, 400, { error: 'Maximum of 12 custom controls reached.' });
+          return sendJson(res, 400, { error: 'Maximum of ' + ARS_CUSTOM_CONTROL_MAX + ' custom controls reached.' });
         }
+        const rawSurface = String(body.surface || 'dashboard').trim().toLowerCase();
+        const surface = ARS_CUSTOM_SURFACES.has(rawSurface) ? rawSurface : 'dashboard';
+        const rawGate = String(body.gate || 'custom').trim();
+        const gate = ARS_CUSTOM_GATES.has(rawGate) ? rawGate : 'custom';
         nextRules.customControls.push({
           key, label, description: String(body.description || '').trim().slice(0, 140),
-          defaultEnabled: body.defaultEnabled === true
+          surface, gate, defaultEnabled: body.defaultEnabled === true
         });
       }
       const savedRules = saveArsRules(db, nextRules);
@@ -6167,7 +6511,9 @@ async function handleApi(req, res, url) {
       if (!canManageTeam(user, arsRules)) return sendJson(res, 403, { error: 'Only admin or owner can manage custom departments.' });
       const body = await readBody(req);
       const nextRules = normalizeArsRules(arsRules);
-      const removeName = body.removeName ? departmentValue(body.removeName) : '';
+      const removeName = body.removeName
+        ? departmentValue(body.removeName)
+        : (body.action === 'remove' && body.name ? departmentValue(body.name) : '');
       if (removeName) {
         nextRules.customDepts = nextRules.customDepts.filter((d) => d.name.toLowerCase() !== removeName.toLowerCase());
         delete nextRules.departments[removeName];
@@ -6195,25 +6541,77 @@ async function handleApi(req, res, url) {
       if (!canPower) return sendJson(res, 403, { error: 'Only full Admin or Owner can manage custom roles.' });
       const body = await readBody(req);
       const nextRules = normalizeArsRules(arsRules);
-      const removeId = body.removeId ? String(body.removeId).trim() : '';
+      const removeId = body.removeId
+        ? String(body.removeId).trim()
+        : (body.action === 'remove' && (body.id || body.name) ? normalizeArsRoleKey(body.id || body.name) : '');
       if (removeId) {
         nextRules.customRoles = nextRules.customRoles.filter((r) => r.id !== removeId);
+        if (nextRules.roles) delete nextRules.roles[removeId];
       } else {
         const label = String(body.label || body.name || '').trim().replace(/\s+/g, ' ').slice(0, 48);
         if (!label) return sendJson(res, 400, { error: 'Role name is required.' });
         const id = String(body.id || label.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '')).slice(0, 40);
-        if (['admin', 'owner', 'manager', 'sales', 'editor', 'production', 'site_engineer', 'viewer', 'custom'].includes(id) ||
+        if (!id || ['admin', 'owner', 'manager', 'sales', 'editor', 'production', 'site_engineer', 'viewer', 'custom'].includes(id) ||
             nextRules.customRoles.some((r) => r.id === id)) {
           return sendJson(res, 409, { error: 'Role already exists.' });
         }
-        const baseRole = ['manager', 'sales', 'viewer'].includes(String(body.baseRole || '').toLowerCase()) ? String(body.baseRole).toLowerCase() : 'sales';
-        nextRules.customRoles.push({ id, label, baseRole, description: String(body.description || '').trim().slice(0, 140) });
+        const baseRole = ['manager', 'sales', 'site_engineer', 'viewer'].includes(String(body.baseRole || '').toLowerCase())
+          ? String(body.baseRole).toLowerCase()
+          : 'sales';
+        const cleanPerms = body.permissions && typeof body.permissions === 'object'
+          ? cleanArsRuleMap(body.permissions, nextRules.customControls)
+          : {};
+        const roleObj = { id, label, baseRole, description: String(body.description || '').trim().slice(0, 140) };
+        if (Object.keys(cleanPerms).length) {
+          roleObj.permissions = cleanPerms;
+          nextRules.roles[id] = Object.assign({}, cleanPerms);
+        }
+        nextRules.customRoles.push(roleObj);
       }
       const savedRules = saveArsRules(db, nextRules);
-      logActivity(db, req, user, removeId ? 'ars.role_removed' : 'ars.role_added', 'team', removeId || '', removeId || String(body.label || ''), '');
+      logActivity(db, req, user, removeId ? 'ars.role_removed' : 'ars.role_added', 'team', removeId || '', removeId || String(body.label || body.name || ''), '');
       touchSyncState(db, 'team');
       saveDb(db);
       return sendJson(res, 200, { ok: true, customRoles: savedRules.customRoles, rules: savedRules });
+    }
+
+    if (parts[0] === 'team' && parts[1] === 'ars' && parts[2] === 'role' && method === 'PUT') {
+      if (!canManageTeam(user, arsRules)) return sendJson(res, 403, { error: 'Only admin or owner can update role ARS rules.' });
+      const body = await readBody(req);
+      if (body.expectedVersion != null && Number(body.expectedVersion) !== Number(arsRules.version || 1)) {
+        return sendJson(res, 409, { error: 'Access rules were updated elsewhere. Refreshing latest version.', code: 'ARS_VERSION_CONFLICT', version: arsRules.version || 1 });
+      }
+      const roleKey = normalizeArsRoleKey(body.roleId || body.role);
+      if (!roleKey || roleKey === 'admin' || roleKey === 'owner') {
+        return sendJson(res, 400, { error: 'Select a valid configurable role.' });
+      }
+      const nextRules = normalizeArsRules(arsRules);
+      if (body.reset === true || body.permissions === null) {
+        if (!canPower && nextRules.roles[roleKey] && typeof nextRules.roles[roleKey].teamAccess === 'boolean') {
+          return sendJson(res, 403, { error: 'Only full Admin or Owner can clear Team & Power delegation.' });
+        }
+        delete nextRules.roles[roleKey];
+        const cr = nextRules.customRoles.find((x) => x.id === roleKey);
+        if (cr) delete cr.permissions;
+      } else {
+        const clean = cleanArsRuleMap(body.permissions, nextRules.customControls);
+        const prevTeamAccess = nextRules.roles[roleKey] && nextRules.roles[roleKey].teamAccess;
+        if (!canPower && typeof clean.teamAccess === 'boolean' && clean.teamAccess !== prevTeamAccess) {
+          return sendJson(res, 403, { error: 'Only full Admin or Owner can change Team & Power delegation.' });
+        }
+        if (Object.keys(clean).length) {
+          nextRules.roles[roleKey] = clean;
+          const cr = nextRules.customRoles.find((x) => x.id === roleKey);
+          if (cr) cr.permissions = Object.assign({}, clean);
+        } else {
+          delete nextRules.roles[roleKey];
+        }
+      }
+      const savedRules = saveArsRules(db, nextRules);
+      logActivity(db, req, user, 'ars.role_updated', 'role', roleKey, roleKey, JSON.stringify(savedRules.roles[roleKey] || {}));
+      touchSyncState(db, 'team');
+      saveDb(db);
+      return sendJson(res, 200, { ok: true, roleId: roleKey, rules: savedRules, version: savedRules.version });
     }
 
     if (parts[0] === 'team' && parts[1] === 'ars' && parts[2] === 'department' && method === 'PUT') {
@@ -6383,7 +6781,10 @@ async function handleApi(req, res, url) {
         return sendJson(res, 403, { error: 'Only an Admin can change another Admin account.' });
       }
 
-      const wKey = wanted.replace(/\s+/g, '_');
+      const wKey = wanted.replace(/\s+/g, '_').replace(/^customrole:/i, '');
+      const matchedCustomRole = (arsRules && Array.isArray(arsRules.customRoles))
+        ? arsRules.customRoles.find((cr) => cr.id === wKey)
+        : null;
       let newRole = 'sales', roleCustom = null;
       if (wKey === 'admin') newRole = 'admin';
       else if (wKey === 'owner') newRole = 'owner';
@@ -6392,6 +6793,10 @@ async function handleApi(req, res, url) {
       else if (wKey === 'production') newRole = 'production';
       else if (wKey === 'site_engineer') newRole = 'site_engineer';
       else if (wKey === 'viewer') newRole = 'viewer';
+      else if (matchedCustomRole) {
+        newRole = 'custom';
+        roleCustom = matchedCustomRole.label;
+      }
       else if (wKey === 'custom' && rawTitle) {
         const customNorm = rawTitle.trim().toLowerCase().replace(/\s+/g, '_');
         if (customNorm === 'admin' || customNorm === 'owner') {

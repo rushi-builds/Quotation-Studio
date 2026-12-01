@@ -373,3 +373,6 @@ input[readonly] { background: #F6F8FC; color: var(--muted); }
 :root[data-theme="dark"] .seg button.on { background: #27344C; color: #fff; }
 :root[data-theme="dark"] .toast { background: #EAF0F9; color: #0B1220; }
 :root[data-theme="dark"] .nav-tabs, :root[data-theme="dark"] .tabs { background: #101a2b; }
+.tab.tab-schedule { margin-left: auto; background: #0E9F6E; color: #fff; border-color: #0E9F6E; font-weight: 700; }
+.f-sched-members { display: grid; gap: 6px; max-height: 150px; overflow-y: auto; padding: 6px 0; }
+

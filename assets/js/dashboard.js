@@ -1803,7 +1803,8 @@
     const list = [];
     const seen = new Set();
     const add = (d) => {
-      const val = String(d || '').trim();
+      const raw = typeof d === 'string' ? d : (d && (d.name || d.label));
+      const val = String(raw || '').trim();
       if (!val || val.toLowerCase() === 'super admin' || seen.has(val)) return;
       seen.add(val);
       list.push(val);
@@ -1818,25 +1819,35 @@
     if (current && !known) {
       opts += '<option value="' + escapeHtml(current) + '" selected>' + escapeHtml(current) + '</option>';
     }
-    opts += '<option value="__custom__">Custom — type below</option>';
+    opts += '<option value="__custom__">+ Custom — type below</option>';
     return opts;
   }
 
-  function roleOptionsHtml(role, roleCustom) {
+  function roleOptionsHtml(role, roleCustom, customRoles) {
     let current = String(role || '').toLowerCase();
     if (current === 'production' || current === 'site_engineer' || current === 'editor') {
       current = 'sales';
     }
+    const cRoles = Array.isArray(customRoles) ? customRoles : [];
+    const matchedCustom = current === 'custom' && roleCustom
+      ? cRoles.find((cr) => cr && cr.label && cr.label.toLowerCase() === String(roleCustom).trim().toLowerCase())
+      : null;
     const known = TEAM_ROLES.some((r) => r.value === current);
     let opts = '<option value=""' + (!current ? ' selected' : '') + '>— Select Role —</option>';
     opts += TEAM_ROLES.map((r) =>
-      '<option value="' + escapeHtml(r.value) + '"' + (current === r.value ? ' selected' : '') + '>' + escapeHtml(r.label) + '</option>'
+      '<option value="' + escapeHtml(r.value) + '"' + (!matchedCustom && current === r.value ? ' selected' : '') + '>' + escapeHtml(r.label) + '</option>'
     ).join('');
+    if (cRoles.length) {
+      opts += cRoles.map((cr) =>
+        '<option value="customRole:' + escapeHtml(cr.id) + '"' + (matchedCustom && matchedCustom.id === cr.id ? ' selected' : '') + '>' + escapeHtml(cr.label) + '</option>'
+      ).join('');
+    }
     if (current && current !== 'custom' && !known) {
       opts += '<option value="' + escapeHtml(current) + '" selected>' + escapeHtml(role || current) + '</option>';
     }
-    const customLabel = current === 'custom' && roleCustom ? 'Custom (' + roleCustom + ')' : 'Custom — type below';
-    opts += '<option value="custom"' + (current === 'custom' ? ' selected' : '') + '>' + escapeHtml(customLabel) + '</option>';
+    const isFreeCustom = current === 'custom' && !matchedCustom;
+    const customLabel = isFreeCustom && roleCustom ? '+ Custom (' + roleCustom + ')' : '+ Custom — type below';
+    opts += '<option value="custom"' + (isFreeCustom ? ' selected' : '') + '>' + escapeHtml(customLabel) + '</option>';
     return opts;
   }
 
@@ -1855,7 +1866,9 @@
     try {
       const r = await api.listTeam();
       const members = (r && r.members) || [];
-      const serverDepts = (r && r.departments) || [];
+      const customDepts = (r && r.ars && r.ars.customDepts) || [];
+      const customRoles = (r && r.ars && r.ars.customRoles) || [];
+      const serverDepts = [].concat((r && r.departments) || [], customDepts);
       teamMembers = members;
       const manage = canManage() && (r && r.canManageTeam != null ? !!r.canManageTeam : true);
       teamCanManage = manage;
@@ -1941,12 +1954,12 @@
             ' placeholder="Type custom department"' +
             (m.department === '__custom__' ? '' : ' hidden') + ' aria-label="Custom department for ' + escapeHtml(m.name) + '" />' +
             '<select data-team-user="' + escapeHtml(m.id) + '" class="team-role-select" aria-label="Role for ' + escapeHtml(m.name) + '">' +
-              roleOptionsHtml(m.role, m.roleCustom) +
+              roleOptionsHtml(m.role, m.roleCustom, customRoles) +
             '</select>' +
             '<input type="text" class="team-title-input team-role-custom" id="' + escapeHtml(titleId) + '_role' +
             '" data-team-role-custom="' + escapeHtml(m.id) + '" maxlength="60" value="' + escapeHtml(m.roleCustom || '') + '"' +
             ' placeholder="Type custom role"' +
-            (m.role === 'custom' ? '' : ' hidden') + ' aria-label="Custom role for ' + escapeHtml(m.name) + '" />' +
+            (m.role === 'custom' && !(m.roleCustom && customRoles.some((cr) => cr && cr.label && cr.label.toLowerCase() === String(m.roleCustom).trim().toLowerCase())) ? '' : ' hidden') + ' aria-label="Custom role for ' + escapeHtml(m.name) + '" />' +
           '</div></td>' +
           eyeCell +
         '</tr>';
@@ -4545,8 +4558,36 @@
     bar.querySelectorAll('[data-bulk-action]').forEach((btn) => { btn.disabled = !ids.length; });
   }
 
+  function hasCustomGate(gateName) {
+    if (!user || isOwnerOrAdmin()) return true;
+    if (user.arsGates && user.arsGates[gateName] !== undefined) return Boolean(user.arsGates[gateName]);
+    return true;
+  }
+
+  function applyCustomControlGates() {
+    const panelMap = [
+      ['panel:proposals', '[data-panel="proposals"]'],
+      ['panel:amc', '[data-panel="amc"]'],
+      ['panel:sales', '[data-panel="sales"]'],
+      ['panel:reports', '[data-panel="reports"]'],
+      ['panel:gallery', '[data-panel="gallery"]']
+    ];
+    panelMap.forEach(([gate, selector]) => {
+      const allowed = hasCustomGate(gate);
+      document.querySelectorAll(selector).forEach((el) => { el.hidden = !allowed; });
+    });
+    if (!hasCustomGate('action:amcExcelSync') && $('amcSyncSplit')) {
+      $('amcSyncSplit').hidden = true;
+    }
+    window.QSDash = Object.assign(window.QSDash || {}, {
+      hasPerm: (key) => Boolean(user && (isOwnerOrAdmin() || (user.permissions && user.permissions[key]))),
+      hasGate: hasCustomGate
+    });
+  }
+
   /* ---------- Panel navigation for Team, Activity & Sessions (Admin/Owner only) ---------- */
   function wireAdminPanels() {
+    applyCustomControlGates();
     const manage = canManage();
     if ($('navAdminCaption')) $('navAdminCaption').hidden = !manage;
     if ($('navUsers')) $('navUsers').hidden = !manage;
@@ -5219,7 +5260,22 @@
     if (!t || !user) return false;
     if (canAmcTasksAssign()) return true;
     if (!canAmcWorkRecord()) return false;
-    return !t.assignedTo || t.assignedTo === user.id || t.assignedName === user.name;
+    if (t.visibilityMode === 'everyone') return true;
+    if (Array.isArray(t.visibleTo) && t.visibleTo.includes(user.id)) return true;
+    return Boolean((t.assignedTo && t.assignedTo === user.id) || (t.assignedName && t.assignedName === user.name));
+  }
+
+  function amcTaskVisibilityBadgeHtml(t) {
+    const mode = t.visibilityMode || 'assigned';
+    if (mode === 'everyone') {
+      return '<span class="amc-vis-pill is-everyone" title="Visible in all Field App logins">Visible: Everyone</span>';
+    }
+    if (mode === 'selected') {
+      const names = Array.isArray(t.visibleNames) && t.visibleNames.length ? t.visibleNames : [];
+      const summary = names.length <= 2 ? names.join(', ') : (names.slice(0, 2).join(', ') + ' +' + (names.length - 2));
+      return '<span class="amc-vis-pill is-selected" title="Visible to: ' + escapeHtml(names.join(', ') || 'Selected members') + '">Visible: ' + escapeHtml(summary || 'Selected') + '</span>';
+    }
+    return '<span class="amc-vis-pill" title="Visible only to assigned engineer">Only ' + escapeHtml(t.assignedName || 'Assigned') + '</span>';
   }
 
   function renderAmcTasks() {
@@ -5239,13 +5295,15 @@
     const filtered = amcTasks.filter((t) => {
       const taskType = t.type || t.taskType || 'Visit';
       const plannedDate = t.scheduledDate || t.plannedDate || '';
-      if (onlyMine && user && t.assignedTo !== user.id && t.assignedName !== user.name) return false;
+      const dueDate = t.dueDate || plannedDate;
+      const inVisible = Array.isArray(t.visibleTo) && user && t.visibleTo.includes(user.id);
+      if (onlyMine && user && t.assignedTo !== user.id && t.assignedName !== user.name && !inVisible && t.visibilityMode !== 'everyone') return false;
       if (typeQ !== 'all' && taskType !== typeQ) return false;
       if (statusQ === 'open' && t.status === 'Done') return false;
-      else if (statusQ === 'overdue' && !(t.status !== 'Done' && plannedDate && plannedDate < todayIso)) return false;
+      else if (statusQ === 'overdue' && !(t.status !== 'Done' && dueDate && dueDate < todayIso)) return false;
       else if (!['all', 'open', 'overdue'].includes(statusQ) && t.status !== statusQ) return false;
       if (q) {
-        const hay = [t.siteCode, t.siteName, t.customerName, t.location, t.assignedName, taskType, t.holdReason, t.notes].join(' ').toLowerCase();
+        const hay = [t.siteCode, t.siteName, t.customerName, t.location, t.assignedName, (t.visibleNames || []).join(' '), taskType, t.holdReason, t.notes].join(' ').toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -5260,9 +5318,11 @@
     wrap.innerHTML = filtered.map((t) => {
       const taskType = t.type || t.taskType || 'Visit';
       const plannedDate = t.scheduledDate || t.plannedDate || '';
+      const dueDate = t.dueDate || plannedDate;
+      const durationDays = Math.max(1, Number(t.durationDays) || 1);
       const taskEntries = entriesByTask.get(t.id) || [];
       const photoTotal = taskEntries.reduce((n, e) => n + amcEntryPhotoCount(e), 0);
-      const isOverdue = t.status !== 'Done' && plannedDate && plannedDate < todayIso;
+      const isOverdue = t.status !== 'Done' && dueDate && dueDate < todayIso;
       const actAllowed = amcCanActOnTask(t);
       const statusCls = t.status === 'Done' ? 'accepted' : t.status === 'Hold' ? 'rejected' : t.status === 'In progress' ? 'sent' : 'ready';
       const btns = [];
@@ -5322,12 +5382,17 @@
           '<div class="amc-task-badges">' +
             '<span class="badge">' + escapeHtml(taskType) + '</span>' +
             '<span class="badge ' + statusCls + '">' + escapeHtml(t.status) + '</span>' +
+            amcTaskVisibilityBadgeHtml(t) +
             (isOverdue ? '<span class="amc-overdue-pill">Overdue</span>' : '') +
             kebabHtml +
           '</div>' +
         '</div>' +
         '<div class="amc-task-meta">' +
-          '<span>Planned: <strong>' + escapeHtml(plannedDate || '—') + '</strong></span>' +
+          '<span>Planned: <strong>' + escapeHtml(plannedDate || '—') + '</strong>' +
+            (dueDate && dueDate > plannedDate
+              ? ' → Last date: <strong>' + escapeHtml(dueDate) + '</strong> <span class="amc-dur-badge">' + durationDays + 'd window</span>'
+              : ' <span class="muted micro">(Same day)</span>') +
+          '</span>' +
           '<span>Engineer: <strong>' + escapeHtml(t.assignedName || 'Unassigned') + '</strong></span>' +
           (t.phone ? '<span>Phone: <a href="tel:' + escapeHtml(t.phone) + '">' + escapeHtml(t.phone) + '</a></span>' : '') +
           (t.completedAt ? '<span>Completed: <strong>' + escapeHtml(t.completedAt.slice(0, 10)) + '</strong></span>' : '') +
@@ -5741,12 +5806,103 @@
         fillMemberDropdown($('amcTaskAssignee'), site.assignedTo || '', site.assignedName || '');
       }
     };
+    const startVal = (task && (task.scheduledDate || task.plannedDate)) || new Date().toISOString().slice(0, 10);
+    const durVal = Math.max(1, Number((task && task.durationDays) || 1));
+    const dueVal = (task && task.dueDate && task.dueDate >= startVal) ? task.dueDate : amcAddDaysIso(startVal, durVal - 1);
     if ($('amcTaskType')) $('amcTaskType').value = (task && (task.type || task.taskType)) || 'Cleaning';
-    if ($('amcTaskDate')) $('amcTaskDate').value = (task && (task.scheduledDate || task.plannedDate)) || new Date().toISOString().slice(0, 10);
+    if ($('amcTaskDate')) $('amcTaskDate').value = startVal;
+    if ($('amcTaskDuration')) $('amcTaskDuration').value = String(durVal);
+    if ($('amcTaskDueDate')) {
+      $('amcTaskDueDate').min = startVal;
+      $('amcTaskDueDate').value = dueVal;
+    }
+    const syncDurChips = (days) => {
+      document.querySelectorAll('#amcTaskDialog .amc-dur-chip').forEach((ch) => {
+        ch.classList.toggle('is-active', Number(ch.getAttribute('data-dur-days')) === Number(days));
+      });
+    };
+    syncDurChips(durVal);
+
     const initialSite = amcContracts.find((s) => s.id === ((task && task.siteId) || preselectedSiteId || (amcContracts[0] && amcContracts[0].id)));
     const preAssignedTo = task ? (task.assignedTo || '') : (initialSite && initialSite.assignedTo) || '';
     const preAssignedName = task ? (task.assignedName || '') : (initialSite && initialSite.assignedName) || '';
     await fillMemberDropdown($('amcTaskAssignee'), preAssignedTo, preAssignedName);
+
+    const visMode = (task && task.visibilityMode) || 'assigned';
+    const preVisibleSet = new Set(Array.isArray(task && task.visibleTo) ? task.visibleTo : (preAssignedTo ? [preAssignedTo] : []));
+    if ($('amcTaskVisibility')) $('amcTaskVisibility').value = visMode;
+    const renderTaskVisibleMembers = () => {
+      const wrapVis = $('amcTaskVisibleWrap');
+      const listVis = $('amcTaskVisibleList');
+      const curMode = ($('amcTaskVisibility') && $('amcTaskVisibility').value) || 'assigned';
+      if (wrapVis) wrapVis.hidden = curMode !== 'selected';
+      if (!listVis) return;
+      const pool = amcEngineers.length ? amcEngineers : teamMembers;
+      const primaryId = ($('amcTaskAssignee') && $('amcTaskAssignee').value) || '';
+      if (primaryId) preVisibleSet.add(primaryId);
+      listVis.innerHTML = pool.filter((m) => m && m.id && !m.disabled && String(m.role || '').toLowerCase() !== 'viewer').map((m) => {
+        const isPrimary = m.id === primaryId;
+        const checked = isPrimary || preVisibleSet.has(m.id);
+        return '<label class="amc-vis-check' + (checked ? ' is-checked' : '') + '">' +
+          '<input type="checkbox" value="' + escapeHtml(m.id) + '"' + (checked ? ' checked' : '') + (isPrimary ? ' disabled' : '') + '>' +
+          '<span>' + escapeHtml(m.name || 'Member') + (isPrimary ? ' <em>(Primary)</em>' : (m.department ? ' <em class="muted">· ' + escapeHtml(m.department) + '</em>' : '')) + '</span>' +
+        '</label>';
+      }).join('') || '<span class="micro muted">No active field members available.</span>';
+      listVis.querySelectorAll('input[type="checkbox"]').forEach((cb) => {
+        cb.addEventListener('change', () => {
+          if (cb.checked) preVisibleSet.add(cb.value);
+          else preVisibleSet.delete(cb.value);
+          cb.closest('.amc-vis-check')?.classList.toggle('is-checked', !!cb.checked);
+        });
+      });
+    };
+    renderTaskVisibleMembers();
+    if ($('amcTaskVisibility')) $('amcTaskVisibility').onchange = renderTaskVisibleMembers;
+    if ($('amcTaskAssignee')) $('amcTaskAssignee').onchange = renderTaskVisibleMembers;
+
+    if ($('amcTaskDate')) {
+      $('amcTaskDate').onchange = () => {
+        const s = $('amcTaskDate').value || new Date().toISOString().slice(0, 10);
+        const d = Math.max(1, Math.min(365, Math.round(Number($('amcTaskDuration') && $('amcTaskDuration').value) || 1)));
+        if ($('amcTaskDueDate')) {
+          $('amcTaskDueDate').min = s;
+          $('amcTaskDueDate').value = amcAddDaysIso(s, d - 1);
+        }
+      };
+    }
+    if ($('amcTaskDuration')) {
+      $('amcTaskDuration').oninput = () => {
+        const s = ($('amcTaskDate') && $('amcTaskDate').value) || new Date().toISOString().slice(0, 10);
+        const d = Math.max(1, Math.min(365, Math.round(Number($('amcTaskDuration').value) || 1)));
+        if ($('amcTaskDueDate')) $('amcTaskDueDate').value = amcAddDaysIso(s, d - 1);
+        syncDurChips(d);
+      };
+    }
+    if ($('amcTaskDueDate')) {
+      $('amcTaskDueDate').onchange = () => {
+        const s = ($('amcTaskDate') && $('amcTaskDate').value) || new Date().toISOString().slice(0, 10);
+        const due = $('amcTaskDueDate').value || s;
+        if (due < s) {
+          $('amcTaskDueDate').value = s;
+          if ($('amcTaskDuration')) $('amcTaskDuration').value = '1';
+          syncDurChips(1);
+          return;
+        }
+        const days = Math.max(1, Math.round((Date.parse(due + 'T00:00:00Z') - Date.parse(s + 'T00:00:00Z')) / 86400000) + 1);
+        if ($('amcTaskDuration')) $('amcTaskDuration').value = String(days);
+        syncDurChips(days);
+      };
+    }
+    document.querySelectorAll('#amcTaskDialog .amc-dur-chip').forEach((ch) => {
+      ch.onclick = () => {
+        const days = Math.max(1, Number(ch.getAttribute('data-dur-days')) || 1);
+        const s = ($('amcTaskDate') && $('amcTaskDate').value) || new Date().toISOString().slice(0, 10);
+        if ($('amcTaskDuration')) $('amcTaskDuration').value = String(days);
+        if ($('amcTaskDueDate')) $('amcTaskDueDate').value = amcAddDaysIso(s, days - 1);
+        syncDurChips(days);
+      };
+    });
+
     if ($('amcTaskStatusWrap')) $('amcTaskStatusWrap').hidden = !task;
     if ($('amcTaskStatus')) $('amcTaskStatus').value = (task && task.status) || 'Scheduled';
     if ($('amcTaskNotes')) $('amcTaskNotes').value = (task && task.notes) || '';
@@ -5767,12 +5923,27 @@
     const assignedTo = (assignEl && assignEl.value) || '';
     const opt = assignEl && assignEl.options && assignEl.selectedIndex >= 0 ? assignEl.options[assignEl.selectedIndex] : null;
     const assignedName = opt && opt.value !== '' ? (opt.getAttribute('data-name') || opt.textContent || '').trim() : 'Unassigned';
+    const plannedDate = ($('amcTaskDate') && $('amcTaskDate').value) || new Date().toISOString().slice(0, 10);
+    const durationDays = Math.max(1, Math.min(365, Math.round(Number($('amcTaskDuration') && $('amcTaskDuration').value) || 1)));
+    const dueDate = ($('amcTaskDueDate') && $('amcTaskDueDate').value) || amcAddDaysIso(plannedDate, durationDays - 1);
+    const visibilityMode = ($('amcTaskVisibility') && $('amcTaskVisibility').value) || 'assigned';
+    const visibleTo = visibilityMode === 'selected'
+      ? Array.from(document.querySelectorAll('#amcTaskVisibleList input[type="checkbox"]:checked')).map((cb) => cb.value)
+      : (assignedTo ? [assignedTo] : []);
+    if (visibilityMode === 'selected' && !visibleTo.length) {
+      if ($('amcTaskMsg')) $('amcTaskMsg').textContent = 'Select at least one team member who should see this visit.';
+      return;
+    }
     const payload = {
       siteId,
       taskType: ($('amcTaskType') && $('amcTaskType').value) || 'Cleaning',
       type: ($('amcTaskType') && $('amcTaskType').value) || 'Cleaning',
-      plannedDate: ($('amcTaskDate') && $('amcTaskDate').value) || new Date().toISOString().slice(0, 10),
-      scheduledDate: ($('amcTaskDate') && $('amcTaskDate').value) || new Date().toISOString().slice(0, 10),
+      plannedDate,
+      scheduledDate: plannedDate,
+      dueDate,
+      durationDays,
+      visibilityMode,
+      visibleTo,
       assignedTo: assignedTo || null,
       assigneeId: assignedTo,
       assignedName,
@@ -6458,10 +6629,32 @@
   /* ---------- ARS Access Control & Access Requests Panel ---------- */
   let arsPayload = null;
   let arsReq = 0;
+  let arsSelectedSurface = 'all';
   let arsSelectedDept = '';
+  let arsSelectedRole = '__dept_default__';
   let arsSelectedTarget = '__dept__';
   let arsDesignerDraft = null;
   let arsInlineMode = null;
+
+  const ARS_CONFIGURABLE_ROLES = [
+    { id: 'manager', label: 'Manager', baseRole: 'manager' },
+    { id: 'sales', label: 'Editor / Sales', baseRole: 'sales' },
+    { id: 'site_engineer', label: 'Site Engineer', baseRole: 'site_engineer' },
+    { id: 'viewer', label: 'Viewer', baseRole: 'viewer' }
+  ];
+
+  const ARS_GATE_LABELS = {
+    custom: 'Custom capability',
+    'panel:proposals': 'Gates: Quotations Panel',
+    'panel:amc': 'Gates: AMC Panel',
+    'panel:sales': 'Gates: Sales & CRM',
+    'panel:reports': 'Gates: Reports & Analytics',
+    'panel:gallery': 'Gates: Project Gallery',
+    'action:amcExcelSync': 'Gates: AMC Excel Sync',
+    'action:proposalDelete': 'Gates: Delete Quotations',
+    'action:fieldEditTask': 'Gates: App Edit Schedule',
+    'action:fieldCustomerReport': 'Gates: Customer Report'
+  };
 
   function switchTeamTab(tabName) {
     const allowed = ['members', 'ars', 'requests'];
@@ -6502,9 +6695,10 @@
     const depts = [];
     const seen = new Set();
     const addDept = (d) => {
-      const v = String(d || '').trim();
-      if (!v || seen.has(v)) return;
-      seen.add(v);
+      const raw = typeof d === 'string' ? d : (d && (d.name || d.label));
+      const v = String(raw || '').trim();
+      if (!v || seen.has(v.toLowerCase())) return;
+      seen.add(v.toLowerCase());
       depts.push(v);
     };
     TEAM_DEPARTMENTS.forEach(addDept);
@@ -6515,14 +6709,30 @@
     return depts;
   }
 
+  function allArsRoles() {
+    const rules = (arsPayload && arsPayload.rules) || {};
+    const custom = Array.isArray(rules.customRoles) ? rules.customRoles.map((cr) => ({
+      id: cr.id,
+      label: cr.label,
+      baseRole: cr.baseRole || 'sales',
+      isCustom: true,
+      permissions: cr.permissions || null
+    })) : [];
+    return ARS_CONFIGURABLE_ROLES.concat(custom);
+  }
+
   function renderArsDesigner() {
     if (!arsPayload) return;
-    const rules = arsPayload.rules || { departments: {}, individuals: {}, customDepts: [], customRoles: [], customControls: [] };
+    const rules = arsPayload.rules || { roles: {}, departments: {}, individuals: {}, customDepts: [], customRoles: [], customControls: [] };
     const roleDefaults = arsPayload.roleDefaults || {};
     const deptDefaults = arsPayload.deptDefaults || {};
     const members = arsPayload.members || [];
     const depts = allArsDepts();
+    const rolesList = allArsRoles();
     if (!arsSelectedDept || !depts.includes(arsSelectedDept)) arsSelectedDept = depts[0] || 'Sales';
+    if (arsSelectedRole !== '__dept_default__' && !rolesList.some((r) => r.id === arsSelectedRole)) {
+      arsSelectedRole = '__dept_default__';
+    }
 
     if ($('arsVersionBadge')) {
       const ver = arsPayload.version || rules.version || 1;
@@ -6530,19 +6740,62 @@
       $('arsVersionBadge').hidden = false;
     }
 
+    const surfSel = $('arsDesignerSurface');
+    if (surfSel) surfSel.value = arsSelectedSurface;
+
     const deptSel = $('arsDesignerDept');
     if (deptSel) {
-      deptSel.innerHTML = depts.map((d) => '<option value="' + escapeHtml(d) + '">' + escapeHtml(d) + '</option>').join('');
+      deptSel.innerHTML = depts.map((d) => '<option value="' + escapeHtml(d) + '">' + escapeHtml(d) + '</option>').join('') +
+        '<option value="__add_custom_dept__">+ Custom…</option>';
       deptSel.value = arsSelectedDept;
+    }
+
+    const actorIsTopPower = !!(user && (user.isAdmin || String(user.role || '').toLowerCase() === 'owner'));
+    const roleSel = $('arsDesignerRole');
+    if (roleSel) {
+      let roleOpts = '<option value="__dept_default__">Department policy (All roles)</option>';
+      roleOpts += rolesList.map((r) =>
+        '<option value="' + escapeHtml(r.id) + '">' + escapeHtml(r.label + (r.isCustom ? ' · Custom' : '')) + '</option>'
+      ).join('');
+      if (actorIsTopPower) {
+        roleOpts += '<option value="__add_custom_role__">+ Custom…</option>';
+      }
+      roleSel.innerHTML = roleOpts;
+      roleSel.value = arsSelectedRole;
+    }
+
+    const isRoleScope = arsSelectedRole !== '__dept_default__' && arsSelectedTarget === '__dept__';
+    const selectedRoleMeta = rolesList.find((r) => r.id === arsSelectedRole) || null;
+    const isCustomDeptSelected = !isRoleScope && arsSelectedTarget === '__dept__' &&
+      Array.isArray(rules.customDepts) && rules.customDepts.some((d) => String((d && d.name) || d || '').toLowerCase() === arsSelectedDept.toLowerCase());
+    const isCustomRoleSelected = Boolean(isRoleScope && selectedRoleMeta && selectedRoleMeta.isCustom && actorIsTopPower);
+    const removeScopeBtn = $('btnArsRemoveCustomScope');
+    if (removeScopeBtn) {
+      removeScopeBtn.hidden = !(isCustomDeptSelected || isCustomRoleSelected);
+      removeScopeBtn.textContent = isCustomRoleSelected
+        ? ('Remove role: ' + selectedRoleMeta.label)
+        : ('Remove dept: ' + arsSelectedDept);
     }
 
     const targetSel = $('arsDesignerTarget');
     const deptMembers = members.filter((m) => {
       const d = String(m.department || '').trim();
-      return !arsSelectedDept || d.toLowerCase() === arsSelectedDept.toLowerCase();
+      const deptOk = !arsSelectedDept || d.toLowerCase() === arsSelectedDept.toLowerCase();
+      if (!deptOk) return false;
+      if (arsSelectedRole === '__dept_default__') return true;
+      const mRole = String(m.role || '').toLowerCase();
+      const mCustom = String(m.roleCustom || '').trim().toLowerCase();
+      if (selectedRoleMeta && selectedRoleMeta.isCustom) {
+        return mRole === 'custom' && mCustom === selectedRoleMeta.label.toLowerCase();
+      }
+      if (arsSelectedRole === 'sales') return ['sales', 'editor', 'production'].includes(mRole);
+      return mRole === arsSelectedRole;
     });
     if (targetSel) {
-      const opts = ['<option value="__dept__">Everyone in ' + escapeHtml(arsSelectedDept) + '</option>']
+      const groupLabel = arsSelectedRole !== '__dept_default__' && selectedRoleMeta
+        ? ('Everyone with role: ' + selectedRoleMeta.label)
+        : ('Everyone in ' + arsSelectedDept);
+      const opts = ['<option value="__dept__">' + escapeHtml(groupLabel) + '</option>']
         .concat(deptMembers.map((m) => '<option value="' + escapeHtml(m.id) + '">' + escapeHtml(m.name || m.email) + ' (' + escapeHtml(roleLabel(m)) + ')</option>'));
       targetSel.innerHTML = opts.join('');
       if (arsSelectedTarget !== '__dept__' && !deptMembers.some((m) => m.id === arsSelectedTarget)) {
@@ -6557,12 +6810,30 @@
 
     const deptBase = deptDefaults[arsSelectedDept] || roleDefaults.sales || {};
     const deptRule = (rules.departments && rules.departments[arsSelectedDept]) || null;
+    const roleRule = (arsSelectedRole !== '__dept_default__' && rules.roles && rules.roles[arsSelectedRole]) || (selectedRoleMeta && selectedRoleMeta.permissions) || null;
     const indivRule = (isMemberScope && rules.individuals && rules.individuals[arsSelectedTarget]) || null;
-    const baseResolved = isMemberScope && memberObj
-      ? Object.assign({}, roleDefaults[String(memberObj.role || '').toLowerCase()] || roleDefaults.sales || {}, deptBase, deptRule || {}, indivRule || {})
-      : Object.assign({}, deptBase, deptRule || {});
+
+    let baseResolved;
+    if (isMemberScope && memberObj) {
+      const mRoleStr = String(memberObj.role || '').toLowerCase();
+      const matchedCustomForMember = mRoleStr === 'custom' && memberObj.roleCustom
+        ? rolesList.find((r) => r.isCustom && r.label.toLowerCase() === String(memberObj.roleCustom).trim().toLowerCase())
+        : null;
+      const mBaseRole = matchedCustomForMember ? matchedCustomForMember.baseRole : mRoleStr;
+      const mRoleRule = matchedCustomForMember
+        ? ((rules.roles && rules.roles[matchedCustomForMember.id]) || matchedCustomForMember.permissions || {})
+        : ((rules.roles && rules.roles[mRoleStr]) || {});
+      baseResolved = Object.assign({}, roleDefaults[mBaseRole] || roleDefaults.sales || {}, deptBase, mRoleRule, deptRule || {}, indivRule || {});
+    } else if (isRoleScope && selectedRoleMeta) {
+      baseResolved = Object.assign({}, roleDefaults[selectedRoleMeta.baseRole || arsSelectedRole] || roleDefaults.sales || {}, roleRule || {});
+    } else {
+      baseResolved = Object.assign({}, deptBase, deptRule || {});
+    }
     if (baseResolved.login === undefined) baseResolved.login = true;
     if (baseResolved.teamAccess === undefined) baseResolved.teamAccess = memberIsPriv;
+    (rules.customControls || []).forEach((cc) => {
+      if (baseResolved[cc.key] === undefined) baseResolved[cc.key] = Boolean(cc.defaultEnabled);
+    });
 
     if (!arsDesignerDraft) arsDesignerDraft = Object.assign({}, baseResolved);
 
@@ -6570,35 +6841,76 @@
     if (badgeEl) {
       if (isMemberScope) {
         badgeEl.textContent = memberIsPriv ? 'Admin / Owner (protected)' : (indivRule ? 'Member override' : 'Inheriting dept/role');
+      } else if (isRoleScope) {
+        badgeEl.textContent = roleRule ? 'Role rule' : 'Role default';
       } else {
         badgeEl.textContent = deptRule ? 'Department rule' : 'Role default';
       }
     }
     const resetBtn = $('btnArsDesignerReset');
-    if (resetBtn) resetBtn.disabled = isMemberScope ? (!indivRule || memberIsPriv) : !deptRule;
+    if (resetBtn) {
+      resetBtn.disabled = isMemberScope
+        ? (!indivRule || memberIsPriv)
+        : isRoleScope
+          ? (!roleRule || Boolean(selectedRoleMeta && selectedRoleMeta.isCustom))
+          : !deptRule;
+    }
 
-    const actorIsTopPower = !!(user && (user.isAdmin || String(user.role || '').toLowerCase() === 'owner'));
-    const allControls = [{ key: 'login', label: 'Portal Access', desc: 'Allow sign-in & workspace entry' }]
+    const allControls = [{ key: 'login', label: 'Portal Access', surface: 'dashboard', desc: 'Allow sign-in & workspace entry on cloud.ktmenergyexperts.co.in' }]
       .concat(arsPayload.permissions || [])
-      .concat(actorIsTopPower ? [{ key: 'teamAccess', label: 'Team Delegate', desc: 'Manage members, sessions & access' }] : [])
-      .concat((rules.customControls || []).map((c) => ({ key: c.key, label: c.label, desc: c.description || 'Added workspace control', isCustomControl: true })));
+      .concat(actorIsTopPower ? [{ key: 'teamAccess', label: 'Team Delegate', surface: 'dashboard', desc: 'Manage members, sessions & access' }] : [])
+      .concat((rules.customControls || []).map((c) => ({
+        key: c.key,
+        label: c.label,
+        surface: c.surface || 'dashboard',
+        gate: c.gate || 'custom',
+        desc: c.description || 'Added workspace control',
+        description: c.description || '',
+        isCustomControl: true
+      })));
+
+    const visibleControls = allControls.filter((ctrl) => {
+      if (arsSelectedSurface === 'all') return true;
+      const surf = ctrl.surface || 'dashboard';
+      return surf === 'both' || surf === arsSelectedSurface;
+    });
 
     const grid = $('arsDesignerSwitches');
     if (grid) {
-      grid.innerHTML = allControls.map((ctrl) => {
+      const cardsHtml = visibleControls.map((ctrl) => {
         const checked = !!arsDesignerDraft[ctrl.key];
         const locked = memberIsPriv && (ctrl.key === 'login' || !ctrl.isCustomControl);
-        return '<label class="ars-switch-card' + (checked ? ' is-on' : '') + (locked ? ' is-locked' : '') + '">' +
+        const surf = ctrl.surface || 'dashboard';
+        const surfBadge = surf === 'field'
+          ? '<span class="ars-surf-pill is-field">Field App</span>'
+          : surf === 'both'
+            ? '<span class="ars-surf-pill is-both">Cloud + App</span>'
+            : '<span class="ars-surf-pill">Dashboard</span>';
+        const gateBadge = ctrl.isCustomControl && ctrl.gate && ctrl.gate !== 'custom' && ARS_GATE_LABELS[ctrl.gate]
+          ? '<span class="ars-gate-pill">' + escapeHtml(ARS_GATE_LABELS[ctrl.gate]) + '</span>'
+          : '';
+        return '<label class="ars-switch-card' + (checked ? ' is-on' : '') + (locked ? ' is-locked' : '') + (surf === 'field' ? ' is-field-card' : '') + '">' +
           '<div class="ars-switch-meta">' +
-            '<strong>' + escapeHtml(ctrl.label) + '</strong>' +
+            '<div class="ars-switch-title-row"><strong>' + escapeHtml(ctrl.label) + '</strong>' + surfBadge + gateBadge + '</div>' +
             '<span class="muted micro">' + escapeHtml(ctrl.description || ctrl.desc || '') + '</span>' +
           '</div>' +
           '<div class="ars-switch-right">' +
-            (ctrl.isCustomControl ? '<button type="button" class="ars-ctrl-del" data-del-ctrl="' + escapeHtml(ctrl.key) + '" title="Delete control" aria-label="Delete control">×</button>' : '') +
+            (ctrl.isCustomControl && actorIsTopPower ? '<button type="button" class="ars-ctrl-del" data-del-ctrl="' + escapeHtml(ctrl.key) + '" title="Delete control" aria-label="Delete control">×</button>' : '') +
             '<input type="checkbox" class="ars-designer-cb" data-designer-key="' + escapeHtml(ctrl.key) + '"' + (checked ? ' checked' : '') + (locked ? ' disabled' : '') + '>' +
           '</div>' +
         '</label>';
       }).join('');
+
+      const addCardTile = actorIsTopPower
+        ? '<button type="button" class="ars-switch-card ars-add-custom-tile" id="arsCreateCustomCardTile">' +
+            '<div class="ars-switch-meta">' +
+              '<strong>+ Custom Access Card</strong>' +
+              '<span class="muted micro">Create a custom Dashboard or Field App access rule that enforces live permissions</span>' +
+            '</div>' +
+          '</button>'
+        : '';
+
+      grid.innerHTML = cardsHtml + addCardTile;
 
       grid.querySelectorAll('.ars-designer-cb').forEach((cb) => {
         cb.addEventListener('change', () => {
@@ -6607,18 +6919,19 @@
           cb.closest('.ars-switch-card')?.classList.toggle('is-on', !!cb.checked);
         });
       });
+      $('arsCreateCustomCardTile')?.addEventListener('click', () => openArsInlineCreator('control'));
       grid.querySelectorAll('[data-del-ctrl]').forEach((btn) => {
         btn.addEventListener('click', async (ev) => {
           ev.preventDefault();
           ev.stopPropagation();
           const key = btn.getAttribute('data-del-ctrl');
           try {
-            const res = await api.saveArsControl({ action: 'remove', key });
+            const res = await api.saveArsControl({ removeKey: key, action: 'remove', key });
             if (res && res.rules) arsPayload.rules = res.rules;
-            if (res && res.version) arsPayload.version = res.version;
+            if (res && res.rules && res.rules.version) arsPayload.version = res.rules.version;
             arsDesignerDraft = null;
             renderArsPanel();
-            toast('Control removed', 'ok');
+            toast('Custom access card removed', 'ok');
           } catch (err) {
             toast(err.message || 'Could not remove control', 'err');
           }
@@ -6639,62 +6952,104 @@
     box.hidden = false;
     if (mode === 'dept') {
       box.innerHTML = '<div class="ars-inline-row">' +
-        '<input type="text" id="arsNewDeptName" class="input input-sm" maxlength="40" placeholder="New department name (e.g. Solar O&M)">' +
+        '<input type="text" id="arsNewDeptName" class="input input-sm" maxlength="40" placeholder="New department name (e.g. Solar O&amp;M)">' +
         '<button type="button" id="arsInlineSaveBtn" class="btn btn-sm btn-primary">Add department</button>' +
         '<button type="button" id="arsInlineCancelBtn" class="btn btn-sm btn-ghost">Cancel</button>' +
       '</div>';
+      $('arsNewDeptName')?.focus();
       $('arsInlineSaveBtn')?.addEventListener('click', async () => {
         const name = ($('arsNewDeptName')?.value || '').trim();
         if (!name) { toast('Enter a department name', 'err'); return; }
         try {
           const res = await api.saveArsCustomDept({ action: 'add', name });
           if (res && res.rules) arsPayload.rules = res.rules;
-          if (res && res.version) arsPayload.version = res.version;
+          if (res && res.rules && res.rules.version) arsPayload.version = res.rules.version;
           arsSelectedDept = name;
+          arsSelectedRole = '__dept_default__';
+          arsSelectedTarget = '__dept__';
           arsDesignerDraft = null;
           box.hidden = true; arsInlineMode = null;
           renderArsPanel();
+          refreshTeamPanel();
           toast('Department added: ' + name, 'ok');
         } catch (err) { toast(err.message || 'Could not add department', 'err'); }
       });
     } else if (mode === 'role') {
       box.innerHTML = '<div class="ars-inline-row">' +
-        '<input type="text" id="arsNewRoleName" class="input input-sm" maxlength="40" placeholder="New role preset name (e.g. Field Supervisor)">' +
-        '<button type="button" id="arsInlineSaveBtn" class="btn btn-sm btn-primary">Save preset</button>' +
+        '<input type="text" id="arsNewRoleName" class="input input-sm" maxlength="40" placeholder="Custom role name (e.g. AMC Supervisor)">' +
+        '<select id="arsNewRoleBase" class="input input-sm" aria-label="Base permission tier">' +
+          '<option value="sales">Base: Editor / Sales</option>' +
+          '<option value="site_engineer">Base: Site Engineer</option>' +
+          '<option value="manager">Base: Manager</option>' +
+          '<option value="viewer">Base: Viewer</option>' +
+        '</select>' +
+        '<button type="button" id="arsInlineSaveBtn" class="btn btn-sm btn-primary">Add custom role</button>' +
         '<button type="button" id="arsInlineCancelBtn" class="btn btn-sm btn-ghost">Cancel</button>' +
       '</div>';
+      $('arsNewRoleName')?.focus();
       $('arsInlineSaveBtn')?.addEventListener('click', async () => {
         const name = ($('arsNewRoleName')?.value || '').trim();
-        if (!name) { toast('Enter a role preset name', 'err'); return; }
+        const baseRole = ($('arsNewRoleBase')?.value || 'sales').trim();
+        if (!name) { toast('Enter a custom role name', 'err'); return; }
         try {
-          const res = await api.saveArsCustomRole({ action: 'add', name, permissions: arsDesignerDraft || {} });
+          const res = await api.saveArsCustomRole({ action: 'add', name, baseRole, permissions: arsDesignerDraft || {} });
           if (res && res.rules) arsPayload.rules = res.rules;
-          if (res && res.version) arsPayload.version = res.version;
-          box.hidden = true; arsInlineMode = null;
-          renderArsPanel();
-          toast('Role preset saved: ' + name, 'ok');
-        } catch (err) { toast(err.message || 'Could not save role preset', 'err'); }
-      });
-    } else if (mode === 'control') {
-      box.innerHTML = '<div class="ars-inline-row">' +
-        '<input type="text" id="arsNewCtrlLabel" class="input input-sm" maxlength="40" placeholder="Control label (e.g. Export BOM)">' +
-        '<input type="text" id="arsNewCtrlDesc" class="input input-sm" maxlength="100" placeholder="Short description (optional)">' +
-        '<button type="button" id="arsInlineSaveBtn" class="btn btn-sm btn-primary">Add control</button>' +
-        '<button type="button" id="arsInlineCancelBtn" class="btn btn-sm btn-ghost">Cancel</button>' +
-      '</div>';
-      $('arsInlineSaveBtn')?.addEventListener('click', async () => {
-        const label = ($('arsNewCtrlLabel')?.value || '').trim();
-        const description = ($('arsNewCtrlDesc')?.value || '').trim();
-        if (!label) { toast('Enter a control label', 'err'); return; }
-        try {
-          const res = await api.saveArsControl({ action: 'add', label, description });
-          if (res && res.rules) arsPayload.rules = res.rules;
-          if (res && res.version) arsPayload.version = res.version;
+          if (res && res.rules && res.rules.version) arsPayload.version = res.rules.version;
+          const added = (res && res.customRoles || []).find((r) => r.label.toLowerCase() === name.toLowerCase());
+          if (added) {
+            arsSelectedRole = added.id;
+            arsSelectedTarget = '__dept__';
+          }
           arsDesignerDraft = null;
           box.hidden = true; arsInlineMode = null;
           renderArsPanel();
-          toast('Access control added: ' + label, 'ok');
-        } catch (err) { toast(err.message || 'Could not add control', 'err'); }
+          refreshTeamPanel();
+          toast('Custom role added: ' + name, 'ok');
+        } catch (err) { toast(err.message || 'Could not add custom role', 'err'); }
+      });
+    } else if (mode === 'control') {
+      const defSurface = arsSelectedSurface === 'field' ? 'field' : 'dashboard';
+      box.innerHTML = '<div class="ars-inline-row ars-inline-control-builder">' +
+        '<input type="text" id="arsNewCtrlLabel" class="input input-sm" maxlength="40" placeholder="Card title (e.g. Delete Quotations)">' +
+        '<input type="text" id="arsNewCtrlDesc" class="input input-sm" maxlength="120" placeholder="What this access controls">' +
+        '<select id="arsNewCtrlSurface" class="input input-sm" aria-label="Target platform">' +
+          '<option value="dashboard"' + (defSurface === 'dashboard' ? ' selected' : '') + '>Platform: Dashboard</option>' +
+          '<option value="field"' + (defSurface === 'field' ? ' selected' : '') + '>Platform: Field App</option>' +
+          '<option value="both">Platform: Both</option>' +
+        '</select>' +
+        '<select id="arsNewCtrlGate" class="input input-sm" aria-label="Live enforcement gate">' +
+          '<option value="custom">Gate: Custom capability key</option>' +
+          '<option value="panel:proposals">Gate: Quotations Panel</option>' +
+          '<option value="panel:amc">Gate: AMC &amp; Maintenance Panel</option>' +
+          '<option value="panel:sales">Gate: Sales &amp; CRM Panel</option>' +
+          '<option value="panel:reports">Gate: Reports &amp; Analytics</option>' +
+          '<option value="panel:gallery">Gate: Project Gallery</option>' +
+          '<option value="action:amcExcelSync">Gate: AMC Excel Import / Sync</option>' +
+          '<option value="action:proposalDelete">Gate: Delete Quotations</option>' +
+          '<option value="action:fieldEditTask">Gate: Field App Edit Schedule</option>' +
+          '<option value="action:fieldCustomerReport">Gate: Customer Service Report</option>' +
+        '</select>' +
+        '<label class="ars-inline-chk"><input type="checkbox" id="arsNewCtrlDefault"> Default ON</label>' +
+        '<button type="button" id="arsInlineSaveBtn" class="btn btn-sm btn-primary">Create card</button>' +
+        '<button type="button" id="arsInlineCancelBtn" class="btn btn-sm btn-ghost">Cancel</button>' +
+      '</div>';
+      $('arsNewCtrlLabel')?.focus();
+      $('arsInlineSaveBtn')?.addEventListener('click', async () => {
+        const label = ($('arsNewCtrlLabel')?.value || '').trim();
+        const description = ($('arsNewCtrlDesc')?.value || '').trim();
+        const surface = ($('arsNewCtrlSurface')?.value || 'dashboard').trim();
+        const gate = ($('arsNewCtrlGate')?.value || 'custom').trim();
+        const defaultEnabled = Boolean($('arsNewCtrlDefault')?.checked);
+        if (!label) { toast('Enter a card title', 'err'); return; }
+        try {
+          const res = await api.saveArsControl({ action: 'add', label, description, surface, gate, defaultEnabled });
+          if (res && res.rules) arsPayload.rules = res.rules;
+          if (res && res.rules && res.rules.version) arsPayload.version = res.rules.version;
+          arsDesignerDraft = null;
+          box.hidden = true; arsInlineMode = null;
+          renderArsPanel();
+          toast('Custom access card created: ' + label, 'ok');
+        } catch (err) { toast(err.message || 'Could not create custom access card', 'err'); }
       });
     }
     $('arsInlineCancelBtn')?.addEventListener('click', () => { box.hidden = true; arsInlineMode = null; });
@@ -6712,8 +7067,32 @@
       btn.addEventListener('click', () => switchTeamTab(btn.getAttribute('data-team-tab')));
     });
     $('btnArsRefresh')?.addEventListener('click', refreshArsPanel);
+    $('arsDesignerSurface')?.addEventListener('change', (ev) => {
+      arsSelectedSurface = ev.target.value || 'all';
+      renderArsDesigner();
+    });
     $('arsDesignerDept')?.addEventListener('change', (ev) => {
-      arsSelectedDept = ev.target.value;
+      const val = ev.target.value;
+      if (val === '__add_custom_dept__') {
+        ev.target.value = arsSelectedDept;
+        arsInlineMode = null;
+        openArsInlineCreator('dept');
+        return;
+      }
+      arsSelectedDept = val;
+      arsSelectedTarget = '__dept__';
+      arsDesignerDraft = null;
+      renderArsDesigner();
+    });
+    $('arsDesignerRole')?.addEventListener('change', (ev) => {
+      const val = ev.target.value;
+      if (val === '__add_custom_role__') {
+        ev.target.value = arsSelectedRole;
+        arsInlineMode = null;
+        openArsInlineCreator('role');
+        return;
+      }
+      arsSelectedRole = val || '__dept_default__';
       arsSelectedTarget = '__dept__';
       arsDesignerDraft = null;
       renderArsDesigner();
@@ -6723,6 +7102,25 @@
       arsDesignerDraft = null;
       renderArsDesigner();
     });
+    $('btnArsRemoveCustomScope')?.addEventListener('click', async () => {
+      if (!arsPayload) return;
+      try {
+        if (arsSelectedRole !== '__dept_default__' && arsSelectedTarget === '__dept__') {
+          await api.saveArsCustomRole({ removeId: arsSelectedRole, action: 'remove', id: arsSelectedRole });
+          arsSelectedRole = '__dept_default__';
+          toast('Custom role removed', 'ok');
+        } else {
+          await api.saveArsCustomDept({ removeName: arsSelectedDept, action: 'remove', name: arsSelectedDept });
+          arsSelectedDept = '';
+          toast('Custom department removed', 'ok');
+        }
+        arsDesignerDraft = null;
+        await refreshArsPanel();
+        await refreshTeamPanel();
+      } catch (err) {
+        toast(err.message || 'Could not remove custom item', 'err');
+      }
+    });
     $('btnArsAddDept')?.addEventListener('click', () => openArsInlineCreator('dept'));
     $('btnArsAddRole')?.addEventListener('click', () => openArsInlineCreator('role'));
     $('btnArsAddControl')?.addEventListener('click', () => openArsInlineCreator('control'));
@@ -6731,16 +7129,21 @@
       const btn = $('btnArsDesignerSave');
       btn.disabled = true;
       try {
-        if (arsSelectedTarget === '__dept__') {
-          await api.saveArsDepartment(arsSelectedDept, arsDesignerDraft, false, arsPayload.version);
-          toast('Saved policy for ' + arsSelectedDept, 'ok');
-        } else {
+        if (arsSelectedTarget !== '__dept__') {
           const res = await api.saveArsIndividual(arsSelectedTarget, arsDesignerDraft, false, arsPayload.version);
           if (arsSelectedTarget === user.id && res && res.member && res.member.permissions) {
             user.permissions = res.member.permissions;
+            if (res.member.arsGates) user.arsGates = res.member.arsGates;
             showApp();
           }
           toast('Saved member policy override', 'ok');
+        } else if (arsSelectedRole !== '__dept_default__') {
+          const roleMeta = allArsRoles().find((r) => r.id === arsSelectedRole);
+          await api.saveArsRole(arsSelectedRole, arsDesignerDraft, false, arsPayload.version);
+          toast('Saved role policy for ' + ((roleMeta && roleMeta.label) || arsSelectedRole), 'ok');
+        } else {
+          await api.saveArsDepartment(arsSelectedDept, arsDesignerDraft, false, arsPayload.version);
+          toast('Saved policy for ' + arsSelectedDept, 'ok');
         }
         arsDesignerDraft = null;
         await refreshArsPanel();
@@ -6754,12 +7157,15 @@
     $('btnArsDesignerReset')?.addEventListener('click', async () => {
       if (!arsPayload) return;
       try {
-        if (arsSelectedTarget === '__dept__') {
-          await api.saveArsDepartment(arsSelectedDept, null, true, arsPayload.version);
-          toast('Reset ' + arsSelectedDept + ' to role defaults', 'ok');
-        } else {
+        if (arsSelectedTarget !== '__dept__') {
           await api.saveArsIndividual(arsSelectedTarget, null, true, arsPayload.version);
           toast('Reset member to department/role policy', 'ok');
+        } else if (arsSelectedRole !== '__dept_default__') {
+          await api.saveArsRole(arsSelectedRole, null, true, arsPayload.version);
+          toast('Reset role to default permissions', 'ok');
+        } else {
+          await api.saveArsDepartment(arsSelectedDept, null, true, arsPayload.version);
+          toast('Reset ' + arsSelectedDept + ' to role defaults', 'ok');
         }
         arsDesignerDraft = null;
         await refreshArsPanel();

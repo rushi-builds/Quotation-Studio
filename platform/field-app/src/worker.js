@@ -76,6 +76,7 @@ async function proxy(request, env, url) {
   /* Ask the studio Worker for JSON; it answers JSON for /api/* regardless, but
      an explicit Accept keeps its content negotiation predictable. */
   headers.set('Accept', 'application/json');
+  headers.set('X-KTM-Surface', 'field');
 
   const init = { method: request.method, headers, redirect: 'manual' };
   if (request.method !== 'GET' && request.method !== 'HEAD') {

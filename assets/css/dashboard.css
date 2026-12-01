@@ -5586,6 +5586,171 @@ html[data-theme="dark"] .sec-pw-rules li.ok::before { border-color: #4ade80; bac
   border-radius: 6px;
 }
 .ars-ctrl-del:hover { color: #dc2626; background: color-mix(in srgb, #dc2626 12%, transparent); }
+.ars-switch-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.ars-surf-pill,
+.ars-gate-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  border: 1px solid var(--line);
+  background: var(--surface-soft);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.ars-surf-pill.is-field {
+  background: color-mix(in srgb, #0284c7 12%, var(--surface));
+  border-color: color-mix(in srgb, #0284c7 35%, var(--line));
+  color: #0369a1;
+}
+html[data-theme="dark"] .ars-surf-pill.is-field { color: #7dd3fc; }
+.ars-surf-pill.is-both {
+  background: color-mix(in srgb, #7c3aed 12%, var(--surface));
+  border-color: color-mix(in srgb, #7c3aed 35%, var(--line));
+  color: #6d28d9;
+}
+html[data-theme="dark"] .ars-surf-pill.is-both { color: #c4b5fd; }
+.ars-gate-pill {
+  background: color-mix(in srgb, #ea580c 12%, var(--surface));
+  border-color: color-mix(in srgb, #ea580c 35%, var(--line));
+  color: #c2410c;
+}
+html[data-theme="dark"] .ars-gate-pill { color: #fdba74; }
+.ars-add-custom-tile {
+  border-style: dashed;
+  border-width: 1.5px;
+  background: transparent;
+  text-align: left;
+  transition: border-color .15s ease, background .15s ease;
+}
+.ars-add-custom-tile:hover {
+  border-color: var(--brand, #ea580c);
+  background: color-mix(in srgb, var(--brand, #ea580c) 6%, var(--surface));
+}
+.ars-inline-control-builder select {
+  flex: 1 1 160px;
+}
+.ars-inline-chk {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+  padding: 0 4px;
+}
+.btn-danger-ghost {
+  color: #dc2626;
+}
+.btn-danger-ghost:hover {
+  background: color-mix(in srgb, #dc2626 10%, transparent);
+}
+.amc-dur-chips {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.amc-dur-chip {
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface-soft);
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.amc-dur-chip.is-active,
+.amc-dur-chip:hover {
+  border-color: var(--brand, #ea580c);
+  background: color-mix(in srgb, var(--brand, #ea580c) 12%, var(--surface));
+  color: var(--brand, #ea580c);
+}
+.amc-dur-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  background: color-mix(in srgb, #2563eb 12%, var(--surface));
+  color: #1d4ed8;
+  margin-left: 4px;
+}
+html[data-theme="dark"] .amc-dur-badge { color: #93c5fd; }
+.amc-vis-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  border: 1px solid var(--line);
+  background: var(--surface-soft);
+  color: var(--muted);
+}
+.amc-vis-pill.is-selected {
+  border-color: color-mix(in srgb, #0284c7 38%, var(--line));
+  background: color-mix(in srgb, #0284c7 10%, var(--surface));
+  color: #0369a1;
+}
+html[data-theme="dark"] .amc-vis-pill.is-selected { color: #7dd3fc; }
+.amc-vis-pill.is-everyone {
+  border-color: color-mix(in srgb, #16a34a 38%, var(--line));
+  background: color-mix(in srgb, #16a34a 10%, var(--surface));
+  color: #15803d;
+}
+html[data-theme="dark"] .amc-vis-pill.is-everyone { color: #86efac; }
+.amc-visible-checklist {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(195px, 1fr));
+  gap: 6px;
+  max-height: 165px;
+  overflow-y: auto;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-soft);
+}
+.amc-vis-check {
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: center !important;
+  justify-content: flex-start;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text);
+  cursor: pointer;
+}
+.amc-vis-check input[type="checkbox"] {
+  width: 15px !important;
+  height: 15px !important;
+  min-height: 15px !important;
+  margin: 0;
+  flex: 0 0 auto;
+}
+.amc-vis-check.is-checked {
+  border-color: color-mix(in srgb, var(--brand, #ea580c) 45%, var(--line));
+}
+.amc-vis-check em {
+  font-style: normal;
+  font-size: 10.5px;
+}
 .ars-designer-footer {
   display: flex;
   align-items: center;
