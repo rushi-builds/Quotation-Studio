@@ -63,6 +63,7 @@
     <button class="tab on" data-tab="today" role="tab">Today</button>
     <button class="tab" data-tab="open" role="tab">Open</button>
     <button class="tab" data-tab="done" role="tab">Done</button>
+    <button class="tab tab-schedule" id="btnFieldSchedule" type="button" hidden>+ Schedule</button>
   </nav>
 
   <section id="installCard" class="install" hidden>
@@ -158,6 +159,62 @@
       <button class="icon-btn" type="button" data-close aria-label="Close">✕</button>
     </header>
     <div id="installHelpBody" class="sheet-body"></div>
+  </div>
+</div>
+
+<div id="scheduleSheet" class="sheet" hidden>
+  <div class="sheet-bg" data-close-sched></div>
+  <div class="sheet-card" role="dialog" aria-modal="true" aria-labelledby="schedSheetTitle">
+    <header class="sheet-head">
+      <div>
+        <h2 id="schedSheetTitle">Schedule Visit / Cleaning</h2>
+        <p class="muted">Choose site, timeline window, and who sees this visit.</p>
+      </div>
+      <button class="icon-btn" type="button" data-close-sched aria-label="Close">✕</button>
+    </header>
+    <div class="sheet-body">
+      <div class="pform">
+        <label>Solar site
+          <select id="fSchedSite"></select>
+        </label>
+        <label>Task type
+          <select id="fSchedType">
+            <option value="Cleaning">Cleaning</option>
+            <option value="Visit">Visit</option>
+          </select>
+        </label>
+        <label>Planned start
+          <input id="fSchedDate" type="date">
+        </label>
+        <label>Timeline (days)
+          <input id="fSchedDuration" type="number" min="1" max="365" step="1" value="1">
+        </label>
+        <label>Complete by (last date)
+          <input id="fSchedDueDate" type="date">
+        </label>
+        <label>Assigned engineer
+          <select id="fSchedAssignee"></select>
+        </label>
+        <label id="fSchedVisWrap">Who can see this visit
+          <select id="fSchedVisibility">
+            <option value="assigned">Only assigned engineer</option>
+            <option value="selected">Selected team members</option>
+            <option value="everyone">Everyone (all field logins)</option>
+          </select>
+        </label>
+        <div id="fSchedMembersWrap" hidden>
+          <p class="label-sm">Select members</p>
+          <div id="fSchedMembersList" class="f-sched-members"></div>
+        </div>
+        <label>Notes (optional)
+          <input id="fSchedNotes" type="text" maxlength="400" placeholder="Gate timing, ladder access, contact...">
+        </label>
+      </div>
+    </div>
+    <footer class="sheet-actions">
+      <button class="btn primary" id="fSchedSave" type="button">Schedule</button>
+      <button class="btn ghost" type="button" data-close-sched>Cancel</button>
+    </footer>
   </div>
 </div>
 

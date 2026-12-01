@@ -542,6 +542,13 @@
         reset: !!reset
       }, expectedVersion != null ? { expectedVersion } : {})));
     },
+    saveArsRole(roleId, permissions, reset, expectedVersion) {
+      return mutate('team', () => request('PUT', '/api/team/ars/role', Object.assign({
+        roleId,
+        permissions: reset ? null : permissions,
+        reset: !!reset
+      }, expectedVersion != null ? { expectedVersion } : {})));
+    },
     saveArsIndividual(userId, permissions, reset, expectedVersion) {
       return mutate('team', () => request('PUT', '/api/team/ars/individual', Object.assign({
         userId,

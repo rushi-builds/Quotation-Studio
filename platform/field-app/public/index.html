@@ -58,9 +58,12 @@
     </div>
   </header>
 
-  <div class="tabs" role="tablist">
-    <button class="tab is-active" id="tab-mine" role="tab" aria-selected="true" type="button">My work</button>
-    <button class="tab" id="tab-all" role="tab" aria-selected="false" type="button" hidden>All sites</button>
+  <div class="tabs-bar">
+    <div class="tabs" role="tablist">
+      <button class="tab is-active" id="tab-mine" role="tab" aria-selected="true" type="button">My work</button>
+      <button class="tab" id="tab-all" role="tab" aria-selected="false" type="button" hidden>All sites</button>
+    </div>
+    <button class="btn-pill-schedule" id="schedule-btn" type="button" hidden>+ Schedule</button>
   </div>
 
   <div id="summary" class="summary"></div>
@@ -76,9 +79,14 @@
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
     </button>
     <span id="detail-title" class="detail-title"></span>
-    <button id="detail-refresh" class="icon-btn" type="button" aria-label="Refresh">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v4h-4"/></svg>
-    </button>
+    <div class="topbar-right">
+      <button id="detail-edit-btn" class="icon-btn" type="button" title="Edit schedule" aria-label="Edit schedule" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+      </button>
+      <button id="detail-refresh" class="icon-btn" type="button" aria-label="Refresh">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v4h-4"/></svg>
+      </button>
+    </div>
   </header>
   <main id="detail-body" class="detail-body"></main>
   <footer id="detail-actions" class="action-bar"></footer>
@@ -140,6 +148,73 @@
       <button type="button" class="btn btn-ghost" data-close>Close</button>
     </div>
   </div>
+</dialog>
+
+<dialog id="schedule-dialog" class="sheet">
+  <form method="dialog" class="sheet-form" id="schedule-form">
+    <h2 id="schedule-title">Schedule Visit / Cleaning</h2>
+    <p class="sheet-sub" id="schedule-sub">Choose site, timeline window, and who sees this visit in KTM Field.</p>
+    <label class="field">
+      <span>Solar site</span>
+      <select id="sched-site" required></select>
+      <small id="sched-scope-hint" class="field-hint"></small>
+    </label>
+    <div class="field-row">
+      <label class="field">
+        <span>Task type</span>
+        <select id="sched-type">
+          <option value="Cleaning">Cleaning</option>
+          <option value="Visit">Visit</option>
+        </select>
+      </label>
+      <label class="field">
+        <span>Planned start</span>
+        <input id="sched-date" type="date" required>
+      </label>
+    </div>
+    <div class="field-row">
+      <label class="field">
+        <span>Timeline (days)</span>
+        <input id="sched-duration" type="number" min="1" max="365" step="1" value="1">
+      </label>
+      <label class="field">
+        <span>Complete by (last date)</span>
+        <input id="sched-due" type="date" required>
+      </label>
+    </div>
+    <div class="dur-chips" id="sched-dur-chips">
+      <button type="button" class="dur-chip is-active" data-dur="1">Same day</button>
+      <button type="button" class="dur-chip" data-dur="2">2d</button>
+      <button type="button" class="dur-chip" data-dur="3">3d</button>
+      <button type="button" class="dur-chip" data-dur="5">5d</button>
+      <button type="button" class="dur-chip" data-dur="7">7d</button>
+    </div>
+    <label class="field">
+      <span>Assigned engineer</span>
+      <select id="sched-assignee"></select>
+    </label>
+    <label class="field" id="sched-visibility-field">
+      <span>Who can see this visit in app</span>
+      <select id="sched-visibility">
+        <option value="assigned">Only assigned engineer</option>
+        <option value="selected">Selected team members</option>
+        <option value="everyone">Everyone (all field logins)</option>
+      </select>
+    </label>
+    <div class="field" id="sched-visible-wrap" hidden>
+      <span>Select members who will see this visit</span>
+      <div id="sched-visible-list" class="member-checklist"></div>
+    </div>
+    <label class="field">
+      <span>Instructions / notes <span class="muted">(optional)</span></span>
+      <textarea id="sched-notes" rows="2" maxlength="600" placeholder="Gate timing, ladder access, contact person..."></textarea>
+    </label>
+    <p id="schedule-error" class="form-error" role="alert" hidden></p>
+    <div class="sheet-actions">
+      <button type="button" class="btn btn-ghost" data-close>Cancel</button>
+      <button type="submit" class="btn btn-primary" id="schedule-submit">Schedule</button>
+    </div>
+  </form>
 </dialog>
 
 <div id="toast" class="toast" role="status" hidden></div>
