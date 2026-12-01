@@ -1,4 +1,4 @@
-/* KTM Field — the engineer's phone view of the AMC module.
+/* KTM Field - the engineer's phone view of the AMC module.
    Same account, same API as the office dashboard, so nothing is a copy: a visit
    closed here is closed for the dashboard, the Excel log and the sheet sync.
    The office schedules, the engineer cleans: this app never edits a schedule,
@@ -111,7 +111,7 @@
   function paintUser() {
     var u = state.user || {};
     paintAvatar($('#userAvatar'), u);
-    $('#userChip').setAttribute('aria-label', (u.name || 'Signed in') + ' — profile and settings');
+    $('#userChip').setAttribute('aria-label', (u.name || 'Signed in') + ' - profile and settings');
   }
 
   var state = {
@@ -691,7 +691,7 @@
     $('#queueList').innerHTML = items.map(function (q) {
       return '<li class="' + (q.error ? 'failed' : '') + '"><span class="dot"></span><span>' +
         esc(q.label || 'Work update') +
-        '<small>' + (q.error ? 'Server refused: ' + esc(q.error) : 'Saved on this phone — will sync when online') + '</small>' +
+        '<small>' + (q.error ? 'Server refused: ' + esc(q.error) : 'Saved on this phone - will sync when online') + '</small>' +
         '</span></li>';
     }).join('');
     render();
@@ -761,7 +761,7 @@
       return '<button class="notif tone-' + i.tone + '" type="button" data-notif-task="' + esc(i.task.id) + '">' +
         '<span class="notif-dot"></span><span class="notif-txt"><b>' + esc(i.title) + '</b><small>' + esc(i.body) + '</small></span>' +
         '</button>';
-    }).join('') : '<p class="list-note">All clear — no overdue visit, nothing new assigned.</p>';
+    }).join('') : '<p class="list-note">All clear - no overdue visit, nothing new assigned.</p>';
     var sub = $('#notifSub');
     if (sub) sub.textContent = items.length ? items.length + ' update' + (items.length > 1 ? 's' : '') + ' · ' + fresh + ' new' : 'Due dates, new jobs and cleanings';
   }
@@ -894,8 +894,8 @@
       fact('Assigned to', t.assignedName || 'Unassigned', 'teal', 'engineer') +
       fact('Visit type', t.type, 'indigo', 'tag') +
       fact('Location', place || 'Not set', 'amber', 'pin') +
-      fact('Capacity', t.capacityKw ? t.capacityKw + ' kWp' : '—', 'cyan', 'bolt') +
-      fact('Customer phone', phone || '—', 'green', 'phone') +
+      fact('Capacity', t.capacityKw ? t.capacityKw + ' kWp' : '-', 'cyan', 'bolt') +
+      fact('Customer phone', phone || '-', 'green', 'phone') +
       '</div>';
 
     body += '<div class="actions-line">' +
@@ -940,7 +940,7 @@
         return '<li class="tl tl-' + esc(e.kind) + '"><i class="tl-dot"></i><div class="tl-body">' +
           '<div class="tl-top"><b>' + esc(kindLabel(e.kind)) + '</b>' +
             '<time>' + esc(dayMonth(e.workDate || localDateOf(e.at))) + ' · ' + esc(timeOf(e.at)) + '</time></div>' +
-          '<p>' + esc(e.byName || '') + (bits.length ? ' — ' + bits.join(' · ') : '') + '</p></div></li>';
+          '<p>' + esc(e.byName || '') + (bits.length ? ' - ' + bits.join(' · ') : '') + '</p></div></li>';
       }).join('') + '</ul></div>';
     }
 
@@ -1007,7 +1007,7 @@
     }).join('');
     if (allowCustom) {
       rows += '<button type="button" class="dd-opt dd-opt-custom" role="option" aria-selected="false" data-dd-opt data-value="__custom__">' +
-        DD_PLUS + '<span class="dd-text">Custom — type your own…</span>' + DD_PENCIL + '</button>';
+        DD_PLUS + '<span class="dd-text">Custom - type your own…</span>' + DD_PENCIL + '</button>';
     }
     return '<div class="dd" id="' + id + '" data-dd data-dd-picked="' + esc(picked.value) + '">' +
       '<button type="button" class="dd-btn" data-dd-btn aria-haspopup="listbox" aria-expanded="false">' +
@@ -1060,7 +1060,7 @@
         var label = $('[data-dd-value]', box);
         if (val === '__custom__') {
           if (input) { input.hidden = false; try { input.focus(); } catch (_) {} }
-          if (label) label.textContent = 'Custom — type below';
+          if (label) label.textContent = 'Custom - type below';
         } else {
           if (input) input.hidden = true;
           var text = opt.querySelector('.dd-text');
@@ -1091,12 +1091,12 @@
       .sort(function (a, b) { return String(b.at).localeCompare(String(a.at)); }).slice(0, 6);
 
     var body = '<div class="facts">' +
-      fact('Capacity', s.capacityKw ? s.capacityKw + ' kWp' : '—', 'cyan', 'bolt') +
-      fact('AMC', [s.amcStatus, s.planType].filter(Boolean).join(' · ') || '—', 'green', 'status') +
-      fact('Next service', s.nextServiceAt ? dayMonth(s.nextServiceAt) : '—', 'blue', 'calendar') +
+      fact('Capacity', s.capacityKw ? s.capacityKw + ' kWp' : '-', 'cyan', 'bolt') +
+      fact('AMC', [s.amcStatus, s.planType].filter(Boolean).join(' · ') || '-', 'green', 'status') +
+      fact('Next service', s.nextServiceAt ? dayMonth(s.nextServiceAt) : '-', 'blue', 'calendar') +
       fact('Site engineer', s.assignedName || 'Unassigned', 'violet', 'engineer') +
-      fact('Customer phone', phone || '—', 'teal', 'phone') +
-      fact('Scope', s.serviceScope || '—', 'indigo', 'doc') +
+      fact('Customer phone', phone || '-', 'teal', 'phone') +
+      fact('Scope', s.serviceScope || '-', 'indigo', 'doc') +
       '</div>';
     body += '<div class="maps-line">' +
       '<a class="maps-pill" href="' + esc(maps) + '" target="_blank" rel="noopener">' +
@@ -1124,11 +1124,11 @@
         '</div>' +
         '<div class="sched-field"><span>Visit type</span>' +
           ddMarkup('schTypeDd', [
-            { value: 'Visit', label: 'Visit — check, measure or fix an issue', icon: DD_VISIT },
-            { value: 'Cleaning', label: 'Cleaning — panel wash', icon: DD_CLEAN }
+            { value: 'Visit', label: 'Visit - check, measure or fix an issue', icon: DD_VISIT },
+            { value: 'Cleaning', label: 'Cleaning - panel wash', icon: DD_CLEAN }
           ], 'Visit', true) +
         '</div>' +
-        '<p class="hint">Pick the day and time. You schedule it and it is assigned to you — the office can reassign it.</p></div>';
+        '<p class="hint">Pick the day and time. You schedule it and it is assigned to you - the office can reassign it.</p></div>';
     }
     $('#siteBody').innerHTML = body;
 
@@ -1154,7 +1154,7 @@
     var timeEl = $('#schTime');
     var plannedDate = ((dateEl && dateEl.value) || '').trim() || todayISO();
     if (!/^\d{4}-\d{2}-\d{2}$/.test(plannedDate)) { toast('Pick the date of the visit.', 'bad'); return; }
-    if (plannedDate < todayISO()) { toast('That day has passed — pick today or a later date.', 'bad'); return; }
+    if (plannedDate < todayISO()) { toast('That day has passed - pick today or a later date.', 'bad'); return; }
     var plannedTime = ((timeEl && timeEl.value) || '').trim();
     /* The AMC schedule understands two kinds of job, so a typed type is kept as
        the visit's note while the task itself stays a Visit. */
@@ -1186,7 +1186,7 @@
       Array.prototype.forEach.call(document.querySelectorAll('.tab'), function (t) {
         t.classList.toggle('on', t.getAttribute('data-tab') === state.tab);
       });
-      toast((customType || taskType) + ' on ' + dayLabel(plannedDate) + (time12(plannedTime) ? ' · ' + time12(plannedTime) : '') + ' — assigned to you', 'good');
+      toast((customType || taskType) + ' on ' + dayLabel(plannedDate) + (time12(plannedTime) ? ' · ' + time12(plannedTime) : '') + ' - assigned to you', 'good');
       return load();
     }).catch(function (err) {
       if (btn) { btn.disabled = false; btn.textContent = btnText || 'Schedule this visit'; }
@@ -1195,7 +1195,7 @@
   }
 
   /* ---------- field visits: survey, lead, one-off service ----------
-     An engineer also goes where no AMC site exists — a new lead, a survey before
+     An engineer also goes where no AMC site exists - a new lead, a survey before
      a quotation, a measurement trip, a one-off complaint. Those live in their own
      log (own table on the server, own outbox on the phone), so the AMC list, the
      schedule and the office sheet stay exactly as they were. */
@@ -1260,7 +1260,7 @@
         '<div class="fv-empty-card">' +
           '<span class="fv-empty-badge">' + FV_ICON + '</span>' +
           '<h3>No visits logged yet</h3>' +
-          '<p>Record site surveys, new leads, or one-off service checks — photos optional.</p>' +
+          '<p>Record site surveys, new leads, or one-off service checks - photos optional.</p>' +
           '<button class="btn primary" type="button" data-new-visit>' + FV_ADD + 'Log a visit</button>' +
         '</div>' +
         '<p class="fv-foot-note"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.4"/><circle cx="12" cy="7.9" r="1" fill="currentColor" stroke="none"/></svg>' +
@@ -1294,7 +1294,7 @@
     if (line) { line.className = 'geo-line'; line.textContent = 'Getting your location…'; }
     locateNow().then(function (loc) {
       if (!loc) {
-        if (line) { line.className = 'geo-line off'; line.textContent = 'Location unavailable — type the place yourself.'; }
+        if (line) { line.className = 'geo-line off'; line.textContent = 'Location unavailable - type the place yourself.'; }
         return;
       }
       state.fvGeo = loc;
@@ -1318,7 +1318,7 @@
       '<div class="photo-empty">' +
         '<div class="pe-top"><i class="pe-ico">' + CAM_ICON + '</i>' +
           '<div class="pe-txt"><b>No photos yet</b>' +
-            '<small>Optional — add the roof, the meter or the reading if it helps.</small></div></div>' +
+            '<small>Optional - add the roof, the meter or the reading if it helps.</small></div></div>' +
         '<div class="pe-btns">' +
           '<label class="btn dark small pe-btn">' + CAM_ICON + 'Take photo' +
             '<input id="fvCam" type="file" accept="image/*" capture="environment" hidden></label>' +
@@ -1478,7 +1478,7 @@
       var items = readFvQueue();
       items.push(item);
       writeFvQueue(items);
-      toast('Saved on the phone — will upload when online', 'good');
+      toast('Saved on the phone - will upload when online', 'good');
       setOffline(!navigator.onLine);
     });
   }
@@ -1659,7 +1659,7 @@
   function primeGeo() {
     if (state.geo) return;
     if (!navigator.geolocation) {
-      state.geoNote = 'This phone cannot share its location — photos go without a geotag.';
+      state.geoNote = 'This phone cannot share its location - photos go without a geotag.';
       setGeoLine(state.geoNote);
       return;
     }
@@ -1677,8 +1677,8 @@
         (pos.coords.accuracy ? ' · ±' + Math.round(pos.coords.accuracy) + ' m' : ''));
     }, function (err) {
       state.geoNote = err && err.code === 1
-        ? 'Location is blocked — allow it in the browser to geotag photos.'
-        : 'Location unavailable — photos upload without a geotag.';
+        ? 'Location is blocked - allow it in the browser to geotag photos.'
+        : 'Location unavailable - photos upload without a geotag.';
       setGeoLine(state.geoNote);
     }, { enableHighAccuracy: true, timeout: 9000, maximumAge: 60000 });
   }
@@ -1862,7 +1862,7 @@
   }
 
   /* The geotag lives in the pixels, not only in the database: the photo that
-     reaches the office already says where and when it was taken — day, date,
+     reaches the office already says where and when it was taken - day, date,
      time, site, place and the GPS fix that the phone actually reported. Nothing
      is painted over the picture: the type is white with a soft shadow and a
      scrim that fades to clear, so the whole frame stays visible and only a long
@@ -1956,7 +1956,7 @@
       return Promise.resolve();
     }
     return api('/amc/work', { method: 'POST', body: payload }).then(function () {
-      toast(payload.kind === 'complete' ? 'Cleaned — saved for the office' : 'Saved', 'good');
+      toast(payload.kind === 'complete' ? 'Cleaned - saved for the office' : 'Saved', 'good');
       closeSheet();
       return load();
     }).catch(function (err) {
@@ -1995,7 +1995,7 @@
       items.push(item);
       writeQueue(items);
       setOffline(!navigator.onLine);
-      toast('Saved on the phone — will sync when online', 'good');
+      toast('Saved on the phone - will sync when online', 'good');
     });
   }
 
@@ -2252,7 +2252,7 @@
       try { localStorage.setItem('ktmFieldInstalled', '1'); } catch (_) {}
       hideInstallGate();
       syncInstallCard();
-      toast('KTM Field installed — open it from your home screen', 'good');
+      toast('KTM Field installed - open it from your home screen', 'good');
     });
     if (window.matchMedia) {
       var standaloneQuery = window.matchMedia('(display-mode: standalone)');
@@ -2288,7 +2288,7 @@
           try { box.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (_) {}
         }
         if (navigator.onLine === false) {
-          toast('No network yet — these updates sit on the phone until it is back online.', 'bad');
+          toast('No network yet - these updates sit on the phone until it is back online.', 'bad');
           return;
         }
         flushQueue();
@@ -2362,7 +2362,7 @@
     var steps;
     if (isIos()) {
       steps = '<ol>' +
-        '<li>Open this page in <b>Safari</b> — Chrome on iPhone cannot install it.</li>' +
+        '<li>Open this page in <b>Safari</b> - Chrome on iPhone cannot install it.</li>' +
         '<li>Tap the <b>Share</b> button (square with an arrow, bottom of the screen).</li>' +
         '<li>Scroll down and tap <b>Add to Home Screen</b>, then <b>Add</b>.</li>' +
         '</ol>' +
@@ -2373,7 +2373,7 @@
         '<li>Tap the <b>⋮</b> menu at the top right.</li>' +
         '<li>Tap <b>Install app</b> (or <b>Add to Home screen</b>), then <b>Install</b>.</li>' +
         '</ol>' +
-        '<p class="muted">Already installed? The KTM Field icon is on your home screen — open it from there.</p>';
+        '<p class="muted">Already installed? The KTM Field icon is on your home screen - open it from there.</p>';
     }
     return (deferredInstall
       ? '<button id="helpInstall" class="btn primary" type="button">Install now</button>'
@@ -2396,7 +2396,7 @@
 
   function promptInstall() {
     if (isStandalone() || wasInstalled()) {
-      toast('Already installed — open KTM Field from your home screen');
+      toast('Already installed - open KTM Field from your home screen');
       return;
     }
     if (deferredInstall) {
