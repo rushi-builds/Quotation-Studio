@@ -5273,7 +5273,7 @@
     };
     TEAM_DEPARTMENTS.forEach(addDept);
     const rules = (arsPayload && arsPayload.rules) || {};
-    (rules.customDepts || []).forEach(addDept);
+    (rules.customDepts || []).forEach((d) => addDept(d && typeof d === 'object' ? (d.name || d.label) : d));
     Object.keys(rules.departments || {}).forEach(addDept);
     ((arsPayload && arsPayload.members) || []).forEach((m) => addDept(m.department));
     return depts;

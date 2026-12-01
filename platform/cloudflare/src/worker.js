@@ -6849,7 +6849,10 @@ async function handleApi(request, env, url, ctx) {
           return json({ error: 'Role already exists.' }, 409);
         }
         const baseRole = ['manager', 'sales', 'viewer'].includes(String(body.baseRole || '').toLowerCase()) ? String(body.baseRole).toLowerCase() : 'sales';
-        nextRules.customRoles.push({ id, label, baseRole, description: String(body.description || '').trim().slice(0, 140) });
+        const permissions = (body.permissions && typeof body.permissions === 'object')
+          ? cleanArsRuleMap(body.permissions, nextRules.customControls)
+          : {};
+        nextRules.customRoles.push({ id, label, baseRole, permissions, description: String(body.description || '').trim().slice(0, 140) });
       }
       const savedRules = await saveArsRules(db, nextRules);
       await logActivity(db, request, user, removeId ? 'ars.role_removed' : 'ars.role_added', 'team', removeId || '', removeId || String(body.label || ''), '');
