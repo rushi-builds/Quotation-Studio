@@ -174,6 +174,38 @@
     return arsPerm('teamAccess') === true;
   }
 
+  /* ---------- section access ----------
+     The server owns every write (ARS). These helpers only decide which left-hand
+     sections a member is offered, so a viewer never sees Sharing, Pulse or AMC
+     screens their role cannot use. Hiding a tab never grants anything: every
+     API call is still checked server-side. */
+  function canUseAmcSection() {
+    if (!user) return false;
+    return canAmcSitesWrite() || canAmcTasksAssign() || canAmcWorkRecord() ||
+      arsPerm('allProposals') === true || canAnalytics() ||
+      !!(user.isAdmin || user.isSystemAdmin);
+  }
+  function canUsePanel(name) {
+    if (name === 'amc') return canUseAmcSection();
+    if (name === 'send' || name === 'publish') return canExportShare();
+    if (name === 'sales') return canAnalytics();
+    if (name === 'reports') return arsPerm('allProposals') === true || canAnalytics();
+    return true;
+  }
+  function applyNavAccess() {
+    document.querySelectorAll('.nav-item[data-panel]').forEach((n) => {
+      n.hidden = !canUsePanel(n.getAttribute('data-panel'));
+    });
+    /* A dropdown whose every item is hidden is noise: hide the whole group. */
+    document.querySelectorAll('.side-nav details').forEach((group) => {
+      const items = group.querySelectorAll('.nav-item');
+      group.hidden = !Array.prototype.some.call(items, (n) => !n.hidden);
+    });
+    const readOnly = !canEdit();
+    document.body.classList.toggle('is-view-only', readOnly);
+    if ($('chipReadOnly')) $('chipReadOnly').hidden = !readOnly;
+  }
+
   function avatarInnerHtml(entity, fallbackChar) {
     const initial = escapeHtml((String((entity && (entity.name || entity.userName)) || fallbackChar || 'U').trim().charAt(0) || 'U').toUpperCase());
     if (entity && (entity.hasPhoto || entity.photoUrl)) {
@@ -467,6 +499,7 @@
     wireResetPassword();
     wireBulkActions();
     wireAdminPanels();
+    applyNavAccess();
     wireAmcHandlers();
     wireArsHandlers();
     wireAvatarCropper();
@@ -587,6 +620,12 @@
   function showPanel(name, preferId) {
     if (name === 'settings' && !_inShowSettings) {
       return showSettings('profile');
+    }
+    /* A hidden tab can still be reached from a link or a shortcut; refuse it
+       instead of opening a screen the role has no access to. */
+    if (!canUsePanel(name)) {
+      toast('Your access does not include this section. Ask an admin.', 'err');
+      name = 'home';
     }
     if (!$('panel-' + name)) return;
     banner(null);
@@ -996,7 +1035,7 @@
     if (current && !known) {
       opts += '<option value="' + escapeHtml(current) + '" selected>' + escapeHtml(current) + '</option>';
     }
-    opts += '<option value="__custom__">Custom — type below</option>';
+    opts += '<option value="__custom__">Custom - type below</option>';
     return opts;
   }
 
@@ -1647,7 +1686,7 @@
     if (current && !known) {
       opts += '<option value="' + escapeHtml(current) + '" selected>' + escapeHtml(current) + '</option>';
     }
-    opts += '<option value="__custom__">Custom — type below</option>';
+    opts += '<option value="__custom__">Custom - type below</option>';
     return opts;
   }
 
@@ -1664,7 +1703,7 @@
     if (current && current !== 'custom' && !known) {
       opts += '<option value="' + escapeHtml(current) + '" selected>' + escapeHtml(role || current) + '</option>';
     }
-    const customLabel = current === 'custom' && roleCustom ? 'Custom (' + roleCustom + ')' : 'Custom — type below';
+    const customLabel = current === 'custom' && roleCustom ? 'Custom (' + roleCustom + ')' : 'Custom - type below';
     opts += '<option value="custom"' + (current === 'custom' ? ' selected' : '') + '>' + escapeHtml(customLabel) + '</option>';
     return opts;
   }
@@ -2927,6 +2966,7 @@
     }
     if ($('btnLogout')) $('btnLogout').addEventListener('click', doLogout);
     if ($('btnLogout2')) $('btnLogout2').addEventListener('click', doLogout);
+    if ($('btnAccessGateLogout')) $('btnAccessGateLogout').addEventListener('click', doLogout);
 
     if ($('btnChangePassword')) {
       $('btnChangePassword').addEventListener('click', async () => {
@@ -3284,6 +3324,12 @@
       }
       user = await api.currentUser();
       if (user) {
+        /* Portal access can be paused per member. The server refuses such a
+           session; this screen explains it instead of bouncing to sign-in. */
+        if (user.permissions && user.permissions.login === false) {
+          if ($('accessGate')) $('accessGate').hidden = false;
+          return;
+        }
         showApp();
         await refreshAll();
         pollSyncState({ initOnly: true });

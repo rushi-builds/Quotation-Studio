@@ -5505,3 +5505,46 @@ html[data-theme="dark"] .sec-pw-rules li.ok::before { border-color: #4ade80; bac
 
 
 
+
+/* ---------------------------------------------------------------- access -- */
+/* "View only" sits beside the account chip so a read-only member knows why
+   the edit buttons are quiet, without a banner on every screen. */
+.ro-pill {
+  display: inline-flex; align-items: center; gap: 6px;
+  margin-right: 10px; padding: 4px 10px; border-radius: 999px;
+  font-size: 11px; font-weight: 700; letter-spacing: .03em;
+  color: #7a4a12; background: #fff3e2; border: 1px solid #f3d9b8;
+}
+.ro-pill::before {
+  content: ""; width: 6px; height: 6px; border-radius: 50%; background: #e08a1e;
+}
+[data-theme="dark"] .ro-pill,
+.dark .ro-pill {
+  color: #f6c98a; background: #33280b; border-color: #5a4713;
+}
+
+/* Paused portal access: the account is real, the dashboard is not open to it. */
+.access-gate {
+  position: fixed; inset: 0; z-index: 240;
+  display: grid; place-items: center; padding: 24px;
+  background: rgba(9, 18, 38, .55);
+}
+.access-gate[hidden] { display: none; }
+.access-card {
+  width: 100%; max-width: 420px; text-align: center;
+  background: var(--surface, #fff); color: var(--text, #172338);
+  border: 1px solid var(--line, #e6e9f0); border-radius: 20px;
+  padding: 30px 24px 24px;
+  box-shadow: 0 24px 60px rgba(9, 18, 38, .28);
+}
+.access-badge {
+  display: grid; place-items: center; width: 46px; height: 46px;
+  margin: 0 auto 14px; border-radius: 14px;
+  font-weight: 800; font-size: 20px; color: #8a5a00; background: #fff4d6;
+}
+.access-card h2 { margin: 0 0 8px; font-size: 20px; }
+.access-card p {
+  margin: 0 0 20px; font-size: 14px; line-height: 1.6;
+  color: var(--muted, #788397);
+}
+.access-card .btn { width: 100%; }

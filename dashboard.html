@@ -16,7 +16,7 @@
         document.documentElement.dataset.theme = t === "dark" ? "dark" : "light";
       })();
     </script>
-      <link rel="stylesheet" href="assets/css/dashboard.css?v=team-ui7" />
+      <link rel="stylesheet" href="assets/css/dashboard.css?v=team-ui8" />
       <link rel="stylesheet" href="assets/css/dashboard-pearl.css?v=workspace7-ai4" />
       <link rel="stylesheet" href="assets/css/quotation-library.css?v=library1" />
         <link rel="stylesheet" href="assets/css/quote-summary.css" />
@@ -199,6 +199,7 @@
               ></button>
               <div id="bellDrop" class="drop right"></div>
             </div>
+            <span id="chipReadOnly" class="ro-pill" hidden>View only</span>
             <button
               type="button"
               id="btnUserChip"
@@ -2352,7 +2353,7 @@
 
     <div id="toast" role="status"></div>
       <script src="assets/js/platform-api.js?v=team-ui9"></script>
-      <script src="assets/js/dashboard.js?v=team-ui10"></script>
+      <script src="assets/js/dashboard.js?v=team-ui11"></script>
       <script src="assets/js/dashboard-home.js?v=team-ui9"></script>
     <script src="assets/js/finance.js?v=finance-fixes1"></script>
     <script src="assets/js/equipment.js?v=workspace7-ai4"></script>
@@ -2375,5 +2376,13 @@
       <script src="assets/js/pulse/pulse-data.js"></script>
       <script src="assets/js/pulse/business-pulse.js"></script>
       <script src="assets/js/oauth-ui.js?v=oauth1"></script>
+    <div id="accessGate" class="access-gate" hidden>
+      <div class="access-card" role="alertdialog" aria-labelledby="accessGateTitle">
+        <span class="access-badge" aria-hidden="true">!</span>
+        <h2 id="accessGateTitle">Dashboard access is paused</h2>
+        <p>Your account exists, but an administrator has paused dashboard access for it. Ask your admin for access, then sign in again.</p>
+        <button type="button" class="btn btn-primary" id="btnAccessGateLogout">Log out</button>
+      </div>
+    </div>
 </body>
 </html>
