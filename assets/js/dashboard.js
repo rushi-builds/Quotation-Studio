@@ -5296,8 +5296,26 @@
 
     const deptSel = $('arsDesignerDept');
     if (deptSel) {
-      deptSel.innerHTML = depts.map((d) => '<option value="' + escapeHtml(d) + '">' + escapeHtml(d) + '</option>').join('');
+      deptSel.innerHTML = depts.map((d) => '<option value="' + escapeHtml(d) + '">' + escapeHtml(d) + '</option>').join('') +
+        '<option value="__new_dept__">+ Custom department...</option>';
       deptSel.value = arsSelectedDept;
+    }
+
+    const roleSel = $('arsDesignerRole');
+    if (roleSel) {
+      const basePresets = [
+        { id: 'admin', label: 'Admin' },
+        { id: 'manager', label: 'Manager' },
+        { id: 'sales', label: 'Editor' },
+        { id: 'viewer', label: 'Viewer' }
+      ];
+      const customRoles = rules.customRoles || [];
+      roleSel.innerHTML = ['<option value="">Apply a role preset...</option>']
+        .concat(basePresets.map((r) => '<option value="' + r.id + '">' + escapeHtml(r.label) + ' (built-in)</option>'))
+        .concat(customRoles.map((r) => '<option value="' + escapeHtml(r.id) + '">' + escapeHtml(r.label) + ' (custom)</option>'))
+        .concat(['<option value="__new_role__">+ Custom role...</option>'])
+        .join('');
+      roleSel.value = '';
     }
 
     const targetSel = $('arsDesignerTarget');
@@ -5362,7 +5380,14 @@
             '<input type="checkbox" class="ars-designer-cb" data-designer-key="' + escapeHtml(ctrl.key) + '"' + (checked ? ' checked' : '') + (locked ? ' disabled' : '') + '>' +
           '</div>' +
         '</label>';
-      }).join('');
+      }).join('') +
+        '<button type="button" id="arsAddControlCard" class="ars-switch-card ars-add-card">' +
+          '<span class="ars-add-plus">+</span>' +
+          '<span class="ars-switch-meta"><strong>Custom access</strong>' +
+          '<span class="muted micro">Add a control of your own</span></span>' +
+        '</button>';
+
+      $('arsAddControlCard')?.addEventListener('click', () => openArsInlineCreator('control'));
 
       grid.querySelectorAll('.ars-designer-cb').forEach((cb) => {
         cb.addEventListener('change', () => {
@@ -5417,6 +5442,29 @@
     }
   }
 
+  function applyArsRolePreset(roleId) {
+    if (!arsPayload || !roleId) return;
+    const rules = arsPayload.rules || {};
+    const roleDefaults = arsPayload.roleDefaults || {};
+    let preset = null;
+    let label = '';
+    if (roleDefaults[roleId]) {
+      preset = roleDefaults[roleId];
+      label = roleId === 'sales' ? 'Editor' : roleId.charAt(0).toUpperCase() + roleId.slice(1);
+    } else {
+      const cr = (rules.customRoles || []).find((r) => r.id === roleId);
+      if (cr) {
+        preset = Object.assign({}, roleDefaults[cr.baseRole] || roleDefaults.sales || {}, cr.permissions || {});
+        label = cr.label;
+      }
+    }
+    if (!preset) { toast('Role preset not found', 'err'); return; }
+    arsDesignerDraft = Object.assign({}, arsDesignerDraft || {}, preset);
+    renderArsDesigner();
+    if ($('arsDesignerMsg')) $('arsDesignerMsg').textContent = 'Loaded "' + label + '" preset - review the switches, then Save scoped policy.';
+    toast('Loaded ' + label + ' preset', 'ok');
+  }
+
   function openArsInlineCreator(mode) {
     const box = $('arsInlineCreator');
     if (!box) return;
@@ -5457,11 +5505,13 @@
         const name = ($('arsNewRoleName')?.value || '').trim();
         if (!name) { toast('Enter a role preset name', 'err'); return; }
         try {
-          const res = await api.saveArsCustomRole({ action: 'add', name, permissions: arsDesignerDraft || {} });
+          const res = await api.saveArsCustomRole({ action: 'add', name, baseRole: 'sales', permissions: arsDesignerDraft || {} });
           if (res && res.rules) arsPayload.rules = res.rules;
           if (res && res.version) arsPayload.version = res.version;
           box.hidden = true; arsInlineMode = null;
           renderArsPanel();
+          const added = ((arsPayload.rules && arsPayload.rules.customRoles) || []).find((r) => r.label === name);
+          if (added) applyArsRolePreset(added.id);
           toast('Role preset saved: ' + name, 'ok');
         } catch (err) { toast(err.message || 'Could not save role preset', 'err'); }
       });
@@ -5637,10 +5687,22 @@
     });
     $('btnArsRefresh')?.addEventListener('click', refreshArsPanel);
     $('arsDesignerDept')?.addEventListener('change', (ev) => {
+      if (ev.target.value === '__new_dept__') {
+        ev.target.value = arsSelectedDept || '';
+        openArsInlineCreator('dept');
+        return;
+      }
       arsSelectedDept = ev.target.value;
       arsSelectedTarget = '__dept__';
       arsDesignerDraft = null;
       renderArsDesigner();
+    });
+    $('arsDesignerRole')?.addEventListener('change', (ev) => {
+      const val = ev.target.value;
+      ev.target.value = '';
+      if (val === '__new_role__') { openArsInlineCreator('role'); return; }
+      if (!val) return;
+      applyArsRolePreset(val);
     });
     $('arsDesignerTarget')?.addEventListener('change', (ev) => {
       arsSelectedTarget = ev.target.value || '__dept__';

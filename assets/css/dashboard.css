@@ -5451,6 +5451,24 @@ html[data-theme="dark"] .sec-pw-rules li.ok::before { border-color: #4ade80; bac
   gap: 6px;
   flex-shrink: 0;
 }
+.ars-switch-card.ars-add-card {
+  justify-content: center;
+  gap: 6px;
+  border-style: dashed;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  text-align: left;
+}
+.ars-switch-card.ars-add-card:hover {
+  border-color: color-mix(in srgb, #2563eb 45%, var(--line));
+  color: var(--text);
+}
+.ars-add-plus {
+  font-size: 16px;
+  line-height: 1;
+  font-weight: 700;
+}
 .ars-ctrl-del {
   background: transparent;
   border: 0;

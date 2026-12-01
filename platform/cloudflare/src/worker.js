@@ -648,7 +648,7 @@ function normalizeCustomDepts(list) {
   }
   return out;
 }
-function normalizeCustomRoles(list) {
+function normalizeCustomRoles(list, customControls) {
   if (!Array.isArray(list)) return [];
   const reserved = new Set(['admin', 'owner', 'manager', 'sales', 'editor', 'production', 'site_engineer', 'viewer', 'custom']);
   const seen = new Set();
@@ -661,7 +661,13 @@ function normalizeCustomRoles(list) {
     if (!rawId || reserved.has(rawId) || seen.has(rawId)) continue;
     seen.add(rawId);
     const baseRole = ['manager', 'sales', 'viewer'].includes(String(item.baseRole || '').toLowerCase()) ? String(item.baseRole).toLowerCase() : 'sales';
-    out.push({ id: rawId, label, baseRole, description: String(item.description || '').trim().slice(0, 140) });
+    out.push({
+      id: rawId,
+      label,
+      baseRole,
+      permissions: cleanArsRuleMap(item.permissions, customControls),
+      description: String(item.description || '').trim().slice(0, 140)
+    });
     if (out.length >= 20) break;
   }
   return out;
@@ -694,7 +700,7 @@ function normalizeArsRules(raw) {
   const src = raw && typeof raw === 'object' ? raw : {};
   const customControls = normalizeCustomControls(src.customControls);
   const customDepts = normalizeCustomDepts(src.customDepts);
-  const customRoles = normalizeCustomRoles(src.customRoles);
+  const customRoles = normalizeCustomRoles(src.customRoles, customControls);
   const departments = {};
   const srcDepts = src.departments && typeof src.departments === 'object' ? src.departments : {};
   for (const [k, v] of Object.entries(srcDepts)) {
