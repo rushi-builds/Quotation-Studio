@@ -20,7 +20,7 @@
 <link rel="stylesheet" href="assets/css/app.css?v=cover-v83">
 <link rel="stylesheet" href="assets/css/bess.css">
 <link rel="stylesheet" href="assets/css/experience.css?v=power-scope-warranty3">
-<link rel="stylesheet" href="assets/css/control-panel.css?v=start-first-fold2">
+<link rel="stylesheet" href="assets/css/control-panel.css?v=start-first-fold3">
 <link rel="stylesheet" href="assets/css/studio-assistant.css?v=knowledge3">
 <link rel="stylesheet" href="assets/css/document-studio.css?v=document-studio9">
 <link rel="stylesheet" href="assets/css/proposal-review.css?v=review-live-items1">
@@ -30,6 +30,42 @@
 <link rel="stylesheet" href="assets/css/proposal-polish.css?v=solution-footer2">
 <link rel="stylesheet" href="assets/css/proposal-v2.css?v=pv2-7">
 <link rel="stylesheet" href="assets/css/workspace-start.css?v=workspace-firstfold3">
+<style id="qsStudioCriticalShell">
+.app{display:flex;min-height:100vh;}
+.form-panel{position:relative;box-sizing:border-box;}
+#studioCloudBar{display:flex;align-items:center;height:36px;min-height:36px;max-height:36px;margin:0 0 12px;padding:4px 8px;box-sizing:border-box;overflow:hidden;}
+@keyframes qsStudioFallbackShow{to{opacity:1;visibility:visible;pointer-events:auto;}}
+@keyframes qsStudioSkeletonHide{to{opacity:0;visibility:hidden;}}
+@keyframes qsStudioShimmer{0%{background-position:100% 0;}100%{background-position:0 0;}}
+@media(min-width:1101px){
+  .form-panel{width:438px;flex-shrink:0;padding:22px 22px 0;background:#f6f8fb;border-right:1px solid #dce3ec;gap:0;}
+}
+@media(max-width:1100px){
+  .app{flex-direction:column;}
+  .form-panel{width:100%;height:auto;padding:14px 16px 18px;background:#f7f9fc;}
+}
+.form-panel:not(.studio-ready) #quoteForm,
+.form-panel:not(.studio-ready) .form-actions,
+.form-panel[data-cloud-opening="1"] #quoteForm,
+.form-panel[data-cloud-opening="1"] .studio-overview-bar,
+.form-panel[data-cloud-opening="1"] #formMode,
+.form-panel[data-cloud-opening="1"] .studio-search,
+.form-panel[data-cloud-opening="1"] .qrw-launch,
+.form-panel[data-cloud-opening="1"] .form-actions{
+  opacity:0;visibility:hidden;pointer-events:none;
+  animation:qsStudioFallbackShow 0s linear 2.2s forwards;
+}
+.form-panel:not(.studio-ready)::after,
+.form-panel[data-cloud-opening="1"]::after{
+  content:'';position:absolute;left:22px;right:22px;top:198px;height:356px;border-radius:13px;pointer-events:none;z-index:5;
+  background:
+    linear-gradient(90deg,rgba(226,232,240,.55) 25%,rgba(241,245,249,.95) 50%,rgba(226,232,240,.55) 75%) 0 0/220% 108px no-repeat,
+    linear-gradient(90deg,rgba(226,232,240,.5) 25%,rgba(241,245,249,.9) 50%,rgba(226,232,240,.5) 75%) 0 124px/220% 42px no-repeat,
+    linear-gradient(90deg,rgba(226,232,240,.45) 25%,rgba(241,245,249,.88) 50%,rgba(226,232,240,.45) 75%) 0 180px/220% 80px no-repeat,
+    linear-gradient(90deg,rgba(226,232,240,.45) 25%,rgba(241,245,249,.88) 50%,rgba(226,232,240,.45) 75%) 0 272px/220% 80px no-repeat;
+  animation:qsStudioShimmer 1.2s ease-in-out infinite,qsStudioSkeletonHide 0s linear 2.2s forwards;
+}
+</style>
 </head>
 <body>
 <div class="app">
@@ -45,10 +81,10 @@
     <div class="app-sub"><span>Build with confidence. Every detail, connected.</span> <button type="button" class="catalogue-status-link" id="catalogueStatusLink" data-state="unknown" aria-label="Open Excel catalogue sync"><span class="catalogue-label">Excel workbook</span><span id="catalogueHeaderStatus">Not verified</span><span class="catalogue-go" aria-hidden="true">↗</span></button></div>
     </div>
 
-    <div class="studio-cloud-bar" id="studioCloudBar" hidden>
+    <div class="studio-cloud-bar" id="studioCloudBar">
       <a class="cloud-dash-link" href="dashboard.html" title="Staff dashboard">Dashboard</a>
       <span class="cloud-chip" id="cloudChip" data-state="off">Browser only</span>
-      <a class="cloud-dash-link cloud-drive-link" id="studioDriveFolderLink" href="https://drive.google.com/drive/folders/18_whN5mLdMVXkxyA03WHxXQBACVn2006?usp=sharing" target="_blank" rel="noopener noreferrer" title="All quotations auto-save to Google Drive without duplicates">Proposals Drive ↗</a>
+      <a class="cloud-dash-link cloud-drive-link" id="studioDriveFolderLink" href="https://drive.google.com/drive/folders/18_whN5mLdMVXkxyA03WHxXQBACVn2006?usp=sharing" target="_blank" rel="noopener noreferrer" title="All quotations auto-save to Google Drive without duplicates">Drive ↗</a>
       <button type="button" class="link-btn" id="cloudSaveBtn" hidden title="Save this proposal to your cloud workspace">Save to cloud</button>
     </div>
 

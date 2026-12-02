@@ -495,3 +495,15 @@ form.qs-mode-essentials #advancedWrap [data-adv]{display:block !important;}
 .qs-dd-badge{font-size:10px;font-weight:600;padding:2px 7px;border-radius:999px;background:var(--dd-badge);color:#475569;}
 .qs-dd-item.is-selected .qs-dd-badge{background:var(--dd-badge-sel);color:var(--dd-ink);}
 .qs-dd-check{flex:none;font-size:12px;font-weight:700;color:var(--dd-ink);min-width:14px;text-align:center;}
+
+/* Zero-shift first-paint geometry for header subtitle and cloud bar */
+.form-panel .studio-heading .app-sub{display:flex;flex-direction:column;align-items:flex-start;gap:4px;min-height:36px;line-height:1.35;}
+.form-panel .studio-heading .catalogue-status-link{display:inline-flex;align-items:center;gap:5px;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis;}
+.form-panel .studio-cloud-bar,.form-panel.studio-ready .studio-cloud-bar{display:flex;align-items:center;flex-wrap:nowrap;gap:6px;height:36px;min-height:36px;max-height:36px;margin:0 0 12px;padding:4px 8px;box-sizing:border-box;overflow:hidden;}
+.form-panel .studio-cloud-bar[hidden]{display:none!important;}
+.form-panel .studio-cloud-bar .cloud-dash-link,.form-panel .studio-cloud-bar .cloud-chip,.form-panel .studio-cloud-bar .link-btn{white-space:nowrap;flex-shrink:0;line-height:1.2;}
+.form-panel .studio-cloud-bar .cloud-chip{flex:0 1 auto;min-width:0;max-width:136px;overflow:hidden;text-overflow:ellipsis;}
+.form-panel .studio-cloud-bar .cloud-drive-link{display:inline-flex;align-items:center;gap:4px;font-weight:600;color:#1e6b52;background:#e7f6f0;padding:4px 8px;border-radius:999px;border:1px solid #bce4d4;text-decoration:none;font-size:10.5px;}
+.form-panel .studio-cloud-bar .cloud-drive-link:hover{background:#d7efe6;color:#14523e;}
+.form-panel .studio-cloud-bar #cloudSaveBtn{margin-left:auto;padding:4px 8px;font-size:10.5px;}
+

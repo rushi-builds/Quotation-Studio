@@ -639,7 +639,13 @@
     if ($('advContainer')?.children.length) window.Editor.build();
   }
 
+  function clearCloudOpeningHold() {
+    const fp = document.querySelector('.form-panel');
+    if (fp && fp.dataset.cloudOpening) delete fp.dataset.cloudOpening;
+  }
+
   function reloadActiveIntoStudio() {
+    clearCloudOpeningHold();
     loadActiveIntoUI();
     if (!window.__qsBooted) return;
     const activeId = window.Proposals.activeId && window.Proposals.activeId();
@@ -1283,7 +1289,11 @@
     let mappedLocalForCloud = null;
     if (openingCloud) {
       try {
-        const cmap = JSON.parse(localStorage.getItem('qs.cloudMap.v1') || '{}') || {};
+        const cmap = Object.assign(
+          {},
+          JSON.parse(localStorage.getItem('qs.cloudMap.v1') || '{}') || {},
+          JSON.parse(localStorage.getItem('qstudio.cloudMap') || '{}') || {}
+        );
         const hit = Object.keys(cmap).find((lid) => cmap[lid] === requestedCloudId);
         if (hit && window.Proposals.get(hit)) mappedLocalForCloud = hit;
       } catch (_) {}
@@ -1331,6 +1341,58 @@
         try { sessionStorage.removeItem('qstudio.tabActiveId'); } catch (_) {}
         try { localStorage.removeItem('qstudio.activeId'); } catch (_) {}
         resetFormToPristineDefaults();
+        let seededFromDashboard = false;
+        try {
+          const rawSeed = sessionStorage.getItem('qs.cloudOpenSeed');
+          if (rawSeed) {
+            sessionStorage.removeItem('qs.cloudOpenSeed');
+            const seed = JSON.parse(rawSeed);
+            if (seed && seed.id === requestedCloudId && seed.form && typeof seed.form === 'object') {
+              const seedForm = Object.assign({}, pristine || {});
+              try {
+                const rawCo = localStorage.getItem(COMPANY_KEY);
+                const co = rawCo ? JSON.parse(rawCo) : null;
+                if (co && typeof co === 'object' && !Array.isArray(co)) Object.assign(seedForm, co);
+              } catch (_) {}
+              Object.assign(seedForm, {
+                custName: '',
+                custAddress: '',
+                custPhone: '',
+                custEmail: '',
+                shareUrl: '',
+                propDate: today(),
+                propVersion: '1.0'
+              }, seed.form);
+              if (!seedForm.propRef && seed.ref) seedForm.propRef = seed.ref;
+              window.StateStore.applyForm(seedForm);
+              seededFromDashboard = true;
+            }
+          }
+        } catch (_) {}
+        if (!seededFromDashboard) {
+          const fp = document.querySelector('.form-panel');
+          if (fp) {
+            fp.dataset.cloudOpening = '1';
+            const started = Date.now();
+            const pollHold = setInterval(() => {
+              if (!fp.dataset.cloudOpening) { clearInterval(pollHold); return; }
+              const chipTxt = ($('cloudChip') && $('cloudChip').textContent) || '';
+              const statusTxt = ($('statusMsg') && $('statusMsg').textContent) || '';
+              const activeLoc = window.Proposals?.activeId?.();
+              const linked = activeLoc && window.CloudBridge?.cloudIdFor?.(activeLoc) === requestedCloudId;
+              if (
+                linked ||
+                chipTxt === 'Sign in on Dashboard' ||
+                chipTxt === 'Cloud error' ||
+                statusTxt.indexOf('Sign in on the Dashboard') !== -1 ||
+                Date.now() - started > 1800
+              ) {
+                clearCloudOpeningHold();
+                clearInterval(pollHold);
+              }
+            }, 40);
+          }
+        }
       }
     } else {
       if (!hadLocalProposals && window.Proposals.active()?.autoAssignedRef) window.__qsFreshLocalId = window.Proposals.activeId();
@@ -1451,7 +1513,7 @@
     setTimeout(refreshDriveFolderLink, 450);
     buildNav();
     fitPages();
-    if (window.Proposals.active() || !openingCloud) saveNow(); /* Do not create an unrelated draft during cloud loading. */
+    if (!openingCloud) saveNow(); /* Do not create an unrelated draft or dirty clean cloud cache during cloud loading. */
     document.addEventListener('qs:rendered', buildNav);
 
     if (autoDownloadDrive && requestedCloudId) {
