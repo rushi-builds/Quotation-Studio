@@ -289,16 +289,35 @@ async function runLocalAndBrowserSuite() {
     await page.waitForTimeout(200);
     assert.match(await page.locator('#finOsRoot').textContent(), /34,500/);
 
-    // Switch back to Overview & capture full 1440x900 screenshot
+    // Switch back to Overview & verify distinct Accounting Suite UI (no cloned CRM solid KPIs)
     await page.click('[data-fin-tab="overview"]');
     await page.waitForTimeout(150);
-    await page.screenshot({ path: '/tmp/fin-overview-1440.png', animations: 'disabled' });
+    assert.equal(await page.locator('#panel-finance .crm-solid-kpi').count(), 0, 'Finance uses dedicated Accounting Suite UI, not cloned CRM solid KPI cards');
+    assert.equal(await page.locator('#panel-finance .fin-books-top-grid .fin-ledger-card').count(), 3, 'Renders 3 Zoho-Books-style Accounting Ledger panels');
+    assert.equal(await page.locator('#panel-finance .fin-ledger-table').isVisible(), true, 'Renders Voucher Daybook & GST Register table');
+    await page.screenshot({ path: '/tmp/fin-overview-1440.png', fullPage: true, animations: 'disabled' });
 
     // Open KTM Executive Financial & GST Summary Report
-    await page.click('.crm-hero-actions [data-fin-open-report="executive"]');
+    await page.click('.fin-acct-cmd [data-fin-open-report="executive"]');
     await page.waitForSelector('#finPrintDialog[open]');
     await page.screenshot({ path: '/tmp/fin-ktm-exec-report.png', animations: 'disabled' });
     await page.click('#finPrintCloseBtn');
+
+    // Verify Sales & CRM hides old legacy duplicate Pulse section & displays native Calendar + Portal Signals
+    await page.click('#navSales');
+    await page.waitForSelector('#panel-sales.on #crmCalendarSection');
+    assert.equal(await page.locator('#panel-sales > .pulse-solar-hero').isVisible(), false, 'Legacy duplicate Pulse hero hidden');
+    assert.equal(await page.locator('#panel-sales > #biBody').isVisible(), false, 'Legacy duplicate Pulse body hidden');
+    assert.equal(await page.locator('#crmCalendarSection .crm-cal-card').isVisible(), true, 'Native Sales & Follow-up Calendar visible');
+    const monthBefore = await page.locator('#crmCalendarSection .crm-cal-month-lbl').textContent();
+    await page.click('#crmCalendarSection [data-crm-cal-step="1"]');
+    assert.notEqual(await page.locator('#crmCalendarSection .crm-cal-month-lbl').textContent(), monthBefore, 'Calendar month navigation works');
+    await page.click('#crmCalendarSection [data-crm-cal-today="1"]');
+    await page.locator('#crmCalendarSection').scrollIntoViewIfNeeded();
+    await page.screenshot({ path: '/tmp/sales-calendar-1440.png', animations: 'disabled' });
+    await page.screenshot({ path: '/tmp/sales-full-1440.png', fullPage: true, animations: 'disabled' });
+    await page.click('#navFinance');
+    await page.waitForSelector('#panel-finance.on');
 
     // Responsive checks across 1440x900, 1568x710 (including all 8 sidebar items fitting!) & 390x844
     for (const vp of [{ width: 1440, height: 900 }, { width: 1568, height: 710 }, { width: 390, height: 844 }]) {
