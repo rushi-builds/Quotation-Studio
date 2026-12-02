@@ -10196,6 +10196,37 @@ html[data-theme="dark"] .qs-insights .qs-sample.is-live {
   }
 }
 
+/* Quick Quotation Summary — 5-card KPI strip with Payback Period */
+#qsInsights .qs-kpis {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+#qsInsights .qs-kpi--payback {
+  background: linear-gradient(145deg, rgba(16, 185, 129, 0.09), rgba(20, 184, 166, 0.04));
+  border-color: rgba(16, 185, 129, 0.28);
+}
+#qsInsights .qs-kpi--payback strong {
+  color: #0d9488;
+}
+html[data-theme="dark"] #qsInsights .qs-kpi--payback strong {
+  color: #34d399;
+}
+@media (max-width: 1040px) {
+  #qsInsights .qs-kpis {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (max-width: 680px) {
+  #qsInsights .qs-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 480px) {
+  #qsInsights .qs-kpis {
+    grid-template-columns: 1fr;
+  }
+}
+
+
 
 
 

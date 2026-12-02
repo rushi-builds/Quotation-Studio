@@ -687,6 +687,18 @@ CREATE TABLE IF NOT EXISTS fin_expenses (
 );
 CREATE INDEX IF NOT EXISTS idx_fin_expenses_date ON fin_expenses(expense_date);
 
+CREATE TABLE IF NOT EXISTS proposal_drive_files (
+  proposal_id     TEXT PRIMARY KEY,
+  drive_file_id   TEXT NOT NULL,
+  drive_folder_id TEXT NOT NULL,
+  file_name       TEXT NOT NULL,
+  web_view_link   TEXT NOT NULL DEFAULT '',
+  sha256          TEXT NOT NULL DEFAULT '',
+  synced_at       TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_proposal_drive_folder ON proposal_drive_files(drive_folder_id);
+
+
 
 
 

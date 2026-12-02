@@ -48,6 +48,228 @@
   }
   window.__qsStudioToast = studioToast;
 
+  /* ---------- Proposal PDF filename + Google Drive Non-Duplicate Auto-Sync ---------- */
+  function formatIstDateDDMMYYYY(dateInput) {
+    const d = dateInput ? new Date(dateInput) : new Date();
+    const valid = Number.isFinite(d.getTime()) ? d : new Date();
+    try {
+      const parts = new Intl.DateTimeFormat('en-GB', {
+        timeZone: 'Asia/Kolkata',
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric'
+      }).formatToParts(valid);
+      const dd = (parts.find((p) => p.type === 'day') || {}).value || '01';
+      const mm = (parts.find((p) => p.type === 'month') || {}).value || '01';
+      const yyyy = (parts.find((p) => p.type === 'year') || {}).value || '2026';
+      return dd + '-' + mm + '-' + yyyy;
+    } catch (_) {
+      const ist = new Date(valid.getTime() + 330 * 60 * 1000);
+      return [
+        String(ist.getUTCDate()).padStart(2, '0'),
+        String(ist.getUTCMonth() + 1).padStart(2, '0'),
+        String(ist.getUTCFullYear())
+      ].join('-');
+    }
+  }
+
+  function cleanPdfPart(raw, fallback, maxLen) {
+    const cleaned = String(raw || '')
+      .replace(/[\/\\:*?"<>|_]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .replace(/^[.\s-]+|[.\s-]+$/g, '')
+      .slice(0, maxLen || 48)
+      .trim();
+    return cleaned || fallback;
+  }
+
+  function extractPdfLocationPart(raw) {
+    const src = String(raw || '')
+      .replace(/\b\d{6}\b/g, ' ')
+      .replace(/[\/\\:*?"<>|_]+/g, ' ')
+      .trim();
+    if (!src) return 'Location NA';
+    const chunks = src.split(/[,;\n]+/).map((x) => x.replace(/\s+/g, ' ').trim()).filter(Boolean);
+    let picked = src;
+    if (chunks.length >= 2) {
+      const filtered = chunks.filter((c) => !/^(india|maharashtra|gujarat|karnataka|rajasthan|mp|up)$/i.test(c));
+      const use = filtered.length ? filtered.slice(-2) : chunks.slice(-2);
+      picked = use.join(' ');
+    }
+    return cleanPdfPart(picked, 'Location NA', 40);
+  }
+
+  function buildProposalPdfFileName(stateObj) {
+    const s = stateObj && typeof stateObj === 'object' ? stateObj : (window.StateStore?.collectForm?.() || {});
+    const cust = cleanPdfPart(s.custName, 'Untitled Customer', 48);
+    const loc = extractPdfLocationPart(s.custAddress || s.siteGeoName || '');
+    const n = Number(String(s.capacity ?? '').replace(/[^0-9.]/g, ''));
+    const kw = (Number.isFinite(n) && n > 0 ? String(Math.round(n * 100) / 100) : '0') + 'kW';
+    const dt = formatIstDateDDMMYYYY();
+    return cust + '_' + loc + '_' + kw + '_' + dt + '.pdf';
+  }
+  window.__qsBuildProposalPdfFileName = buildProposalPdfFileName;
+
+  const driveSyncContext = {
+    suppressBrowserDownload: false,
+    forceCanonicalName: false,
+    explicitCloudId: '',
+    lastPromise: null,
+    autoSaveBusy: false
+  };
+
+  async function refreshDriveFolderLink() {
+    const api = window.PlatformAPI;
+    const linkEl = $('studioDriveFolderLink');
+    if (!api || !api.proposalsDriveConfig || !linkEl) return null;
+    try {
+      const ok = await api.isAvailable();
+      if (!ok) return null;
+      const user = await api.currentUser();
+      if (!user) return null;
+      const cfg = await api.proposalsDriveConfig();
+      if (cfg && cfg.folderUrl) linkEl.href = cfg.folderUrl;
+      return cfg;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  async function uploadProposalPdfToDrive(pdfBlob, fileName, explicitCloudId) {
+    const api = window.PlatformAPI;
+    if (!api || !api.syncProposalToDrive || !pdfBlob) return { ok: false, synced: false, reason: 'UNAVAILABLE' };
+    try {
+      const avail = await api.isAvailable();
+      if (!avail) return { ok: false, synced: false, reason: 'OFFLINE' };
+      const user = await api.currentUser();
+      if (!user) return { ok: false, synced: false, reason: 'UNAUTHENTICATED' };
+      let cloudId = explicitCloudId || (window.CloudBridge?.cloudIdFor?.(window.Proposals?.activeId?.()) || '');
+      if (!cloudId && window.CloudBridge?.saveCurrentToCloud) {
+        const saved = await window.CloudBridge.saveCurrentToCloud({ quiet: true });
+        if (saved && saved.id) cloudId = saved.id;
+      }
+      if (!cloudId) return { ok: false, synced: false, reason: 'NO_CLOUD_ID' };
+      const res = await api.syncProposalToDrive(cloudId, pdfBlob, {
+        fileName,
+        date: formatIstDateDDMMYYYY()
+      });
+      if (res && res.folderUrl && $('studioDriveFolderLink')) {
+        $('studioDriveFolderLink').href = res.folderUrl;
+      }
+      if (res && res.synced && !driveSyncContext.suppressBrowserDownload) {
+        studioToast('Synced to Google Drive · ' + (res.fileName || fileName), 'ok');
+      }
+      return res || { ok: false, synced: false };
+    } catch (err) {
+      return { ok: false, synced: false, error: err && err.message ? err.message : 'Drive sync failed' };
+    }
+  }
+
+  function wrapPdfInstanceSave(inst) {
+    if (!inst || typeof inst.save !== 'function' || inst.__qsDriveInstanceWrapped) return inst;
+    const origSave = inst.save.bind(inst);
+    inst.save = function patchedInstanceSave(defaultName) {
+      const stateSnapshot = (window.Render && window.Render.lastState) || (window.StateStore && window.StateStore.collectForm && window.StateStore.collectForm()) || {};
+      const canonicalFileName = buildProposalPdfFileName(stateSnapshot);
+      const hasSession = Boolean(window.PlatformAPI && (
+        (typeof window.PlatformAPI.getSessionToken === 'function' && window.PlatformAPI.getSessionToken()) ||
+        (typeof window.PlatformAPI.getStoredToken === 'function' && window.PlatformAPI.getStoredToken())
+      ));
+      const isFullProposal = !defaultName || /^Proposal_/i.test(String(defaultName));
+      const downloadName = (isFullProposal && (hasSession || driveSyncContext.forceCanonicalName))
+        ? canonicalFileName
+        : (defaultName || canonicalFileName);
+      let pdfBlob = null;
+      try { if (typeof inst.output === 'function') pdfBlob = inst.output('blob'); } catch (_) { pdfBlob = null; }
+      let ret;
+      if (!driveSyncContext.suppressBrowserDownload) {
+        ret = origSave(downloadName);
+      }
+      if (pdfBlob && (isFullProposal || driveSyncContext.explicitCloudId)) {
+        const targetCloud = driveSyncContext.explicitCloudId || '';
+        driveSyncContext.lastPromise = uploadProposalPdfToDrive(pdfBlob, canonicalFileName, targetCloud);
+      }
+      return ret;
+    };
+    inst.__qsDriveInstanceWrapped = true;
+    return inst;
+  }
+
+  function wrapJsPdfNamespace(ns) {
+    if (!ns || (typeof ns !== 'object' && typeof ns !== 'function') || ns.__qsNamespaceWrapped) return ns;
+    if (typeof ns.jsPDF === 'function' && !ns.jsPDF.__qsProxyWrapped) {
+      const OrigJsPDF = ns.jsPDF;
+      const ProxiedJsPDF = new Proxy(OrigJsPDF, {
+        construct(Target, args, newTarget) {
+          const inst = Reflect.construct(Target, args, newTarget);
+          return wrapPdfInstanceSave(inst);
+        },
+        apply(Target, thisArg, args) {
+          const inst = Reflect.apply(Target, thisArg, args);
+          return wrapPdfInstanceSave(inst);
+        }
+      });
+      ProxiedJsPDF.__qsProxyWrapped = true;
+      try { ns.jsPDF = ProxiedJsPDF; } catch (_) {}
+    }
+    try { ns.__qsNamespaceWrapped = true; } catch (_) {}
+    return ns;
+  }
+
+  let jsPdfPropInstalled = false;
+  function installJsPdfDriveHook() {
+    if (window.jspdf) wrapJsPdfNamespace(window.jspdf);
+    if (jsPdfPropInstalled) return;
+    try {
+      const desc = Object.getOwnPropertyDescriptor(window, 'jspdf');
+      if (desc && desc.configurable === false) return;
+      let currentVal = window.jspdf ? wrapJsPdfNamespace(window.jspdf) : undefined;
+      Object.defineProperty(window, 'jspdf', {
+        configurable: true,
+        enumerable: true,
+        get() {
+          return currentVal;
+        },
+        set(nextVal) {
+          currentVal = nextVal ? wrapJsPdfNamespace(nextVal) : nextVal;
+        }
+      });
+      jsPdfPropInstalled = true;
+    } catch (_) {}
+  }
+
+  async function syncSavedQuotationPdfToDrive() {
+    if (driveSyncContext.autoSaveBusy) return;
+    if (new URLSearchParams(location.search).get('autoDownloadDrive') === '1') return;
+    const dlBtn = $('downloadBtn');
+    if (dlBtn && dlBtn.disabled) return;
+    const cfg = await refreshDriveFolderLink();
+    if (!cfg || cfg.autoSync === false || (!cfg.serviceAccountConfigured && !cfg.relayConfigured)) return;
+    const activeLocal = window.Proposals?.activeId?.();
+    const cloudId = window.CloudBridge?.cloudIdFor?.(activeLocal);
+    if (!cloudId || !window.Exporter || typeof window.Exporter.exportPdf !== 'function') return;
+    driveSyncContext.autoSaveBusy = true;
+    setTimeout(async () => {
+      try {
+        if ($('downloadBtn') && $('downloadBtn').disabled) return;
+        installJsPdfDriveHook();
+        driveSyncContext.suppressBrowserDownload = true;
+        driveSyncContext.explicitCloudId = cloudId;
+        driveSyncContext.lastPromise = null;
+        await window.Exporter.exportPdf(() => {}, { format: ($('pdfFormat') && $('pdfFormat').value) || 'full' });
+        const syncRes = driveSyncContext.lastPromise ? await driveSyncContext.lastPromise : null;
+        if (syncRes && syncRes.synced) {
+          studioToast('Saved to cloud & Google Drive · ' + (syncRes.fileName || ''), 'ok');
+        }
+      } catch (_) {
+      } finally {
+        driveSyncContext.suppressBrowserDownload = false;
+        driveSyncContext.explicitCloudId = '';
+        driveSyncContext.autoSaveBusy = false;
+      }
+    }, 300);
+  }
+
   function wireCloudSaveToast() {
     const btn = $('cloudSaveBtn');
     if (!btn || btn.dataset.toastWired) return;
@@ -68,6 +290,7 @@
         studioToast(statusText || (chip && chip.textContent) || 'Could not save to cloud', 'error');
       } else if (state === 'on' || state === 'sync') {
         studioToast(statusText || 'Saved to cloud', 'ok');
+        if (state === 'on') syncSavedQuotationPdfToDrive();
       }
     };
     const mo = new MutationObserver(() => {
@@ -110,7 +333,7 @@
   }
   window.__qsScheduleSave = scheduleSave; /* used by the Advanced Edit panel */
   window.__qsSaveNow = saveNow;           /* used by harnesses / before navigation */
-  window.__qsLoadActive = loadActiveIntoUI; /* cloud bridge: reload the active proposal into the UI (fresh opens included) */
+  window.__qsLoadActive = reloadActiveIntoStudio; /* cloud bridge: reload active proposal + re-render Studio cleanly on first open */
 
   /* ---------- system options (Good / Better / Best) ---------- */
   const OPTION_FIELDS = ['capacity', 'genFactor', 'moduleMake', 'moduleModel', 'moduleWattage', 'moduleTech',
@@ -317,11 +540,56 @@
     }
   }
 
+  function resetFormToPristineDefaults() {
+    document.querySelectorAll('[data-equipment-custom]').forEach((inp) => { inp.value = ''; });
+    const cleanBase = Object.assign({}, pristine || {}, window.StateStore.DEFAULTS, {
+      custName: '',
+      custAddress: '',
+      custPhone: '',
+      custEmail: '',
+      shareUrl: '',
+      siteGeoName: '',
+      siteGeoLat: '',
+      siteGeoLng: '',
+      nasaGhi: '',
+      nasaWind: '',
+      nasaElevation: '',
+      nasaWindowStart: '',
+      nasaWindowEnd: '',
+      nasaSource: '',
+      propDate: today()
+    });
+    window.StateStore.applyForm(cleanBase);
+    window.__qsOptions = [];
+    restoreObject(CONTENT, templateContent);
+    restoreObject(PROJECT_IMAGES, templateProjectImages);
+    window.__qsPageImages = {};
+    Object.entries(templatePageImages).forEach(([id, src]) => {
+      if ($(id)) $(id).src = src;
+    });
+    window.CustomArt?.sync();
+    window.EquipmentStore?.refreshSelects?.();
+    renderOptionsUI();
+  }
+
   function loadActiveIntoUI() {
     const blob = window.Proposals.active();
     if (!blob) return;
-    window.StateStore.applyForm(Object.assign({}, window.StateStore.DEFAULTS, blob.form || {}));
-    if (blob.form && !blob.form.propDate) $('propDate').value = today();
+    document.querySelectorAll('[data-equipment-custom]').forEach((inp) => { inp.value = ''; });
+    const cleanDefaults = Object.assign({}, pristine || {}, window.StateStore.DEFAULTS, {
+      shareUrl: '',
+      siteGeoName: '',
+      siteGeoLat: '',
+      siteGeoLng: '',
+      nasaGhi: '',
+      nasaWind: '',
+      nasaElevation: '',
+      nasaWindowStart: '',
+      nasaWindowEnd: '',
+      nasaSource: ''
+    });
+    window.StateStore.applyForm(Object.assign(cleanDefaults, blob.form || {}));
+    if (!blob.form || !blob.form.propDate) $('propDate').value = today();
     window.__qsOptions = Array.isArray(blob.options) ? blob.options : [];
     // Every proposal starts from canonical defaults, never the previous user's
     // in-memory edits. Partial/legacy proposals get only their own overrides.
@@ -369,6 +637,25 @@
     renderOptionsUI();
     // Rebind editor closures to the newly loaded proposal's content objects.
     if ($('advContainer')?.children.length) window.Editor.build();
+  }
+
+  function reloadActiveIntoStudio() {
+    loadActiveIntoUI();
+    if (!window.__qsBooted) return;
+    const activeId = window.Proposals.activeId && window.Proposals.activeId();
+    if (activeId && window.WorkspacePrefs) {
+      try { window.WorkspacePrefs.setLast(activeId); } catch (_) {}
+    }
+    if (window.Render && typeof window.Render.renderAll === 'function') {
+      window.Render.renderAll();
+    }
+    const st = (window.Render && window.Render.lastState) || (window.Render && window.Render.readState && window.Render.readState()) || {};
+    window.Bess?.syncControls?.(st);
+    window.AdditionalSystems?.sync?.(st);
+    window.Exporter?.updateLabel?.();
+    refreshManager();
+    buildNav();
+    fitPages();
   }
 
   function switchTo(id) {
@@ -985,24 +1272,82 @@
       $('propDate').value = today();
       pristine.propDate = $('propDate').value;
     }
-    let openingCloud = new URLSearchParams(location.search).has('cloud');
-    try { openingCloud = openingCloud || !!sessionStorage.getItem('qs.cloudOpenId'); } catch (_) {}
-    const hadLocalProposals = window.Proposals.list().length > 0;
-    window.Proposals.init({deferCreate:openingCloud}); // Do not invent a local draft while a cloud quote loads.
-    if (!hadLocalProposals && !openingCloud && window.Proposals.active()?.autoAssignedRef) window.__qsFreshLocalId = window.Proposals.activeId();
-    /* Resume the proposal last open in this browser, when it still exists.
-       A stale or unreadable preference only falls back to the first proposal -
-       it never touches proposal data. */
-    if (window.WorkspacePrefs) {
-      try {
-        const want = window.WorkspacePrefs.last();
-        if (want && window.Proposals.get(want) && window.Proposals.activeId() !== want) {
-          window.Proposals.setActive(want);
-        }
-        if (window.Proposals.activeId()) window.WorkspacePrefs.setLast(window.Proposals.activeId());
-      } catch (e) {}
+    const bootParams = new URLSearchParams(location.search);
+    let requestedCloudId = String(bootParams.get('cloud') || '').trim();
+    if (!requestedCloudId) {
+      try { requestedCloudId = String(sessionStorage.getItem('qs.cloudOpenId') || '').trim(); } catch (_) {}
     }
-    loadActiveIntoUI();                                /* apply saved proposal if any */
+    const openingCloud = !!requestedCloudId;
+    const openingNewBlank = !openingCloud && bootParams.get('new') === '1';
+    const autoDownloadDrive = bootParams.get('autoDownloadDrive') === '1';
+    let mappedLocalForCloud = null;
+    if (openingCloud) {
+      try {
+        const cmap = JSON.parse(localStorage.getItem('qs.cloudMap.v1') || '{}') || {};
+        const hit = Object.keys(cmap).find((lid) => cmap[lid] === requestedCloudId);
+        if (hit && window.Proposals.get(hit)) mappedLocalForCloud = hit;
+      } catch (_) {}
+    }
+    const hadLocalProposals = window.Proposals.list().length > 0;
+    window.Proposals.init({deferCreate:openingCloud && !openingNewBlank}); // Do not invent a local draft while a cloud quote loads.
+    if (openingNewBlank) {
+      try {
+        bootParams.delete('new');
+        const qsRest = bootParams.toString();
+        history.replaceState(null, '', location.pathname + (qsRest ? '?' + qsRest : '') + location.hash);
+      } catch (_) {}
+      const freshForm = Object.assign({}, pristine);
+      try {
+        const rawCo = localStorage.getItem(COMPANY_KEY);
+        const co = rawCo ? JSON.parse(rawCo) : null;
+        if (co && typeof co === 'object' && !Array.isArray(co)) Object.assign(freshForm, co);
+      } catch (_) {}
+      freshForm.custName = '';
+      freshForm.custAddress = '';
+      freshForm.custPhone = '';
+      freshForm.custEmail = '';
+      freshForm.shareUrl = '';
+      freshForm.propDate = today();
+      freshForm.propVersion = '1.0';
+      freshForm.propRef = '';
+      const freshBlob = window.Proposals.create(freshForm);
+      if (freshBlob) {
+        window.Proposals.setActive(freshBlob.id);
+        window.__qsFreshLocalId = freshBlob.id;
+        if (window.WorkspacePrefs) {
+          try { window.WorkspacePrefs.setLast(freshBlob.id); } catch (_) {}
+        }
+      }
+      loadActiveIntoUI();
+    } else if (openingCloud) {
+      if (mappedLocalForCloud) {
+        window.Proposals.setActive(mappedLocalForCloud);
+        if (window.WorkspacePrefs) {
+          try { window.WorkspacePrefs.setLast(mappedLocalForCloud); } catch (_) {}
+        }
+        loadActiveIntoUI();
+      } else {
+        /* Never load an unrelated previous local quotation while the requested cloud quotation is opening. */
+        try { sessionStorage.removeItem('qstudio.tabActiveId'); } catch (_) {}
+        try { localStorage.removeItem('qstudio.activeId'); } catch (_) {}
+        resetFormToPristineDefaults();
+      }
+    } else {
+      if (!hadLocalProposals && window.Proposals.active()?.autoAssignedRef) window.__qsFreshLocalId = window.Proposals.activeId();
+      /* Resume the proposal last open in this browser, when it still exists.
+         A stale or unreadable preference only falls back to the first proposal -
+         it never touches proposal data. */
+      if (window.WorkspacePrefs) {
+        try {
+          const want = window.WorkspacePrefs.last();
+          if (want && window.Proposals.get(want) && window.Proposals.activeId() !== want) {
+            window.Proposals.setActive(want);
+          }
+          if (window.Proposals.activeId()) window.WorkspacePrefs.setLast(window.Proposals.activeId());
+        } catch (e) {}
+      }
+      loadActiveIntoUI();                                /* apply saved proposal if any */
+    }
     window.EquipmentStore.wire();
     window.EquipmentStore.refreshSelects();
     /* The custom-artwork zones are wired here rather than in equipment.js, so a
@@ -1102,10 +1447,63 @@
     window.Editor.build();
     window.Render.renderAll();
     window.Exporter.wire();
+    installJsPdfDriveHook();
+    setTimeout(refreshDriveFolderLink, 450);
     buildNav();
     fitPages();
     if (window.Proposals.active() || !openingCloud) saveNow(); /* Do not create an unrelated draft during cloud loading. */
     document.addEventListener('qs:rendered', buildNav);
+
+    if (autoDownloadDrive && requestedCloudId) {
+      (async () => {
+        const startedAt = Date.now();
+        while (Date.now() - startedAt < 18000) {
+          const activeLoc = window.Proposals?.activeId?.();
+          const linkedCloud = activeLoc ? window.CloudBridge?.cloudIdFor?.(activeLoc) : '';
+          if (!window.CloudBridge?.isOpening?.() && linkedCloud === requestedCloudId && window.Proposals?.active?.()) break;
+          await new Promise((r) => setTimeout(r, 120));
+        }
+        try { if (document.fonts && document.fonts.ready) await document.fonts.ready; } catch (_) {}
+        reloadActiveIntoStudio();
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        await new Promise((r) => setTimeout(r, 250));
+        let ok = false;
+        let errText = '';
+        let driveRes = null;
+        let finalFileName = buildProposalPdfFileName(window.Render?.lastState || window.StateStore?.collectForm?.() || {});
+        try {
+          try { await window.CloudBridge?.ensureShareLink?.(); } catch (_) {}
+          window.Render?.renderAll?.();
+          await new Promise((r) => setTimeout(r, 150));
+          installJsPdfDriveHook();
+          driveSyncContext.suppressBrowserDownload = false;
+          driveSyncContext.forceCanonicalName = true;
+          driveSyncContext.explicitCloudId = requestedCloudId;
+          driveSyncContext.lastPromise = null;
+          finalFileName = buildProposalPdfFileName(window.Render?.lastState || window.StateStore?.collectForm?.() || {});
+          await window.Exporter.exportPdf(() => {}, { format: 'full' });
+          driveRes = driveSyncContext.lastPromise ? await driveSyncContext.lastPromise : null;
+          ok = true;
+        } catch (err) {
+          errText = (err && err.message) || 'Could not export quotation PDF.';
+        } finally {
+          driveSyncContext.forceCanonicalName = false;
+          driveSyncContext.explicitCloudId = '';
+        }
+        try {
+          if (window.parent && window.parent !== window) {
+            window.parent.postMessage({
+              type: 'qs-drive-download-complete',
+              proposalId: requestedCloudId,
+              ok,
+              fileName: (driveRes && driveRes.fileName) || finalFileName,
+              driveSync: driveRes,
+              error: errText
+            }, location.origin);
+          }
+        } catch (_) {}
+      })();
+    }
 
     /* Resume the reading position, but never yank the viewport once the user
        has started working in this tab. */
@@ -1144,7 +1542,11 @@
     document.addEventListener('scroll', rememberPosition, { capture: true, passive: true });
     window.addEventListener('scroll', rememberPosition, { passive: true });
     $('pdfFormat') && $('pdfFormat').addEventListener('change', () => saveWorkspace());
-    const flushBeforeHide = () => { saveNow(); saveWorkspace(); };
+    const flushBeforeHide = () => {
+      if (!window.Proposals.active() && window.CloudBridge?.isOpening?.()) return;
+      saveNow();
+      saveWorkspace();
+    };
     window.addEventListener('pagehide', flushBeforeHide);
     /* Another tab saved a newer revision of this proposal: keep this tab's work
        and warn, rather than overwriting what the other tab wrote. */

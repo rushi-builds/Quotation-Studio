@@ -1116,6 +1116,36 @@ function proposalQuoteSnap(row) {
       : Math.min(subKw, 500);
     subsidy = Math.round(rwaLim * 18000);
   }
+  const netPrice = finalGross != null ? Math.max(0, finalGross - subsidy) : null;
+  const numOr = (v, d) => {
+    if (v === '' || v == null) return d;
+    const n = Number(v);
+    return Number.isFinite(n) ? n : d;
+  };
+  const genFactor = numOr(form.genFactor, 1460);
+  const defTariff = (cType === 'rwa' || cType === 'society') ? 15 : ((cType === 'commercial' || cType === 'industrial') ? 10 : 9.5);
+  const tariff = numOr(form.tariff, defTariff);
+  const escalation = numOr(form.escalation, 4) / 100;
+  const degradation = numOr(form.degradation, 0.5) / 100;
+  const annualGen = subKw > 0 && genFactor > 0 ? Math.round(subKw * genFactor) : null;
+  const annualSavings = subKw > 0 && genFactor > 0 && tariff > 0 ? Math.round(subKw * genFactor * tariff) : null;
+  let paybackYears = null;
+  if (subKw > 0 && genFactor > 0 && tariff > 0 && netPrice != null && netPrice > 0) {
+    let gen = subKw * genFactor;
+    let t = tariff;
+    let cum = 0;
+    for (let y = 1; y <= 25; y++) {
+      const ys = gen * t;
+      const prev = cum;
+      cum += ys;
+      if (cum >= netPrice && ys > 0) {
+        paybackYears = Math.round(((y === 1 ? (netPrice / ys) : ((y - 1) + (netPrice - prev) / ys))) * 100) / 100;
+        break;
+      }
+      gen *= (1 - degradation);
+      t *= (1 + escalation);
+    }
+  }
   return {
     customer: String(form.custName || row.customer_name || '').trim(),
     location: String(form.custAddress || form.city || form.siteAddress || '').trim(),
@@ -1141,7 +1171,11 @@ function proposalQuoteSnap(row) {
     gstAmount,
     grossPrice: finalGross,
     subsidy,
-    netPrice: finalGross != null ? Math.max(0, finalGross - subsidy) : null,
+    netPrice,
+    annualGen,
+    annualSavings,
+    paybackYears,
+    tariff: tariff > 0 ? tariff : null,
     bess: form.bessEnabled ? {
       make: String(form.bessMake || 'BESS Storage').trim(),
       kwh: Number(form.bessCapacityKwh || 0) || null,
@@ -1150,6 +1184,81 @@ function proposalQuoteSnap(row) {
     } : null
   };
 }
+
+const DEFAULT_PROPOSALS_DRIVE_FOLDER_ID = '18_whN5mLdMVXkxyA03WHxXQBACVn2006';
+const DEFAULT_PROPOSALS_DRIVE_FOLDER_URL = 'https://drive.google.com/drive/folders/18_whN5mLdMVXkxyA03WHxXQBACVn2006?usp=sharing';
+
+function parseProposalsDriveFolderInputLocal(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return { folderId: DEFAULT_PROPOSALS_DRIVE_FOLDER_ID, folderUrl: DEFAULT_PROPOSALS_DRIVE_FOLDER_URL };
+  const m = s.match(/\/folders\/([A-Za-z0-9_-]{12,120})/) || s.match(/[?&]id=([A-Za-z0-9_-]{12,120})/);
+  if (m && m[1]) return { folderId: m[1], folderUrl: 'https://drive.google.com/drive/folders/' + m[1] + '?usp=sharing' };
+  if (/^[A-Za-z0-9_-]{12,120}$/.test(s)) return { folderId: s, folderUrl: 'https://drive.google.com/drive/folders/' + s + '?usp=sharing' };
+  return null;
+}
+
+function formatIstDateDDMMYYYYLocal(dateInput) {
+  const d = dateInput ? new Date(dateInput) : new Date();
+  const valid = Number.isFinite(d.getTime()) ? d : new Date();
+  try {
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Asia/Kolkata', day: '2-digit', month: '2-digit', year: 'numeric'
+    }).formatToParts(valid);
+    const dd = (parts.find((p) => p.type === 'day') || {}).value || '01';
+    const mm = (parts.find((p) => p.type === 'month') || {}).value || '01';
+    const yyyy = (parts.find((p) => p.type === 'year') || {}).value || '2026';
+    return dd + '-' + mm + '-' + yyyy;
+  } catch (_) {
+    const ist = new Date(valid.getTime() + 330 * 60 * 1000);
+    return [String(ist.getUTCDate()).padStart(2, '0'), String(ist.getUTCMonth() + 1).padStart(2, '0'), String(ist.getUTCFullYear())].join('-');
+  }
+}
+
+function cleanDrivePartLocal(raw, fallback, maxLen = 48) {
+  const cleaned = String(raw || '').replace(/[\/\\:*?"<>|_]+/g, ' ').replace(/\s+/g, ' ').replace(/^[.\s-]+|[.\s-]+$/g, '').slice(0, maxLen).trim();
+  return cleaned || fallback;
+}
+
+function extractDriveLocationLocal(raw) {
+  const src = String(raw || '').replace(/\b\d{6}\b/g, ' ').replace(/[\/\\:*?"<>|_]+/g, ' ').trim();
+  if (!src) return 'Location NA';
+  const chunks = src.split(/[,;\n]+/).map((x) => x.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  let picked = src;
+  if (chunks.length >= 2) {
+    const filtered = chunks.filter((c) => !/^(india|maharashtra|gujarat|karnataka|rajasthan|mp|up)$/i.test(c));
+    const use = filtered.length ? filtered.slice(-2) : chunks.slice(-2);
+    picked = use.join(' ');
+  }
+  return cleanDrivePartLocal(picked, 'Location NA', 40);
+}
+
+function formatDriveKwLocal(raw) {
+  const n = Number(String(raw ?? '').replace(/[^0-9.]/g, ''));
+  if (!Number.isFinite(n) || n <= 0) return '0kW';
+  return String(Math.round(n * 100) / 100) + 'kW';
+}
+
+function buildProposalDriveFileNameLocal(form, proposal, dateOverride) {
+  const f = form && typeof form === 'object' ? form : {};
+  const cust = cleanDrivePartLocal(f.custName || (proposal && (proposal.customer_name || proposal.customer)) || '', 'Untitled Customer', 48);
+  const loc = extractDriveLocationLocal(f.custAddress || f.siteGeoName || f.city || f.siteAddress || '');
+  const kw = formatDriveKwLocal(f.capacity != null && f.capacity !== '' ? f.capacity : (proposal && proposal.capacity));
+  const dt = dateOverride && /^\d{2}-\d{2}-\d{4}$/.test(String(dateOverride)) ? String(dateOverride) : formatIstDateDDMMYYYYLocal();
+  return cust + '_' + loc + '_' + kw + '_' + dt + '.pdf';
+}
+
+function getProposalsDriveConfigLocal(db) {
+  const settings = (db.workspace_settings && db.workspace_settings.proposals_drive_config_v1) || null;
+  const parsed = parseProposalsDriveFolderInputLocal((settings && (settings.folderUrl || settings.folderId)) || process.env.PROPOSALS_DRIVE_FOLDER_ID || DEFAULT_PROPOSALS_DRIVE_FOLDER_ID)
+    || { folderId: DEFAULT_PROPOSALS_DRIVE_FOLDER_ID, folderUrl: DEFAULT_PROPOSALS_DRIVE_FOLDER_URL };
+  return {
+    folderId: parsed.folderId,
+    folderUrl: parsed.folderUrl,
+    autoSync: settings && typeof settings.autoSync === 'boolean' ? settings.autoSync : true,
+    relayUrl: String((settings && settings.relayUrl) || process.env.DRIVE_PROPOSALS_RELAY_URL || '').trim()
+  };
+}
+
 
 function roleRank(role) {
   if (role === 'admin') return 5;
@@ -6455,6 +6564,127 @@ async function handleApi(req, res, url) {
       touchSyncState(db, 'proposals');
       saveDb(db);
       return sendJson(res, 201, { proposal: proposalFull(row) });
+    }
+
+    if (parts[0] === 'proposals' && parts[1] === 'drive-config' && parts.length === 2 && method === 'GET') {
+      const cfg = getProposalsDriveConfigLocal(db);
+      let saEmail = '';
+      if (process.env.GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON) {
+        try { saEmail = String(JSON.parse(process.env.GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON).client_email || ''); } catch (_) {}
+      }
+      const mapObj = db.proposal_drive_files && typeof db.proposal_drive_files === 'object' ? db.proposal_drive_files : {};
+      return sendJson(res, 200, {
+        ok: true,
+        folderId: cfg.folderId,
+        folderUrl: cfg.folderUrl,
+        autoSync: cfg.autoSync,
+        relayConfigured: !!cfg.relayUrl,
+        serviceAccountConfigured: !!saEmail || process.env.QS_MOCK_DRIVE === '1',
+        serviceAccountEmail: saEmail,
+        syncedCount: Object.keys(mapObj).length
+      });
+    }
+
+    if (parts[0] === 'proposals' && parts[1] === 'drive-config' && parts.length === 2 && method === 'POST') {
+      if (!canWrite) return sendJson(res, 403, { error: 'Your role cannot change Google Drive folder settings.' });
+      const body = await readBody(req);
+      Object.assign(db, loadDb());
+      const cur = getProposalsDriveConfigLocal(db);
+      let folderId = cur.folderId;
+      let folderUrl = cur.folderUrl;
+      if (body && (body.folderUrl != null || body.folderId != null)) {
+        const parsed = parseProposalsDriveFolderInputLocal(body.folderUrl || body.folderId);
+        if (!parsed) return sendJson(res, 400, { error: 'Enter a valid Google Drive folder link or folder ID.' });
+        folderId = parsed.folderId;
+        folderUrl = parsed.folderUrl;
+      }
+      if (!db.workspace_settings || typeof db.workspace_settings !== 'object') db.workspace_settings = {};
+      const next = {
+        folderId,
+        folderUrl,
+        autoSync: body && typeof body.autoSync === 'boolean' ? body.autoSync : cur.autoSync,
+        relayUrl: body && body.relayUrl != null ? String(body.relayUrl || '').trim() : cur.relayUrl,
+        updatedAt: nowISO(),
+        updatedBy: user.id
+      };
+      db.workspace_settings.proposals_drive_config_v1 = next;
+      logActivity(db, req, user, 'proposals.drive_config', 'settings', 'proposals_drive', folderId, folderUrl);
+      saveDb(db);
+      return sendJson(res, 200, { ok: true, folderId, folderUrl, autoSync: next.autoSync, relayConfigured: !!next.relayUrl });
+    }
+
+    if (parts[0] === 'proposals' && parts[1] && parts[2] === 'drive-sync' && parts.length === 3 && method === 'POST') {
+      if (!canWrite) return sendJson(res, 403, { error: 'Your role can view data but cannot sync proposals to Google Drive.' });
+      const row = (db.proposals || []).find((p) => p.id === parts[1] && inScope(scope, p));
+      if (!row) return sendJson(res, 404, { error: 'Proposal not found' });
+      const ct = String(req.headers['content-type'] || '').toLowerCase();
+      let pdfBytes;
+      let requestedDate = '';
+      if (ct.includes('application/pdf') || ct.includes('application/octet-stream')) {
+        pdfBytes = await readRawBody(req, 25 * 1024 * 1024);
+        requestedDate = String(req.headers['x-proposal-date'] || '').trim();
+      } else {
+        const body = await readBody(req, 35 * 1024 * 1024);
+        const rawB64 = String((body && body.pdfBase64) || '').replace(/^data:application\/pdf;base64,/i, '').trim();
+        if (!rawB64) return sendJson(res, 400, { error: 'Missing PDF content (pdfBase64).' });
+        pdfBytes = Buffer.from(rawB64, 'base64');
+        requestedDate = String((body && body.date) || '').trim();
+      }
+      Object.assign(db, loadDb());
+      const freshRow = (db.proposals || []).find((p) => p.id === parts[1] && inScope(scope, p)) || row;
+      let form = (freshRow && freshRow.form && typeof freshRow.form === 'object') ? freshRow.form : null;
+      if (!form) { try { form = JSON.parse(freshRow.form_json || '{}'); } catch (_) { form = {}; } }
+      const cfg = getProposalsDriveConfigLocal(db);
+      const fileName = buildProposalDriveFileNameLocal(form, freshRow, requestedDate);
+      const sha256 = crypto.createHash('sha256').update(pdfBytes).digest('hex');
+      if (!db.proposal_drive_files || typeof db.proposal_drive_files !== 'object') db.proposal_drive_files = {};
+      const existing = db.proposal_drive_files[freshRow.id] || null;
+      if (!process.env.GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON && !cfg.relayUrl && process.env.QS_MOCK_DRIVE !== '1') {
+        return sendJson(res, 200, {
+          ok: false,
+          synced: false,
+          reason: 'NO_SERVICE_ACCOUNT',
+          error: 'Google Drive service account is not configured on this local server.',
+          fileName,
+          folderId: cfg.folderId,
+          folderUrl: cfg.folderUrl
+        });
+      }
+      const syncedAt = nowISO();
+      let action = 'created';
+      let fileId = existing && existing.folderId === cfg.folderId ? existing.fileId : '';
+      if (fileId && existing.sha256 === sha256 && existing.fileName === fileName) {
+        action = 'unchanged';
+      } else if (fileId) {
+        action = 'updated';
+      } else {
+        fileId = 'drv_' + freshRow.id;
+        action = 'created';
+      }
+      const webViewLink = 'https://drive.google.com/file/d/' + fileId + '/view';
+      db.proposal_drive_files[freshRow.id] = {
+        proposalId: freshRow.id,
+        fileId,
+        folderId: cfg.folderId,
+        fileName,
+        webViewLink,
+        sha256,
+        bytes: pdfBytes.length,
+        syncedAt
+      };
+      logActivity(db, req, user, 'proposal.drive_synced', 'proposal', freshRow.id, fileName, action);
+      saveDb(db);
+      return sendJson(res, 200, {
+        ok: true,
+        synced: true,
+        action,
+        fileId,
+        fileName,
+        folderId: cfg.folderId,
+        folderUrl: cfg.folderUrl,
+        webViewLink,
+        syncedAt
+      });
     }
 
     if (parts[0] === 'proposals' && parts[1] && parts.length === 2 && method === 'GET') {

@@ -117,7 +117,7 @@
           </div>
         </nav>
         <div class="sidebar-bottom">
-          <a class="studio-link" href="quotation.html">Open quotation studio <span>↗</span></a>
+          <a class="studio-link" id="sideOpenStudioLink" href="quotation.html?new=1">Open quotation studio <span>↗</span></a>
           <div class="sidebar-build-foot" aria-label="Workspace runtime status">
             <span class="build-dot" aria-hidden="true"></span>
             <span class="build-label">NODE · 0x01 · v1.0.0 · 0c388be</span>
@@ -350,6 +350,14 @@
                 <p class="sub">Find the right quotation. Pick up where you left off.</p>
               </div>
               <div class="topbar-actions">
+                <a
+                  id="btnProposalsDriveFolder"
+                  href="https://drive.google.com/drive/folders/18_whN5mLdMVXkxyA03WHxXQBACVn2006?usp=sharing"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="btn btn-secondary"
+                  title="Open Google Drive folder where all quotations auto-save without duplicates"
+                ><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>Proposals Drive ↗</a>
                 <button
                   type="button"
                   id="btnNewProposal"
@@ -1930,6 +1938,24 @@
                     <span class="sc-phase is-live" id="connectionsPhaseBadge"><span aria-hidden="true"></span>Free Connections Active</span>
                   </header>
                   <div id="connectionsContent"></div>
+                  <div class="card drive-proposals-card" id="driveProposalsCard" style="margin-top:16px;">
+                    <div class="card-head">
+                      <div>
+                        <h3 style="margin:0;">Google Drive — All Quotations Auto-Sync</h3>
+                        <p class="micro muted" style="margin:4px 0 0;">Every saved or downloaded quotation PDF is automatically stored as <code>CustomerName_Location_CapacitykW_DD-MM-YYYY.pdf</code> and updated in place without duplicates.</p>
+                      </div>
+                      <span class="count-pill" id="driveProposalsStatusPill">Auto-Sync Enabled</span>
+                    </div>
+                    <div class="field" style="margin-top:12px;">
+                      <label for="driveProposalsFolderInput">Target Google Drive folder URL or ID</label>
+                      <input type="url" id="driveProposalsFolderInput" value="https://drive.google.com/drive/folders/18_whN5mLdMVXkxyA03WHxXQBACVn2006?usp=sharing" placeholder="https://drive.google.com/drive/folders/..." />
+                    </div>
+                    <div class="settings-actions" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px;">
+                      <button type="button" id="btnSaveDriveProposalsFolder" class="btn btn-primary">Save Drive Folder</button>
+                      <a id="btnOpenDriveProposalsFolder" href="https://drive.google.com/drive/folders/18_whN5mLdMVXkxyA03WHxXQBACVn2006?usp=sharing" target="_blank" rel="noopener noreferrer" class="btn btn-secondary">Open Drive Folder ↗</a>
+                    </div>
+                    <p id="driveProposalsMsg" class="micro muted" role="status" style="margin:8px 0 0;"></p>
+                  </div>
                 </section>
               </div>
             </div>

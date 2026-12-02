@@ -756,6 +756,42 @@
     syncProductCatalog() { return request('POST', '/api/catalog/products/sync', {}); },
     moduleCatalog() { return request('GET', '/api/catalog/products'); },
     syncModuleCatalog() { return request('POST', '/api/catalog/products/sync', {}); },
+    proposalsDriveConfig() { return request('GET', '/api/proposals/drive-config'); },
+    saveProposalsDriveConfig(patch) { return request('POST', '/api/proposals/drive-config', patch || {}); },
+    async syncProposalToDrive(proposalId, pdfBlob, meta) {
+      assertPreviewBackendSafe();
+      const opts = {
+        method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: {
+          'Content-Type': 'application/pdf'
+        },
+        body: pdfBlob
+      };
+      const token = readToken();
+      if (token) {
+        writeClientCookie(token);
+        opts.headers['Authorization'] = 'Bearer ' + token;
+        opts.headers['X-QS-Session'] = token;
+      }
+      if (meta && meta.fileName) opts.headers['X-Proposal-Filename'] = encodeURIComponent(String(meta.fileName));
+      if (meta && meta.date) opts.headers['X-Proposal-Date'] = String(meta.date);
+      let res, data = null;
+      try {
+        res = await fetch(BASE + '/api/proposals/' + encodeURIComponent(proposalId) + '/drive-sync', opts);
+        const text = await res.text();
+        if (text) { try { data = JSON.parse(text); } catch (_) { data = { raw: text }; } }
+      } catch (err) {
+        const e = new Error('Cannot reach the platform server for Google Drive sync.');
+        e.code = 'NETWORK'; e.cause = err; throw e;
+      }
+      if (!res.ok) {
+        const e = new Error((data && data.error) || ('Drive sync failed (' + res.status + ')'));
+        e.status = res.status; e.data = data; throw e;
+      }
+      return data || { ok: false, synced: false };
+    },
     startSocial(provider, link = false, currentPassword = '') { return request('POST', '/api/auth/oauth/' + encodeURIComponent(provider) + '/start', {link, currentPassword}); },
     phoneVerify(idToken) { return request('POST', '/api/auth/phone/verify', {idToken}); },
     /** Persist a session token returned by login/register/reset. */
