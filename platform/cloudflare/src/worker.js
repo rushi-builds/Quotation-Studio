@@ -1732,6 +1732,216 @@ async function applyCrmAutomationsToLead(db, leadObj, eventName) {
   }
   return leadObj;
 }
+function maskSecret(val) {
+  const s = String(val || '').trim();
+  if (!s) return '';
+  if (s.length <= 6) return '••••••';
+  return '••••••••' + s.slice(-4);
+}
+async function loadCrmChannelConfigs(db) {
+  await ensureAppSettings(db);
+  const row = await one(db, 'SELECT value FROM app_settings WHERE key = ?', 'crm_channel_configs_v1');
+  let parsed = {};
+  if (row && row.value) {
+    try { parsed = JSON.parse(row.value) || {}; } catch (_) { parsed = {}; }
+  }
+  const defToken = (prefix) => prefix + '_' + uid('').replace(/[^a-zA-Z0-9]/g, '').slice(0, 14);
+  let dirty = false;
+  if (!parsed.meta || typeof parsed.meta !== 'object') {
+    parsed.meta = { enabled: false, verifyToken: defToken('ktm_meta'), pageId: '', pageAccessToken: '', lastWebhookAt: '', totalCaptured: 0 };
+    dirty = true;
+  } else if (!parsed.meta.verifyToken) { parsed.meta.verifyToken = defToken('ktm_meta'); dirty = true; }
+  if (!parsed.googleAds || typeof parsed.googleAds !== 'object') {
+    parsed.googleAds = { enabled: false, webhookKey: defToken('ktm_gads'), lastWebhookAt: '', totalCaptured: 0 };
+    dirty = true;
+  } else if (!parsed.googleAds.webhookKey) { parsed.googleAds.webhookKey = defToken('ktm_gads'); dirty = true; }
+  if (!parsed.indiamart || typeof parsed.indiamart !== 'object') {
+    parsed.indiamart = { enabled: false, crmKey: '', lastSyncAt: '', lastSyncCount: 0, lastError: '' };
+    dirty = true;
+  }
+  if (!parsed.whatsapp || typeof parsed.whatsapp !== 'object') {
+    parsed.whatsapp = { enabled: false, verifyToken: defToken('ktm_waba'), phoneNumberId: '', accessToken: '', businessPhone: '', lastWebhookAt: '' };
+    dirty = true;
+  } else if (!parsed.whatsapp.verifyToken) { parsed.whatsapp.verifyToken = defToken('ktm_waba'); dirty = true; }
+  if (!parsed.justdial || typeof parsed.justdial !== 'object') {
+    parsed.justdial = { enabled: true, lastWebhookAt: '', totalCaptured: 0 };
+    dirty = true;
+  }
+  if (!parsed.website || typeof parsed.website !== 'object') {
+    parsed.website = { enabled: true, allowedOrigins: '*', lastWebhookAt: '', totalCaptured: 0 };
+    dirty = true;
+  }
+  if (dirty) {
+    await saveCrmChannelConfigs(db, parsed);
+  }
+  return parsed;
+}
+async function saveCrmChannelConfigs(db, cfg) {
+  await ensureAppSettings(db);
+  await run(
+    db,
+    `INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+    'crm_channel_configs_v1', JSON.stringify(cfg || {}), nowISO()
+  );
+  return cfg;
+}
+function publicCrmChannelConfigs(cfg, isAdminUser) {
+  const c = cfg || {};
+  return {
+    indiamart: {
+      enabled: !!(c.indiamart && c.indiamart.enabled),
+      hasKey: !!(c.indiamart && c.indiamart.crmKey),
+      maskedKey: c.indiamart && c.indiamart.crmKey ? maskSecret(c.indiamart.crmKey) : '',
+      lastSyncAt: (c.indiamart && c.indiamart.lastSyncAt) || '',
+      lastSyncCount: Number(c.indiamart && c.indiamart.lastSyncCount) || 0,
+      lastError: (c.indiamart && c.indiamart.lastError) || ''
+    },
+    meta: {
+      enabled: !!(c.meta && c.meta.enabled),
+      verifyToken: isAdminUser ? ((c.meta && c.meta.verifyToken) || '') : '',
+      pageId: (c.meta && c.meta.pageId) || '',
+      hasAccessToken: !!(c.meta && c.meta.pageAccessToken),
+      maskedAccessToken: c.meta && c.meta.pageAccessToken ? maskSecret(c.meta.pageAccessToken) : '',
+      lastWebhookAt: (c.meta && c.meta.lastWebhookAt) || '',
+      totalCaptured: Number(c.meta && c.meta.totalCaptured) || 0
+    },
+    googleAds: {
+      enabled: !!(c.googleAds && c.googleAds.enabled),
+      webhookKey: isAdminUser ? ((c.googleAds && c.googleAds.webhookKey) || '') : '',
+      lastWebhookAt: (c.googleAds && c.googleAds.lastWebhookAt) || '',
+      totalCaptured: Number(c.googleAds && c.googleAds.totalCaptured) || 0
+    },
+    whatsapp: {
+      enabled: !!(c.whatsapp && c.whatsapp.enabled),
+      verifyToken: isAdminUser ? ((c.whatsapp && c.whatsapp.verifyToken) || '') : '',
+      phoneNumberId: (c.whatsapp && c.whatsapp.phoneNumberId) || '',
+      businessPhone: (c.whatsapp && c.whatsapp.businessPhone) || '',
+      hasAccessToken: !!(c.whatsapp && c.whatsapp.accessToken),
+      maskedAccessToken: c.whatsapp && c.whatsapp.accessToken ? maskSecret(c.whatsapp.accessToken) : '',
+      lastWebhookAt: (c.whatsapp && c.whatsapp.lastWebhookAt) || ''
+    },
+    justdial: {
+      enabled: c.justdial ? !!c.justdial.enabled : true,
+      lastWebhookAt: (c.justdial && c.justdial.lastWebhookAt) || '',
+      totalCaptured: Number(c.justdial && c.justdial.totalCaptured) || 0
+    },
+    website: {
+      enabled: c.website ? !!c.website.enabled : true,
+      allowedOrigins: (c.website && c.website.allowedOrigins) || '*',
+      lastWebhookAt: (c.website && c.website.lastWebhookAt) || '',
+      totalCaptured: Number(c.website && c.website.totalCaptured) || 0
+    }
+  };
+}
+async function insertInboundCrmLead(db, item) {
+  await ensureCrmSchema(db);
+  const extTag = item.extTag ? String(item.extTag).trim().slice(0, 100) : '';
+  if (extTag) {
+    const dup = await one(db, "SELECT * FROM crm_leads WHERE tags_json LIKE ? LIMIT 1", '%' + extTag.replace(/[\\%_]/g, '') + '%');
+    if (dup) return { duplicate: true, lead: publicCrmLead(dup) };
+  }
+  const stamp = nowISO();
+  const ownerRow = await one(db, "SELECT id, name FROM users WHERE LOWER(role) IN ('owner', 'admin') OR is_admin = 1 ORDER BY created_at ASC LIMIT 1");
+  const kw = Math.max(0, Number(item.capacityKw) || 0);
+  const bill = Math.max(0, Number(item.monthlyBill) || 0);
+  const val = Math.max(0, Number(item.estimatedValue) || estimateSolarDealValue(kw, bill));
+  const source = String(item.source || 'Webhook').trim().slice(0, 60) || 'Webhook';
+  const leadCode = await nextCrmLeadCode(db);
+  const tags = [source];
+  if (extTag) tags.push(extTag);
+  let row = {
+    id: uid('ld'),
+    owner_id: ownerRow ? ownerRow.id : null,
+    lead_code: leadCode,
+    name: String(item.name || ('Enquiry ' + leadCode)).trim().slice(0, 140),
+    company: String(item.company || '').trim().slice(0, 140),
+    phone: String(item.phone || '').trim().slice(0, 40),
+    whatsapp: String(item.whatsapp || item.phone || '').trim().slice(0, 40),
+    email: String(item.email || '').trim().slice(0, 140),
+    city: String(item.city || '').trim().slice(0, 80),
+    address: String(item.address || '').trim().slice(0, 240),
+    source,
+    campaign_id: String(item.campaignId || '').trim().slice(0, 80),
+    category: String(item.category || 'Residential').trim().slice(0, 50) || 'Residential',
+    capacity_kw: kw,
+    monthly_bill: bill,
+    estimated_value: val,
+    stage: 'New',
+    priority: bill >= 8000 || kw >= 10 ? 'Hot' : 'Warm',
+    assigned_to: ownerRow ? ownerRow.id : '',
+    assigned_name: ownerRow ? (ownerRow.name || '') : '',
+    next_followup_at: '',
+    next_action: String(item.message || ('Respond to incoming ' + source + ' enquiry')).trim().slice(0, 200),
+    linked_proposal_id: '',
+    linked_amc_id: '',
+    lost_reason: '',
+    tags_json: JSON.stringify(tags),
+    timeline_json: JSON.stringify([{
+      id: uid('tl'),
+      type: 'intake',
+      text: 'Captured via ' + source + (item.message ? ': ' + String(item.message).slice(0, 240) : ''),
+      byName: source + ' Connector',
+      createdAt: stamp
+    }]),
+    created_by_name: source + ' API',
+    created_at: stamp,
+    updated_at: stamp
+  };
+  row = await applyCrmAutomationsToLead(db, row, 'lead.created');
+  await run(
+    db,
+    `INSERT INTO crm_leads (
+      id, owner_id, lead_code, name, company, phone, whatsapp, email, city, address,
+      source, campaign_id, category, capacity_kw, monthly_bill, estimated_value,
+      stage, priority, assigned_to, assigned_name, next_followup_at, next_action,
+      linked_proposal_id, linked_amc_id, lost_reason, tags_json, timeline_json,
+      created_by_name, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    row.id, row.owner_id, row.lead_code, row.name, row.company, row.phone, row.whatsapp, row.email, row.city, row.address,
+    row.source, row.campaign_id, row.category, row.capacity_kw, row.monthly_bill, row.estimated_value,
+    row.stage, row.priority, row.assigned_to, row.assigned_name, row.next_followup_at, row.next_action,
+    row.linked_proposal_id, row.linked_amc_id, row.lost_reason, row.tags_json, row.timeline_json,
+    row.created_by_name, row.created_at, row.updated_at
+  );
+  await touchSyncState(db, 'crm');
+  return { duplicate: false, lead: publicCrmLead(row) };
+}
+async function syncProposalStatusToCrm(db, propRow, actorUser) {
+  if (!propRow || !propRow.id) return;
+  try {
+    await ensureCrmSchema(db);
+    const linked = await one(db, 'SELECT * FROM crm_leads WHERE linked_proposal_id = ? LIMIT 1', propRow.id);
+    if (!linked) return;
+    const pStatus = String(propRow.status || '').toLowerCase();
+    let targetStage = linked.stage;
+    if (pStatus === 'accepted') targetStage = 'Won';
+    else if (pStatus === 'rejected') targetStage = 'Lost';
+    else if (pStatus === 'negotiation') targetStage = 'Negotiation';
+    else if ((pStatus === 'sent' || pStatus === 'viewed' || pStatus === 'ready') && ['New', 'Contacted', 'Site Survey'].includes(linked.stage)) targetStage = 'Quoted';
+
+    const quotedVal = Number(proposalQuotedValue(propRow)) || 0;
+    const nextVal = quotedVal > 0 ? quotedVal : (Number(linked.estimated_value) || 0);
+    const nextKw = parseFloat(String(propRow.capacity || '').replace(/[^0-9.]/g, '')) || Number(linked.capacity_kw) || 0;
+    const stamp = nowISO();
+    const tl = parseSafeJsonArray(linked.timeline_json);
+    if (targetStage !== linked.stage) {
+      tl.unshift({
+        id: uid('tl'),
+        type: 'proposal_sync',
+        text: 'Quotation ' + (propRow.ref || propRow.title || '') + ' marked ' + pStatus + ' — Pipeline synced to ' + targetStage,
+        byName: (actorUser && (actorUser.name || actorUser.email)) || 'Proposal Studio',
+        createdAt: stamp
+      });
+    }
+    await run(
+      db,
+      'UPDATE crm_leads SET stage = ?, estimated_value = ?, capacity_kw = ?, timeline_json = ?, updated_at = ? WHERE id = ?',
+      targetStage, nextVal, nextKw, JSON.stringify(tl.slice(0, 120)), stamp, linked.id
+    );
+    await touchSyncState(db, 'crm');
+  } catch (_) {}
+}
 
 /* ---------- Transactional Staff Emails ---------- */
 function mailCardWrapper(origin, title, innerLines) {
@@ -4677,82 +4887,226 @@ async function handleApi(request, env, url, ctx) {
       return json({ ok: true });
     }
 
-    /* Multi-channel webhook intake (IndiaMART / JustDial / Meta Lead Ads / Google Ads / Website / WhatsApp).
-       Requires valid workspace intake key (?key= or X-CRM-Intake-Key); unauthenticated otherwise returns 401. */
-    if (parts[0] === 'crm' && parts[1] === 'intake' && parts.length === 2 && method === 'POST') {
+    /* Multi-channel webhook intake & provider webhooks (Website CORS, JustDial, Meta Lead Ads, Google Ads, WhatsApp Cloud). */
+    if (parts[0] === 'crm' && parts[1] === 'intake' && parts.length === 2 && method === 'OPTIONS') {
+      return new Response(null, {
+        status: 204,
+        headers: {
+          'Access-Control-Allow-Origin': '*',
+          'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+          'Access-Control-Allow-Headers': 'Content-Type, X-CRM-Intake-Key'
+        }
+      });
+    }
+
+    if (parts[0] === 'crm' && parts[1] === 'intake' && parts.length === 2 && (method === 'POST' || method === 'GET')) {
       await ensureCrmSchema(db);
       const expectedKey = await getOrCreateCrmIntakeKey(db, false);
       const providedKey = String(request.headers.get('X-CRM-Intake-Key') || url.searchParams.get('key') || '').trim();
+      const corsHeaders = { 'Access-Control-Allow-Origin': '*' };
       if (!providedKey || providedKey !== expectedKey) {
-        return json({ error: 'Valid CRM intake key required' }, 401);
+        return json({ error: 'Valid CRM intake key required' }, 401, corsHeaders);
       }
-      const body = await readBody(request);
+      const body = method === 'POST' ? await readBody(request) : Object.fromEntries(url.searchParams.entries());
       const name = String(body.name || body.sender_name || body.full_name || body.customer_name || '').trim().slice(0, 140);
       const phone = String(body.phone || body.sender_mobile || body.mobile || body.whatsapp || '').trim().slice(0, 40);
-      if (!name && !phone) return json({ error: 'Lead name or phone is required' }, 400);
-      const stamp = nowISO();
-      const kw = Math.max(0, Number(body.capacityKw || body.capacity_kw || body.kwp) || 0);
-      const bill = Math.max(0, Number(body.monthlyBill || body.monthly_bill || body.bill) || 0);
-      const val = Math.max(0, Number(body.estimatedValue || body.estimated_value) || estimateSolarDealValue(kw, bill));
+      if (!name && !phone) return json({ error: 'Lead name or phone is required' }, 400, corsHeaders);
       const source = String(body.source || body.channel || url.searchParams.get('source') || 'Webhook').trim().slice(0, 60) || 'Webhook';
-      const ownerRow = await one(db, "SELECT id, name FROM users WHERE LOWER(role) IN ('owner', 'admin') OR is_admin = 1 ORDER BY created_at ASC LIMIT 1");
-      const leadCode = await nextCrmLeadCode(db);
-      let row = {
-        id: uid('ld'),
-        owner_id: ownerRow ? ownerRow.id : null,
-        lead_code: leadCode,
-        name: name || ('Enquiry ' + leadCode),
-        company: String(body.company || body.sender_company || '').trim().slice(0, 140),
+      const extId = String(body.leadid || body.UNIQUE_QUERY_ID || body.externalId || '').trim();
+      const inserted = await insertInboundCrmLead(db, {
+        name,
+        company: body.company || body.sender_company || '',
         phone,
-        whatsapp: String(body.whatsapp || phone).trim().slice(0, 40),
-        email: String(body.email || body.sender_email || '').trim().slice(0, 140),
-        city: String(body.city || body.sender_city || '').trim().slice(0, 80),
-        address: String(body.address || body.location || '').trim().slice(0, 240),
+        whatsapp: body.whatsapp || phone,
+        email: body.email || body.sender_email || '',
+        city: body.city || body.sender_city || body.area || '',
+        address: body.address || body.location || '',
         source,
-        campaign_id: String(body.campaignId || body.campaign_id || '').trim().slice(0, 80),
-        category: String(body.category || 'Residential').trim().slice(0, 50) || 'Residential',
-        capacity_kw: kw,
-        monthly_bill: bill,
-        estimated_value: val,
-        stage: 'New',
-        priority: bill >= 8000 || kw >= 10 ? 'Hot' : 'Warm',
-        assigned_to: ownerRow ? ownerRow.id : '',
-        assigned_name: ownerRow ? (ownerRow.name || '') : '',
-        next_followup_at: '',
-        next_action: String(body.message || body.subject || 'Respond to incoming ' + source + ' enquiry').trim().slice(0, 200),
-        linked_proposal_id: '',
-        linked_amc_id: '',
-        lost_reason: '',
-        tags_json: JSON.stringify([source]),
-        timeline_json: JSON.stringify([{
-          id: uid('tl'),
-          type: 'intake',
-          text: 'Captured via ' + source + (body.message || body.subject ? ': ' + String(body.message || body.subject).slice(0, 240) : ''),
-          byName: source + ' Webhook',
-          createdAt: stamp
-        }]),
-        created_by_name: source + ' Intake',
-        created_at: stamp,
-        updated_at: stamp
-      };
-      row = await applyCrmAutomationsToLead(db, row, 'lead.created');
-      await run(
-        db,
-        `INSERT INTO crm_leads (
-          id, owner_id, lead_code, name, company, phone, whatsapp, email, city, address,
-          source, campaign_id, category, capacity_kw, monthly_bill, estimated_value,
-          stage, priority, assigned_to, assigned_name, next_followup_at, next_action,
-          linked_proposal_id, linked_amc_id, lost_reason, tags_json, timeline_json,
-          created_by_name, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        row.id, row.owner_id, row.lead_code, row.name, row.company, row.phone, row.whatsapp, row.email, row.city, row.address,
-        row.source, row.campaign_id, row.category, row.capacity_kw, row.monthly_bill, row.estimated_value,
-        row.stage, row.priority, row.assigned_to, row.assigned_name, row.next_followup_at, row.next_action,
-        row.linked_proposal_id, row.linked_amc_id, row.lost_reason, row.tags_json, row.timeline_json,
-        row.created_by_name, row.created_at, row.updated_at
-      );
-      await touchSyncState(db, 'crm');
-      return json({ ok: true, lead: publicCrmLead(row) }, 201);
+        campaignId: body.campaignId || body.campaign_id || '',
+        category: body.category || 'Residential',
+        capacityKw: body.capacityKw || body.capacity_kw || body.kwp || 0,
+        monthlyBill: body.monthlyBill || body.monthly_bill || body.bill || 0,
+        estimatedValue: body.estimatedValue || body.estimated_value || 0,
+        message: body.message || body.subject || body.note || '',
+        extTag: extId ? (source.toLowerCase().replace(/\s+/g, '') + ':' + extId) : ''
+      });
+      const cfg = await loadCrmChannelConfigs(db);
+      if (source.toLowerCase().includes('justdial') && cfg.justdial) {
+        cfg.justdial.lastWebhookAt = nowISO();
+        if (!inserted.duplicate) cfg.justdial.totalCaptured = (Number(cfg.justdial.totalCaptured) || 0) + 1;
+        await saveCrmChannelConfigs(db, cfg);
+      } else if (source.toLowerCase().includes('website') && cfg.website) {
+        cfg.website.lastWebhookAt = nowISO();
+        if (!inserted.duplicate) cfg.website.totalCaptured = (Number(cfg.website.totalCaptured) || 0) + 1;
+        await saveCrmChannelConfigs(db, cfg);
+      }
+      return json({ ok: true, duplicate: inserted.duplicate, lead: inserted.lead }, inserted.duplicate ? 200 : 201, corsHeaders);
+    }
+
+    /* Official Meta (Facebook & Instagram Lead Ads) Webhook: GET verification + POST leadgen */
+    if (parts[0] === 'crm' && parts[1] === 'webhooks' && parts[2] === 'meta' && parts.length === 3) {
+      await ensureCrmSchema(db);
+      const cfg = await loadCrmChannelConfigs(db);
+      const verifyTok = String((cfg.meta && cfg.meta.verifyToken) || '');
+      if (method === 'GET') {
+        const hubMode = url.searchParams.get('hub.mode');
+        const hubToken = url.searchParams.get('hub.verify_token');
+        const hubChallenge = url.searchParams.get('hub.challenge') || '';
+        if (hubMode === 'subscribe' && verifyTok && hubToken === verifyTok) {
+          return new Response(String(hubChallenge), { status: 200, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+        }
+        return json({ error: 'Meta webhook verify_token mismatch' }, 403);
+      }
+      if (method === 'POST') {
+        const providedTok = String(url.searchParams.get('token') || request.headers.get('X-Hub-Verify-Token') || '').trim();
+        if (!verifyTok || providedTok !== verifyTok) {
+          return json({ error: 'Valid Meta webhook token required' }, 401);
+        }
+        const body = await readBody(request);
+        const entries = Array.isArray(body.entry) ? body.entry : [];
+        const created = [];
+        for (const entry of entries) {
+          const changes = Array.isArray(entry && entry.changes) ? entry.changes : [];
+          for (const ch of changes) {
+            const val = (ch && ch.value) || {};
+            const leadgenId = String(val.leadgen_id || val.id || '').trim();
+            let fieldData = Array.isArray(val.field_data) ? val.field_data : [];
+            if (!fieldData.length && leadgenId && cfg.meta && cfg.meta.pageAccessToken) {
+              try {
+                const gRes = await fetch('https://graph.facebook.com/v20.0/' + encodeURIComponent(leadgenId) + '?access_token=' + encodeURIComponent(cfg.meta.pageAccessToken));
+                if (gRes.ok) {
+                  const gJson = await gRes.json();
+                  if (Array.isArray(gJson.field_data)) fieldData = gJson.field_data;
+                }
+              } catch (_) {}
+            }
+            const fMap = {};
+            for (const f of fieldData) {
+              if (f && f.name) fMap[String(f.name).toLowerCase()] = Array.isArray(f.values) ? f.values[0] : f.value;
+            }
+            const name = String(fMap.full_name || fMap.name || val.full_name || '').trim();
+            const phone = String(fMap.phone_number || fMap.phone || val.phone_number || '').trim();
+            if (!name && !phone && !leadgenId) continue;
+            const isIg = String(val.platform || body.object || '').toLowerCase().includes('ig') || String(body.object || '').toLowerCase() === 'instagram';
+            const ins = await insertInboundCrmLead(db, {
+              name: name || ('Meta Lead ' + leadgenId.slice(-6)),
+              company: fMap.company_name || fMap.company || '',
+              phone,
+              email: fMap.email || '',
+              city: fMap.city || '',
+              source: isIg ? 'Instagram' : 'Facebook Ads',
+              category: fMap.segment || 'Residential',
+              monthlyBill: Number(fMap.monthly_bill || fMap.electricity_bill || 0) || 0,
+              capacityKw: Number(fMap.capacity_kw || 0) || 0,
+              message: val.ad_name ? ('Meta Ad: ' + val.ad_name) : 'Captured via Meta Lead Ads webhook',
+              extTag: leadgenId ? ('meta:' + leadgenId) : ''
+            });
+            created.push(ins.lead);
+          }
+        }
+        cfg.meta.lastWebhookAt = nowISO();
+        cfg.meta.totalCaptured = (Number(cfg.meta.totalCaptured) || 0) + created.length;
+        await saveCrmChannelConfigs(db, cfg);
+        return json({ ok: true, captured: created.length, leads: created }, 201);
+      }
+    }
+
+    /* Official Google Ads Lead Form Extension Webhook: POST /api/crm/webhooks/google */
+    if (parts[0] === 'crm' && parts[1] === 'webhooks' && parts[2] === 'google' && parts.length === 3 && method === 'POST') {
+      await ensureCrmSchema(db);
+      const cfg = await loadCrmChannelConfigs(db);
+      const body = await readBody(request);
+      const expectedGKey = String((cfg.googleAds && cfg.googleAds.webhookKey) || '');
+      const sentKey = String(body.google_key || url.searchParams.get('key') || '').trim();
+      if (!expectedGKey || sentKey !== expectedGKey) {
+        return json({ error: 'Invalid google_key for Google Ads webhook' }, 401);
+      }
+      const cols = Array.isArray(body.user_column_data) ? body.user_column_data : [];
+      const colMap = {};
+      for (const c of cols) {
+        if (c && c.column_id) colMap[String(c.column_id).toUpperCase()] = c.string_value || '';
+      }
+      const name = String(colMap.FULL_NAME || [colMap.FIRST_NAME, colMap.LAST_NAME].filter(Boolean).join(' ') || body.name || '').trim();
+      const phone = String(colMap.PHONE_NUMBER || body.phone || '').trim();
+      if (!name && !phone) return json({ error: 'Google Ads payload missing FULL_NAME and PHONE_NUMBER' }, 400);
+      const leadId = String(body.lead_id || '').trim();
+      const ins = await insertInboundCrmLead(db, {
+        name: name || 'Google Ads Lead',
+        company: colMap.COMPANY_NAME || '',
+        phone,
+        email: colMap.EMAIL || colMap.WORK_EMAIL || '',
+        city: colMap.CITY || colMap.POSTAL_CODE || '',
+        source: 'Google Ads',
+        message: body.campaign_id ? ('Google Ads Campaign #' + body.campaign_id) : 'Google Ads Lead Form',
+        extTag: leadId ? ('gads:' + leadId) : ''
+      });
+      cfg.googleAds.lastWebhookAt = nowISO();
+      if (!ins.duplicate) cfg.googleAds.totalCaptured = (Number(cfg.googleAds.totalCaptured) || 0) + 1;
+      await saveCrmChannelConfigs(db, cfg);
+      return json({ ok: true, duplicate: ins.duplicate, lead: ins.lead }, ins.duplicate ? 200 : 201);
+    }
+
+    /* Official WhatsApp Cloud API Webhook: GET verification + POST inbound customer message */
+    if (parts[0] === 'crm' && parts[1] === 'webhooks' && parts[2] === 'whatsapp' && parts.length === 3) {
+      await ensureCrmSchema(db);
+      const cfg = await loadCrmChannelConfigs(db);
+      const verifyTok = String((cfg.whatsapp && cfg.whatsapp.verifyToken) || '');
+      if (method === 'GET') {
+        const hubMode = url.searchParams.get('hub.mode');
+        const hubToken = url.searchParams.get('hub.verify_token');
+        const hubChallenge = url.searchParams.get('hub.challenge') || '';
+        if (hubMode === 'subscribe' && verifyTok && hubToken === verifyTok) {
+          return new Response(String(hubChallenge), { status: 200, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+        }
+        return json({ error: 'WhatsApp webhook verify_token mismatch' }, 403);
+      }
+      if (method === 'POST') {
+        const providedTok = String(url.searchParams.get('token') || request.headers.get('X-Hub-Verify-Token') || '').trim();
+        if (!verifyTok || providedTok !== verifyTok) {
+          return json({ error: 'Valid WhatsApp webhook token required' }, 401);
+        }
+        const body = await readBody(request);
+        const entries = Array.isArray(body.entry) ? body.entry : [];
+        let processed = 0;
+        for (const entry of entries) {
+          for (const ch of (entry.changes || [])) {
+            const val = (ch && ch.value) || {};
+            const contacts = Array.isArray(val.contacts) ? val.contacts : [];
+            const messages = Array.isArray(val.messages) ? val.messages : [];
+            for (let i = 0; i < messages.length; i++) {
+              const msg = messages[i];
+              const fromPhone = String(msg.from || '').trim();
+              const profileName = String((contacts[i] && contacts[i].profile && contacts[i].profile.name) || (contacts[0] && contacts[0].profile && contacts[0].profile.name) || 'WhatsApp Contact').trim();
+              const textBody = String((msg.text && msg.text.body) || msg.type || 'WhatsApp message').trim();
+              if (!fromPhone) continue;
+              const digits10 = fromPhone.replace(/\D+/g, '').slice(-10);
+              const existingLead = digits10.length === 10
+                ? await one(db, "SELECT * FROM crm_leads WHERE phone LIKE ? OR whatsapp LIKE ? ORDER BY updated_at DESC LIMIT 1", '%' + digits10, '%' + digits10)
+                : null;
+              if (existingLead) {
+                const stamp = nowISO();
+                const tl = parseSafeJsonArray(existingLead.timeline_json);
+                tl.unshift({ id: uid('tl'), type: 'whatsapp', text: 'Inbound WhatsApp: ' + textBody.slice(0, 400), byName: profileName, createdAt: stamp });
+                await run(db, 'UPDATE crm_leads SET timeline_json = ?, updated_at = ? WHERE id = ?', JSON.stringify(tl.slice(0, 120)), stamp, existingLead.id);
+                await touchSyncState(db, 'crm');
+              } else {
+                await insertInboundCrmLead(db, {
+                  name: profileName,
+                  phone: '+' + fromPhone.replace(/^\+/, ''),
+                  whatsapp: '+' + fromPhone.replace(/^\+/, ''),
+                  source: 'WhatsApp',
+                  message: textBody,
+                  extTag: msg.id ? ('waba:' + msg.id) : ''
+                });
+              }
+              processed++;
+            }
+          }
+        }
+        cfg.whatsapp.lastWebhookAt = nowISO();
+        await saveCrmChannelConfigs(db, cfg);
+        return json({ ok: true, processed }, 200);
+      }
     }
 
     /* Staff session required below */
@@ -6675,6 +7029,7 @@ async function handleApi(request, env, url, ctx) {
       if (status !== row.status) {
         await logActivity(db, request, user, 'proposal.status_changed', 'proposal', row.id, meta.title || row.title || row.ref, (row.status || 'draft') + ' -> ' + status);
       }
+      await syncProposalStatusToCrm(db, next, user);
       await touchSyncState(db, 'proposals');
       return json({ proposal: proposalFull(next) });
     }
@@ -8204,7 +8559,7 @@ async function handleApi(request, env, url, ctx) {
       await ensureCrmSchema(db);
 
       if (parts[1] === 'bootstrap' && parts.length === 2 && method === 'GET') {
-        const [leadRows, campRows, autoRows, targets, memberRows] = await Promise.all([
+        const [leadRows, campRows, autoRows, targets, memberRows, rawChannelCfg] = await Promise.all([
           all(
             db,
             'SELECT * FROM crm_leads WHERE (' + OWN_SCOPE + ' OR assigned_to = ?) ORDER BY updated_at DESC',
@@ -8213,7 +8568,8 @@ async function handleApi(request, env, url, ctx) {
           all(db, 'SELECT * FROM crm_campaigns ORDER BY updated_at DESC'),
           all(db, 'SELECT * FROM crm_automations ORDER BY created_at ASC'),
           loadCrmTargets(db),
-          all(db, 'SELECT id, name, email, role, department FROM users ORDER BY name ASC')
+          all(db, 'SELECT id, name, email, role, department FROM users ORDER BY name ASC'),
+          loadCrmChannelConfigs(db)
         ]);
         const intakeKey = canAdmin ? await getOrCreateCrmIntakeKey(db, false) : '';
         return json({
@@ -8223,6 +8579,7 @@ async function handleApi(request, env, url, ctx) {
           automations: autoRows.map(publicCrmAutomation),
           targets,
           intakeKey,
+          channelConfigs: publicCrmChannelConfigs(rawChannelCfg, canAdmin),
           members: memberRows.map((m) => ({
             id: m.id,
             name: m.name || m.email || 'Member',
@@ -8231,6 +8588,144 @@ async function handleApi(request, env, url, ctx) {
             department: m.department || ''
           }))
         });
+      }
+
+      if (parts[1] === 'connections' && parts.length === 2 && method === 'GET') {
+        const cfg = await loadCrmChannelConfigs(db);
+        return json({ ok: true, channelConfigs: publicCrmChannelConfigs(cfg, canAdmin) });
+      }
+
+      if (parts[1] === 'connections' && parts.length === 2 && method === 'PUT') {
+        if (!canAdmin) return json({ error: 'Only Admin or Owner can update CRM API connection credentials.' }, 403);
+        const body = await readBody(request);
+        const cfg = await loadCrmChannelConfigs(db);
+        const provider = String(body.provider || '').trim();
+        if (provider === 'indiamart') {
+          if (body.enabled !== undefined) cfg.indiamart.enabled = !!body.enabled;
+          if (body.crmKey !== undefined && String(body.crmKey).trim() && !String(body.crmKey).startsWith('••')) {
+            cfg.indiamart.crmKey = String(body.crmKey).trim().slice(0, 200);
+          }
+          if (body.clearSecret) cfg.indiamart.crmKey = '';
+        } else if (provider === 'meta') {
+          if (body.enabled !== undefined) cfg.meta.enabled = !!body.enabled;
+          if (body.pageId !== undefined) cfg.meta.pageId = String(body.pageId || '').trim().slice(0, 80);
+          if (body.verifyToken !== undefined && String(body.verifyToken).trim()) cfg.meta.verifyToken = String(body.verifyToken).trim().slice(0, 120);
+          if (body.pageAccessToken !== undefined && String(body.pageAccessToken).trim() && !String(body.pageAccessToken).startsWith('••')) {
+            cfg.meta.pageAccessToken = String(body.pageAccessToken).trim().slice(0, 400);
+          }
+          if (body.clearSecret) cfg.meta.pageAccessToken = '';
+        } else if (provider === 'googleAds') {
+          if (body.enabled !== undefined) cfg.googleAds.enabled = !!body.enabled;
+          if (body.webhookKey !== undefined && String(body.webhookKey).trim()) cfg.googleAds.webhookKey = String(body.webhookKey).trim().slice(0, 120);
+        } else if (provider === 'whatsapp') {
+          if (body.enabled !== undefined) cfg.whatsapp.enabled = !!body.enabled;
+          if (body.phoneNumberId !== undefined) cfg.whatsapp.phoneNumberId = String(body.phoneNumberId || '').trim().slice(0, 80);
+          if (body.businessPhone !== undefined) cfg.whatsapp.businessPhone = String(body.businessPhone || '').trim().slice(0, 40);
+          if (body.verifyToken !== undefined && String(body.verifyToken).trim()) cfg.whatsapp.verifyToken = String(body.verifyToken).trim().slice(0, 120);
+          if (body.accessToken !== undefined && String(body.accessToken).trim() && !String(body.accessToken).startsWith('••')) {
+            cfg.whatsapp.accessToken = String(body.accessToken).trim().slice(0, 400);
+          }
+          if (body.clearSecret) cfg.whatsapp.accessToken = '';
+        } else if (provider === 'justdial') {
+          if (body.enabled !== undefined) cfg.justdial.enabled = !!body.enabled;
+        } else if (provider === 'website') {
+          if (body.enabled !== undefined) cfg.website.enabled = !!body.enabled;
+          if (body.allowedOrigins !== undefined) cfg.website.allowedOrigins = String(body.allowedOrigins || '*').trim().slice(0, 240);
+        } else {
+          return json({ error: 'Unknown provider key' }, 400);
+        }
+        await saveCrmChannelConfigs(db, cfg);
+        await touchSyncState(db, 'crm');
+        return json({ ok: true, channelConfigs: publicCrmChannelConfigs(cfg, canAdmin) });
+      }
+
+      /* Live IndiaMART CRM Pull API v2 Sync */
+      if (parts[1] === 'sync' && parts[2] === 'indiamart' && parts.length === 3 && method === 'POST') {
+        if (!canWrite && !canAdmin) return json({ error: 'Insufficient access' }, 403);
+        const cfg = await loadCrmChannelConfigs(db);
+        const crmKey = String((cfg.indiamart && cfg.indiamart.crmKey) || '').trim();
+        if (!crmKey) {
+          return json({ error: 'Configure your IndiaMART glusr_crm_key in Channels & Webhooks first.' }, 400);
+        }
+        const imUrl = 'https://mapi.indiamart.com/wservce/crm/crmListing/v2/?glusr_crm_key=' + encodeURIComponent(crmKey);
+        try {
+          const imRes = await fetch(imUrl, { headers: { Accept: 'application/json' } });
+          const imData = await imRes.json().catch(() => null);
+          if (!imRes.ok || !imData || (imData.STATUS && String(imData.STATUS).toUpperCase() === 'FAILURE')) {
+            const errMsg = (imData && (imData.MESSAGE || imData.Error_Message)) || ('IndiaMART API HTTP ' + imRes.status);
+            cfg.indiamart.lastError = String(errMsg).slice(0, 200);
+            await saveCrmChannelConfigs(db, cfg);
+            return json({ error: errMsg }, 502);
+          }
+          const rows = Array.isArray(imData.RESPONSE) ? imData.RESPONSE : (Array.isArray(imData) ? imData : []);
+          let synced = 0;
+          let skippedDuplicates = 0;
+          for (const item of rows.slice(0, 100)) {
+            const qid = String(item.UNIQUE_QUERY_ID || item.QUERY_ID || '').trim();
+            const sName = String(item.SENDER_NAME || '').trim();
+            const sPhone = String(item.SENDER_MOBILE || item.SENDER_MOBILE_ALT || '').trim();
+            if (!sName && !sPhone) continue;
+            const ins = await insertInboundCrmLead(db, {
+              name: sName || 'IndiaMART Buyer',
+              company: item.SENDER_COMPANY || '',
+              phone: sPhone,
+              email: item.SENDER_EMAIL || '',
+              city: item.SENDER_CITY || item.SENDER_STATE || '',
+              address: item.SENDER_ADDRESS || '',
+              source: 'IndiaMART',
+              category: item.SENDER_COMPANY ? 'Commercial' : 'Residential',
+              message: [item.SUBJECT, item.QUERY_PRODUCT_NAME, item.QUERY_MESSAGE].filter(Boolean).join(' — '),
+              extTag: qid ? ('indiamart:' + qid) : ''
+            });
+            if (ins.duplicate) skippedDuplicates++;
+            else synced++;
+          }
+          cfg.indiamart.lastSyncAt = nowISO();
+          cfg.indiamart.lastSyncCount = synced;
+          cfg.indiamart.lastError = '';
+          cfg.indiamart.enabled = true;
+          await saveCrmChannelConfigs(db, cfg);
+          return json({ ok: true, synced, skippedDuplicates, channelConfigs: publicCrmChannelConfigs(cfg, canAdmin) });
+        } catch (err) {
+          cfg.indiamart.lastError = String((err && err.message) || 'Network error').slice(0, 200);
+          await saveCrmChannelConfigs(db, cfg);
+          return json({ error: 'IndiaMART API connection error: ' + cfg.indiamart.lastError }, 502);
+        }
+      }
+
+      /* Live Outbound WhatsApp Business Cloud API Send */
+      if (parts[1] === 'whatsapp' && parts[2] === 'send' && parts.length === 3 && method === 'POST') {
+        if (!canWrite && !canAdmin) return json({ error: 'Insufficient access' }, 403);
+        const body = await readBody(request);
+        const leadId = String(body.leadId || '').trim();
+        const messageText = String(body.message || '').trim().slice(0, 1000);
+        if (!leadId || !messageText) return json({ error: 'leadId and message are required' }, 400);
+        const leadRow = await one(db, 'SELECT * FROM crm_leads WHERE id = ? AND (' + OWN_SCOPE + ' OR assigned_to = ?)', leadId, scope, user.id, user.id);
+        if (!leadRow) return json({ error: 'Lead not found' }, 404);
+        const cfg = await loadCrmChannelConfigs(db);
+        const phoneId = String((cfg.whatsapp && cfg.whatsapp.phoneNumberId) || '').trim();
+        const waToken = String((cfg.whatsapp && cfg.whatsapp.accessToken) || '').trim();
+        if (!phoneId || !waToken) {
+          return json({ error: 'Configure WhatsApp Cloud API Phone Number ID & Access Token in Channels & Webhooks first, or use the 1-click WhatsApp Web button.' }, 400);
+        }
+        const digits = String(leadRow.whatsapp || leadRow.phone || '').replace(/\D+/g, '');
+        const toPhone = digits.length === 10 ? ('91' + digits) : digits;
+        if (!toPhone) return json({ error: 'Lead does not have a valid phone/WhatsApp number.' }, 400);
+        const waRes = await fetch('https://graph.facebook.com/v20.0/' + encodeURIComponent(phoneId) + '/messages', {
+          method: 'POST',
+          headers: { Authorization: 'Bearer ' + waToken, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ messaging_product: 'whatsapp', to: toPhone, type: 'text', text: { body: messageText } })
+        });
+        const waData = await waRes.json().catch(() => ({}));
+        if (!waRes.ok) {
+          return json({ error: (waData && waData.error && waData.error.message) || ('WhatsApp Cloud API HTTP ' + waRes.status) }, 502);
+        }
+        const stamp = nowISO();
+        const tl = parseSafeJsonArray(leadRow.timeline_json);
+        tl.unshift({ id: uid('tl'), type: 'whatsapp', text: 'Sent via WhatsApp Cloud API: ' + messageText, byName: user.name || user.email || 'Team', createdAt: stamp });
+        await run(db, 'UPDATE crm_leads SET timeline_json = ?, updated_at = ? WHERE id = ?', JSON.stringify(tl.slice(0, 120)), stamp, leadRow.id);
+        await touchSyncState(db, 'crm');
+        return json({ ok: true, messageId: (waData.messages && waData.messages[0] && waData.messages[0].id) || 'sent' });
       }
 
       if (parts[1] === 'leads' && parts.length === 2 && method === 'GET') {

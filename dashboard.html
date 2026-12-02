@@ -17,7 +17,7 @@
         document.documentElement.dataset.theme = t === "dark" ? "dark" : "light";
       })();
     </script>
-      <link rel="stylesheet" href="assets/css/dashboard.css?v=crm-v1" />
+      <link rel="stylesheet" href="assets/css/dashboard.css?v=crm-v2" />
       <link rel="stylesheet" href="assets/css/dashboard-pearl.css?v=workspace7-ai4" />
       <link rel="stylesheet" href="assets/css/quotation-library.css?v=library1" />
         <link rel="stylesheet" href="assets/css/quote-summary.css" />
@@ -2856,10 +2856,25 @@
       </form>
     </dialog>
 
+    <!-- CRM: Channel API Connection & Webhook Configuration Dialog -->
+    <dialog id="crmChannelDialog" class="member-dialog crm-dialog" aria-labelledby="crmChannelDlgTitle">
+      <button type="button" class="dlg-close" id="crmChannelDlgClose" aria-label="Close channel setup">&times;</button>
+      <h2 id="crmChannelDlgTitle">Configure Channel API Connection</h2>
+      <p class="sub" id="crmChannelDlgSub">Connect live provider credentials &amp; copy official webhook URLs.</p>
+      <form id="crmChannelForm" class="crm-form-grid">
+        <input type="hidden" id="crmChannelProvider" value="" />
+        <div id="crmChannelFields" class="crm-span-2 crm-conn-fields"></div>
+        <div class="dc-actions crm-span-2">
+          <button type="button" id="crmChannelCancel" class="btn btn-ghost">Cancel</button>
+          <button type="submit" id="crmChannelSave" class="btn btn-primary">Save API Credentials</button>
+        </div>
+      </form>
+    </dialog>
+
     <div id="toast" role="status"></div>
-      <script defer src="assets/js/platform-api.js?v=crm-v1"></script>
-      <script defer src="assets/js/dashboard.js?v=crm-v1"></script>
-      <script defer src="assets/js/dashboard-home.js?v=crm-v1"></script>
+      <script defer src="assets/js/platform-api.js?v=crm-v2"></script>
+      <script defer src="assets/js/dashboard.js?v=crm-v2"></script>
+      <script defer src="assets/js/dashboard-home.js?v=crm-v2"></script>
     <script defer src="assets/js/finance.js?v=finance-fixes1"></script>
     <script defer src="assets/js/equipment.js?v=workspace7-ai4"></script>
     <script defer src="assets/js/assistant-actions.js?v=workspace7-ai4"></script>

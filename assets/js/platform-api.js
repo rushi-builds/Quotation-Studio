@@ -519,6 +519,18 @@
     sendCrmIntake(key, payload) {
       return mutate('crm', () => request('POST', '/api/crm/intake?key=' + encodeURIComponent(key || ''), payload || {}));
     },
+    crmGetConnections() {
+      return request('GET', '/api/crm/connections');
+    },
+    crmSaveConnection(payload) {
+      return mutate('crm', () => request('PUT', '/api/crm/connections', payload || {}));
+    },
+    crmSyncIndiaMart() {
+      return mutate('crm', () => request('POST', '/api/crm/sync/indiamart', {}));
+    },
+    crmSendWhatsApp(payload) {
+      return mutate('crm', () => request('POST', '/api/crm/whatsapp/send', payload || {}));
+    },
     reportSummary() {
       return request('GET', '/api/reports/summary');
     },

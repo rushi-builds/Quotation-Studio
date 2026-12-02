@@ -153,6 +153,97 @@ test('Worker D1 CRM endpoints: leads, webhook intake, campaigns, automations & A
   assert.equal(updRes.status, 200);
   assert.equal(updRes.json.lead.stage, 'Quoted');
   assert.ok(updRes.json.lead.timeline.some((t) => t.text.includes('78,000')), 'Appends Customer 360 timeline entry');
+
+  /* 5. Official Meta Lead Ads Webhook: GET hub.challenge + POST leadgen */
+  const metaTok = boot1.json.channelConfigs.meta.verifyToken;
+  const metaGetReq = new Request(`https://studio.ktm.test/api/crm/webhooks/meta?hub.mode=subscribe&hub.verify_token=${encodeURIComponent(metaTok)}&hub.challenge=meta_ok_991`);
+  const metaGetRes = await worker.fetch(metaGetReq, env, ctx);
+  assert.equal(metaGetRes.status, 200);
+  assert.equal(await metaGetRes.text(), 'meta_ok_991');
+
+  const metaBadPost = await call('POST', '/api/crm/webhooks/meta', { entry: [] });
+  assert.equal(metaBadPost.status, 401, 'Meta webhook rejects missing verify token');
+
+  const metaGoodPost = await call('POST', `/api/crm/webhooks/meta?token=${encodeURIComponent(metaTok)}`, {
+    object: 'page',
+    entry: [{
+      changes: [{
+        value: {
+          leadgen_id: 'lg_881122',
+          ad_name: 'PM Surya Ghar ₹78k Subsidy Ad',
+          field_data: [
+            { name: 'full_name', values: ['Rohan Gokhale'] },
+            { name: 'phone_number', values: ['+919822991100'] },
+            { name: 'city', values: ['Wakad, Pune'] },
+            { name: 'monthly_bill', values: ['9200'] }
+          ]
+        }
+      }]
+    }]
+  });
+  assert.equal(metaGoodPost.status, 201);
+  assert.equal(metaGoodPost.json.captured, 1);
+  assert.equal(metaGoodPost.json.leads[0].source, 'Facebook Ads');
+  assert.equal(metaGoodPost.json.leads[0].priority, 'Hot', 'Meta lead ran through workflow automation rules');
+
+  /* 6. Official Google Ads Lead Form Webhook */
+  const gKey = boot1.json.channelConfigs.googleAds.webhookKey;
+  const gBad = await call('POST', '/api/crm/webhooks/google', { google_key: 'wrong', user_column_data: [] });
+  assert.equal(gBad.status, 401);
+
+  const gGood = await call('POST', '/api/crm/webhooks/google', {
+    google_key: gKey,
+    lead_id: 'gads_5511',
+    campaign_id: 90012,
+    user_column_data: [
+      { column_id: 'FULL_NAME', string_value: 'Meera Nair' },
+      { column_id: 'PHONE_NUMBER', string_value: '+91 97650 12345' },
+      { column_id: 'CITY', string_value: 'Aundh, Pune' }
+    ]
+  });
+  assert.equal(gGood.status, 201);
+  assert.equal(gGood.json.lead.source, 'Google Ads');
+
+  /* 7. Official WhatsApp Cloud API Inbound Webhook -> appends to existing lead timeline by phone */
+  const waTok = boot1.json.channelConfigs.whatsapp.verifyToken;
+  const waIn = await call('POST', `/api/crm/webhooks/whatsapp?token=${encodeURIComponent(waTok)}`, {
+    entry: [{
+      changes: [{
+        value: {
+          contacts: [{ profile: { name: 'Rohan Gokhale' } }],
+          messages: [{ id: 'wamid.123', from: '919822991100', text: { body: 'Please share 6 kWp quotation PDF' } }]
+        }
+      }]
+    }]
+  });
+  assert.equal(waIn.status, 200);
+  assert.equal(waIn.json.processed, 1);
+  const bootAfterWa = await call('GET', '/api/crm/bootstrap', null, ownerToken);
+  const rohanLead = bootAfterWa.json.leads.find((l) => l.name === 'Rohan Gokhale');
+  assert.ok(rohanLead.timeline.some((t) => t.text.includes('Please share 6 kWp quotation PDF')), 'WhatsApp Cloud inbound message appended to matching lead timeline');
+
+  /* 8. Bidirectional Proposal <-> CRM Pipeline Sync (Proposal accepted -> CRM Lead auto-moves to Won) */
+  const propCreate = await call('POST', '/api/proposals', {
+    status: 'sent',
+    title: 'Sneha Joshi — 5 kWp',
+    form: { custName: 'Sneha Joshi', capacity: '5', costPerKwp: '54000', gstPercent: '8.9', customerType: 'residential' }
+  }, ownerToken);
+  assert.equal(propCreate.status, 201);
+  const propId = propCreate.json.proposal.id;
+  await call('PUT', '/api/crm/leads/' + leadRes.json.lead.id, { linkedProposalId: propId }, ownerToken);
+
+  const propAccept = await call('PUT', '/api/proposals/' + propId, {
+    status: 'accepted',
+    form: { custName: 'Sneha Joshi', capacity: '6', costPerKwp: '54000', gstPercent: '8.9', customerType: 'residential' }
+  }, ownerToken);
+  assert.equal(propAccept.status, 200);
+
+  const bootAfterWin = await call('GET', '/api/crm/bootstrap', null, ownerToken);
+  const snehaAfter = bootAfterWin.json.leads.find((l) => l.id === leadRes.json.lead.id);
+  assert.equal(snehaAfter.stage, 'Won', 'Accepting linked Solar Quotation automatically synced CRM lead stage to Won');
+  assert.equal(snehaAfter.capacityKw, 6, 'Synced updated kWp capacity from Quotation back to CRM lead');
+  assert.ok(snehaAfter.timeline.some((t) => t.type === 'proposal_sync'), 'Logged bidirectional Quotation -> CRM sync on timeline');
+
   sqlite.close();
 });
 
@@ -260,13 +351,18 @@ test('Playwright Chromium E2E: AtMyTip-style CRM, Kanban, Campaigns, Channels & 
     await page.click('#crmLeadSave');
     await page.waitForFunction(() => document.querySelector('#crmOsRoot .crm-solid-kpi.is-orange .crm-solid-kpi-val')?.textContent === '1');
 
-    const shotDir = '/tmp/qs-crm-shots';
+    const shotDir = path.join(dataDir, 'shots');
     fs.mkdirSync(shotDir, { recursive: true });
     await page.screenshot({ path: path.join(shotDir, 'crm-overview.png'), fullPage: false });
 
-    /* Switch to Leads & Kanban, open Customer 360° */
+    /* Switch to Leads & Kanban, verify draggable Kanban cards & drag-drop to Site Survey */
     await page.click('[data-crm-tab="leads"]');
-    await page.waitForSelector('.crm-kanban-scroll .crm-lead-card');
+    await page.waitForSelector('.crm-kanban-scroll .crm-kcard[draggable="true"]');
+    await page.dragAndDrop(
+      '.crm-kanban-col[data-crm-stage-col="New"] .crm-kcard',
+      '.crm-kanban-col[data-crm-stage-col="Site Survey"]'
+    );
+    await page.waitForSelector('.crm-kanban-col[data-crm-stage-col="Site Survey"] .crm-kcard');
     await page.screenshot({ path: path.join(shotDir, 'crm-kanban.png'), fullPage: false });
 
     /* Switch to Digital Marketing & launch a campaign */
@@ -282,8 +378,14 @@ test('Playwright Chromium E2E: AtMyTip-style CRM, Kanban, Campaigns, Channels & 
     await page.waitForFunction(() => document.querySelector('#crmOsRoot')?.textContent.includes('Pune Housing Society Solar Meta Ads'));
     await page.screenshot({ path: path.join(shotDir, 'crm-marketing.png'), fullPage: false });
 
-    /* Switch to Channels & fire live Test Enquiry */
+    /* Switch to Channels, configure IndiaMART API key via modal & fire live Intake */
     await page.click('[data-crm-tab="channels"]');
+    await page.locator('[data-crm-config-provider="indiamart"]').first().click();
+    await page.waitForSelector('#crmChannelDialog[open]');
+    await page.fill('#crmConnImKey', 'glusr_live_secret_998877');
+    await page.click('#crmChannelSave');
+    await page.waitForFunction(() => document.querySelector('#crmOsRoot')?.textContent.includes('API Connected'));
+
     await page.click('[data-crm-test-intake="WhatsApp"]');
     await page.waitForFunction(() => document.querySelector('[data-crm-tab="leads"] .crm-nav-badge')?.textContent === '2');
     await page.screenshot({ path: path.join(shotDir, 'crm-channels.png'), fullPage: false });

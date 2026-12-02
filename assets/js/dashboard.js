@@ -8015,17 +8015,17 @@
      KTM CRM, Sales, Leads, Digital Marketing & Workflow Automations OS
      ========================================================================== */
   const CRM_STAGE_LIST = ['New', 'Contacted', 'Site Survey', 'Quoted', 'Negotiation', 'Won', 'Lost'];
-  const CRM_KANBAN_STAGES = ['New', 'Contacted', 'Site Survey', 'Quoted', 'Negotiation', 'Won'];
+  const CRM_KANBAN_STAGES = ['New', 'Contacted', 'Site Survey', 'Quoted', 'Negotiation', 'Won', 'Lost'];
   const CRM_CHANNELS_CATALOG = [
-    { key: 'WhatsApp', name: 'WhatsApp Business (WaBa)', tag: 'Messaging & Click-to-Chat', desc: 'Direct WhatsApp enquiries, broadcast replies & instant pre-filled solar follow-ups.', color: '#16a34a' },
-    { key: 'IndiaMART', name: 'IndiaMART Lead Push', tag: 'B2B & Rooftop Marketplace', desc: 'Capture verified IndiaMART solar rooftop & industrial enquiries automatically via webhook.', color: '#dc2626' },
-    { key: 'Facebook Ads', name: 'Facebook Lead Ads (Meta)', tag: 'Paid Social Lead Forms', desc: 'Instant Meta Lead Ad form sync for PM Surya Ghar residential & society campaigns.', color: '#2563eb' },
-    { key: 'Instagram', name: 'Instagram Reels & DM Ads', tag: 'Social Discovery', desc: 'Track enquiries from solar installation reels, stories & click-to-message campaigns.', color: '#db2777' },
-    { key: 'Google Ads', name: 'Google Search & Local Ads', tag: 'High-Intent Search', desc: 'Capture high-intent commercial & residential solar search leads with UTM attribution.', color: '#d97706' },
-    { key: 'JustDial', name: 'JustDial Solar Enquiries', tag: 'Local Directory', desc: 'Route city-wise JustDial solar EPC leads with automatic 2-hour follow-up timers.', color: '#ea580c' },
-    { key: 'TradeIndia', name: 'TradeIndia Industrial', tag: 'Commercial & C&I', desc: 'B2B factory, warehouse & cold-storage solar enquiries routed to C&I engineers.', color: '#0891b2' },
-    { key: 'Website', name: 'Website & Solar Calculator', tag: 'Organic & SEO', desc: 'Direct enquiries from KTM website forms, gallery portfolio & kWp savings calculator.', color: '#4f46e5' },
-    { key: 'Referral', name: 'Customer Referrals & RWA', tag: 'Word of Mouth', desc: 'High-conversion referrals from existing commissioned solar homeowners & societies.', color: '#059669' }
+    { key: 'WhatsApp', provider: 'whatsapp', name: 'WhatsApp Business Cloud (WaBa)', tag: 'Official Cloud API & Webhook', desc: 'Inbound WhatsApp Cloud webhook + outbound Graph API messaging & 1-click solar follow-ups.', color: '#16a34a' },
+    { key: 'IndiaMART', provider: 'indiamart', name: 'IndiaMART CRM Pull API v2', tag: 'Official glusr_crm_key Sync', desc: 'Live server-to-server pull from IndiaMART mapi.indiamart.com v2 with query ID deduplication.', color: '#dc2626' },
+    { key: 'Facebook Ads', provider: 'meta', name: 'Facebook Lead Ads (Meta)', tag: 'Official Meta Leadgen Webhook', desc: 'Verified Meta hub.challenge webhook + Graph API v20.0 leadgen_id field pull.', color: '#2563eb' },
+    { key: 'Instagram', provider: 'meta', name: 'Instagram Lead & Reel Ads', tag: 'Meta Graph API Connector', desc: 'Automatic capture from Instagram Lead Forms & solar reel ad campaigns via Meta webhook.', color: '#db2777' },
+    { key: 'Google Ads', provider: 'googleAds', name: 'Google Ads Lead Form Webhook', tag: 'Official google_key Webhook', desc: 'Direct Google Ads Lead Form Extension webhook mapping FULL_NAME, PHONE_NUMBER & CITY.', color: '#d97706' },
+    { key: 'JustDial', provider: 'justdial', name: 'JustDial Lead Push API', tag: 'GET / POST Push Webhook', desc: 'Authenticated city-wise JustDial solar EPC push endpoint with 2-hour follow-up automation.', color: '#ea580c' },
+    { key: 'TradeIndia', provider: 'justdial', name: 'TradeIndia Industrial Push', tag: 'B2B C&I Webhook', desc: 'B2B factory, warehouse & cold-storage solar enquiries routed directly to C&I engineers.', color: '#0891b2' },
+    { key: 'Website', provider: 'website', name: 'Website & Solar Calculator', tag: 'CORS Form API & Embed', desc: 'Cross-origin POST endpoint + ready-to-embed HTML solar enquiry form for external websites.', color: '#4f46e5' },
+    { key: 'Referral', provider: '', name: 'Customer Referrals & RWA', tag: 'Direct & Partner Pipeline', desc: 'High-conversion referrals from existing commissioned solar homeowners & societies.', color: '#059669' }
   ];
   const CRM_SOURCE_COLORS = ['#f97316', '#2563eb', '#10b981', '#8b5cf6', '#ec4899', '#eab308', '#06b6d4', '#64748b'];
   const CRM_ICO = {
@@ -8066,6 +8066,8 @@
     automations: [],
     members: [],
     intakeKey: '',
+    channelConfigs: {},
+    dragLeadId: '',
     targets: { monthlyRevenueTarget: 2500000, monthlyKwTarget: 45, monthlyDealsTarget: 8, memberTargets: {} }
   };
   let crmEventsBound = false;
@@ -8153,6 +8155,7 @@
           : (user ? [{ id: user.id, name: user.name || user.email || 'Me', role: user.role || 'owner' }] : []);
         if (data.targets) crmState.targets = Object.assign({}, crmState.targets, data.targets);
         if (data.intakeKey) crmState.intakeKey = data.intakeKey;
+        if (data.channelConfigs) crmState.channelConfigs = data.channelConfigs;
         crmState.loaded = true;
         crmLocalSave();
       }
@@ -8477,7 +8480,7 @@
           ? colLeads.map((l) => {
               const wa = crmWhatsAppHref(l);
               const val = Number(l.estimatedValue) || crmEstimateValue(l.capacityKw, l.monthlyBill);
-              return '<div class="crm-lead-card" data-crm-open-360="' + escapeHtml(l.id) + '">' +
+              return '<div class="crm-lead-card crm-kcard" draggable="true" data-crm-drag-id="' + escapeHtml(l.id) + '" data-crm-open-360="' + escapeHtml(l.id) + '">' +
                 '<div class="crm-lead-card-top">' +
                   '<div class="crm-lead-avatar-row">' +
                     '<span class="crm-avatar">' + escapeHtml(crmInitials(l.name)) + '</span>' +
@@ -8500,9 +8503,9 @@
                 '</div>' +
               '</div>';
             }).join('')
-          : '<div style="font-size:11.5px;color:var(--muted);text-align:center;padding:24px 8px;">No leads in ' + escapeHtml(st) + '</div>';
+          : '<div style="font-size:11.5px;color:var(--muted);text-align:center;padding:24px 8px;">Drop lead here → ' + escapeHtml(st) + '</div>';
 
-        return '<div class="crm-kanban-col">' +
+        return '<div class="crm-kanban-col" data-crm-stage-col="' + escapeHtml(st) + '">' +
           '<div class="crm-kanban-col-head"><strong>' + escapeHtml(st) + ' (' + colLeads.length + ')</strong><span class="crm-kanban-col-meta">' + formatInrCompact(colVal) + '</span></div>' +
           cards +
         '</div>';
@@ -8723,7 +8726,8 @@
     const origin = window.location.origin;
     const key = crmState.intakeKey || 'admin-only-key';
     const webhookUrl = origin + '/api/crm/intake?key=' + encodeURIComponent(key);
-    const samplePayload = JSON.stringify({
+    const cfg = crmState.channelConfigs || {};
+    const examplePayload = JSON.stringify({
       name: 'Vikram Deshmukh',
       company: 'Skyline Heights CHS',
       phone: '+91 98230 55112',
@@ -8735,17 +8739,36 @@
       message: 'Common meter rooftop solar enquiry'
     }, null, 2);
 
+    const isProviderLive = (p) => {
+      if (p === 'indiamart') return !!(cfg.indiamart && cfg.indiamart.hasKey);
+      if (p === 'meta') return !!(cfg.meta && (cfg.meta.enabled || cfg.meta.hasPageToken || cfg.meta.lastWebhookAt));
+      if (p === 'googleAds') return !!(cfg.googleAds && (cfg.googleAds.enabled || cfg.googleAds.lastWebhookAt));
+      if (p === 'whatsapp') return !!(cfg.whatsapp && (cfg.whatsapp.phoneNumberId || cfg.whatsapp.hasAccessToken || cfg.whatsapp.lastWebhookAt));
+      if (p === 'justdial') return !!(cfg.justdial && cfg.justdial.enabled);
+      if (p === 'website') return !!(cfg.website && cfg.website.enabled);
+      return false;
+    };
+
     const cards = CRM_CHANNELS_CATALOG.map((ch) => {
       const count = crmState.leads.filter((l) => String(l.source || '').toLowerCase() === ch.key.toLowerCase()).length;
+      const live = ch.provider ? isProviderLive(ch.provider) : true;
+      const statusPill = ch.provider
+        ? '<span class="crm-conn-pill ' + (live ? 'live' : 'ready') + '">' + (live ? '● API Connected' : '○ Configure API') + '</span>'
+        : '<span class="crm-conn-pill live">● Active</span>';
       return '<div class="crm-channel-card">' +
-        '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">' +
+        '<div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;">' +
           '<div><strong style="font-size:14px;color:var(--ink);">' + escapeHtml(ch.name) + '</strong><div style="font-size:11px;font-weight:700;color:' + ch.color + ';">' + escapeHtml(ch.tag) + '</div></div>' +
-          '<span class="crm-badge kw-pill">' + count + ' leads</span>' +
+          '<div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px;">' + statusPill + '<span class="crm-badge kw-pill">' + count + ' leads</span></div>' +
         '</div>' +
         '<p style="margin:0;font-size:12px;color:var(--muted);line-height:1.45;">' + escapeHtml(ch.desc) + '</p>' +
-        '<div style="display:flex;align-items:center;gap:6px;margin-top:auto;padding-top:6px;">' +
-          '<button type="button" class="crm-mini-btn is-quote" data-crm-test-intake="' + escapeHtml(ch.key) + '">Send Test Enquiry</button>' +
-          '<button type="button" class="crm-mini-btn" data-crm-filter-source="' + escapeHtml(ch.key) + '">View Leads →</button>' +
+        (ch.key === 'IndiaMART' && cfg.indiamart && cfg.indiamart.lastSyncAt
+          ? '<small style="color:#059669;font-size:11px;font-weight:600;">Last synced: ' + new Date(cfg.indiamart.lastSyncAt).toLocaleString('en-IN') + ' (' + (cfg.indiamart.lastSyncCount || 0) + ' new)</small>'
+          : '') +
+        '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:auto;padding-top:6px;">' +
+          (ch.provider ? '<button type="button" class="crm-mini-btn is-quote" data-crm-config-provider="' + escapeHtml(ch.provider) + '">Configure API</button>' : '') +
+          (ch.key === 'IndiaMART' ? '<button type="button" class="crm-mini-btn" data-crm-sync-im="1">Sync Pull API</button>' : '') +
+          '<button type="button" class="crm-mini-btn" data-crm-test-intake="' + escapeHtml(ch.key) + '">Verify Intake</button>' +
+          '<button type="button" class="crm-mini-btn" data-crm-filter-source="' + escapeHtml(ch.key) + '">Leads →</button>' +
         '</div>' +
       '</div>';
     }).join('');
@@ -8753,13 +8776,13 @@
     return (
       '<div class="crm-panel-card">' +
         '<div class="crm-card-head">' +
-          '<div><h3>Live Multi-Channel Lead Webhook Endpoint</h3><p>Connect IndiaMART, JustDial, Meta Lead Ads (Zapier/Make), Google Ads Lead Forms &amp; Website Calculators directly to your CRM.</p></div>' +
-          (crmState.intakeKey ? '<div style="display:flex;gap:8px;"><button type="button" class="crm-btn-soft" data-crm-copy-webhook="1">Copy Webhook URL</button><button type="button" class="crm-btn-soft" data-crm-rotate-key="1">Rotate Key</button></div>' : '') +
+          '<div><h3>Official Provider Webhooks &amp; Live Pull APIs</h3><p>Authenticated endpoints for IndiaMART Pull API v2, Meta Lead Ads Graph Webhook, Google Ads Lead Forms, WhatsApp Cloud API &amp; Website Forms.</p></div>' +
+          (crmState.intakeKey ? '<div style="display:flex;gap:8px;"><button type="button" class="crm-btn-soft" data-crm-copy-webhook="1">Copy Intake URL</button><button type="button" class="crm-btn-soft" data-crm-rotate-key="1">Rotate Key</button></div>' : '') +
         '</div>' +
         (crmState.intakeKey
           ? '<div class="crm-code-box" style="margin-bottom:10px;">POST ' + escapeHtml(webhookUrl) + '</div>' +
-            '<details><summary style="cursor:pointer;font-size:12px;font-weight:700;color:#ea580c;">View JSON Payload Format (IndiaMART / Meta / Website)</summary><pre class="crm-code-box" style="margin-top:8px;">' + escapeHtml(samplePayload) + '</pre></details>'
-          : '<div style="font-size:12.5px;color:var(--muted);">Sign in with Admin / Owner permissions to view or rotate the workspace webhook intake key.</div>') +
+            '<details><summary style="cursor:pointer;font-size:12px;font-weight:700;color:#ea580c;">View JSON Payload Schema (REST / Webhook / Website)</summary><pre class="crm-code-box" style="margin-top:8px;">' + escapeHtml(examplePayload) + '</pre></details>'
+          : '<div style="font-size:12.5px;color:var(--muted);">Sign in with Admin / Owner permissions to configure API keys or rotate webhook tokens.</div>') +
       '</div>' +
       '<div class="crm-channels-grid">' + cards + '</div>'
     );
@@ -8917,6 +8940,78 @@
     else dlg.setAttribute('open', 'open');
   }
 
+  function openCrmChannelModal(provider) {
+    const dlg = $('crmChannelDialog');
+    const fields = $('crmChannelFields');
+    if (!dlg || !fields) return;
+    $('crmChannelProvider').value = provider;
+    const origin = window.location.origin;
+    const cfg = crmState.channelConfigs || {};
+    const key = crmState.intakeKey || '';
+
+    if (provider === 'indiamart') {
+      const im = cfg.indiamart || {};
+      $('crmChannelDlgTitle').textContent = 'IndiaMART CRM Pull API v2';
+      $('crmChannelDlgSub').textContent = 'Server-to-server pull from https://mapi.indiamart.com/wservce/crm/crmListing/v2/ with automatic UNIQUE_QUERY_ID deduplication.';
+      fields.innerHTML =
+        '<label>IndiaMART CRM Key (glusr_crm_key)<input type="password" id="crmConnImKey" class="input" placeholder="' + escapeHtml(im.crmKeyMasked || 'Paste glusr_crm_key from IndiaMART Seller Panel → Lead Manager') + '" /></label>' +
+        '<label style="flex-direction:row;align-items:center;gap:8px;"><input type="checkbox" id="crmConnEnabled"' + (im.enabled || im.hasKey ? ' checked' : '') + ' /> Enable IndiaMART CRM Pull Connector</label>' +
+        (im.lastError ? '<div style="font-size:11.5px;color:#dc2626;">Last sync error: ' + escapeHtml(im.lastError) + '</div>' : '') +
+        (im.lastSyncAt ? '<div style="font-size:11.5px;color:#059669;">Last synced: ' + new Date(im.lastSyncAt).toLocaleString('en-IN') + ' (' + (im.lastSyncCount || 0) + ' new leads)</div>' : '');
+    } else if (provider === 'meta') {
+      const mt = cfg.meta || {};
+      const cbUrl = origin + '/api/crm/webhooks/meta?token=' + encodeURIComponent(mt.verifyToken || '');
+      $('crmChannelDlgTitle').textContent = 'Meta Lead Ads (Facebook & Instagram)';
+      $('crmChannelDlgSub').textContent = 'Official Meta Webhooks (hub.challenge verification) + Graph API v20.0 leadgen_id field pull.';
+      fields.innerHTML =
+        '<div><span style="font-size:12px;font-weight:700;">Meta Webhook Callback URL</span><div class="crm-conn-url-box"><code>' + escapeHtml(cbUrl) + '</code></div></div>' +
+        '<label>Meta Verify Token (hub.verify_token)<input type="text" id="crmConnMetaVerify" class="input" value="' + escapeHtml(mt.verifyToken || '') + '" /></label>' +
+        '<label>Facebook / Instagram Page ID<input type="text" id="crmConnMetaPageId" class="input" value="' + escapeHtml(mt.pageId || '') + '" placeholder="e.g. 1048291839201" /></label>' +
+        '<label>Graph API Page Access Token (for v20.0/{leadgen_id} fetch)<input type="password" id="crmConnMetaToken" class="input" placeholder="' + escapeHtml(mt.pageAccessTokenMasked || 'EAA...') + '" /></label>' +
+        '<label style="flex-direction:row;align-items:center;gap:8px;"><input type="checkbox" id="crmConnEnabled"' + (mt.enabled ? ' checked' : '') + ' /> Mark Meta Lead Ads Connector Active</label>';
+    } else if (provider === 'googleAds') {
+      const ga = cfg.googleAds || {};
+      const gUrl = origin + '/api/crm/webhooks/google';
+      $('crmChannelDlgTitle').textContent = 'Google Ads Lead Form Extension Webhook';
+      $('crmChannelDlgSub').textContent = 'Paste the Webhook URL & Google Key directly into your Google Ads Lead Form Asset settings.';
+      fields.innerHTML =
+        '<div><span style="font-size:12px;font-weight:700;">Google Ads Webhook URL</span><div class="crm-conn-url-box"><code>' + escapeHtml(gUrl) + '</code></div></div>' +
+        '<label>Google Ads Key (google_key)<input type="text" id="crmConnGoogleKey" class="input" value="' + escapeHtml(ga.webhookKey || '') + '" /></label>' +
+        '<label style="flex-direction:row;align-items:center;gap:8px;"><input type="checkbox" id="crmConnEnabled"' + (ga.enabled ? ' checked' : '') + ' /> Mark Google Ads Webhook Active</label>';
+    } else if (provider === 'whatsapp') {
+      const wa = cfg.whatsapp || {};
+      const waUrl = origin + '/api/crm/webhooks/whatsapp?token=' + encodeURIComponent(wa.verifyToken || '');
+      $('crmChannelDlgTitle').textContent = 'WhatsApp Business Cloud API (WaBa)';
+      $('crmChannelDlgSub').textContent = 'Receive customer WhatsApp replies onto lead timelines & send outbound Cloud API messages from Customer 360°.';
+      fields.innerHTML =
+        '<div><span style="font-size:12px;font-weight:700;">WhatsApp Cloud Webhook URL</span><div class="crm-conn-url-box"><code>' + escapeHtml(waUrl) + '</code></div></div>' +
+        '<label>Webhook Verify Token<input type="text" id="crmConnWaVerify" class="input" value="' + escapeHtml(wa.verifyToken || '') + '" /></label>' +
+        '<label>Meta Phone Number ID<input type="text" id="crmConnWaPhoneId" class="input" value="' + escapeHtml(wa.phoneNumberId || '') + '" placeholder="e.g. 109283746512345" /></label>' +
+        '<label>Business WhatsApp Number<input type="text" id="crmConnWaPhone" class="input" value="' + escapeHtml(wa.businessPhone || '') + '" placeholder="+91 98220 00000" /></label>' +
+        '<label>Permanent Cloud API Access Token<input type="password" id="crmConnWaToken" class="input" placeholder="' + escapeHtml(wa.accessTokenMasked || 'EAA...') + '" /></label>' +
+        '<label style="flex-direction:row;align-items:center;gap:8px;"><input type="checkbox" id="crmConnEnabled"' + (wa.enabled ? ' checked' : '') + ' /> Enable Outbound WhatsApp Cloud API</label>';
+    } else if (provider === 'justdial') {
+      const jdUrl = origin + '/api/crm/intake?source=JustDial&key=' + encodeURIComponent(key);
+      $('crmChannelDlgTitle').textContent = 'JustDial & TradeIndia Push Webhook';
+      $('crmChannelDlgSub').textContent = 'Supports both HTTP GET query params and HTTP POST JSON payloads with leadid deduplication.';
+      fields.innerHTML =
+        '<div><span style="font-size:12px;font-weight:700;">Push Endpoint URL</span><div class="crm-conn-url-box"><code>' + escapeHtml(jdUrl) + '</code></div></div>' +
+        '<label style="flex-direction:row;align-items:center;gap:8px;"><input type="checkbox" id="crmConnEnabled" checked /> Enable Marketplace Push Capture</label>';
+    } else {
+      const webUrl = origin + '/api/crm/intake?source=Website&key=' + encodeURIComponent(key);
+      const snippet = '<form onsubmit="event.preventDefault();fetch(\'' + webUrl + '\',{method:\'POST\',headers:{\'Content-Type\':\'application/json\'},body:JSON.stringify({name:this.name.value,phone:this.phone.value,city:this.city.value,monthlyBill:this.bill.value,source:\'Website\'})}).then(()=>alert(\'Solar enquiry submitted!\'))">\n  <input name="name" placeholder="Your Name" required />\n  <input name="phone" placeholder="Mobile Number" required />\n  <input name="city" placeholder="City / Society" />\n  <input name="bill" type="number" placeholder="Monthly Electricity Bill (₹)" />\n  <button type="submit">Get Free Solar Quote</button>\n</form>';
+      $('crmChannelDlgTitle').textContent = 'Website Solar Lead Form & CORS API';
+      $('crmChannelDlgSub').textContent = 'Embed this HTML snippet on any external website or WordPress landing page to stream leads directly into CRM.';
+      fields.innerHTML =
+        '<div><span style="font-size:12px;font-weight:700;">CORS POST Endpoint</span><div class="crm-conn-url-box"><code>' + escapeHtml(webUrl) + '</code></div></div>' +
+        '<label>Allowed CORS Origins<input type="text" id="crmConnWebOrigins" class="input" value="' + escapeHtml((cfg.website && cfg.website.allowedOrigins) || '*') + '" /></label>' +
+        '<div><span style="font-size:12px;font-weight:700;">Ready-to-Paste Website HTML Form</span><pre class="crm-code-box" style="margin-top:6px;">' + escapeHtml(snippet) + '</pre></div>' +
+        '<label style="flex-direction:row;align-items:center;gap:8px;"><input type="checkbox" id="crmConnEnabled" checked /> Enable Cross-Origin Website Capture</label>';
+    }
+    if (typeof dlg.showModal === 'function') dlg.showModal();
+    else dlg.setAttribute('open', 'open');
+  }
+
   function renderCrm360Modal(leadId) {
     const lead = crmState.leads.find((l) => l.id === leadId);
     const dlg = $('crm360Dialog');
@@ -8968,10 +9063,11 @@
           '</div>' +
           '<form id="crm360NoteForm" style="margin-top:16px;padding-top:12px;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:8px;">' +
             '<strong style="font-size:12.5px;">Log Call, WhatsApp, Site Survey or Decision Note</strong>' +
-            '<div style="display:flex;gap:8px;">' +
+            '<div style="display:flex;gap:8px;flex-wrap:wrap;">' +
               '<select id="crm360NoteType" class="crm-filter-select"><option value="call">Call</option><option value="whatsapp">WhatsApp</option><option value="survey">Site Survey</option><option value="meeting">Meeting</option><option value="note">Note</option></select>' +
-              '<input type="text" id="crm360NoteText" class="input" style="flex:1;" required placeholder="Type summary (e.g. Terrace shadow-free, 6 kWp hybrid requested)..." />' +
+              '<input type="text" id="crm360NoteText" class="input" style="flex:1;min-width:180px;" required placeholder="Type summary or WhatsApp message..." />' +
               '<button type="submit" class="crm-btn-orange">Log</button>' +
+              '<button type="button" class="crm-btn-soft" data-crm-send-waba="' + escapeHtml(lead.id) + '" title="Send live message via WhatsApp Business Cloud API">Send via WaBa API</button>' +
             '</div>' +
           '</form>' +
         '</div>' +
@@ -9114,6 +9210,8 @@
     $('crmCampCancel')?.addEventListener('click', () => closeDlg('crmCampaignDialog'));
     $('crmAutoDlgClose')?.addEventListener('click', () => closeDlg('crmAutoDialog'));
     $('crmAutoCancel')?.addEventListener('click', () => closeDlg('crmAutoDialog'));
+    $('crmChannelDlgClose')?.addEventListener('click', () => closeDlg('crmChannelDialog'));
+    $('crmChannelCancel')?.addEventListener('click', () => closeDlg('crmChannelDialog'));
 
     /* Delegated clicks inside #crmOsRoot and #crm360Dialog */
     const handleCrmClick = async (e) => {
@@ -9263,6 +9361,46 @@
         return;
       }
 
+      const cfgBtn = e.target.closest('[data-crm-config-provider]');
+      if (cfgBtn) {
+        openCrmChannelModal(cfgBtn.getAttribute('data-crm-config-provider'));
+        return;
+      }
+
+      const syncImBtn = e.target.closest('[data-crm-sync-im]');
+      if (syncImBtn) {
+        try {
+          toast('Connecting to IndiaMART Pull API v2...', 'ok');
+          const r = await api.crmSyncIndiaMart();
+          if (r && r.channelConfigs) crmState.channelConfigs = r.channelConfigs;
+          await refreshCrmPanel(true);
+          toast('IndiaMART sync complete: ' + (r.synced || 0) + ' new, ' + (r.skippedDuplicates || 0) + ' duplicates skipped', 'ok');
+        } catch (err) {
+          toast((err && err.message) || 'IndiaMART sync failed', 'err');
+        }
+        return;
+      }
+
+      const sendWabaBtn = e.target.closest('[data-crm-send-waba]');
+      if (sendWabaBtn) {
+        const lid = sendWabaBtn.getAttribute('data-crm-send-waba');
+        const msg = String($('crm360NoteText')?.value || '').trim();
+        if (!msg) {
+          toast('Type your WhatsApp message in the box first', 'err');
+          $('crm360NoteText')?.focus();
+          return;
+        }
+        try {
+          await api.crmSendWhatsApp({ leadId: lid, message: msg });
+          if ($('crm360NoteText')) $('crm360NoteText').value = '';
+          await refreshCrmPanel(true);
+          toast('Sent via WhatsApp Business Cloud API!', 'ok');
+        } catch (err) {
+          toast((err && err.message) || 'WhatsApp Cloud API send failed', 'err');
+        }
+        return;
+      }
+
       const testIntake = e.target.closest('[data-crm-test-intake]');
       if (testIntake) {
         const ch = testIntake.dataset.crmTestIntake;
@@ -9306,6 +9444,52 @@
 
     $('crmOsRoot')?.addEventListener('click', handleCrmClick);
     $('crm360Dialog')?.addEventListener('click', handleCrmClick);
+
+    /* HTML5 Kanban Drag-and-Drop across Pipeline Columns */
+    $('crmOsRoot')?.addEventListener('dragstart', (e) => {
+      const card = e.target.closest('[data-crm-drag-id]');
+      if (!card) return;
+      const lid = card.getAttribute('data-crm-drag-id');
+      crmState.dragLeadId = lid;
+      card.classList.add('is-dragging');
+      if (e.dataTransfer) {
+        e.dataTransfer.effectAllowed = 'move';
+        try { e.dataTransfer.setData('text/plain', lid); } catch (_) {}
+      }
+    });
+    $('crmOsRoot')?.addEventListener('dragend', (e) => {
+      const card = e.target.closest('[data-crm-drag-id]');
+      if (card) card.classList.remove('is-dragging');
+      document.querySelectorAll('.crm-kanban-col.is-drag-over').forEach((c) => c.classList.remove('is-drag-over'));
+    });
+    $('crmOsRoot')?.addEventListener('dragover', (e) => {
+      const col = e.target.closest('[data-crm-stage-col]');
+      if (!col) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+      col.classList.add('is-drag-over');
+    });
+    $('crmOsRoot')?.addEventListener('dragleave', (e) => {
+      const col = e.target.closest('[data-crm-stage-col]');
+      if (col && (!e.relatedTarget || !col.contains(e.relatedTarget))) {
+        col.classList.remove('is-drag-over');
+      }
+    });
+    $('crmOsRoot')?.addEventListener('drop', async (e) => {
+      const col = e.target.closest('[data-crm-stage-col]');
+      if (!col) return;
+      e.preventDefault();
+      col.classList.remove('is-drag-over');
+      const lid = (e.dataTransfer && e.dataTransfer.getData('text/plain')) || crmState.dragLeadId;
+      crmState.dragLeadId = '';
+      const nextStage = col.getAttribute('data-crm-stage-col');
+      if (!lid || !nextStage) return;
+      const lead = crmState.leads.find((l) => l.id === lid);
+      if (!lead || lead.stage === nextStage) return;
+      const patch = { stage: nextStage };
+      await saveCrmLeadUpdate(lid, patch);
+      toast('Moved ' + (lead.name || 'lead') + ' → ' + nextStage, 'ok');
+    });
 
     /* Filter inputs & toggles inside #crmOsRoot */
     $('crmOsRoot')?.addEventListener('input', (e) => {
@@ -9505,6 +9689,44 @@
         toast('Workflow automation created', 'ok');
       } catch (err) {
         toast((err && err.message) || 'Failed to save automation', 'err');
+      }
+    });
+
+    /* Channel API Config Form submit */
+    $('crmChannelForm')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const provider = $('crmChannelProvider')?.value || '';
+      if (!provider) return;
+      const payload = {
+        provider,
+        enabled: !!$('crmConnEnabled')?.checked
+      };
+      if (provider === 'indiamart') {
+        payload.crmKey = $('crmConnImKey')?.value.trim() || '';
+      } else if (provider === 'meta') {
+        payload.verifyToken = $('crmConnMetaVerify')?.value.trim() || '';
+        payload.pageId = $('crmConnMetaPageId')?.value.trim() || '';
+        payload.pageAccessToken = $('crmConnMetaToken')?.value.trim() || '';
+      } else if (provider === 'googleAds') {
+        payload.webhookKey = $('crmConnGoogleKey')?.value.trim() || '';
+      } else if (provider === 'whatsapp') {
+        payload.verifyToken = $('crmConnWaVerify')?.value.trim() || '';
+        payload.phoneNumberId = $('crmConnWaPhoneId')?.value.trim() || '';
+        payload.businessPhone = $('crmConnWaPhone')?.value.trim() || '';
+        payload.accessToken = $('crmConnWaToken')?.value.trim() || '';
+      } else if (provider === 'website') {
+        payload.allowedOrigins = $('crmConnWebOrigins')?.value.trim() || '*';
+      }
+      try {
+        if (!crmState.fallbackLocal) {
+          const r = await api.crmSaveConnection(payload);
+          if (r && r.channelConfigs) crmState.channelConfigs = r.channelConfigs;
+        }
+        closeDlg('crmChannelDialog');
+        renderCrmWorkspace();
+        toast('Saved ' + provider + ' API credentials', 'ok');
+      } catch (err) {
+        toast((err && err.message) || 'Could not save API configuration', 'err');
       }
     });
 
