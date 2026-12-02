@@ -3046,6 +3046,36 @@ function proposalQuoteSnap(row) {
       : Math.min(subKw, 500);
     subsidy = Math.round(rwaLim * 18000);
   }
+  const netPrice = finalGross != null ? Math.max(0, finalGross - subsidy) : null;
+  const numOr = (v, d) => {
+    if (v === '' || v == null) return d;
+    const n = Number(v);
+    return Number.isFinite(n) ? n : d;
+  };
+  const genFactor = numOr(form.genFactor, 1460);
+  const defTariff = (cType === 'rwa' || cType === 'society') ? 15 : ((cType === 'commercial' || cType === 'industrial') ? 10 : 9.5);
+  const tariff = numOr(form.tariff, defTariff);
+  const escalation = numOr(form.escalation, 4) / 100;
+  const degradation = numOr(form.degradation, 0.5) / 100;
+  const annualGen = subKw > 0 && genFactor > 0 ? Math.round(subKw * genFactor) : null;
+  const annualSavings = subKw > 0 && genFactor > 0 && tariff > 0 ? Math.round(subKw * genFactor * tariff) : null;
+  let paybackYears = null;
+  if (subKw > 0 && genFactor > 0 && tariff > 0 && netPrice != null && netPrice > 0) {
+    let gen = subKw * genFactor;
+    let t = tariff;
+    let cum = 0;
+    for (let y = 1; y <= 25; y++) {
+      const ys = gen * t;
+      const prev = cum;
+      cum += ys;
+      if (cum >= netPrice && ys > 0) {
+        paybackYears = Math.round(((y === 1 ? (netPrice / ys) : ((y - 1) + (netPrice - prev) / ys))) * 100) / 100;
+        break;
+      }
+      gen *= (1 - degradation);
+      t *= (1 + escalation);
+    }
+  }
   return {
     customer: String(form.custName || row.customer_name || '').trim(),
     location: String(form.custAddress || form.city || form.siteAddress || '').trim(),
@@ -3071,7 +3101,11 @@ function proposalQuoteSnap(row) {
     gstAmount,
     grossPrice: finalGross,
     subsidy,
-    netPrice: finalGross != null ? Math.max(0, finalGross - subsidy) : null,
+    netPrice,
+    annualGen,
+    annualSavings,
+    paybackYears,
+    tariff: tariff > 0 ? tariff : null,
     bess: form.bessEnabled ? {
       make: String(form.bessMake || 'BESS Storage').trim(),
       kwh: Number(form.bessCapacityKwh || 0) || null,
@@ -3080,6 +3114,613 @@ function proposalQuoteSnap(row) {
     } : null
   };
 }
+
+/* ---------------- Proposals Google Drive PDF Sync (Zero-Duplicate) ---------------- */
+const DEFAULT_PROPOSALS_DRIVE_FOLDER_ID = '18_whN5mLdMVXkxyA03WHxXQBACVn2006';
+const DEFAULT_PROPOSALS_DRIVE_FOLDER_URL = 'https://drive.google.com/drive/folders/18_whN5mLdMVXkxyA03WHxXQBACVn2006?usp=sharing';
+const PROPOSALS_DRIVE_SETTINGS_KEY = 'proposals_drive_config_v1';
+const MAX_PROPOSAL_PDF_BYTES = 25 * 1024 * 1024;
+const proposalsDriveTokenCache = { key: '', token: '', expiresAt: 0 };
+
+function parseProposalsDriveFolderInput(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return { folderId: DEFAULT_PROPOSALS_DRIVE_FOLDER_ID, folderUrl: DEFAULT_PROPOSALS_DRIVE_FOLDER_URL };
+  const m = s.match(/\/folders\/([A-Za-z0-9_-]{12,120})/) || s.match(/[?&]id=([A-Za-z0-9_-]{12,120})/);
+  if (m && m[1]) {
+    return {
+      folderId: m[1],
+      folderUrl: 'https://drive.google.com/drive/folders/' + m[1] + '?usp=sharing'
+    };
+  }
+  if (/^[A-Za-z0-9_-]{12,120}$/.test(s)) {
+    return {
+      folderId: s,
+      folderUrl: 'https://drive.google.com/drive/folders/' + s + '?usp=sharing'
+    };
+  }
+  return null;
+}
+
+function formatIstDateDDMMYYYY(dateInput) {
+  const d = dateInput ? new Date(dateInput) : new Date();
+  const valid = Number.isFinite(d.getTime()) ? d : new Date();
+  try {
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Asia/Kolkata',
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric'
+    }).formatToParts(valid);
+    const dd = (parts.find((p) => p.type === 'day') || {}).value || '01';
+    const mm = (parts.find((p) => p.type === 'month') || {}).value || '01';
+    const yyyy = (parts.find((p) => p.type === 'year') || {}).value || '2026';
+    return dd + '-' + mm + '-' + yyyy;
+  } catch (_) {
+    const ist = new Date(valid.getTime() + 330 * 60 * 1000);
+    return [
+      String(ist.getUTCDate()).padStart(2, '0'),
+      String(ist.getUTCMonth() + 1).padStart(2, '0'),
+      String(ist.getUTCFullYear())
+    ].join('-');
+  }
+}
+
+function cleanDriveFilenamePart(raw, fallback, maxLen = 48) {
+  const cleaned = String(raw || '')
+    .replace(/[\/\\:*?"<>|_]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .replace(/^[.\s-]+|[.\s-]+$/g, '')
+    .slice(0, maxLen)
+    .trim();
+  return cleaned || fallback;
+}
+
+function extractDriveLocationPart(raw) {
+  const src = String(raw || '')
+    .replace(/\b\d{6}\b/g, ' ')
+    .replace(/[\/\\:*?"<>|_]+/g, ' ')
+    .trim();
+  if (!src) return 'Location NA';
+  const chunks = src.split(/[,;\n]+/).map((x) => x.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  let picked = src;
+  if (chunks.length >= 2) {
+    const filtered = chunks.filter((c) => !/^(india|maharashtra|gujarat|karnataka|rajasthan|mp|up)$/i.test(c));
+    const use = filtered.length ? filtered.slice(-2) : chunks.slice(-2);
+    picked = use.join(' ');
+  }
+  return cleanDriveFilenamePart(picked, 'Location NA', 40);
+}
+
+function formatDriveKwPart(raw) {
+  const n = Number(String(raw ?? '').replace(/[^0-9.]/g, ''));
+  if (!Number.isFinite(n) || n <= 0) return '0kW';
+  const rounded = Math.round(n * 100) / 100;
+  return String(rounded) + 'kW';
+}
+
+function buildProposalDriveFileName(form, proposal, dateOverride) {
+  const f = form && typeof form === 'object' ? form : {};
+  const cust = cleanDriveFilenamePart(f.custName || (proposal && (proposal.customer_name || proposal.customer)) || '', 'Untitled Customer', 48);
+  const loc = extractDriveLocationPart(f.custAddress || f.siteGeoName || f.city || f.siteAddress || '');
+  const kw = formatDriveKwPart(f.capacity != null && f.capacity !== '' ? f.capacity : (proposal && proposal.capacity));
+  const dt = dateOverride && /^\d{2}-\d{2}-\d{4}$/.test(String(dateOverride))
+    ? String(dateOverride)
+    : formatIstDateDDMMYYYY();
+  return cust + '_' + loc + '_' + kw + '_' + dt + '.pdf';
+}
+
+let proposalsDriveSchemaReady = false;
+async function ensureProposalsDriveTable(db) {
+  if (proposalsDriveSchemaReady) return;
+  await run(
+    db,
+    `CREATE TABLE IF NOT EXISTS proposal_drive_files (
+      proposal_id     TEXT PRIMARY KEY,
+      drive_file_id   TEXT NOT NULL,
+      drive_folder_id TEXT NOT NULL,
+      file_name       TEXT NOT NULL,
+      web_view_link   TEXT NOT NULL DEFAULT '',
+      sha256          TEXT NOT NULL DEFAULT '',
+      synced_at       TEXT NOT NULL
+    )`
+  );
+  await run(db, 'CREATE INDEX IF NOT EXISTS idx_proposal_drive_folder ON proposal_drive_files(drive_folder_id)');
+  proposalsDriveSchemaReady = true;
+}
+
+async function getProposalsDriveConfig(db, env) {
+  let saved = null;
+  try {
+    const row = await one(db, 'SELECT value_json FROM workspace_settings WHERE key = ?', PROPOSALS_DRIVE_SETTINGS_KEY);
+    if (row && row.value_json) saved = JSON.parse(row.value_json);
+  } catch (_) { saved = null; }
+  const parsed = parseProposalsDriveFolderInput((saved && (saved.folderUrl || saved.folderId)) || (env && env.PROPOSALS_DRIVE_FOLDER_ID) || DEFAULT_PROPOSALS_DRIVE_FOLDER_ID)
+    || { folderId: DEFAULT_PROPOSALS_DRIVE_FOLDER_ID, folderUrl: DEFAULT_PROPOSALS_DRIVE_FOLDER_URL };
+  return {
+    folderId: parsed.folderId,
+    folderUrl: parsed.folderUrl,
+    autoSync: saved && typeof saved.autoSync === 'boolean' ? saved.autoSync : true,
+    relayUrl: String((saved && saved.relayUrl) || (env && env.DRIVE_PROPOSALS_RELAY_URL) || '').trim()
+  };
+}
+
+async function saveProposalsDriveConfig(db, patch, userId) {
+  const current = await getProposalsDriveConfig(db, {});
+  let folderId = current.folderId;
+  let folderUrl = current.folderUrl;
+  if (patch && (patch.folderUrl != null || patch.folderId != null)) {
+    const parsed = parseProposalsDriveFolderInput(patch.folderUrl || patch.folderId);
+    if (!parsed) {
+      const e = new Error('Enter a valid Google Drive folder link or folder ID.');
+      e.status = 400;
+      throw e;
+    }
+    folderId = parsed.folderId;
+    folderUrl = parsed.folderUrl;
+  }
+  const next = {
+    folderId,
+    folderUrl,
+    autoSync: patch && typeof patch.autoSync === 'boolean' ? patch.autoSync : current.autoSync,
+    relayUrl: patch && patch.relayUrl != null ? String(patch.relayUrl || '').trim() : current.relayUrl,
+    updatedAt: nowISO(),
+    updatedBy: userId || ''
+  };
+  await run(
+    db,
+    `INSERT INTO workspace_settings (key, value_json, updated_at)
+     VALUES (?, ?, ?)
+     ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`,
+    PROPOSALS_DRIVE_SETTINGS_KEY,
+    JSON.stringify(next),
+    next.updatedAt
+  );
+  return next;
+}
+
+function driveAbortSignal(ms) {
+  const c = new AbortController();
+  setTimeout(() => c.abort(), ms);
+  return c.signal;
+}
+
+function parseDriveServiceAccount(env) {
+  if (!env || !env.GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON) return null;
+  try {
+    const sa = JSON.parse(String(env.GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON));
+    if (sa && sa.client_email && sa.private_key) return sa;
+  } catch (_) {}
+  return null;
+}
+
+async function mintProposalsDriveToken(sa, fetchImpl) {
+  const email = String(sa.client_email || '').trim();
+  const pem = String(sa.private_key || '');
+  const cacheKey = email + '|' + createHash('sha256').update(pem).digest('hex').slice(0, 16);
+  if (proposalsDriveTokenCache.key === cacheKey && proposalsDriveTokenCache.token && proposalsDriveTokenCache.expiresAt > Date.now()) {
+    return proposalsDriveTokenCache.token;
+  }
+  const b64u = (v) => Buffer.from(v).toString('base64url');
+  const body = pem.replace(/\\n/g, '\n').replace(/-----BEGIN [^-]+-----|-----END [^-]+-----/g, '').replace(/\s/g, '');
+  if (!email || !body) throw new Error('Google Drive service account credentials are incomplete.');
+  const der = Uint8Array.from(atob(body), (c) => c.charCodeAt(0));
+  const now = Math.floor(Date.now() / 1000);
+  const unsigned = b64u(JSON.stringify({ alg: 'RS256', typ: 'JWT' })) + '.' + b64u(JSON.stringify({
+    iss: email,
+    scope: 'https://www.googleapis.com/auth/drive',
+    aud: 'https://oauth2.googleapis.com/token',
+    iat: now,
+    exp: now + 3600
+  }));
+  const key = await crypto.subtle.importKey('pkcs8', der, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['sign']);
+  const sig = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', key, new TextEncoder().encode(unsigned));
+  const assertion = unsigned + '.' + Buffer.from(new Uint8Array(sig)).toString('base64url');
+  const res = await fetchImpl('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    signal: driveAbortSignal(12000),
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion })
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.access_token) {
+    throw new Error('Google Drive token mint failed (' + res.status + '): ' + (data.error_description || data.error || 'unknown'));
+  }
+  const ttl = Math.max(60, Number(data.expires_in || 3600) - 300) * 1000;
+  proposalsDriveTokenCache.key = cacheKey;
+  proposalsDriveTokenCache.token = data.access_token;
+  proposalsDriveTokenCache.expiresAt = Date.now() + ttl;
+  return data.access_token;
+}
+
+function buildDriveMultipartRelated(metadataObj, pdfBytes) {
+  const boundary = 'qs_drive_pdf_' + randomBytes(12).toString('hex');
+  const enc = new TextEncoder();
+  const preamble = enc.encode(
+    '--' + boundary + '\r\n' +
+    'Content-Type: application/json; charset=UTF-8\r\n\r\n' +
+    JSON.stringify(metadataObj) + '\r\n' +
+    '--' + boundary + '\r\n' +
+    'Content-Type: application/pdf\r\n\r\n'
+  );
+  const epilogue = enc.encode('\r\n--' + boundary + '--\r\n');
+  const combined = new Uint8Array(preamble.length + pdfBytes.length + epilogue.length);
+  combined.set(preamble, 0);
+  combined.set(pdfBytes, preamble.length);
+  combined.set(epilogue, preamble.length + pdfBytes.length);
+  return {
+    contentType: 'multipart/related; boundary=' + boundary,
+    body: combined
+  };
+}
+
+function escapeDriveQueryStr(v) {
+  return String(v || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+}
+
+async function readPdfUploadRequest(request) {
+  const ct = String(request.headers.get('Content-Type') || '').toLowerCase();
+  const declared = Number(request.headers.get('Content-Length'));
+  if (Number.isFinite(declared) && declared > MAX_PROPOSAL_PDF_BYTES) {
+    const e = new Error('PDF file exceeds maximum upload limit (25 MB).');
+    e.status = 413;
+    throw e;
+  }
+  if (ct.includes('application/pdf') || ct.includes('application/octet-stream')) {
+    const ab = await request.arrayBuffer();
+    const bytes = new Uint8Array(ab);
+    if (bytes.length > MAX_PROPOSAL_PDF_BYTES) {
+      const e = new Error('PDF file exceeds maximum upload limit (25 MB).');
+      e.status = 413;
+      throw e;
+    }
+    let headerName = '';
+    try {
+      headerName = decodeURIComponent(request.headers.get('X-Proposal-Filename') || '');
+    } catch (_) {
+      headerName = String(request.headers.get('X-Proposal-Filename') || '');
+    }
+    let headerDate = '';
+    try { headerDate = String(request.headers.get('X-Proposal-Date') || '').trim(); } catch (_) {}
+    return { bytes, requestedFileName: headerName, requestedDate: headerDate };
+  }
+  const text = await request.text();
+  if (text.length > Math.ceil(MAX_PROPOSAL_PDF_BYTES * 1.4)) {
+    const e = new Error('PDF payload exceeds maximum upload limit.');
+    e.status = 413;
+    throw e;
+  }
+  let parsed = {};
+  try { parsed = text ? JSON.parse(text) : {}; } catch (_) {
+    const e = new Error('Invalid JSON payload.');
+    e.status = 400;
+    throw e;
+  }
+  const rawB64 = String(parsed.pdfBase64 || '').replace(/^data:application\/pdf;base64,/i, '').trim();
+  if (!rawB64) {
+    const e = new Error('Missing PDF content (pdfBase64).');
+    e.status = 400;
+    throw e;
+  }
+  const buf = Buffer.from(rawB64, 'base64');
+  const bytes = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+  if (bytes.length > MAX_PROPOSAL_PDF_BYTES) {
+    const e = new Error('PDF file exceeds maximum upload limit (25 MB).');
+    e.status = 413;
+    throw e;
+  }
+  return {
+    bytes,
+    requestedFileName: String(parsed.fileName || '').trim(),
+    requestedDate: String(parsed.date || '').trim()
+  };
+}
+
+async function syncProposalPdfToGoogleDrive(db, env, proposalRow, pdfBytes, opts = {}) {
+  await ensureProposalsDriveTable(db);
+  const fetchImpl = opts.fetch || fetch;
+  const config = await getProposalsDriveConfig(db, env);
+  const folderId = config.folderId;
+  const folderUrl = config.folderUrl;
+  let form = {};
+  try { form = JSON.parse(proposalRow.form_json || '{}'); } catch (_) {}
+  const canonicalName = buildProposalDriveFileName(form, proposalRow, opts.requestedDate);
+  const fileName = canonicalName;
+  const sha256 = createHash('sha256').update(pdfBytes).digest('hex');
+
+  const existingMapRow = await one(db, 'SELECT * FROM proposal_drive_files WHERE proposal_id = ?', proposalRow.id);
+
+  if (config.relayUrl && !parseDriveServiceAccount(env)) {
+    const relayRes = await fetchImpl(config.relayUrl, {
+      method: 'POST',
+      signal: driveAbortSignal(25000),
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        key: String((env && env.DRIVE_RELAY_KEY) || ''),
+        action: 'upsertProposalPdf',
+        folderId,
+        proposalId: proposalRow.id,
+        proposalRef: proposalRow.ref || '',
+        existingFileId: (existingMapRow && existingMapRow.drive_file_id) || '',
+        fileName,
+        pdfBase64: Buffer.from(pdfBytes).toString('base64')
+      })
+    });
+    const relayJson = await relayRes.json().catch(() => ({}));
+    if (!relayRes.ok || !relayJson.fileId) {
+      return {
+        ok: false,
+        synced: false,
+        reason: 'DRIVE_RELAY_FAILED',
+        error: relayJson.error || ('Google Drive relay returned ' + relayRes.status),
+        fileName,
+        folderId,
+        folderUrl
+      };
+    }
+    const syncedAt = nowISO();
+    const webViewLink = relayJson.webViewLink || ('https://drive.google.com/file/d/' + relayJson.fileId + '/view');
+    await run(
+      db,
+      `INSERT INTO proposal_drive_files (proposal_id, drive_file_id, drive_folder_id, file_name, web_view_link, sha256, synced_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(proposal_id) DO UPDATE SET
+         drive_file_id = excluded.drive_file_id,
+         drive_folder_id = excluded.drive_folder_id,
+         file_name = excluded.file_name,
+         web_view_link = excluded.web_view_link,
+         sha256 = excluded.sha256,
+         synced_at = excluded.synced_at`,
+      proposalRow.id, relayJson.fileId, folderId, fileName, webViewLink, sha256, syncedAt
+    );
+    return { ok: true, synced: true, action: relayJson.action || 'synced', fileId: relayJson.fileId, fileName, folderId, folderUrl, webViewLink, syncedAt };
+  }
+
+  const sa = parseDriveServiceAccount(env);
+  if (!sa) {
+    return {
+      ok: false,
+      synced: false,
+      reason: 'NO_SERVICE_ACCOUNT',
+      error: 'Google Drive service account is not configured on this server.',
+      fileName,
+      folderId,
+      folderUrl
+    };
+  }
+
+  let token;
+  try {
+    token = await mintProposalsDriveToken(sa, fetchImpl);
+  } catch (err) {
+    return {
+      ok: false,
+      synced: false,
+      reason: 'DRIVE_AUTH_FAILED',
+      error: err.message || 'Could not authenticate with Google Drive.',
+      fileName,
+      folderId,
+      folderUrl
+    };
+  }
+
+  const authHeaders = { Authorization: 'Bearer ' + token };
+  let targetFileId = '';
+  let targetWebViewLink = '';
+
+  /* 1. Verify mapped Drive file ID if recorded in D1 */
+  if (existingMapRow && existingMapRow.drive_file_id && existingMapRow.drive_folder_id === folderId) {
+    const checkUrl = 'https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(existingMapRow.drive_file_id) +
+      '?supportsAllDrives=true&fields=id,name,trashed,webViewLink';
+    const checkRes = await fetchImpl(checkUrl, { headers: authHeaders, signal: driveAbortSignal(10000) }).catch(() => null);
+    if (checkRes && checkRes.ok) {
+      const meta = await checkRes.json().catch(() => ({}));
+      if (meta && meta.id && !meta.trashed) {
+        targetFileId = meta.id;
+        targetWebViewLink = meta.webViewLink || existingMapRow.web_view_link || '';
+      }
+    }
+  }
+
+  /* 2. Search folder by appProperties.qsProposalId OR exact filename (prevents any duplicate across devices/renames) */
+  const q = "'" + escapeDriveQueryStr(folderId) + "' in parents and trashed = false and mimeType = 'application/pdf' and (" +
+    "appProperties has { key='qsProposalId' and value='" + escapeDriveQueryStr(proposalRow.id) + "' } or " +
+    "name = '" + escapeDriveQueryStr(fileName) + "'" +
+    (proposalRow.ref ? " or appProperties has { key='qsProposalRef' and value='" + escapeDriveQueryStr(proposalRow.ref) + "' }" : '') +
+    ")";
+  const searchUrl = 'https://www.googleapis.com/drive/v3/files?q=' + encodeURIComponent(q) +
+    '&supportsAllDrives=true&includeItemsFromAllDrives=true&orderBy=modifiedTime%20desc&pageSize=10&fields=files(id,name,webViewLink,appProperties,modifiedTime)';
+  const searchRes = await fetchImpl(searchUrl, { headers: authHeaders, signal: driveAbortSignal(10000) }).catch(() => null);
+  const foundFiles = [];
+  if (searchRes && searchRes.ok) {
+    const sData = await searchRes.json().catch(() => ({}));
+    if (Array.isArray(sData.files)) foundFiles.push(...sData.files);
+  }
+  if (!targetFileId && foundFiles.length) {
+    targetFileId = foundFiles[0].id;
+    targetWebViewLink = foundFiles[0].webViewLink || '';
+  }
+
+  /* Clean up any accidental extra duplicates for the same proposal ID */
+  if (targetFileId && foundFiles.length > 1) {
+    for (const extra of foundFiles) {
+      if (extra.id !== targetFileId && extra.appProperties && extra.appProperties.qsProposalId === proposalRow.id) {
+        await fetchImpl('https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(extra.id) + '?supportsAllDrives=true', {
+          method: 'PATCH',
+          headers: { ...authHeaders, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ trashed: true }),
+          signal: driveAbortSignal(8000)
+        }).catch(() => null);
+      }
+    }
+  }
+
+  /* 3. Fast idempotent short-circuit if exact bytes & filename are already live in Drive */
+  if (
+    targetFileId &&
+    existingMapRow &&
+    existingMapRow.drive_file_id === targetFileId &&
+    existingMapRow.sha256 === sha256 &&
+    existingMapRow.file_name === fileName
+  ) {
+    const link = targetWebViewLink || ('https://drive.google.com/file/d/' + targetFileId + '/view');
+    return {
+      ok: true,
+      synced: true,
+      action: 'unchanged',
+      fileId: targetFileId,
+      fileName,
+      folderId,
+      folderUrl,
+      webViewLink: link,
+      syncedAt: existingMapRow.synced_at || nowISO()
+    };
+  }
+
+  const appProperties = {
+    qsProposalId: String(proposalRow.id || '').slice(0, 100),
+    qsProposalRef: String(proposalRow.ref || '').slice(0, 100)
+  };
+
+  let finalMeta = null;
+  let action = targetFileId ? 'updated' : 'created';
+
+  if (targetFileId) {
+    const mp = buildDriveMultipartRelated({ name: fileName, appProperties }, pdfBytes);
+    const patchUrl = 'https://www.googleapis.com/upload/drive/v3/files/' + encodeURIComponent(targetFileId) +
+      '?uploadType=multipart&supportsAllDrives=true&fields=id,name,webViewLink,modifiedTime';
+    const patchRes = await fetchImpl(patchUrl, {
+      method: 'PATCH',
+      headers: { ...authHeaders, 'Content-Type': mp.contentType },
+      body: mp.body,
+      signal: driveAbortSignal(25000)
+    });
+    if (patchRes.ok) {
+      finalMeta = await patchRes.json().catch(() => ({ id: targetFileId, name: fileName }));
+    } else {
+      const errBody = await patchRes.json().catch(() => ({}));
+      return {
+        ok: false,
+        synced: false,
+        reason: 'DRIVE_UPDATE_FAILED',
+        error: (errBody.error && errBody.error.message) || ('Google Drive update failed (' + patchRes.status + ')'),
+        fileName,
+        folderId,
+        folderUrl
+      };
+    }
+  } else {
+    const mp = buildDriveMultipartRelated({
+      name: fileName,
+      parents: [folderId],
+      mimeType: 'application/pdf',
+      appProperties
+    }, pdfBytes);
+    const createUrl = 'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&supportsAllDrives=true&fields=id,name,webViewLink,modifiedTime';
+    const createRes = await fetchImpl(createUrl, {
+      method: 'POST',
+      headers: { ...authHeaders, 'Content-Type': mp.contentType },
+      body: mp.body,
+      signal: driveAbortSignal(25000)
+    });
+    if (createRes.ok) {
+      finalMeta = await createRes.json().catch(() => ({}));
+    } else {
+      const errBody = await createRes.json().catch(() => ({}));
+      const errMsg = String((errBody.error && errBody.error.message) || '');
+      const quotaErr = createRes.status === 403 && (/storageQuotaExceeded|do not have storage quota/i.test(errMsg) ||
+        JSON.stringify(errBody).includes('storageQuotaExceeded'));
+      /* Fallback 1: claim a pre-allocated owner-backed slot file if present in folder */
+      if (quotaErr) {
+        const slotQ = "'" + escapeDriveQueryStr(folderId) + "' in parents and trashed = false and name contains '__qs_slot_'";
+        const slotRes = await fetchImpl(
+          'https://www.googleapis.com/drive/v3/files?q=' + encodeURIComponent(slotQ) +
+          '&supportsAllDrives=true&includeItemsFromAllDrives=true&orderBy=createdTime%20asc&pageSize=1&fields=files(id,name,webViewLink)',
+          { headers: authHeaders, signal: driveAbortSignal(10000) }
+        ).catch(() => null);
+        const slotData = slotRes && slotRes.ok ? await slotRes.json().catch(() => ({})) : {};
+        const slotFile = Array.isArray(slotData.files) && slotData.files[0];
+        if (slotFile && slotFile.id) {
+          const slotMp = buildDriveMultipartRelated({ name: fileName, appProperties }, pdfBytes);
+          const claimRes = await fetchImpl(
+            'https://www.googleapis.com/upload/drive/v3/files/' + encodeURIComponent(slotFile.id) +
+            '?uploadType=multipart&supportsAllDrives=true&fields=id,name,webViewLink,modifiedTime',
+            {
+              method: 'PATCH',
+              headers: { ...authHeaders, 'Content-Type': slotMp.contentType },
+              body: slotMp.body,
+              signal: driveAbortSignal(25000)
+            }
+          );
+          if (claimRes.ok) {
+            finalMeta = await claimRes.json().catch(() => ({ id: slotFile.id, name: fileName }));
+            action = 'created';
+          }
+        }
+      }
+      /* Fallback 2: relay URL if configured */
+      if (!finalMeta && config.relayUrl) {
+        const relayRes = await fetchImpl(config.relayUrl, {
+          method: 'POST',
+          signal: driveAbortSignal(25000),
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            key: String((env && env.DRIVE_RELAY_KEY) || ''),
+            action: 'upsertProposalPdf',
+            folderId,
+            proposalId: proposalRow.id,
+            proposalRef: proposalRow.ref || '',
+            fileName,
+            pdfBase64: Buffer.from(pdfBytes).toString('base64')
+          })
+        }).catch(() => null);
+        if (relayRes && relayRes.ok) {
+          const rj = await relayRes.json().catch(() => ({}));
+          if (rj && rj.fileId) finalMeta = { id: rj.fileId, name: fileName, webViewLink: rj.webViewLink };
+        }
+      }
+      if (!finalMeta) {
+        return {
+          ok: false,
+          synced: false,
+          reason: quotaErr ? 'DRIVE_SA_STORAGE_QUOTA' : 'DRIVE_CREATE_FAILED',
+          error: errMsg || ('Google Drive upload failed (' + createRes.status + ')'),
+          fileName,
+          folderId,
+          folderUrl
+        };
+      }
+    }
+  }
+
+  const syncedAt = nowISO();
+  const savedFileId = String(finalMeta.id || targetFileId);
+  const webViewLink = finalMeta.webViewLink || targetWebViewLink || ('https://drive.google.com/file/d/' + savedFileId + '/view');
+  await run(
+    db,
+    `INSERT INTO proposal_drive_files (proposal_id, drive_file_id, drive_folder_id, file_name, web_view_link, sha256, synced_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(proposal_id) DO UPDATE SET
+       drive_file_id = excluded.drive_file_id,
+       drive_folder_id = excluded.drive_folder_id,
+       file_name = excluded.file_name,
+       web_view_link = excluded.web_view_link,
+       sha256 = excluded.sha256,
+       synced_at = excluded.synced_at`,
+    proposalRow.id, savedFileId, folderId, fileName, webViewLink, sha256, syncedAt
+  );
+  return {
+    ok: true,
+    synced: true,
+    action,
+    fileId: savedFileId,
+    fileName,
+    folderId,
+    folderUrl,
+    webViewLink,
+    syncedAt
+  };
+}
+
 function tokenIsActive(t) {
   if (!t || t.revoked_at) return false;
   if (t.expires_at && Date.parse(t.expires_at) <= Date.now()) return false;
@@ -7354,6 +7995,53 @@ async function handleApi(request, env, url, ctx) {
       await logActivity(db, request, user, 'proposal.created', 'proposal', row.id, row.title || row.ref, row.ref || '');
       await touchSyncState(db, 'proposals');
       return json({ proposal: proposalFull(row) }, 201);
+    }
+
+    if (parts[0] === 'proposals' && parts[1] === 'drive-config' && parts.length === 2 && method === 'GET') {
+      await ensureProposalsDriveTable(db);
+      const cfg = await getProposalsDriveConfig(db, env);
+      const sa = parseDriveServiceAccount(env);
+      const cntRow = await one(db, 'SELECT COUNT(*) AS cnt FROM proposal_drive_files', ...(/** @type {any[]} */ ([])));
+      return json({
+        ok: true,
+        folderId: cfg.folderId,
+        folderUrl: cfg.folderUrl,
+        autoSync: cfg.autoSync,
+        relayConfigured: !!cfg.relayUrl,
+        serviceAccountConfigured: !!sa,
+        serviceAccountEmail: sa ? String(sa.client_email || '') : '',
+        syncedCount: Number((cntRow && cntRow.cnt) || 0)
+      });
+    }
+
+    if (parts[0] === 'proposals' && parts[1] === 'drive-config' && parts.length === 2 && method === 'POST') {
+      if (!canWrite) return json({ error: 'Your role cannot change Google Drive folder settings.' }, 403);
+      await ensureProposalsDriveTable(db);
+      const body = await readBody(request);
+      const saved = await saveProposalsDriveConfig(db, body || {}, user.id);
+      await logActivity(db, request, user, 'proposals.drive_config', 'settings', 'proposals_drive', saved.folderId, saved.folderUrl);
+      return json({
+        ok: true,
+        folderId: saved.folderId,
+        folderUrl: saved.folderUrl,
+        autoSync: saved.autoSync,
+        relayConfigured: !!saved.relayUrl
+      });
+    }
+
+    if (parts[0] === 'proposals' && parts[1] && parts[2] === 'drive-sync' && parts.length === 3 && method === 'POST') {
+      if (!canWrite) return json({ error: 'Your role can view data but cannot sync proposals to Google Drive.' }, 403);
+      const row = await one(db, 'SELECT * FROM proposals WHERE id = ? AND ' + OWN_SCOPE, parts[1], scope, user.id);
+      if (!row) return json({ error: 'Proposal not found' }, 404);
+      const upload = await readPdfUploadRequest(request);
+      const result = await syncProposalPdfToGoogleDrive(db, env, row, upload.bytes, {
+        requestedFileName: upload.requestedFileName,
+        requestedDate: upload.requestedDate
+      });
+      if (result.synced) {
+        await logActivity(db, request, user, 'proposal.drive_synced', 'proposal', row.id, result.fileName, result.action || 'synced');
+      }
+      return json(result, 200);
     }
 
     if (parts[0] === 'proposals' && parts[1] && parts.length === 2 && method === 'GET') {

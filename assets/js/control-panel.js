@@ -16,7 +16,7 @@
 
     const overview = element('section', 'studio-overview');
     overview.setAttribute('aria-label', 'Live quotation summary');
-    overview.innerHTML = '<div class="studio-overview-top"><span><i></i> LIVE QUOTATION</span><span class="studio-page-count"></span></div><div class="studio-metrics"><div><small>System capacity</small><strong data-metric="capacity"></strong></div><div><small>Total Project Cost</small><strong data-metric="investment"></strong></div><div><small>Annual Energy</small><strong data-metric="energy"></strong></div></div>';
+    overview.innerHTML = '<div class="studio-overview-top"><span><i></i> LIVE QUOTATION</span><span class="studio-page-count"></span></div><div class="studio-metrics"><div><small>System capacity</small><strong data-metric="capacity"></strong></div><div><small>Total Project Cost</small><strong data-metric="investment"></strong></div><div><small>Annual Energy</small><strong data-metric="energy"></strong></div><div><small>Payback Period</small><strong data-metric="payback"></strong></div></div>';
     const overviewBar = element('div', 'studio-overview-bar');
     overviewBar.append(overview);
     panel.insertBefore(overviewBar, form);
@@ -405,6 +405,11 @@
       overview.querySelector('[data-metric="investment"]').title = 'Including GST, before estimated subsidy; optional upgrades priced separately';
       overview.querySelector('[data-metric="energy"]').textContent = window.Finance.fmtNum(f.annualGen) + ' kWh';
       overview.querySelector('[data-metric="energy"]').title = 'Estimated first-year annual generation';
+      const paybackEl = overview.querySelector('[data-metric="payback"]');
+      if (paybackEl) {
+        paybackEl.textContent = Number.isFinite(f.payback) && f.payback > 0 ? f.payback.toFixed(1) + ' yrs' : '—';
+        paybackEl.title = 'Estimated payback period on net solar investment';
+      }
       overview.querySelector('.studio-page-count').textContent = window.Render.lastVisible.length + ' pages';
       /* Live derived read-outs. The rate fields above them are per-kWp and
          per-Wp, so without these the panel looks like it ignores the capacity

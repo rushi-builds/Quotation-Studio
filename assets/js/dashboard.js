@@ -511,7 +511,7 @@
     const hour = new Date().getHours();
     const greet = hour < 5 ? 'Good night' : hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : hour < 21 ? 'Good evening' : 'Good night';
     $('homeGreeting').textContent = greet + ', ' + (user.name || 'there').split(' ')[0] + '.';
-    ['btnNewFromHome','btnNewProposal','btnNewFollowup','btnTaskAdd'].forEach(id => { if ($(id)) { $(id).disabled = !canEdit(); $(id).title = canEdit() ? '' : 'Your role is read-only'; } });
+    ['btnNewFromHome','btnNewProposal','btnNewFollowup','btnTaskAdd','btnSaveDriveProposalsFolder'].forEach(id => { if ($(id)) { $(id).disabled = !canEdit(); $(id).title = canEdit() ? '' : 'Your role is read-only'; } });
     ['btnPublish','btnSendPrepare'].forEach(id => { if ($(id)) { $(id).disabled = !canExportShare(); $(id).title = canExportShare() ? '' : 'Export & Share is restricted'; } });
     if ($('btnGalleryUpload')) { $('btnGalleryUpload').disabled = !canGalleryWrite(); $('btnGalleryUpload').title = canGalleryWrite() ? '' : 'Gallery upload is restricted'; }
     if ($('btnToggleGalleryUpload')) { $('btnToggleGalleryUpload').hidden = !canGalleryWrite(); }
@@ -2632,6 +2632,7 @@
     banner(null);
     try {
       const homePromise = renderHome();
+      loadProposalsDriveConfig().catch(() => null);
       const list = await api.listProposals();
       allProposals = (list && list.proposals) || [];
       renderPropTable();
@@ -2784,9 +2785,53 @@
     society: 'Housing Society'
   };
 
+  function enrichSnapPayback(snap, form) {
+    if (!snap || typeof snap !== 'object') return snap;
+    if (snap.paybackYears !== undefined && snap.annualSavings !== undefined) return snap;
+    const f = form && typeof form === 'object' ? form : {};
+    const numOr = (v, d) => {
+      if (v === '' || v == null) return d;
+      const n = Number(v);
+      return Number.isFinite(n) ? n : d;
+    };
+    const subKw = Number(snap.installedKwp) > 0 ? Number(snap.installedKwp) : (Number(snap.capacity) || 0);
+    const cType = String(snap.customerType || f.customerType || 'residential').toLowerCase();
+    const genFactor = numOr(f.genFactor, 1460);
+    const defTariff = (cType === 'rwa' || cType === 'society') ? 15 : ((cType === 'commercial' || cType === 'industrial') ? 10 : 9.5);
+    const tariff = numOr(f.tariff != null ? f.tariff : snap.tariff, defTariff);
+    const escalation = numOr(f.escalation, 4) / 100;
+    const degradation = numOr(f.degradation, 0.5) / 100;
+    const netPrice = snap.netPrice != null ? Number(snap.netPrice) : (snap.grossPrice != null ? Math.max(0, Number(snap.grossPrice) - Number(snap.subsidy || 0)) : null);
+    const annualGen = subKw > 0 && genFactor > 0 ? Math.round(subKw * genFactor) : null;
+    const annualSavings = subKw > 0 && genFactor > 0 && tariff > 0 ? Math.round(subKw * genFactor * tariff) : null;
+    let paybackYears = null;
+    if (subKw > 0 && genFactor > 0 && tariff > 0 && netPrice != null && netPrice > 0) {
+      let gen = subKw * genFactor;
+      let t = tariff;
+      let cum = 0;
+      for (let y = 1; y <= 25; y++) {
+        const ys = gen * t;
+        const prev = cum;
+        cum += ys;
+        if (cum >= netPrice && ys > 0) {
+          paybackYears = Math.round(((y === 1 ? (netPrice / ys) : ((y - 1) + (netPrice - prev) / ys))) * 100) / 100;
+          break;
+        }
+        gen *= (1 - degradation);
+        t *= (1 + escalation);
+      }
+    }
+    return Object.assign({}, snap, {
+      annualGen: snap.annualGen != null ? snap.annualGen : annualGen,
+      annualSavings: snap.annualSavings != null ? snap.annualSavings : annualSavings,
+      paybackYears: snap.paybackYears != null ? snap.paybackYears : paybackYears,
+      tariff: snap.tariff != null ? snap.tariff : (tariff > 0 ? tariff : null)
+    });
+  }
+
   function computeClientQuoteSnap(p) {
     if (!p) return null;
-    if (p.quoteSnap !== undefined) return p.quoteSnap;
+    if (p.quoteSnap !== undefined) return p.quoteSnap ? enrichSnapPayback(p.quoteSnap, p.form) : p.quoteSnap;
     const form = p.form && typeof p.form === 'object' ? p.form : null;
     if (!form) return undefined;
     const hasEquip = Boolean(form.moduleMake || form.inverterMake || form.mountMake || form.cableMake);
@@ -2833,7 +2878,7 @@
         : Math.min(subKw, 500);
       subsidy = Math.round(rwaLim * 18000);
     }
-    return {
+    return enrichSnapPayback({
       customer: String(form.custName || p.customer || '').trim(),
       location: String(form.custAddress || form.city || form.siteAddress || '').trim(),
       customerType: cType,
@@ -2865,7 +2910,7 @@
         price: Number(form.bessPrice || 0) || null,
         included: !!form.bessInclude
       } : null
-    };
+    }, form);
   }
 
   function syncQuoteListPrices() {
@@ -2928,6 +2973,8 @@
         ['System size', fmtKwClean(snap.capacity) + ' kWp', fmtKwClean(o.capacity) + ' kWp'],
         ['Quoted rate (ex-GST)', Number.isFinite(snap.ratePerWp) ? '₹' + snap.ratePerWp.toFixed(2) + '/Wp' : '—', Number.isFinite(o.ratePerWp) ? '₹' + o.ratePerWp.toFixed(2) + '/Wp' : '—'],
         ['Total EPC (incl. GST)', Number.isFinite(snap.grossPrice) ? fmtINR(snap.grossPrice) : '—', Number.isFinite(o.grossPrice) ? fmtINR(o.grossPrice) : '—'],
+        ['Est. Yr-1 savings', Number.isFinite(snap.annualSavings) ? fmtINR(snap.annualSavings) + '/yr' : '—', Number.isFinite(o.annualSavings) ? fmtINR(o.annualSavings) + '/yr' : '—'],
+        ['Payback period', Number.isFinite(snap.paybackYears) ? snap.paybackYears.toFixed(1) + ' years' : '—', Number.isFinite(o.paybackYears) ? o.paybackYears.toFixed(1) + ' years' : '—'],
         ['Solar modules', modStr(snap), modStr(o)],
         ['Inverter', invStr(snap), invStr(o)]
       ];
@@ -3000,6 +3047,12 @@
     const priceSub = snap.subsidy > 0 && Number.isFinite(snap.netPrice)
       ? ('Net ' + fmtINR(snap.netPrice) + ' after ' + fmtINR(snap.subsidy) + ' subsidy')
       : (snap.basePrice != null ? ('Base ' + fmtINR(snap.basePrice) + ' + ' + fmtINR(snap.gstAmount) + ' GST') : 'Including GST');
+    const paybackBig = Number.isFinite(snap.paybackYears) && snap.paybackYears > 0
+      ? (snap.paybackYears.toFixed(1) + '<small>yrs</small>')
+      : '—';
+    const paybackSub = Number.isFinite(snap.annualSavings) && snap.annualSavings > 0
+      ? ('Yr-1 savings ~ ' + fmtINR(snap.annualSavings) + '/yr')
+      : 'Estimated solar payback';
 
     const modBrand = [snap.moduleMake, snap.moduleModel].filter(Boolean).join(' · ') || 'Not specified in quote';
     const modSpec = [snap.moduleWattage ? (snap.moduleWattage + ' Wp') : '', snap.moduleTech].filter(Boolean).join(' · ') || 'Solar PV modules';
@@ -3040,6 +3093,15 @@
       priceRows.push(['Estimated Govt. subsidy', '− ' + fmtINR(snap.subsidy), snap.customerType === 'rwa' ? 'RWA common-facility CFA' : 'PM Surya Ghar CFA (subject to eligibility)']);
       priceRows.push(['Net customer investment', fmtINR(snap.netPrice), 'Effective cost after subsidy']);
     }
+    if (Number.isFinite(snap.paybackYears) && snap.paybackYears > 0) {
+      priceRows.push([
+        'Estimated payback period',
+        snap.paybackYears.toFixed(1) + ' years',
+        Number.isFinite(snap.annualSavings) && snap.annualSavings > 0
+          ? ('Yr-1 savings ~ ' + fmtINR(snap.annualSavings) + '/yr · ' + (snap.annualGen ? Number(snap.annualGen).toLocaleString('en-IN') + ' kWh/yr' : ''))
+          : 'Based on net solar investment'
+      ]);
+    }
 
     if ($('qsSummaryOverview')) {
       $('qsSummaryOverview').innerHTML =
@@ -3048,6 +3110,7 @@
           '<div class="qs-kpi"><span>System capacity</span><strong>' + capBig + '</strong><small>' + escapeHtml(capSub) + '</small></div>' +
           '<div class="qs-kpi"><span>Quoted solar rate</span><strong>' + rateBig + '</strong><small>' + escapeHtml(rateSub) + '</small></div>' +
           '<div class="qs-kpi"><span>Solar EPC · incl. GST</span><strong>' + priceBig + '</strong><small>' + escapeHtml(priceSub) + '</small></div>' +
+          '<div class="qs-kpi qs-kpi--payback"><span>Payback period</span><strong>' + paybackBig + '</strong><small>' + escapeHtml(paybackSub) + '</small></div>' +
         '</div>' +
         '<div class="qs-body-grid">' +
           '<div class="qs-stack">' +
@@ -3130,7 +3193,7 @@
     const customer = p.customer || 'Untitled customer', id = escapeHtml(p.id);
     const action = (act,label,cls='') => '<button type="button" class="' + cls + '" data-act="' + act + '" data-id="' + id + '">' + label + '</button>';
     const next = NEXT_STATUS[p.status || 'draft'];
-    const menu = canEdit() ? '<details class="row-menu"><summary aria-label="Actions for ' + escapeHtml(customer) + '">⋯</summary><div class="row-menu-list">' + action('send','Share quotation') + action('pub','Manage versions & links') + action('dup','Duplicate quotation') + (next ? action('adv','Mark ' + escapeHtml(STATUS_LABEL[next])) : '') + action('del','Delete quotation','danger') + '</div></details>' : '';
+    const menu = canEdit() ? '<details class="row-menu"><summary aria-label="Actions for ' + escapeHtml(customer) + '">⋯</summary><div class="row-menu-list">' + action('dl','Download quotation') + action('send','Share quotation') + action('pub','Manage versions & links') + action('dup','Duplicate quotation') + (next ? action('adv','Mark ' + escapeHtml(STATUS_LABEL[next])) : '') + action('del','Delete quotation','danger') + '</div></details>' : '';
     const capacity = Number(p.capacity) > 0 && Number.isFinite(Number(p.capacity)) ? Number(p.capacity).toLocaleString('en-IN', { maximumFractionDigits: 3 }) + ' kWp' : '—';
     const title = p.title && p.title !== p.ref && p.title !== p.customer ? '<span class="quote-title">' + escapeHtml(p.title) + '</span>' : '';
     return '<tr class="quotation-row"><td><div class="quote-client"><span class="client-icon" aria-hidden="true">' + escapeHtml(customer.trim().slice(0,2).toUpperCase()) + '</span><div>' + action('open',escapeHtml(customer),'record-link') + '<small class="quote-reference">' + escapeHtml(p.ref || 'No reference') + '</small>' + title + (window.QSFeedback ? window.QSFeedback.chipFor(p.id) : '') + '</div></div></td><td class="capacity-cell" data-label="System">' + escapeHtml(capacity) + '<small>' + (p.version ? 'Version ' + escapeHtml(p.version) : 'Version not supplied') + '</small></td><td data-label="Stage">' + badge(p.status) + '</td><td class="muted quote-updated" data-label="Last updated">' + escapeHtml(fmtDate(p.updatedAt)) + '</td><td><div class="row-actions">' + action('open',canEdit() ? 'Edit in Studio ↗' : 'Open ↗','btn btn-secondary btn-sm') + menu + '</div></td></tr>';
@@ -3142,13 +3205,130 @@
     });
   }
 
+  let activePdfDownloadIframe = null;
+
+  async function loadProposalsDriveConfig() {
+    if (!api || typeof api.proposalsDriveConfig !== 'function') return null;
+    try {
+      const cfg = await api.proposalsDriveConfig();
+      if (!cfg || !cfg.folderUrl) return null;
+      if ($('btnProposalsDriveFolder')) $('btnProposalsDriveFolder').href = cfg.folderUrl;
+      if ($('btnOpenDriveProposalsFolder')) $('btnOpenDriveProposalsFolder').href = cfg.folderUrl;
+      if ($('driveProposalsFolderInput') && document.activeElement !== $('driveProposalsFolderInput')) {
+        $('driveProposalsFolderInput').value = cfg.folderUrl;
+      }
+      if ($('driveProposalsStatusPill')) {
+        if (cfg.serviceAccountConfigured || cfg.relayConfigured) {
+          $('driveProposalsStatusPill').textContent = 'Connected · ' + Number(cfg.syncedCount || 0) + ' PDFs synced';
+        } else {
+          $('driveProposalsStatusPill').textContent = 'Folder Linked';
+        }
+      }
+      return cfg;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  async function saveProposalsDriveConfigUI() {
+    const inp = $('driveProposalsFolderInput');
+    const btn = $('btnSaveDriveProposalsFolder');
+    const msg = $('driveProposalsMsg');
+    if (!inp || !api || typeof api.saveProposalsDriveConfig !== 'function') return;
+    const raw = String(inp.value || '').trim();
+    if (btn) btn.disabled = true;
+    if (msg) msg.textContent = 'Saving Google Drive folder…';
+    try {
+      const saved = await api.saveProposalsDriveConfig({ folderUrl: raw });
+      if (saved && saved.folderUrl) {
+        inp.value = saved.folderUrl;
+        if ($('btnProposalsDriveFolder')) $('btnProposalsDriveFolder').href = saved.folderUrl;
+        if ($('btnOpenDriveProposalsFolder')) $('btnOpenDriveProposalsFolder').href = saved.folderUrl;
+      }
+      if (msg) msg.textContent = 'Saved target Google Drive folder. All saved and downloaded quotations sync here without duplicates.';
+      toast('Google Drive folder updated', 'ok');
+      await loadProposalsDriveConfig();
+    } catch (err) {
+      if (msg) msg.textContent = (err && err.message) || 'Could not save Google Drive folder.';
+      toast((err && err.message) || 'Could not save Google Drive folder', 'err');
+    } finally {
+      if (btn) btn.disabled = !canEdit();
+    }
+  }
+
+  function downloadProposalPdfAndSyncDrive(id, btn) {
+    if (!id) return;
+    if (activePdfDownloadIframe) {
+      toast('Generating quotation PDF — please wait a moment…', 'ok');
+      return;
+    }
+    const found = allProposals.find((x) => x.id === id) || {};
+    const label = found.customer || found.title || found.ref || 'quotation';
+    if (btn) btn.disabled = true;
+    toast('Preparing PDF for ' + label + ' & syncing to Google Drive…', 'ok');
+
+    const frame = document.createElement('iframe');
+    frame.setAttribute('aria-hidden', 'true');
+    frame.setAttribute('tabindex', '-1');
+    frame.style.cssText = 'position:fixed;left:-9999px;top:0;width:1440px;height:1050px;opacity:0;pointer-events:none;border:0;z-index:-1;';
+    activePdfDownloadIframe = frame;
+
+    let finished = false;
+    let safetyTimer = 0;
+    const cleanup = () => {
+      window.removeEventListener('message', onMsg);
+      clearTimeout(safetyTimer);
+      if (btn) btn.disabled = false;
+      setTimeout(() => {
+        if (frame.parentNode) frame.parentNode.removeChild(frame);
+        if (activePdfDownloadIframe === frame) activePdfDownloadIframe = null;
+      }, 1400);
+    };
+    const onMsg = (ev) => {
+      if (ev.origin !== location.origin) return;
+      const d = ev.data;
+      if (!d || d.type !== 'qs-drive-download-complete' || d.proposalId !== id) return;
+      if (finished) return;
+      finished = true;
+      cleanup();
+      if (d.ok) {
+        const synced = d.driveSync && d.driveSync.synced;
+        toast(
+          synced
+            ? ('Downloaded ' + (d.fileName || 'quotation PDF') + ' & synced to Google Drive')
+            : ('Downloaded ' + (d.fileName || 'quotation PDF')),
+          'ok'
+        );
+        loadProposalsDriveConfig().catch(() => null);
+      } else {
+        toast(d.error || 'Could not export quotation PDF', 'err');
+      }
+    };
+    window.addEventListener('message', onMsg);
+    safetyTimer = setTimeout(() => {
+      if (finished) return;
+      finished = true;
+      cleanup();
+      toast('Quotation PDF export timed out — open in Studio to download.', 'err');
+    }, 60000);
+
+    frame.src = 'quotation.html?cloud=' + encodeURIComponent(id) + '&autoDownloadDrive=1';
+    document.body.appendChild(frame);
+  }
+
   async function onRowAction(ev) {
     const btn = ev.currentTarget;
     const act = btn.getAttribute('data-act');
     const id = btn.getAttribute('data-id');
     if (!id) return;
+    const openMenu = btn.closest('details.row-menu');
+    if (openMenu) openMenu.open = false;
     if (act === 'open') {
       openInStudio(id);
+      return;
+    }
+    if (act === 'dl') {
+      downloadProposalPdfAndSyncDrive(id, btn);
       return;
     }
     if (act === 'pub') {
@@ -3821,6 +4001,18 @@
 
     $('btnNewFromHome').addEventListener('click', createBlankAndOpen);
     $('btnNewProposal').addEventListener('click', createBlankAndOpen);
+    if ($('sideOpenStudioLink')) {
+      $('sideOpenStudioLink').addEventListener('click', (ev) => {
+        if (ev.defaultPrevented || ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
+        if (currentUser && canEdit()) {
+          ev.preventDefault();
+          createBlankAndOpen();
+        }
+      });
+    }
+    if ($('btnSaveDriveProposalsFolder')) {
+      $('btnSaveDriveProposalsFolder').addEventListener('click', saveProposalsDriveConfigUI);
+    }
     const updateQuoteFilters = () => { quotePage = 1; renderPropTable(); renderPropStats(); };
     $('filterQ').addEventListener('input', updateQuoteFilters);
     $('filterQ').addEventListener('keydown', event => {
