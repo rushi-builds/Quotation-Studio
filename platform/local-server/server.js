@@ -2572,11 +2572,17 @@ function ensureCrmStore(db) {
   }
   const chDefaults = {
     indiamart: { enabled: false, crmKey: '', lastSyncAt: '', lastSyncCount: 0, lastError: '' },
-    meta: { enabled: false, verifyToken: 'ktm_meta_' + uid('').replace(/[^a-zA-Z0-9]/g, '').slice(0, 12), pageAccessToken: '', pageId: '', lastWebhookAt: '', totalCaptured: 0 },
-    googleAds: { enabled: false, webhookKey: 'ktm_gads_' + uid('').replace(/[^a-zA-Z0-9]/g, '').slice(0, 14), lastWebhookAt: '', totalCaptured: 0 },
-    whatsapp: { enabled: false, phoneNumberId: '', accessToken: '', verifyToken: 'ktm_wa_' + uid('').replace(/[^a-zA-Z0-9]/g, '').slice(0, 12), businessPhone: '', lastWebhookAt: '' },
+    meta: { enabled: true, verifyToken: 'ktm_meta_' + uid('').replace(/[^a-zA-Z0-9]/g, '').slice(0, 12), pageAccessToken: '', pageId: '', instagramHandle: '', lastWebhookAt: '', totalCaptured: 0 },
+    googleAds: { enabled: true, webhookKey: 'ktm_gads_' + uid('').replace(/[^a-zA-Z0-9]/g, '').slice(0, 14), customerId: '', lastWebhookAt: '', totalCaptured: 0 },
+    whatsapp: { enabled: true, phoneNumberId: '', accessToken: '', verifyToken: 'ktm_wa_' + uid('').replace(/[^a-zA-Z0-9]/g, '').slice(0, 12), businessPhone: '', lastWebhookAt: '' },
     justdial: { enabled: true, lastWebhookAt: '', totalCaptured: 0 },
-    website: { enabled: true, allowedOrigins: '*', lastWebhookAt: '', totalCaptured: 0 }
+    website: { enabled: true, allowedOrigins: '*', lastWebhookAt: '', totalCaptured: 0 },
+    googleForms: { enabled: true, sheetUrl: '', lastWebhookAt: '', totalCaptured: 0 },
+    gmail: { enabled: true, forwardingLabel: 'Solar Leads', lastWebhookAt: '', totalCaptured: 0 },
+    outlook: { enabled: true, mailboxHint: '', lastWebhookAt: '', totalCaptured: 0 },
+    linkedin: { enabled: true, companyPage: '', lastWebhookAt: '', totalCaptured: 0 },
+    googleCalendar: { enabled: true, calendarId: '' },
+    outlookCalendar: { enabled: true, calendarUrl: '' }
   };
   if (!db.crm_meta.channelConfigs || typeof db.crm_meta.channelConfigs !== 'object') {
     db.crm_meta.channelConfigs = chDefaults;
@@ -2598,32 +2604,38 @@ function publicLocalCrmChannelConfigs(cfg, canAdmin) {
     indiamart: {
       enabled: !!(c.indiamart && c.indiamart.enabled),
       hasKey: !!(c.indiamart && c.indiamart.crmKey),
+      maskedKey: maskLocalSecret(c.indiamart && c.indiamart.crmKey),
       crmKeyMasked: maskLocalSecret(c.indiamart && c.indiamart.crmKey),
       lastSyncAt: (c.indiamart && c.indiamart.lastSyncAt) || '',
       lastSyncCount: Number((c.indiamart && c.indiamart.lastSyncCount) || 0),
       lastError: (c.indiamart && c.indiamart.lastError) || ''
     },
     meta: {
-      enabled: !!(c.meta && c.meta.enabled),
+      enabled: c.meta ? !!c.meta.enabled : true,
       verifyToken: canAdmin ? String((c.meta && c.meta.verifyToken) || '') : '',
+      hasAccessToken: !!(c.meta && c.meta.pageAccessToken),
       hasPageToken: !!(c.meta && c.meta.pageAccessToken),
+      maskedAccessToken: maskLocalSecret(c.meta && c.meta.pageAccessToken),
       pageAccessTokenMasked: maskLocalSecret(c.meta && c.meta.pageAccessToken),
       pageId: String((c.meta && c.meta.pageId) || ''),
+      instagramHandle: String((c.meta && c.meta.instagramHandle) || ''),
       lastWebhookAt: (c.meta && c.meta.lastWebhookAt) || '',
       totalCaptured: Number((c.meta && c.meta.totalCaptured) || 0)
     },
     googleAds: {
-      enabled: !!(c.googleAds && c.googleAds.enabled),
+      enabled: c.googleAds ? !!c.googleAds.enabled : true,
       webhookKey: canAdmin ? String((c.googleAds && c.googleAds.webhookKey) || '') : '',
+      customerId: String((c.googleAds && c.googleAds.customerId) || ''),
       lastWebhookAt: (c.googleAds && c.googleAds.lastWebhookAt) || '',
       totalCaptured: Number((c.googleAds && c.googleAds.totalCaptured) || 0)
     },
     whatsapp: {
-      enabled: !!(c.whatsapp && c.whatsapp.enabled),
+      enabled: c.whatsapp ? !!c.whatsapp.enabled : true,
       phoneNumberId: String((c.whatsapp && c.whatsapp.phoneNumberId) || ''),
       businessPhone: String((c.whatsapp && c.whatsapp.businessPhone) || ''),
       verifyToken: canAdmin ? String((c.whatsapp && c.whatsapp.verifyToken) || '') : '',
       hasAccessToken: !!(c.whatsapp && c.whatsapp.accessToken),
+      maskedAccessToken: maskLocalSecret(c.whatsapp && c.whatsapp.accessToken),
       accessTokenMasked: maskLocalSecret(c.whatsapp && c.whatsapp.accessToken),
       lastWebhookAt: (c.whatsapp && c.whatsapp.lastWebhookAt) || ''
     },
@@ -2637,6 +2649,38 @@ function publicLocalCrmChannelConfigs(cfg, canAdmin) {
       allowedOrigins: String((c.website && c.website.allowedOrigins) || '*'),
       lastWebhookAt: (c.website && c.website.lastWebhookAt) || '',
       totalCaptured: Number((c.website && c.website.totalCaptured) || 0)
+    },
+    googleForms: {
+      enabled: c.googleForms ? !!c.googleForms.enabled : true,
+      sheetUrl: String((c.googleForms && c.googleForms.sheetUrl) || ''),
+      lastWebhookAt: (c.googleForms && c.googleForms.lastWebhookAt) || '',
+      totalCaptured: Number((c.googleForms && c.googleForms.totalCaptured) || 0)
+    },
+    gmail: {
+      enabled: c.gmail ? !!c.gmail.enabled : true,
+      forwardingLabel: String((c.gmail && c.gmail.forwardingLabel) || 'Solar Leads'),
+      lastWebhookAt: (c.gmail && c.gmail.lastWebhookAt) || '',
+      totalCaptured: Number((c.gmail && c.gmail.totalCaptured) || 0)
+    },
+    outlook: {
+      enabled: c.outlook ? !!c.outlook.enabled : true,
+      mailboxHint: String((c.outlook && c.outlook.mailboxHint) || ''),
+      lastWebhookAt: (c.outlook && c.outlook.lastWebhookAt) || '',
+      totalCaptured: Number((c.outlook && c.outlook.totalCaptured) || 0)
+    },
+    linkedin: {
+      enabled: c.linkedin ? !!c.linkedin.enabled : true,
+      companyPage: String((c.linkedin && c.linkedin.companyPage) || ''),
+      lastWebhookAt: (c.linkedin && c.linkedin.lastWebhookAt) || '',
+      totalCaptured: Number((c.linkedin && c.linkedin.totalCaptured) || 0)
+    },
+    googleCalendar: {
+      enabled: c.googleCalendar ? !!c.googleCalendar.enabled : true,
+      calendarId: String((c.googleCalendar && c.googleCalendar.calendarId) || '')
+    },
+    outlookCalendar: {
+      enabled: c.outlookCalendar ? !!c.outlookCalendar.enabled : true,
+      calendarUrl: String((c.outlookCalendar && c.outlookCalendar.calendarUrl) || '')
     }
   };
 }
@@ -4437,7 +4481,7 @@ async function handleApi(req, res, url) {
       if (parts[0] === 'reports' && !checkArsCustomGate(arsResolved, 'panel:reports', true)) {
         return sendJson(res, 403, { error: 'Reports & Analytics access is restricted for your account by Access Control.' });
       }
-      if (parts[0] === 'crm' && !checkArsCustomGate(arsResolved, 'panel:sales', true)) {
+      if (parts[0] === 'crm' && !(parts[1] === 'connections' && method === 'GET') && !checkArsCustomGate(arsResolved, 'panel:sales', true)) {
         return sendJson(res, 403, { error: 'Sales & CRM access is restricted for your account by Access Control.' });
       }
       if (parts[0] === 'gallery' && method !== 'GET' && !checkArsCustomGate(arsResolved, 'panel:gallery', true)) {
@@ -7701,7 +7745,12 @@ async function handleApi(req, res, url) {
       }
 
       if (parts[1] === 'connections' && parts.length === 2 && method === 'GET') {
-        return sendJson(res, 200, { ok: true, channelConfigs: publicLocalCrmChannelConfigs(db.crm_meta.channelConfigs, canAdmin) });
+        return sendJson(res, 200, {
+          ok: true,
+          canManage: !!canAdmin,
+          intakeKey: canAdmin ? String(db.crm_meta.intakeKey || '') : '',
+          channelConfigs: publicLocalCrmChannelConfigs(db.crm_meta.channelConfigs, canAdmin)
+        });
       }
 
       if (parts[1] === 'connections' && parts.length === 2 && method === 'PUT') {
@@ -7713,18 +7762,22 @@ async function handleApi(req, res, url) {
           if (body.enabled !== undefined) cfg.indiamart.enabled = !!body.enabled;
           if (body.crmKey !== undefined && String(body.crmKey).trim() && !String(body.crmKey).startsWith('••')) {
             cfg.indiamart.crmKey = String(body.crmKey).trim().slice(0, 200);
+            cfg.indiamart.enabled = true;
           }
           if (body.clearSecret) cfg.indiamart.crmKey = '';
         } else if (provider === 'meta') {
           if (body.enabled !== undefined) cfg.meta.enabled = !!body.enabled;
           if (body.pageId !== undefined) cfg.meta.pageId = String(body.pageId || '').trim().slice(0, 80);
+          if (body.instagramHandle !== undefined) cfg.meta.instagramHandle = String(body.instagramHandle || '').trim().slice(0, 80);
           if (body.verifyToken !== undefined && String(body.verifyToken).trim()) cfg.meta.verifyToken = String(body.verifyToken).trim().slice(0, 120);
           if (body.pageAccessToken !== undefined && String(body.pageAccessToken).trim() && !String(body.pageAccessToken).startsWith('••')) {
             cfg.meta.pageAccessToken = String(body.pageAccessToken).trim().slice(0, 400);
+            cfg.meta.enabled = true;
           }
           if (body.clearSecret) cfg.meta.pageAccessToken = '';
         } else if (provider === 'googleAds') {
           if (body.enabled !== undefined) cfg.googleAds.enabled = !!body.enabled;
+          if (body.customerId !== undefined) cfg.googleAds.customerId = String(body.customerId || '').trim().slice(0, 60);
           if (body.webhookKey !== undefined && String(body.webhookKey).trim()) cfg.googleAds.webhookKey = String(body.webhookKey).trim().slice(0, 120);
         } else if (provider === 'whatsapp') {
           if (body.enabled !== undefined) cfg.whatsapp.enabled = !!body.enabled;
@@ -7733,6 +7786,7 @@ async function handleApi(req, res, url) {
           if (body.verifyToken !== undefined && String(body.verifyToken).trim()) cfg.whatsapp.verifyToken = String(body.verifyToken).trim().slice(0, 120);
           if (body.accessToken !== undefined && String(body.accessToken).trim() && !String(body.accessToken).startsWith('••')) {
             cfg.whatsapp.accessToken = String(body.accessToken).trim().slice(0, 400);
+            cfg.whatsapp.enabled = true;
           }
           if (body.clearSecret) cfg.whatsapp.accessToken = '';
         } else if (provider === 'justdial') {
@@ -7740,12 +7794,35 @@ async function handleApi(req, res, url) {
         } else if (provider === 'website') {
           if (body.enabled !== undefined) cfg.website.enabled = !!body.enabled;
           if (body.allowedOrigins !== undefined) cfg.website.allowedOrigins = String(body.allowedOrigins || '*').trim().slice(0, 240);
+        } else if (provider === 'googleForms') {
+          if (body.enabled !== undefined) cfg.googleForms.enabled = !!body.enabled;
+          if (body.sheetUrl !== undefined) cfg.googleForms.sheetUrl = String(body.sheetUrl || '').trim().slice(0, 300);
+        } else if (provider === 'gmail') {
+          if (body.enabled !== undefined) cfg.gmail.enabled = !!body.enabled;
+          if (body.forwardingLabel !== undefined) cfg.gmail.forwardingLabel = String(body.forwardingLabel || 'Solar Leads').trim().slice(0, 80);
+        } else if (provider === 'outlook') {
+          if (body.enabled !== undefined) cfg.outlook.enabled = !!body.enabled;
+          if (body.mailboxHint !== undefined) cfg.outlook.mailboxHint = String(body.mailboxHint || '').trim().slice(0, 120);
+        } else if (provider === 'linkedin') {
+          if (body.enabled !== undefined) cfg.linkedin.enabled = !!body.enabled;
+          if (body.companyPage !== undefined) cfg.linkedin.companyPage = String(body.companyPage || '').trim().slice(0, 200);
+        } else if (provider === 'googleCalendar') {
+          if (body.enabled !== undefined) cfg.googleCalendar.enabled = !!body.enabled;
+          if (body.calendarId !== undefined) cfg.googleCalendar.calendarId = String(body.calendarId || '').trim().slice(0, 140);
+        } else if (provider === 'outlookCalendar') {
+          if (body.enabled !== undefined) cfg.outlookCalendar.enabled = !!body.enabled;
+          if (body.calendarUrl !== undefined) cfg.outlookCalendar.calendarUrl = String(body.calendarUrl || '').trim().slice(0, 240);
         } else {
           return sendJson(res, 400, { error: 'Unknown provider key' });
         }
         touchSyncState(db, 'crm');
         saveDb(db);
-        return sendJson(res, 200, { ok: true, channelConfigs: publicLocalCrmChannelConfigs(cfg, canAdmin) });
+        return sendJson(res, 200, {
+          ok: true,
+          canManage: true,
+          intakeKey: String(db.crm_meta.intakeKey || ''),
+          channelConfigs: publicLocalCrmChannelConfigs(cfg, canAdmin)
+        });
       }
 
       if (parts[1] === 'sync' && parts[2] === 'indiamart' && parts.length === 3 && method === 'POST') {

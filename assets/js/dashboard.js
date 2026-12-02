@@ -8765,7 +8765,7 @@
           ? '<small style="color:#059669;font-size:11px;font-weight:600;">Last synced: ' + new Date(cfg.indiamart.lastSyncAt).toLocaleString('en-IN') + ' (' + (cfg.indiamart.lastSyncCount || 0) + ' new)</small>'
           : '') +
         '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:auto;padding-top:6px;">' +
-          (ch.provider ? '<button type="button" class="crm-mini-btn is-quote" data-crm-config-provider="' + escapeHtml(ch.provider) + '">Configure API</button>' : '') +
+          (ch.provider ? '<button type="button" class="crm-mini-btn is-quote" data-crm-config-provider="' + escapeHtml(ch.provider) + '">Settings / API Keys</button>' : '') +
           (ch.key === 'IndiaMART' ? '<button type="button" class="crm-mini-btn" data-crm-sync-im="1">Sync Pull API</button>' : '') +
           '<button type="button" class="crm-mini-btn" data-crm-test-intake="' + escapeHtml(ch.key) + '">Verify Intake</button>' +
           '<button type="button" class="crm-mini-btn" data-crm-filter-source="' + escapeHtml(ch.key) + '">Leads →</button>' +
@@ -8776,8 +8776,11 @@
     return (
       '<div class="crm-panel-card">' +
         '<div class="crm-card-head">' +
-          '<div><h3>Official Provider Webhooks &amp; Live Pull APIs</h3><p>Authenticated endpoints for IndiaMART Pull API v2, Meta Lead Ads Graph Webhook, Google Ads Lead Forms, WhatsApp Cloud API &amp; Website Forms.</p></div>' +
-          (crmState.intakeKey ? '<div style="display:flex;gap:8px;"><button type="button" class="crm-btn-soft" data-crm-copy-webhook="1">Copy Intake URL</button><button type="button" class="crm-btn-soft" data-crm-rotate-key="1">Rotate Key</button></div>' : '') +
+          '<div><h3>Official Provider Webhooks &amp; Live Pull APIs</h3><p>All API keys (Instagram, WhatsApp, Facebook, Gmail, Outlook, Google Ads &amp; IndiaMART) are managed centrally in <strong>Settings → Connections</strong>.</p></div>' +
+          '<div style="display:flex;gap:8px;flex-wrap:wrap;">' +
+            '<button type="button" class="crm-btn-orange" data-open-connections="1">Settings → Connections &amp; API Keys</button>' +
+            (crmState.intakeKey ? '<button type="button" class="crm-btn-soft" data-crm-copy-webhook="1">Copy Intake URL</button><button type="button" class="crm-btn-soft" data-crm-rotate-key="1">Rotate Key</button>' : '') +
+          '</div>' +
         '</div>' +
         (crmState.intakeKey
           ? '<div class="crm-code-box" style="margin-bottom:10px;">POST ' + escapeHtml(webhookUrl) + '</div>' +
@@ -9363,7 +9366,12 @@
 
       const cfgBtn = e.target.closest('[data-crm-config-provider]');
       if (cfgBtn) {
-        openCrmChannelModal(cfgBtn.getAttribute('data-crm-config-provider'));
+        const prov = cfgBtn.getAttribute('data-crm-config-provider');
+        if (window.StudioConnections?.openProvider) {
+          await window.StudioConnections.openProvider(prov);
+        } else {
+          openCrmChannelModal(prov);
+        }
         return;
       }
 

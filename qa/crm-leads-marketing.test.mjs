@@ -378,14 +378,22 @@ test('Playwright Chromium E2E: AtMyTip-style CRM, Kanban, Campaigns, Channels & 
     await page.waitForFunction(() => document.querySelector('#crmOsRoot')?.textContent.includes('Pune Housing Society Solar Meta Ads'));
     await page.screenshot({ path: path.join(shotDir, 'crm-marketing.png'), fullPage: false });
 
-    /* Switch to Channels, configure IndiaMART API key via modal & fire live Intake */
+    /* Switch to Channels -> jump to Settings -> Connections (where Instagram, Outlook, Gmail, WhatsApp, IndiaMART live) & save API key */
     await page.click('[data-crm-tab="channels"]');
     await page.locator('[data-crm-config-provider="indiamart"]').first().click();
-    await page.waitForSelector('#crmChannelDialog[open]');
-    await page.fill('#crmConnImKey', 'glusr_live_secret_998877');
-    await page.click('#crmChannelSave');
-    await page.waitForFunction(() => document.querySelector('#crmOsRoot')?.textContent.includes('API Connected'));
+    await page.waitForSelector('#panel-settings.on #settingsConnections:not([hidden])');
+    await page.waitForSelector('#connectionDetails[open] #scProviderForm');
+    assert.ok(await page.locator('#settingsConnections [data-service="instagram"]').count() === 1, 'Instagram card present in Settings -> Connections');
+    assert.ok(await page.locator('#settingsConnections [data-service="outlook"]').count() === 1, 'Outlook card present in Settings -> Connections');
+    assert.ok(await page.locator('#settingsConnections [data-service="gmail"]').count() === 1, 'Gmail free parser card present in Settings -> Connections');
+    await page.fill('#scProviderForm input[name="crmKey"]', 'glusr_live_secret_998877');
+    await page.click('#scProviderForm button[type="submit"]');
+    await page.waitForFunction(() => document.querySelector('#settingsConnections [data-service="indiamart"]')?.textContent.includes('CRM Key Connected'));
 
+    /* Return to Sales & CRM and fire live WhatsApp Intake */
+    await page.click('#navSales');
+    await page.waitForSelector('#panel-sales.on #crmOsRoot');
+    await page.click('[data-crm-tab="channels"]');
     await page.click('[data-crm-test-intake="WhatsApp"]');
     await page.waitForFunction(() => document.querySelector('[data-crm-tab="leads"] .crm-nav-badge')?.textContent === '2');
     await page.screenshot({ path: path.join(shotDir, 'crm-channels.png'), fullPage: false });
