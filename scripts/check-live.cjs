@@ -23,7 +23,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const ROOT = path.join(__dirname, '..');
-const DEFAULT_ORIGIN = 'https://qs-studio-rushi.ktmenergyexperts.workers.dev';
+const DEFAULT_ORIGIN = 'https://cloud.ktmenergyexperts.co.in';
 
 /* The files that decide what a customer sees and what a price works out to.
    Add to this list rather than running the whole tree: a check that fetches 200

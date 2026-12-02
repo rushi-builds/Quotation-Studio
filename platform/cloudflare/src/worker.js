@@ -90,7 +90,7 @@ const RECOVERY_MAIL_SUBJECT = 'KTM Studio - password reset code';
    the way a broken laptop script reads: every filter on earth knows that
    name, and no mail server in production ever introduces itself with it. This
    is the host that actually sends this mail. */
-const SMTP_HELO = 'qs-studio-rushi.ktmenergyexperts.workers.dev';
+const SMTP_HELO = 'cloud.ktmenergyexperts.co.in';
 /* The logo ships WITH the message instead of being pointed at. Two things made
    that worth doing: the only URL in the mail pointed at an obscure shared host
    (a link a filter has to weigh before it weighs anything else), and Gmail does
