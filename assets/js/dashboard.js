@@ -3407,9 +3407,20 @@
   }
 
   /** Hand a cloud proposal to the Studio via sessionStorage bridge. */
-  function openInStudio(id) {
+  function openInStudio(id, seedProposal) {
     try {
       sessionStorage.setItem('qs.cloudOpenId', id);
+      const src = seedProposal || (Array.isArray(state.proposals) ? state.proposals.find((x) => x && x.id === id) : null);
+      const seedForm = src && ((src.payload && src.payload.form) || src.form);
+      if (src && seedForm && typeof seedForm === 'object') {
+        sessionStorage.setItem('qs.cloudOpenSeed', JSON.stringify({
+          id,
+          ref: src.ref || '',
+          form: seedForm
+        }));
+      } else {
+        sessionStorage.removeItem('qs.cloudOpenSeed');
+      }
     } catch (_) {}
     window.location.href = 'quotation.html?cloud=' + encodeURIComponent(id);
   }
@@ -3432,7 +3443,7 @@
         try {
           sessionStorage.setItem('qs.flashToast', JSON.stringify({ msg: 'Draft created in cloud', kind: 'ok', at: Date.now() }));
         } catch (_) {}
-        openInStudio(id);
+        openInStudio(id, r.proposal);
       } else {
         await refreshAll();
         if (canManage()) loadAdminStats();

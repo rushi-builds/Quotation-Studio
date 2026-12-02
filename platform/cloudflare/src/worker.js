@@ -3118,6 +3118,7 @@ function proposalQuoteSnap(row) {
 /* ---------------- Proposals Google Drive PDF Sync (Zero-Duplicate) ---------------- */
 const DEFAULT_PROPOSALS_DRIVE_FOLDER_ID = '18_whN5mLdMVXkxyA03WHxXQBACVn2006';
 const DEFAULT_PROPOSALS_DRIVE_FOLDER_URL = 'https://drive.google.com/drive/folders/18_whN5mLdMVXkxyA03WHxXQBACVn2006?usp=sharing';
+const DEFAULT_PROPOSALS_DRIVE_POOL_FOLDER_ID = '1fLkJO0UVrUlxcpyAYwuJLAIOwYxbQSnl';
 const PROPOSALS_DRIVE_SETTINGS_KEY = 'proposals_drive_config_v1';
 const MAX_PROPOSAL_PDF_BYTES = 25 * 1024 * 1024;
 const proposalsDriveTokenCache = { key: '', token: '', expiresAt: 0 };
@@ -3629,21 +3630,40 @@ async function syncProposalPdfToGoogleDrive(db, env, proposalRow, pdfBytes, opts
       const errMsg = String((errBody.error && errBody.error.message) || '');
       const quotaErr = createRes.status === 403 && (/storageQuotaExceeded|do not have storage quota/i.test(errMsg) ||
         JSON.stringify(errBody).includes('storageQuotaExceeded'));
-      /* Fallback 1: claim a pre-allocated owner-backed slot file if present in folder */
+      /* Fallback 1: claim a pre-allocated owner-backed slot file (in folder or reserve pool) */
       if (quotaErr) {
-        const slotQ = "'" + escapeDriveQueryStr(folderId) + "' in parents and trashed = false and name contains '__qs_slot_'";
-        const slotRes = await fetchImpl(
-          'https://www.googleapis.com/drive/v3/files?q=' + encodeURIComponent(slotQ) +
-          '&supportsAllDrives=true&includeItemsFromAllDrives=true&orderBy=createdTime%20asc&pageSize=1&fields=files(id,name,webViewLink)',
-          { headers: authHeaders, signal: driveAbortSignal(10000) }
-        ).catch(() => null);
-        const slotData = slotRes && slotRes.ok ? await slotRes.json().catch(() => ({})) : {};
-        const slotFile = Array.isArray(slotData.files) && slotData.files[0];
+        const poolFolderId = String(
+          (config && config.poolFolderId) ||
+          (env && env.PROPOSALS_DRIVE_POOL_FOLDER_ID) ||
+          DEFAULT_PROPOSALS_DRIVE_POOL_FOLDER_ID
+        ).trim();
+        const candidateParents = [folderId];
+        if (poolFolderId && poolFolderId !== folderId) candidateParents.push(poolFolderId);
+        let slotFile = null;
+        let slotParentId = '';
+        for (const parentCandidate of candidateParents) {
+          const slotQ = "'" + escapeDriveQueryStr(parentCandidate) + "' in parents and trashed = false and name contains '__qs_slot_'";
+          const slotRes = await fetchImpl(
+            'https://www.googleapis.com/drive/v3/files?q=' + encodeURIComponent(slotQ) +
+            '&supportsAllDrives=true&includeItemsFromAllDrives=true&orderBy=createdTime%20asc&pageSize=1&fields=files(id,name,webViewLink)',
+            { headers: authHeaders, signal: driveAbortSignal(10000) }
+          ).catch(() => null);
+          const slotData = slotRes && slotRes.ok ? await slotRes.json().catch(() => ({})) : {};
+          const found = Array.isArray(slotData.files) && slotData.files[0];
+          if (found && found.id) {
+            slotFile = found;
+            slotParentId = parentCandidate;
+            break;
+          }
+        }
         if (slotFile && slotFile.id) {
           const slotMp = buildDriveMultipartRelated({ name: fileName, appProperties }, pdfBytes);
+          const moveQuery = slotParentId && slotParentId !== folderId
+            ? '&addParents=' + encodeURIComponent(folderId) + '&removeParents=' + encodeURIComponent(slotParentId)
+            : '';
           const claimRes = await fetchImpl(
             'https://www.googleapis.com/upload/drive/v3/files/' + encodeURIComponent(slotFile.id) +
-            '?uploadType=multipart&supportsAllDrives=true&fields=id,name,webViewLink,modifiedTime',
+            '?uploadType=multipart&supportsAllDrives=true' + moveQuery + '&fields=id,name,webViewLink,modifiedTime',
             {
               method: 'PATCH',
               headers: { ...authHeaders, 'Content-Type': slotMp.contentType },

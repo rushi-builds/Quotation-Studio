@@ -82,8 +82,10 @@ test('Cloudflare Worker: Payback in quoteSnap + Google Drive non-duplicate PDF s
     }
     if (u.startsWith('https://www.googleapis.com/drive/v3/files?')) {
       const q = decodeURIComponent((new URL(u).searchParams.get('q')) || '');
+      const parentMatch = q.match(/'([^']+)' in parents/);
       const list = [...driveFiles.values()].filter((f) => {
         if (f.trashed) return false;
+        if (parentMatch && !(f.parents || []).includes(parentMatch[1])) return false;
         if (q.includes('__qs_slot_')) return f.name.includes('__qs_slot_');
         const idMatch = q.match(/qsProposalId' and value='([^']+)'/);
         const nameMatch = q.match(/name = '([^']+)'/);
@@ -121,11 +123,19 @@ test('Cloudflare Worker: Payback in quoteSnap + Google Drive non-duplicate PDF s
         return new Response(JSON.stringify(created), { status: 200, headers: { 'Content-Type': 'application/json' } });
       }
       if (method === 'PATCH') {
+        const parsedPatchUrl = new URL(u);
         const idPart = decodeURIComponent(u.split('/upload/drive/v3/files/')[1].split('?')[0]);
         const existing = driveFiles.get(idPart);
         assert.ok(existing, 'PATCH targets existing Google Drive file');
         existing.name = meta.name || existing.name;
         existing.appProperties = Object.assign({}, existing.appProperties, meta.appProperties || {});
+        const addParents = (parsedPatchUrl.searchParams.get('addParents') || '').split(',').filter(Boolean);
+        const removeParents = new Set((parsedPatchUrl.searchParams.get('removeParents') || '').split(',').filter(Boolean));
+        if (addParents.length || removeParents.size) {
+          const nextParents = (existing.parents || []).filter((p) => !removeParents.has(p));
+          for (const ap of addParents) if (!nextParents.includes(ap)) nextParents.push(ap);
+          existing.parents = nextParents;
+        }
         existing.modifiedTime = new Date().toISOString();
         return new Response(JSON.stringify(existing), { status: 200, headers: { 'Content-Type': 'application/json' } });
       }
@@ -252,6 +262,29 @@ test('Cloudflare Worker: Payback in quoteSnap + Google Drive non-duplicate PDF s
     assert.equal(syncSlot.data.synced, true);
     assert.equal(syncSlot.data.fileId, 'slot_owner_01', 'Claimed owner-backed slot file seamlessly on 403 storageQuotaExceeded');
     assert.equal(driveFiles.get('slot_owner_01').name, 'Kothrud Residency_Kothrud Pune_10kW_01-12-2026.pdf');
+
+    /* Reserve pool (.qs-proposal-sync-pool) slot-claim + atomic move into folderId */
+    driveFiles.set('slot_pool_02', {
+      id: 'slot_pool_02',
+      name: '__qs_slot_002.pdf',
+      parents: ['1fLkJO0UVrUlxcpyAYwuJLAIOwYxbQSnl'],
+      appProperties: {},
+      trashed: false,
+      webViewLink: 'https://drive.google.com/file/d/slot_pool_02/view'
+    });
+    const prop3 = (await call('POST', '/api/proposals', {
+      status: 'draft',
+      form: { custName: 'Aundh Heights', custAddress: 'Aundh, Pune', capacity: '12', costPerWp: '56' }
+    }, token)).data.proposal;
+    const syncPoolSlot = await call('POST', `/api/proposals/${prop3.id}/drive-sync`, pdfBytes2, token, {
+      'Content-Type': 'application/pdf',
+      'X-Proposal-Date': '01-12-2026'
+    });
+    assert.equal(syncPoolSlot.status, 200);
+    assert.equal(syncPoolSlot.data.synced, true);
+    assert.equal(syncPoolSlot.data.fileId, 'slot_pool_02', 'Claimed slot from .qs-proposal-sync-pool when target folder has 0 slots');
+    assert.deepEqual(driveFiles.get('slot_pool_02').parents, ['18_whN5mLdMVXkxyA03WHxXQBACVn2006'], 'Moved claimed slot out of pool and into KTM All Proposals');
+    assert.equal(driveFiles.get('slot_pool_02').name, 'Aundh Heights_Aundh Pune_12kW_01-12-2026.pdf');
   } finally {
     globalThis.fetch = origFetch;
   }
@@ -424,6 +457,29 @@ test('Chromium E2E: First-open Studio sync (zero stale data), Payback KPIs in St
     assert.equal(newBlankState.custName, '', 'New quotation starts with blank customer name (zero stale data)');
     assert.equal(newBlankState.capacityInput, '7', 'New quotation starts with clean 7 kWp default (not 88 or 15)');
     assert.equal(newBlankState.metricCap, '7 kWp', 'LIVE QUOTATION matches clean 7 kWp default on first open');
+
+    /* Step 4b: Verify 0px layout shift on left Studio panel (.form-panel, #studioCloudBar, #quoteForm, #custName) */
+    const shiftSamples = await page.evaluate(async () => {
+      const readBox = () => {
+        const fp = document.querySelector('.form-panel');
+        const cb = document.getElementById('studioCloudBar');
+        const qf = document.getElementById('quoteForm');
+        const cn = document.getElementById('custName');
+        return {
+          fpW: Math.round(fp.getBoundingClientRect().width),
+          cbH: Math.round(cb.getBoundingClientRect().height),
+          qfTop: Math.round(qf.getBoundingClientRect().top),
+          cnTop: Math.round(cn.getBoundingClientRect().top)
+        };
+      };
+      const first = readBox();
+      await new Promise((r) => setTimeout(r, 700));
+      const second = readBox();
+      return { first, second };
+    });
+    assert.equal(shiftSamples.first.fpW, 438, 'Desktop Studio panel width locked at 438px');
+    assert.equal(shiftSamples.first.cbH, 36, 'Studio cloud bar locked at single-row 36px height');
+    assert.deepEqual(shiftSamples.second, shiftSamples.first, 'Zero left-panel layout shift across async hydration');
 
     /* Step 5: Return to Dashboard -> Quotations -> 3-dots menu -> click "Download quotation" on Baner Tech Park! */
     await page.goto(`${baseUrl}/dashboard.html?panel=proposals`, { waitUntil: 'networkidle' });
