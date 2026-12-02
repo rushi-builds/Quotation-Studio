@@ -675,7 +675,7 @@ async function smtpSend(toAddress, subject, htmlBody, origin) {
     /* Mirrors the Worker: the client name is echoed verbatim into the
        "Received: from ..." line, and `localhost` reads the way a broken laptop
        script reads — every filter knows that name. */
-    await expect('EHLO qs-studio-rushi.ktmenergyexperts.workers.dev', 250);
+    await expect('EHLO cloud.ktmenergyexperts.co.in', 250);
     await expect('AUTH LOGIN', 334);
     await expect(Buffer.from(user, 'utf8').toString('base64'), 334);
     await expect(Buffer.from(pass, 'utf8').toString('base64'), 235);
