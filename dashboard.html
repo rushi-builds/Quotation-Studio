@@ -17,7 +17,7 @@
         document.documentElement.dataset.theme = t === "dark" ? "dark" : "light";
       })();
     </script>
-      <link rel="stylesheet" href="assets/css/dashboard.css?v=ars-v4" />
+      <link rel="stylesheet" href="assets/css/dashboard.css?v=crm-v1" />
       <link rel="stylesheet" href="assets/css/dashboard-pearl.css?v=workspace7-ai4" />
       <link rel="stylesheet" href="assets/css/quotation-library.css?v=library1" />
         <link rel="stylesheet" href="assets/css/quote-summary.css" />
@@ -1348,6 +1348,8 @@
           </section>
 
           <section id="panel-sales" class="panel growth-hub bi-workspace" aria-labelledby="growthHeading">
+            <div id="crmOsRoot" class="crm-os-root"></div>
+            <input type="file" id="crmCsvFileInput" accept=".csv,text/csv" hidden />
             <header class="pulse-solar-hero">
               <div class="page-heading"><div><span class="eyebrow">YOUR BUSINESS, IN PERSPECTIVE</span><h1 id="growthHeading">Sales &amp; CRM<span>.</span></h1><p class="sub">Pipeline, action desk &amp; customer insights.</p></div><div class="topbar-actions"><button type="button" class="pulse-report-toggle" data-bi-action="report-options" aria-controls="pulseReportOptions" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 11h18"/></svg><span id="pulsePeriodLabel">Report options</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button></div></div>
               <div id="ghTabs" class="gh-tabs" role="tablist" aria-label="Business workspace"></div>
@@ -2629,10 +2631,235 @@
       </div>
     </dialog>
 
+    <!-- CRM: New / Edit Lead Dialog -->
+    <dialog id="crmLeadDialog" class="member-dialog crm-dialog" aria-labelledby="crmLeadDlgTitle">
+      <button type="button" class="dlg-close" id="crmLeadDlgClose" aria-label="Close lead form">&times;</button>
+      <h2 id="crmLeadDlgTitle">Add New Solar Lead</h2>
+      <p class="sub">Capture enquiry details, channel attribution, solar sizing &amp; follow-up owner.</p>
+      <form id="crmLeadForm" class="crm-form-grid">
+        <input type="hidden" id="crmLeadId" value="" />
+        <label>Contact person *
+          <input type="text" id="crmLeadName" class="input" required placeholder="e.g. Rajesh Kulkarni" />
+        </label>
+        <label>Customer / Society / Company
+          <input type="text" id="crmLeadCompany" class="input" placeholder="e.g. Green Valley CHS / Apex Engg" />
+        </label>
+        <label>Phone / Mobile *
+          <input type="tel" id="crmLeadPhone" class="input" placeholder="e.g. +91 98220 12345" />
+        </label>
+        <label>WhatsApp number
+          <input type="tel" id="crmLeadWhatsapp" class="input" placeholder="Same as mobile if blank" />
+        </label>
+        <label>Email
+          <input type="email" id="crmLeadEmail" class="input" placeholder="customer@email.com" />
+        </label>
+        <label>City / Area
+          <input type="text" id="crmLeadCity" class="input" placeholder="e.g. Kothrud, Pune" />
+        </label>
+        <label class="crm-span-2">Site address
+          <input type="text" id="crmLeadAddress" class="input" placeholder="Full rooftop / site location" />
+        </label>
+        <label>Lead source / Channel
+          <select id="crmLeadSource" class="input">
+            <option value="WhatsApp">WhatsApp Business</option>
+            <option value="IndiaMART">IndiaMART</option>
+            <option value="Facebook Ads">Facebook Lead Ads</option>
+            <option value="Instagram">Instagram DM / Ads</option>
+            <option value="Google Ads">Google Ads</option>
+            <option value="JustDial">JustDial</option>
+            <option value="TradeIndia">TradeIndia</option>
+            <option value="Website">Website / Calculator</option>
+            <option value="Referral">Customer Referral</option>
+            <option value="Cold Call">Outbound / Field Visit</option>
+          </select>
+        </label>
+        <label>Marketing campaign
+          <select id="crmLeadCampaign" class="input">
+            <option value="">Direct / Organic</option>
+          </select>
+        </label>
+        <label>Segment / Category
+          <select id="crmLeadCategory" class="input">
+            <option value="Residential">Residential (PM Surya Ghar)</option>
+            <option value="Society / RWA">Housing Society / RWA</option>
+            <option value="Commercial">Commercial</option>
+            <option value="Industrial">Industrial</option>
+          </select>
+        </label>
+        <label>Priority
+          <select id="crmLeadPriority" class="input">
+            <option value="Hot">Hot</option>
+            <option value="Warm" selected>Warm</option>
+            <option value="Cold">Cold</option>
+          </select>
+        </label>
+        <label>Est. Solar Capacity (kWp)
+          <input type="number" id="crmLeadKw" class="input" step="0.5" min="0" placeholder="e.g. 5" />
+        </label>
+        <label>Avg Monthly Bill (₹)
+          <input type="number" id="crmLeadBill" class="input" step="100" min="0" placeholder="e.g. 6500" />
+        </label>
+        <label>Est. Deal Value (₹)
+          <input type="number" id="crmLeadValue" class="input" step="1000" min="0" placeholder="Auto-estimated from kWp if blank" />
+        </label>
+        <label>Pipeline stage
+          <select id="crmLeadStage" class="input">
+            <option value="New">New</option>
+            <option value="Contacted">Contacted</option>
+            <option value="Site Survey">Site Survey</option>
+            <option value="Quoted">Quoted</option>
+            <option value="Negotiation">Negotiation</option>
+            <option value="Won">Won</option>
+            <option value="Lost">Lost</option>
+          </select>
+        </label>
+        <label>Assign sales owner
+          <select id="crmLeadOwner" class="input"></select>
+        </label>
+        <label>Next follow-up date &amp; time
+          <input type="datetime-local" id="crmLeadFollowup" class="input" />
+        </label>
+        <label class="crm-span-2">Next action / Requirement note
+          <input type="text" id="crmLeadNote" class="input" placeholder="e.g. Schedule shadow-free terrace inspection on Saturday 11 AM" />
+        </label>
+        <div class="dc-actions crm-span-2">
+          <button type="button" id="crmLeadCancel" class="btn btn-ghost">Cancel</button>
+          <button type="submit" id="crmLeadSave" class="btn btn-primary">Save Lead</button>
+        </div>
+      </form>
+    </dialog>
+
+    <!-- CRM: Customer 360° Drawer / Modal -->
+    <dialog id="crm360Dialog" class="member-dialog crm-dialog crm-dialog-wide" aria-labelledby="crm360Title">
+      <button type="button" class="dlg-close" id="crm360Close" aria-label="Close customer 360">&times;</button>
+      <div id="crm360Body"></div>
+    </dialog>
+
+    <!-- CRM: Digital Marketing Campaign Dialog -->
+    <dialog id="crmCampaignDialog" class="member-dialog crm-dialog" aria-labelledby="crmCampDlgTitle">
+      <button type="button" class="dlg-close" id="crmCampDlgClose" aria-label="Close campaign form">&times;</button>
+      <h2 id="crmCampDlgTitle">Launch Digital Marketing Campaign</h2>
+      <p class="sub">Track ad spend, impressions, clicks, UTM attribution &amp; real CPL / Won Solar ROI.</p>
+      <form id="crmCampForm" class="crm-form-grid">
+        <input type="hidden" id="crmCampId" value="" />
+        <label class="crm-span-2">Campaign name *
+          <input type="text" id="crmCampName" class="input" required placeholder="e.g. Pune Rooftop PM Surya Ghar — Meta Lead Form" />
+        </label>
+        <label>Marketing channel
+          <select id="crmCampChannel" class="input">
+            <option value="Facebook Ads">Facebook Lead Ads (Meta)</option>
+            <option value="Instagram">Instagram Reels / Lead Ads</option>
+            <option value="Google Ads">Google Search &amp; Local Ads</option>
+            <option value="IndiaMART">IndiaMART Verified Leads</option>
+            <option value="JustDial">JustDial Paid Listing</option>
+            <option value="TradeIndia">TradeIndia B2B</option>
+            <option value="WhatsApp">WhatsApp Broadcast (WaBa)</option>
+            <option value="Website">Website SEO &amp; Solar Calculator</option>
+          </select>
+        </label>
+        <label>Status
+          <select id="crmCampStatus" class="input">
+            <option value="Active">Active</option>
+            <option value="Paused">Paused</option>
+            <option value="Completed">Completed</option>
+          </select>
+        </label>
+        <label>Planned Budget (₹)
+          <input type="number" id="crmCampBudget" class="input" min="0" step="500" placeholder="e.g. 25000" />
+        </label>
+        <label>Actual Spend to Date (₹)
+          <input type="number" id="crmCampSpend" class="input" min="0" step="100" placeholder="e.g. 12400" />
+        </label>
+        <label>Impressions / Reach
+          <input type="number" id="crmCampImpressions" class="input" min="0" step="1" placeholder="e.g. 48000" />
+        </label>
+        <label>Ad Clicks / Interactions
+          <input type="number" id="crmCampClicks" class="input" min="0" step="1" placeholder="e.g. 920" />
+        </label>
+        <label>Start date
+          <input type="date" id="crmCampStart" class="input" />
+        </label>
+        <label>End date
+          <input type="date" id="crmCampEnd" class="input" />
+        </label>
+        <label>UTM Source
+          <input type="text" id="crmCampUtmSource" class="input" placeholder="e.g. facebook" />
+        </label>
+        <label>UTM Campaign slug
+          <input type="text" id="crmCampUtmName" class="input" placeholder="e.g. pune_suryaghar_q4" />
+        </label>
+        <label class="crm-span-2">Notes / Ad Copy Offer
+          <input type="text" id="crmCampNotes" class="input" placeholder="e.g. ₹78,000 subsidy creative + zero electricity bill hook" />
+        </label>
+        <div class="dc-actions crm-span-2">
+          <button type="button" id="crmCampCancel" class="btn btn-ghost">Cancel</button>
+          <button type="submit" id="crmCampSave" class="btn btn-primary">Save Campaign</button>
+        </div>
+      </form>
+    </dialog>
+
+    <!-- CRM: Workflow Automation Rule Dialog -->
+    <dialog id="crmAutoDialog" class="member-dialog crm-dialog" aria-labelledby="crmAutoDlgTitle">
+      <button type="button" class="dlg-close" id="crmAutoDlgClose" aria-label="Close automation form">&times;</button>
+      <h2 id="crmAutoDlgTitle">Create Workflow Automation Rule</h2>
+      <p class="sub">Run instant assignment, priority escalation &amp; follow-up timers whenever leads arrive or move stage.</p>
+      <form id="crmAutoForm" class="crm-form-grid">
+        <label class="crm-span-2">Rule name *
+          <input type="text" id="crmAutoName" class="input" required placeholder="e.g. Auto-assign Commercial Google Ads leads" />
+        </label>
+        <label>When this happens (Trigger)
+          <select id="crmAutoTrigger" class="input">
+            <option value="lead.created">New Lead Captured / Created</option>
+            <option value="lead.stage_changed">Lead Pipeline Stage Changes</option>
+          </select>
+        </label>
+        <label>If Lead Source matches
+          <select id="crmAutoSource" class="input">
+            <option value="All">All Channels</option>
+            <option value="WhatsApp">WhatsApp Business</option>
+            <option value="IndiaMART,JustDial">IndiaMART or JustDial</option>
+            <option value="Facebook Ads,Instagram">Meta (Facebook / Instagram)</option>
+            <option value="Google Ads">Google Ads</option>
+            <option value="Website">Website / Calculator</option>
+          </select>
+        </label>
+        <label>If Segment matches
+          <select id="crmAutoCategory" class="input">
+            <option value="All">All Segments</option>
+            <option value="Residential">Residential</option>
+            <option value="Society / RWA">Society / RWA</option>
+            <option value="Commercial">Commercial</option>
+            <option value="Industrial">Industrial</option>
+          </select>
+        </label>
+        <label>Minimum Monthly Bill (₹)
+          <input type="number" id="crmAutoMinBill" class="input" min="0" step="500" value="0" />
+        </label>
+        <label>Perform Action
+          <select id="crmAutoActionType" class="input">
+            <option value="set_followup_hours">Schedule Follow-up within N hours</option>
+            <option value="assign_owner">Auto-Assign Sales Owner</option>
+            <option value="set_priority_hot">Escalate Priority to Hot</option>
+            <option value="add_timeline_note">Add Checklist / Note to Timeline</option>
+          </select>
+        </label>
+        <label id="crmAutoValueWrap">Hours / Note value
+          <input type="text" id="crmAutoValue" class="input" value="2" placeholder="e.g. 2 (hours) or checklist text" />
+        </label>
+        <label id="crmAutoOwnerWrap" class="crm-span-2">Target Sales Owner (for Auto-Assign)
+          <select id="crmAutoOwner" class="input"></select>
+        </label>
+        <div class="dc-actions crm-span-2">
+          <button type="button" id="crmAutoCancel" class="btn btn-ghost">Cancel</button>
+          <button type="submit" id="crmAutoSave" class="btn btn-primary">Save Automation</button>
+        </div>
+      </form>
+    </dialog>
+
     <div id="toast" role="status"></div>
-      <script defer src="assets/js/platform-api.js?v=ars-v4"></script>
-      <script defer src="assets/js/dashboard.js?v=ars-v4"></script>
-      <script defer src="assets/js/dashboard-home.js?v=ars-v4"></script>
+      <script defer src="assets/js/platform-api.js?v=crm-v1"></script>
+      <script defer src="assets/js/dashboard.js?v=crm-v1"></script>
+      <script defer src="assets/js/dashboard-home.js?v=crm-v1"></script>
     <script defer src="assets/js/finance.js?v=finance-fixes1"></script>
     <script defer src="assets/js/equipment.js?v=workspace7-ai4"></script>
     <script defer src="assets/js/assistant-actions.js?v=workspace7-ai4"></script>

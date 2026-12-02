@@ -783,7 +783,10 @@
       if (panel) animateCards(panel, { replay: true });
       if (canManage()) loadAdminStats();
     }
-    if (name === 'sales' && panel) animateCards(panel, { replay: true });
+    if (name === 'sales') {
+      refreshCrmPanel();
+      if (panel) animateCards(panel, { replay: true });
+    }
     if (name === 'gallery') refreshGalleryPanel();
     if (name === 'publish') refreshPublishPanel();
     if (name === 'send') refreshSendPanel();
@@ -7956,6 +7959,9 @@
         } catch (_) {}
       }
     }
+    if (scope === 'crm') {
+      await refreshCrmPanel(true);
+    }
     if (scope === 'gallery' && $('panel-gallery')?.classList.contains('on')) {
       await refreshGalleryPanel();
     }
@@ -8003,6 +8009,1561 @@
         document.dispatchEvent(new CustomEvent('qs:workspace-sync'));
       }
     }
+  }
+
+  /* ==========================================================================
+     KTM CRM, Sales, Leads, Digital Marketing & Workflow Automations OS
+     ========================================================================== */
+  const CRM_STAGE_LIST = ['New', 'Contacted', 'Site Survey', 'Quoted', 'Negotiation', 'Won', 'Lost'];
+  const CRM_KANBAN_STAGES = ['New', 'Contacted', 'Site Survey', 'Quoted', 'Negotiation', 'Won'];
+  const CRM_CHANNELS_CATALOG = [
+    { key: 'WhatsApp', name: 'WhatsApp Business (WaBa)', tag: 'Messaging & Click-to-Chat', desc: 'Direct WhatsApp enquiries, broadcast replies & instant pre-filled solar follow-ups.', color: '#16a34a' },
+    { key: 'IndiaMART', name: 'IndiaMART Lead Push', tag: 'B2B & Rooftop Marketplace', desc: 'Capture verified IndiaMART solar rooftop & industrial enquiries automatically via webhook.', color: '#dc2626' },
+    { key: 'Facebook Ads', name: 'Facebook Lead Ads (Meta)', tag: 'Paid Social Lead Forms', desc: 'Instant Meta Lead Ad form sync for PM Surya Ghar residential & society campaigns.', color: '#2563eb' },
+    { key: 'Instagram', name: 'Instagram Reels & DM Ads', tag: 'Social Discovery', desc: 'Track enquiries from solar installation reels, stories & click-to-message campaigns.', color: '#db2777' },
+    { key: 'Google Ads', name: 'Google Search & Local Ads', tag: 'High-Intent Search', desc: 'Capture high-intent commercial & residential solar search leads with UTM attribution.', color: '#d97706' },
+    { key: 'JustDial', name: 'JustDial Solar Enquiries', tag: 'Local Directory', desc: 'Route city-wise JustDial solar EPC leads with automatic 2-hour follow-up timers.', color: '#ea580c' },
+    { key: 'TradeIndia', name: 'TradeIndia Industrial', tag: 'Commercial & C&I', desc: 'B2B factory, warehouse & cold-storage solar enquiries routed to C&I engineers.', color: '#0891b2' },
+    { key: 'Website', name: 'Website & Solar Calculator', tag: 'Organic & SEO', desc: 'Direct enquiries from KTM website forms, gallery portfolio & kWp savings calculator.', color: '#4f46e5' },
+    { key: 'Referral', name: 'Customer Referrals & RWA', tag: 'Word of Mouth', desc: 'High-conversion referrals from existing commissioned solar homeowners & societies.', color: '#059669' }
+  ];
+  const CRM_SOURCE_COLORS = ['#f97316', '#2563eb', '#10b981', '#8b5cf6', '#ec4899', '#eab308', '#06b6d4', '#64748b'];
+  const CRM_ICO = {
+    users: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>',
+    briefcase: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></svg>',
+    check: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>',
+    bolt: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>',
+    inbox: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg>',
+    compass: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>',
+    doc: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>',
+    clock: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>',
+    megaphone: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m3 11 18-5v12L3 14v-3z"/><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"/></svg>',
+    link: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>',
+    target: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg>',
+    trend: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg>',
+    userMini: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-1px;margin-right:3px;"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>'
+  };
+
+  let crmState = {
+    loaded: false,
+    loading: false,
+    fallbackLocal: false,
+    tab: 'overview',
+    leadsView: 'kanban',
+    stageFilter: 'All',
+    sourceFilter: 'All',
+    categoryFilter: 'All',
+    ownerFilter: 'All',
+    search: '',
+    activeLeadId: '',
+    utmUrl: 'https://ktmenergyexperts.com/',
+    utmSource: 'facebook',
+    utmMedium: 'paid_social',
+    utmCampaign: 'pune_rooftop_solar',
+    utmResult: '',
+    leads: [],
+    campaigns: [],
+    automations: [],
+    members: [],
+    intakeKey: '',
+    targets: { monthlyRevenueTarget: 2500000, monthlyKwTarget: 45, monthlyDealsTarget: 8, memberTargets: {} }
+  };
+  let crmEventsBound = false;
+
+  function formatInrCompact(num) {
+    const n = Number(num) || 0;
+    if (n >= 10000000) return '₹' + (n / 10000000).toFixed(2).replace(/\.00$/, '') + ' Cr';
+    if (n >= 100000) return '₹' + (n / 100000).toFixed(2).replace(/\.00$/, '') + ' L';
+    return '₹' + Math.round(n).toLocaleString('en-IN');
+  }
+
+  function crmInitials(str) {
+    const clean = String(str || '').trim();
+    if (!clean) return 'KT';
+    const parts = clean.split(/\s+/).filter(Boolean);
+    if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+    return clean.slice(0, 2).toUpperCase();
+  }
+
+  function crmLocalLoad() {
+    try {
+      const raw = localStorage.getItem('qs.crm.workspace.v1');
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? parsed : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function crmLocalSave() {
+    try {
+      localStorage.setItem('qs.crm.workspace.v1', JSON.stringify({
+        leads: crmState.leads,
+        campaigns: crmState.campaigns,
+        automations: crmState.automations,
+        targets: crmState.targets,
+        intakeKey: crmState.intakeKey
+      }));
+    } catch (_) {}
+  }
+
+  function crmEstimateValue(kw, bill) {
+    const k = Number(kw) || 0;
+    if (k > 0) return Math.round(k * 58000);
+    const b = Number(bill) || 0;
+    if (b > 0) return Math.round(Math.max(2, b / 1100) * 58000);
+    return 0;
+  }
+
+  function crmProposalQuoteValue(p) {
+    if (!p) return 0;
+    const direct = Number(p.totalPrice || p.quotedValue || p.amount || 0);
+    if (direct > 0) return direct;
+    const cap = parseFloat(String(p.capacity || '0').replace(/[^0-9.]/g, '')) || 0;
+    return cap > 0 ? Math.round(cap * 58000) : 0;
+  }
+
+  function crmWhatsAppHref(lead) {
+    const digits = String((lead && (lead.whatsapp || lead.phone)) || '').replace(/\D+/g, '');
+    if (!digits) return '';
+    const intl = digits.length === 10 ? ('91' + digits) : digits;
+    const kwTxt = lead.capacityKw ? (lead.capacityKw + ' kWp ') : '';
+    const msg = 'Hello ' + (lead.name || 'Sir/Madam') + ', greetings from KTM Energy Experts! Following up regarding your ' + kwTxt + 'rooftop solar enquiry. When would be a convenient time for a quick call or site assessment?';
+    return 'https://wa.me/' + intl + '?text=' + encodeURIComponent(msg);
+  }
+
+  async function refreshCrmPanel(silent = false) {
+    const root = $('crmOsRoot');
+    if (!root) return;
+    if (!silent && !crmState.loaded) {
+      renderCrmWorkspace();
+    }
+    if (crmState.loading) return;
+    crmState.loading = true;
+    try {
+      const data = await api.crmBootstrap();
+      if (data && data.ok) {
+        crmState.fallbackLocal = false;
+        crmState.leads = Array.isArray(data.leads) ? data.leads : [];
+        crmState.campaigns = Array.isArray(data.campaigns) ? data.campaigns : [];
+        crmState.automations = Array.isArray(data.automations) ? data.automations : [];
+        crmState.members = Array.isArray(data.members) && data.members.length
+          ? data.members
+          : (user ? [{ id: user.id, name: user.name || user.email || 'Me', role: user.role || 'owner' }] : []);
+        if (data.targets) crmState.targets = Object.assign({}, crmState.targets, data.targets);
+        if (data.intakeKey) crmState.intakeKey = data.intakeKey;
+        crmState.loaded = true;
+        crmLocalSave();
+      }
+    } catch (err) {
+      if (err && (err.status === 404 || err.status === 502 || err.status === 0)) {
+        crmState.fallbackLocal = true;
+        const cached = crmLocalLoad();
+        if (cached) {
+          crmState.leads = Array.isArray(cached.leads) ? cached.leads : [];
+          crmState.campaigns = Array.isArray(cached.campaigns) ? cached.campaigns : [];
+          crmState.automations = Array.isArray(cached.automations) ? cached.automations : [];
+          if (cached.targets) crmState.targets = Object.assign({}, crmState.targets, cached.targets);
+          crmState.intakeKey = cached.intakeKey || 'ktm_local_intake_key';
+        }
+        if (!crmState.automations.length) {
+          crmState.automations = [
+            { id: 'cauto_1', name: 'IndiaMART & JustDial 2-Hour Fast Follow-up', triggerEvent: 'lead.created', conditionSource: 'IndiaMART,JustDial', conditionCategory: 'All', minBill: 0, actionType: 'set_followup_hours', actionValue: '2', enabled: true, runsCount: 0 },
+            { id: 'cauto_2', name: 'High Electricity Bill (₹8,000+) Escalate to Hot Priority', triggerEvent: 'lead.created', conditionSource: 'All', conditionCategory: 'All', minBill: 8000, actionType: 'set_priority_hot', actionValue: 'Hot', enabled: true, runsCount: 0 }
+          ];
+        }
+        if (!crmState.members.length && user) {
+          crmState.members = [{ id: user.id, name: user.name || user.email || 'Me', role: user.role || 'owner' }];
+        }
+        crmState.loaded = true;
+      }
+    } finally {
+      crmState.loading = false;
+      renderCrmWorkspace();
+      if (crmState.activeLeadId && $('crm360Dialog')?.open) {
+        renderCrm360Modal(crmState.activeLeadId);
+      }
+    }
+  }
+
+  function crmFilteredLeads() {
+    const q = crmState.search.trim().toLowerCase();
+    return crmState.leads.filter((l) => {
+      if (crmState.stageFilter !== 'All' && l.stage !== crmState.stageFilter) return false;
+      if (crmState.sourceFilter !== 'All' && String(l.source || '').toLowerCase() !== crmState.sourceFilter.toLowerCase()) return false;
+      if (crmState.categoryFilter !== 'All' && l.category !== crmState.categoryFilter) return false;
+      if (crmState.ownerFilter === '__mine' && user && l.assignedTo !== user.id) return false;
+      else if (crmState.ownerFilter !== 'All' && crmState.ownerFilter !== '__mine' && l.assignedTo !== crmState.ownerFilter) return false;
+      if (q) {
+        const hay = [l.leadCode, l.name, l.company, l.phone, l.email, l.city, l.source, l.category].join(' ').toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }
+
+  function computeCrmMetrics() {
+    const leads = crmState.leads;
+    const props = Array.isArray(allProposals) ? allProposals : [];
+    const now = Date.now();
+    const weekAgo = now - 7 * 86400000;
+    const endOfToday = new Date();
+    endOfToday.setHours(23, 59, 59, 999);
+
+    const totalLeads = leads.length;
+    const totalKw = leads.reduce((s, l) => s + (Number(l.capacityKw) || 0), 0);
+    const activeStages = new Set(['Contacted', 'Site Survey', 'Quoted', 'Negotiation']);
+    const activeDeals = leads.filter((l) => activeStages.has(l.stage));
+    const wonLeads = leads.filter((l) => l.stage === 'Won');
+    const acceptedProps = props.filter((p) => String(p.status || '').toLowerCase() === 'accepted');
+    const activeProps = props.filter((p) => !['accepted', 'rejected'].includes(String(p.status || '').toLowerCase()));
+
+    const pipelineValue = activeDeals.reduce((s, l) => s + (Number(l.estimatedValue) || crmEstimateValue(l.capacityKw, l.monthlyBill)), 0)
+      + activeProps.reduce((s, p) => s + crmProposalQuoteValue(p), 0);
+    const wonValue = wonLeads.reduce((s, l) => s + (Number(l.estimatedValue) || crmEstimateValue(l.capacityKw, l.monthlyBill)), 0)
+      + acceptedProps.reduce((s, p) => s + crmProposalQuoteValue(p), 0);
+
+    const convertedCount = wonLeads.length + acceptedProps.length;
+    const inProgressCount = activeDeals.length + activeProps.length;
+    const newThisWeek = leads.filter((l) => l.createdAt && Date.parse(l.createdAt) >= weekAgo).length;
+    const surveysCount = leads.filter((l) => l.stage === 'Site Survey').length;
+    const followupsDue = leads.filter((l) => {
+      if (l.stage === 'Won' || l.stage === 'Lost' || !l.nextFollowupAt) return false;
+      const t = Date.parse(l.nextFollowupAt);
+      return Number.isFinite(t) && t <= endOfToday.getTime();
+    });
+
+    const convRate = (totalLeads + props.length) > 0
+      ? Math.round((convertedCount / Math.max(1, totalLeads || props.length)) * 100)
+      : 0;
+
+    return {
+      totalLeads,
+      totalKw,
+      activeDealsCount: activeDeals.length + activeProps.length,
+      pipelineValue,
+      convertedCount,
+      wonValue,
+      convRate: Math.min(100, convRate),
+      inProgressCount,
+      newThisWeek,
+      surveysCount,
+      activePropsCount: activeProps.length,
+      followupsDue
+    };
+  }
+
+  function renderCrmOverviewTab(m) {
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const curYear = new Date().getFullYear();
+    const mNew = new Array(12).fill(0);
+    const mProg = new Array(12).fill(0);
+    const mWon = new Array(12).fill(0);
+
+    crmState.leads.forEach((l) => {
+      const dt = l.createdAt ? new Date(l.createdAt) : null;
+      if (!dt || isNaN(dt.getTime()) || dt.getFullYear() !== curYear) return;
+      const idx = dt.getMonth();
+      mNew[idx] += 1;
+      if (l.stage === 'Won') mWon[idx] += 1;
+      else if (l.stage !== 'Lost') mProg[idx] += 1;
+    });
+    (Array.isArray(allProposals) ? allProposals : []).forEach((p) => {
+      const dt = (p.createdAt || p.updatedAt) ? new Date(p.createdAt || p.updatedAt) : null;
+      if (!dt || isNaN(dt.getTime()) || dt.getFullYear() !== curYear) return;
+      const idx = dt.getMonth();
+      const st = String(p.status || '').toLowerCase();
+      if (st === 'accepted') mWon[idx] += 1;
+      else if (st !== 'rejected') mProg[idx] += 1;
+    });
+    const maxBar = Math.max(4, ...mNew, ...mProg, ...mWon);
+    const barsHtml = months.map((lbl, idx) => {
+      const hNew = Math.max(4, Math.round((mNew[idx] / maxBar) * 144));
+      const hProg = Math.max(4, Math.round((mProg[idx] / maxBar) * 144));
+      const hWon = Math.max(4, Math.round((mWon[idx] / maxBar) * 144));
+      return '<div class="crm-month-col" title="' + lbl + ': ' + mNew[idx] + ' new · ' + mProg[idx] + ' active · ' + mWon[idx] + ' won">' +
+        '<div class="crm-month-bars">' +
+          '<span class="crm-bar is-new" style="height:' + hNew + 'px"></span>' +
+          '<span class="crm-bar is-prog" style="height:' + hProg + 'px"></span>' +
+          '<span class="crm-bar is-won" style="height:' + hWon + 'px"></span>' +
+        '</div>' +
+        '<span class="crm-month-lbl">' + lbl + '</span>' +
+      '</div>';
+    }).join('');
+
+    /* Lead Sources Donut */
+    const srcMap = new Map();
+    crmState.leads.forEach((l) => {
+      const s = l.source || 'Website';
+      srcMap.set(s, (srcMap.get(s) || 0) + 1);
+    });
+    const srcEntries = Array.from(srcMap.entries()).sort((a, b) => b[1] - a[1]).slice(0, 6);
+    const srcTotal = crmState.leads.length;
+    const r = 56;
+    const circ = 2 * Math.PI * r;
+    let offset = 0;
+    const arcsHtml = srcTotal > 0 ? srcEntries.map(([srcName, cnt], i) => {
+      const frac = cnt / srcTotal;
+      const dash = frac * circ;
+      const color = CRM_SOURCE_COLORS[i % CRM_SOURCE_COLORS.length];
+      const seg = '<circle cx="77" cy="77" r="' + r + '" fill="none" stroke="' + color + '" stroke-width="18" stroke-dasharray="' + dash.toFixed(2) + ' ' + circ.toFixed(2) + '" stroke-dashoffset="-' + offset.toFixed(2) + '" transform="rotate(-90 77 77)" />';
+      offset += dash;
+      return seg;
+    }).join('') : '<circle cx="77" cy="77" r="' + r + '" fill="none" stroke="#e2e8f0" stroke-width="18" />';
+
+    const srcLegendHtml = srcEntries.length
+      ? srcEntries.map(([srcName, cnt], i) => {
+          const pct = Math.round((cnt / Math.max(1, srcTotal)) * 100);
+          const color = CRM_SOURCE_COLORS[i % CRM_SOURCE_COLORS.length];
+          return '<button type="button" class="crm-source-row" data-crm-filter-source="' + escapeHtml(srcName) + '">' +
+            '<span><i class="crm-leg-dot" style="background:' + color + '"></i><strong>' + escapeHtml(srcName) + '</strong></span>' +
+            '<span>' + cnt + ' (' + pct + '%)</span>' +
+          '</button>';
+        }).join('')
+      : '<div style="font-size:12px;color:var(--muted);text-align:center;padding:8px 0;">Add or capture your first enquiry to see live channel share.</div>';
+
+    /* Priority Follow-up Queue */
+    const queue = crmState.leads
+      .filter((l) => l.stage !== 'Won' && l.stage !== 'Lost')
+      .slice()
+      .sort((a, b) => {
+        const ta = a.nextFollowupAt ? Date.parse(a.nextFollowupAt) : Infinity;
+        const tb = b.nextFollowupAt ? Date.parse(b.nextFollowupAt) : Infinity;
+        if (ta !== tb) return ta - tb;
+        return (a.priority === 'Hot' ? 0 : 1) - (b.priority === 'Hot' ? 0 : 1);
+      })
+      .slice(0, 5);
+
+    const queueHtml = queue.length
+      ? '<div class="crm-table-wrap"><table class="crm-table"><thead><tr><th>Lead</th><th>Channel</th><th>Sizing</th><th>Follow-up</th><th>Quick Actions</th></tr></thead><tbody>' +
+        queue.map((l) => {
+          const wa = crmWhatsAppHref(l);
+          const dueTxt = l.nextFollowupAt ? new Date(l.nextFollowupAt).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'Set time';
+          return '<tr>' +
+            '<td><strong style="cursor:pointer;color:#ea580c" data-crm-open-360="' + escapeHtml(l.id) + '">' + escapeHtml(l.name) + '</strong><br><small style="color:var(--muted)">' + escapeHtml(l.company || l.city || l.leadCode) + '</small></td>' +
+            '<td><span class="crm-badge src-pill">' + escapeHtml(l.source) + '</span></td>' +
+            '<td>' + (l.capacityKw ? escapeHtml(String(l.capacityKw)) + ' kWp' : '—') + '</td>' +
+            '<td><small>' + escapeHtml(dueTxt) + '</small></td>' +
+            '<td><div class="crm-mini-btns">' +
+              (wa ? '<a class="crm-mini-btn is-wa" href="' + escapeHtml(wa) + '" target="_blank" rel="noopener">WhatsApp</a>' : '') +
+              '<button type="button" class="crm-mini-btn is-quote" data-crm-convert="' + escapeHtml(l.id) + '">' + (l.linkedProposalId ? 'Open Quote' : 'Quote ↗') + '</button>' +
+              '<button type="button" class="crm-mini-btn" data-crm-open-360="' + escapeHtml(l.id) + '">360°</button>' +
+            '</div></td>' +
+          '</tr>';
+        }).join('') +
+        '</tbody></table></div>'
+      : '<div style="padding:18px;text-align:center;color:var(--muted);font-size:13px;">No pending lead follow-ups right now. Click <strong>+ Add New Lead</strong> or test multi-channel capture to start your pipeline.</div>';
+
+    const revTarget = Math.max(1, Number(crmState.targets.monthlyRevenueTarget) || 2500000);
+    const revPct = Math.min(100, Math.round((m.wonValue / revTarget) * 100));
+    const kwTarget = Math.max(1, Number(crmState.targets.monthlyKwTarget) || 45);
+    const kwPct = Math.min(100, Math.round((m.totalKw / kwTarget) * 100));
+
+    return (
+      /* Row 1: 4 Solid Colored KPI Cards */
+      '<div class="crm-solid-kpis">' +
+        '<button type="button" class="crm-solid-kpi is-orange" data-crm-go-tab="leads">' +
+          '<div class="crm-solid-kpi-top"><span class="crm-solid-kpi-label">Total Leads</span><span class="crm-solid-kpi-icon">' + CRM_ICO.users + '</span></div>' +
+          '<div class="crm-solid-kpi-val">' + m.totalLeads + '</div>' +
+          '<div class="crm-solid-kpi-sub">' + (m.totalKw ? (m.totalKw.toFixed(1).replace(/\.0$/, '') + ' kWp total solar demand') : 'All captured enquiries') + '</div>' +
+        '</button>' +
+        '<button type="button" class="crm-solid-kpi is-slate" data-crm-go-tab="sales">' +
+          '<div class="crm-solid-kpi-top"><span class="crm-solid-kpi-label">Sales Deals</span><span class="crm-solid-kpi-icon">' + CRM_ICO.briefcase + '</span></div>' +
+          '<div class="crm-solid-kpi-val">' + m.activeDealsCount + '</div>' +
+          '<div class="crm-solid-kpi-sub">' + formatInrCompact(m.pipelineValue) + ' active pipeline</div>' +
+        '</button>' +
+        '<button type="button" class="crm-solid-kpi is-green" data-crm-go-tab="sales">' +
+          '<div class="crm-solid-kpi-top"><span class="crm-solid-kpi-label">Converted</span><span class="crm-solid-kpi-icon">' + CRM_ICO.check + '</span></div>' +
+          '<div class="crm-solid-kpi-val">' + m.convertedCount + '</div>' +
+          '<div class="crm-solid-kpi-sub">' + formatInrCompact(m.wonValue) + ' won · ' + m.convRate + '% win rate</div>' +
+        '</button>' +
+        '<button type="button" class="crm-solid-kpi is-blue" data-crm-go-tab="leads">' +
+          '<div class="crm-solid-kpi-top"><span class="crm-solid-kpi-label">In Progress</span><span class="crm-solid-kpi-icon">' + CRM_ICO.bolt + '</span></div>' +
+          '<div class="crm-solid-kpi-val">' + m.inProgressCount + '</div>' +
+          '<div class="crm-solid-kpi-sub">Surveys, proposals &amp; negotiations</div>' +
+        '</button>' +
+      '</div>' +
+
+      /* Row 2: 4 Micro-Status Cards */
+      '<div class="crm-micro-grid">' +
+        '<div class="crm-micro-card"><span class="crm-micro-ico is-orange">' + CRM_ICO.inbox + '</span><div class="crm-micro-meta"><span>New Leads</span><strong>' + m.newThisWeek + ' this week</strong><small>Multi-channel capture</small></div></div>' +
+        '<div class="crm-micro-card"><span class="crm-micro-ico is-blue">' + CRM_ICO.compass + '</span><div class="crm-micro-meta"><span>Site Surveys</span><strong>' + m.surveysCount + ' scheduled</strong><small>Shadow &amp; rooftop checks</small></div></div>' +
+        '<div class="crm-micro-card"><span class="crm-micro-ico is-violet">' + CRM_ICO.doc + '</span><div class="crm-micro-meta"><span>Quotations</span><strong>' + m.activePropsCount + ' active</strong><small>Synced with Proposal Studio</small></div></div>' +
+        '<div class="crm-micro-card"><span class="crm-micro-ico is-emerald">' + CRM_ICO.clock + '</span><div class="crm-micro-meta"><span>Follow-ups</span><strong>' + m.followupsDue.length + ' due today</strong><small>Calls &amp; WhatsApp nudges</small></div></div>' +
+      '</div>' +
+
+      /* Row 3: 4 Quick Action Cards */
+      '<div class="crm-quick-grid">' +
+        '<button type="button" class="crm-quick-tile" data-crm-action="new-lead"><div><strong>+ Add New Lead</strong><small>Capture enquiry &amp; assign rep</small></div><span class="crm-quick-arrow">+</span></button>' +
+        '<button type="button" class="crm-quick-tile" data-crm-go-tab="automations"><div><strong>Automation</strong><small>Set follow-up &amp; routing rules</small></div><span class="crm-quick-arrow">' + CRM_ICO.bolt + '</span></button>' +
+        '<button type="button" class="crm-quick-tile" data-crm-go-tab="marketing"><div><strong>Digital Campaigns</strong><small>Meta, Google &amp; IndiaMART ROI</small></div><span class="crm-quick-arrow">' + CRM_ICO.megaphone + '</span></button>' +
+        '<button type="button" class="crm-quick-tile" data-crm-go-tab="channels"><div><strong>Lead Channels</strong><small>WhatsApp, Webhooks &amp; UTM</small></div><span class="crm-quick-arrow">' + CRM_ICO.link + '</span></button>' +
+      '</div>' +
+
+      /* Row 4: Leads Performance Bar Chart + Lead Sources Donut */
+      '<div class="crm-charts-split">' +
+        '<div class="crm-panel-card">' +
+          '<div class="crm-card-head">' +
+            '<div><h3>Leads &amp; Sales Performance (' + curYear + ')</h3><p>Monthly enquiries, active pipeline proposals &amp; converted solar orders.</p></div>' +
+            '<div class="crm-chart-legend">' +
+              '<span><i class="crm-leg-dot" style="background:#f97316"></i>New Leads</span>' +
+              '<span><i class="crm-leg-dot" style="background:#3b82f6"></i>In Progress</span>' +
+              '<span><i class="crm-leg-dot" style="background:#10b981"></i>Converted</span>' +
+            '</div>' +
+          '</div>' +
+          '<div class="crm-bars-wrap">' + barsHtml + '</div>' +
+        '</div>' +
+        '<div class="crm-panel-card">' +
+          '<div class="crm-card-head"><div><h3>Lead Sources</h3><p>Click any channel to filter leads.</p></div></div>' +
+          '<div class="crm-donut-layout">' +
+            '<div class="crm-donut-svg-wrap">' +
+              '<svg width="154" height="154" viewBox="0 0 154 154">' + arcsHtml + '</svg>' +
+              '<div class="crm-donut-center"><strong>' + srcTotal + '</strong><span>Enquiries</span></div>' +
+            '</div>' +
+            '<div class="crm-source-list">' + srcLegendHtml + '</div>' +
+          '</div>' +
+        '</div>' +
+      '</div>' +
+
+      /* Row 5: Priority Follow-up Desk + Monthly Target Progress */
+      '<div class="crm-charts-split">' +
+        '<div class="crm-panel-card">' +
+          '<div class="crm-card-head"><div><h3>Priority Follow-up Desk</h3><p>One-click WhatsApp, Customer 360° &amp; instant Quotation conversion.</p></div><button type="button" class="crm-btn-soft" data-crm-go-tab="leads">View Full Pipeline →</button></div>' +
+          queueHtml +
+        '</div>' +
+        '<div class="crm-panel-card">' +
+          '<div class="crm-card-head"><div><h3>Monthly Revenue &amp; kWp Target</h3><p>Live progress across won CRM deals &amp; accepted quotations.</p></div><button type="button" class="crm-btn-soft" data-crm-go-tab="sales">Edit Targets</button></div>' +
+          '<div style="display:flex;flex-direction:column;gap:14px;margin-top:8px;">' +
+            '<div><div style="display:flex;justify-content:space-between;font-size:12.5px;font-weight:700;margin-bottom:5px;"><span>Won Revenue (' + formatInrCompact(m.wonValue) + ' / ' + formatInrCompact(revTarget) + ')</span><span>' + revPct + '%</span></div><div style="height:10px;border-radius:999px;background:rgba(148,163,184,0.2);overflow:hidden;"><div style="height:100%;width:' + revPct + '%;background:linear-gradient(90deg,#10b981,#059669);border-radius:999px;"></div></div></div>' +
+            '<div><div style="display:flex;justify-content:space-between;font-size:12.5px;font-weight:700;margin-bottom:5px;"><span>Solar Capacity Demand (' + m.totalKw.toFixed(1).replace(/\.0$/, '') + ' / ' + kwTarget + ' kWp)</span><span>' + kwPct + '%</span></div><div style="height:10px;border-radius:999px;background:rgba(148,163,184,0.2);overflow:hidden;"><div style="height:100%;width:' + kwPct + '%;background:linear-gradient(90deg,#f97316,#ea580c);border-radius:999px;"></div></div></div>' +
+            '<div style="padding:11px 13px;border-radius:11px;background:rgba(249,115,22,0.07);font-size:12px;color:var(--ink);"><strong>Connected EPC Workflow:</strong> Every lead here converts in 1 click into a pre-filled 15-page Solar Quotation and hands off to AMC &amp; Maintenance on commissioning.</div>' +
+          '</div>' +
+        '</div>' +
+      '</div>'
+    );
+  }
+
+  function renderCrmLeadsTab() {
+    const filtered = crmFilteredLeads();
+    const stageCounts = { All: crmState.leads.length };
+    CRM_STAGE_LIST.forEach((st) => { stageCounts[st] = crmState.leads.filter((l) => l.stage === st).length; });
+
+    const stagePills = ['All', ...CRM_STAGE_LIST].map((st) => (
+      '<button type="button" class="crm-stage-pill' + (crmState.stageFilter === st ? ' is-active' : '') + '" data-crm-stage-pill="' + escapeHtml(st) + '">' +
+        escapeHtml(st) + ' (' + (stageCounts[st] || 0) + ')' +
+      '</button>'
+    )).join('');
+
+    const sourceOptions = ['All', 'WhatsApp', 'IndiaMART', 'Facebook Ads', 'Instagram', 'Google Ads', 'JustDial', 'TradeIndia', 'Website', 'Referral']
+      .map((s) => '<option value="' + escapeHtml(s) + '"' + (crmState.sourceFilter === s ? ' selected' : '') + '>' + (s === 'All' ? 'All Channels' : escapeHtml(s)) + '</option>')
+      .join('');
+    const catOptions = ['All', 'Residential', 'Society / RWA', 'Commercial', 'Industrial']
+      .map((c) => '<option value="' + escapeHtml(c) + '"' + (crmState.categoryFilter === c ? ' selected' : '') + '>' + (c === 'All' ? 'All Segments' : escapeHtml(c)) + '</option>')
+      .join('');
+    const ownerOptions = '<option value="All"' + (crmState.ownerFilter === 'All' ? ' selected' : '') + '>All Owners</option>' +
+      '<option value="__mine"' + (crmState.ownerFilter === '__mine' ? ' selected' : '') + '>Assigned to Me</option>' +
+      crmState.members.map((mb) => '<option value="' + escapeHtml(mb.id) + '"' + (crmState.ownerFilter === mb.id ? ' selected' : '') + '>' + escapeHtml(mb.name) + '</option>').join('');
+
+    let bodyHtml = '';
+    if (crmState.leadsView === 'kanban') {
+      const cols = CRM_KANBAN_STAGES.map((st) => {
+        const colLeads = filtered.filter((l) => l.stage === st);
+        const colVal = colLeads.reduce((s, l) => s + (Number(l.estimatedValue) || crmEstimateValue(l.capacityKw, l.monthlyBill)), 0);
+        const nextStageIdx = CRM_STAGE_LIST.indexOf(st) + 1;
+        const nextStage = nextStageIdx < CRM_STAGE_LIST.length - 1 ? CRM_STAGE_LIST[nextStageIdx] : '';
+
+        const cards = colLeads.length
+          ? colLeads.map((l) => {
+              const wa = crmWhatsAppHref(l);
+              const val = Number(l.estimatedValue) || crmEstimateValue(l.capacityKw, l.monthlyBill);
+              return '<div class="crm-lead-card" data-crm-open-360="' + escapeHtml(l.id) + '">' +
+                '<div class="crm-lead-card-top">' +
+                  '<div class="crm-lead-avatar-row">' +
+                    '<span class="crm-avatar">' + escapeHtml(crmInitials(l.name)) + '</span>' +
+                    '<div><div class="crm-lead-name">' + escapeHtml(l.name) + '</div><div class="crm-lead-sub">' + escapeHtml(l.company || l.city || l.leadCode) + '</div></div>' +
+                  '</div>' +
+                  '<span class="crm-badge prio-' + escapeHtml(l.priority || 'Warm') + '">' + escapeHtml(l.priority || 'Warm') + '</span>' +
+                '</div>' +
+                '<div class="crm-lead-tags">' +
+                  '<span class="crm-badge src-pill">' + escapeHtml(l.source) + '</span>' +
+                  (l.capacityKw ? '<span class="crm-badge kw-pill">' + escapeHtml(String(l.capacityKw)) + ' kWp</span>' : '') +
+                  (val ? '<span class="crm-badge">' + formatInrCompact(val) + '</span>' : '') +
+                '</div>' +
+                '<div class="crm-lead-card-foot">' +
+                  '<span class="crm-lead-sub" title="Assigned owner">' + CRM_ICO.userMini + escapeHtml(l.assignedName || 'Unassigned') + '</span>' +
+                  '<div class="crm-mini-btns" data-crm-stop="1">' +
+                    (wa ? '<a class="crm-mini-btn is-wa" href="' + escapeHtml(wa) + '" target="_blank" rel="noopener" title="WhatsApp">WA</a>' : '') +
+                    '<button type="button" class="crm-mini-btn is-quote" data-crm-convert="' + escapeHtml(l.id) + '" title="Convert or Open Solar Quotation">' + (l.linkedProposalId ? 'Quote ✓' : '+Quote') + '</button>' +
+                    (nextStage ? '<button type="button" class="crm-mini-btn" data-crm-move-id="' + escapeHtml(l.id) + '" data-crm-move-stage="' + escapeHtml(nextStage) + '" title="Move to ' + escapeHtml(nextStage) + '">→</button>' : '') +
+                  '</div>' +
+                '</div>' +
+              '</div>';
+            }).join('')
+          : '<div style="font-size:11.5px;color:var(--muted);text-align:center;padding:24px 8px;">No leads in ' + escapeHtml(st) + '</div>';
+
+        return '<div class="crm-kanban-col">' +
+          '<div class="crm-kanban-col-head"><strong>' + escapeHtml(st) + ' (' + colLeads.length + ')</strong><span class="crm-kanban-col-meta">' + formatInrCompact(colVal) + '</span></div>' +
+          cards +
+        '</div>';
+      }).join('');
+      bodyHtml = '<div class="crm-kanban-scroll">' + cols + '</div>';
+    } else {
+      bodyHtml = filtered.length
+        ? '<div class="crm-panel-card"><div class="crm-table-wrap"><table class="crm-table"><thead><tr><th>Code</th><th>Customer</th><th>Phone</th><th>Channel</th><th>Segment &amp; kWp</th><th>Est. Value</th><th>Stage</th><th>Owner</th><th>Actions</th></tr></thead><tbody>' +
+          filtered.map((l) => {
+            const wa = crmWhatsAppHref(l);
+            const val = Number(l.estimatedValue) || crmEstimateValue(l.capacityKw, l.monthlyBill);
+            return '<tr>' +
+              '<td><strong>' + escapeHtml(l.leadCode || '—') + '</strong></td>' +
+              '<td><strong style="cursor:pointer;color:#ea580c" data-crm-open-360="' + escapeHtml(l.id) + '">' + escapeHtml(l.name) + '</strong>' + (l.company ? '<br><small style="color:var(--muted)">' + escapeHtml(l.company) + '</small>' : '') + '</td>' +
+              '<td>' + escapeHtml(l.phone || '—') + '</td>' +
+              '<td><span class="crm-badge src-pill">' + escapeHtml(l.source) + '</span></td>' +
+              '<td>' + escapeHtml(l.category) + (l.capacityKw ? ' · <strong>' + escapeHtml(String(l.capacityKw)) + ' kWp</strong>' : '') + '</td>' +
+              '<td>' + (val ? formatInrCompact(val) : '—') + '</td>' +
+              '<td><span class="crm-badge prio-' + escapeHtml(l.priority) + '">' + escapeHtml(l.stage) + '</span></td>' +
+              '<td>' + escapeHtml(l.assignedName || '—') + '</td>' +
+              '<td><div class="crm-mini-btns">' +
+                (wa ? '<a class="crm-mini-btn is-wa" href="' + escapeHtml(wa) + '" target="_blank" rel="noopener">WA</a>' : '') +
+                '<button type="button" class="crm-mini-btn is-quote" data-crm-convert="' + escapeHtml(l.id) + '">' + (l.linkedProposalId ? 'Open Quote' : 'Create Quote') + '</button>' +
+                '<button type="button" class="crm-mini-btn" data-crm-open-360="' + escapeHtml(l.id) + '">360°</button>' +
+              '</div></td>' +
+            '</tr>';
+          }).join('') +
+          '</tbody></table></div></div>'
+        : '<div class="crm-panel-card" style="text-align:center;padding:32px;color:var(--muted);">No leads match your current filter. Click <strong>+ Add New Lead</strong> or clear filters.</div>';
+    }
+
+    return (
+      '<div class="crm-panel-card" style="padding:14px 16px;">' +
+        '<div class="crm-toolbar">' +
+          '<div class="crm-filter-group">' +
+            '<input type="search" id="crmSearchInput" class="crm-search-input" placeholder="Search name, mobile, city, LD-code..." value="' + escapeHtml(crmState.search) + '" />' +
+            '<select id="crmFilterSource" class="crm-filter-select">' + sourceOptions + '</select>' +
+            '<select id="crmFilterCategory" class="crm-filter-select">' + catOptions + '</select>' +
+            '<select id="crmFilterOwner" class="crm-filter-select">' + ownerOptions + '</select>' +
+          '</div>' +
+          '<div class="crm-filter-group">' +
+            '<button type="button" class="crm-btn-soft" data-crm-view="kanban"' + (crmState.leadsView === 'kanban' ? ' style="border-color:#ea580c;color:#ea580c"' : '') + '>Kanban Board</button>' +
+            '<button type="button" class="crm-btn-soft" data-crm-view="table"' + (crmState.leadsView === 'table' ? ' style="border-color:#ea580c;color:#ea580c"' : '') + '>List Table</button>' +
+            '<button type="button" class="crm-btn-soft" data-crm-action="import-csv">Import CSV</button>' +
+            '<button type="button" class="crm-btn-soft" data-crm-action="export-csv">Export CSV</button>' +
+          '</div>' +
+        '</div>' +
+        '<div class="crm-stage-pills" style="margin-top:12px;">' + stagePills + '</div>' +
+      '</div>' +
+      bodyHtml
+    );
+  }
+
+  function renderCrmSalesTab(m) {
+    const props = Array.isArray(allProposals) ? allProposals : [];
+    const propMap = new Map(props.map((p) => [p.id, p]));
+    const stepCounts = {
+      capture: crmState.leads.filter((l) => l.stage === 'New').length,
+      qualify: crmState.leads.filter((l) => l.stage === 'Contacted').length,
+      survey: crmState.leads.filter((l) => l.stage === 'Site Survey').length,
+      quote: crmState.leads.filter((l) => l.stage === 'Quoted' || l.stage === 'Negotiation').length + props.filter((p) => !['accepted', 'rejected'].includes(String(p.status || '').toLowerCase())).length,
+      won: m.convertedCount
+    };
+
+    /* Team leaderboard */
+    const repMap = new Map();
+    crmState.members.forEach((mb) => repMap.set(mb.id, { name: mb.name, leads: 0, won: 0, pipelineVal: 0, wonVal: 0 }));
+    crmState.leads.forEach((l) => {
+      const key = l.assignedTo || '__unassigned';
+      if (!repMap.has(key)) repMap.set(key, { name: l.assignedName || 'Unassigned', leads: 0, won: 0, pipelineVal: 0, wonVal: 0 });
+      const entry = repMap.get(key);
+      entry.leads += 1;
+      const val = Number(l.estimatedValue) || crmEstimateValue(l.capacityKw, l.monthlyBill);
+      if (l.stage === 'Won') { entry.won += 1; entry.wonVal += val; }
+      else if (l.stage !== 'Lost') { entry.pipelineVal += val; }
+    });
+    const repRows = Array.from(repMap.values()).sort((a, b) => (b.wonVal + b.pipelineVal) - (a.wonVal + a.pipelineVal));
+
+    /* Connected Lead <-> Proposal rows */
+    const handoffLeads = crmState.leads.filter((l) => l.linkedProposalId || ['Quoted', 'Negotiation', 'Won'].includes(l.stage)).slice(0, 12);
+
+    return (
+      '<div class="crm-flow-steps">' +
+        '<div class="crm-flow-step"><b>01 · ENQUIRY</b><strong>Capture Lead</strong><span>' + stepCounts.capture + ' new enquiries</span></div>' +
+        '<div class="crm-flow-step"><b>02 · QUALIFY</b><strong>Assign &amp; Call</strong><span>' + stepCounts.qualify + ' in contact</span></div>' +
+        '<div class="crm-flow-step"><b>03 · SURVEY</b><strong>Rooftop Check</strong><span>' + stepCounts.survey + ' site surveys</span></div>' +
+        '<div class="crm-flow-step"><b>04 · PROPOSAL</b><strong>Solar Quotation</strong><span>' + stepCounts.quote + ' active quotes</span></div>' +
+        '<div class="crm-flow-step"><b>05 · ORDER &amp; O&amp;M</b><strong>Won &amp; AMC Site</strong><span>' + stepCounts.won + ' confirmed orders</span></div>' +
+      '</div>' +
+
+      '<div class="crm-charts-split">' +
+        '<div class="crm-panel-card">' +
+          '<div class="crm-card-head"><div><h3>Sales Team Leaderboard</h3><p>Leads owned, active pipeline &amp; closed solar revenue per team member.</p></div></div>' +
+          '<div class="crm-table-wrap"><table class="crm-table"><thead><tr><th>Team Member</th><th>Leads</th><th>Active Pipeline</th><th>Won Deals</th><th>Won Value</th></tr></thead><tbody>' +
+            (repRows.length ? repRows.map((r) => (
+              '<tr><td><strong>' + escapeHtml(r.name) + '</strong></td><td>' + r.leads + '</td><td>' + formatInrCompact(r.pipelineVal) + '</td><td>' + r.won + '</td><td><strong>' + formatInrCompact(r.wonVal) + '</strong></td></tr>'
+            )).join('') : '<tr><td colspan="5" style="text-align:center;color:var(--muted);">No team data yet.</td></tr>') +
+          '</tbody></table></div>' +
+        '</div>' +
+
+        '<div class="crm-panel-card">' +
+          '<div class="crm-card-head"><div><h3>Monthly Sales Targets</h3><p>Set workspace monthly revenue, capacity &amp; deal closure goals.</p></div></div>' +
+          '<form id="crmTargetsForm" style="display:flex;flex-direction:column;gap:10px;">' +
+            '<label style="font-size:12px;font-weight:700;">Monthly Won Revenue Target (₹)<input type="number" id="crmTargetRev" class="input" min="0" step="50000" value="' + escapeHtml(String(crmState.targets.monthlyRevenueTarget || 2500000)) + '" /></label>' +
+            '<label style="font-size:12px;font-weight:700;">Monthly Solar Capacity Target (kWp)<input type="number" id="crmTargetKw" class="input" min="0" step="5" value="' + escapeHtml(String(crmState.targets.monthlyKwTarget || 45)) + '" /></label>' +
+            '<label style="font-size:12px;font-weight:700;">Monthly Won Deals Target<input type="number" id="crmTargetDeals" class="input" min="0" step="1" value="' + escapeHtml(String(crmState.targets.monthlyDealsTarget || 8)) + '" /></label>' +
+            '<button type="submit" class="crm-btn-orange" style="align-self:flex-start;">Save Targets</button>' +
+          '</form>' +
+        '</div>' +
+      '</div>' +
+
+      '<div class="crm-panel-card">' +
+        '<div class="crm-card-head"><div><h3>Connected CRM Lead ↔ Solar Quotation Handoff</h3><p>Leads converted into 15-page Studio Quotations &amp; ready for AMC plant onboarding.</p></div><button type="button" class="crm-btn-soft" data-go-panel="proposals">Open All Quotations →</button></div>' +
+        (handoffLeads.length
+          ? '<div class="crm-table-wrap"><table class="crm-table"><thead><tr><th>Lead</th><th>Stage</th><th>kWp</th><th>Linked Quotation</th><th>Next Step</th></tr></thead><tbody>' +
+            handoffLeads.map((l) => {
+              const p = l.linkedProposalId ? propMap.get(l.linkedProposalId) : null;
+              return '<tr>' +
+                '<td><strong style="cursor:pointer;color:#ea580c" data-crm-open-360="' + escapeHtml(l.id) + '">' + escapeHtml(l.name) + '</strong><br><small style="color:var(--muted)">' + escapeHtml(l.company || l.city || '') + '</small></td>' +
+                '<td><span class="crm-badge prio-' + escapeHtml(l.priority) + '">' + escapeHtml(l.stage) + '</span></td>' +
+                '<td>' + (l.capacityKw ? escapeHtml(String(l.capacityKw)) + ' kWp' : '—') + '</td>' +
+                '<td>' + (p ? ('<strong>' + escapeHtml(p.ref || p.title || 'Linked') + '</strong> · <small>' + escapeHtml(p.status || 'draft') + '</small>') : (l.linkedProposalId ? 'Linked Quote' : '<span style="color:var(--muted)">Not generated yet</span>')) + '</td>' +
+                '<td><div class="crm-mini-btns">' +
+                  '<button type="button" class="crm-mini-btn is-quote" data-crm-convert="' + escapeHtml(l.id) + '">' + (l.linkedProposalId ? 'Open Studio ↗' : 'Generate Quote') + '</button>' +
+                  (l.stage === 'Won' && !l.linkedAmcId ? '<button type="button" class="crm-mini-btn" data-crm-amc="' + escapeHtml(l.id) + '">+ Hand off to AMC</button>' : '') +
+                  (l.linkedAmcId ? '<span class="crm-badge kw-pill">AMC Linked ✓</span>' : '') +
+                '</div></td>' +
+              '</tr>';
+            }).join('') +
+            '</tbody></table></div>'
+          : '<div style="padding:18px;text-align:center;color:var(--muted);font-size:13px;">Convert any lead in <strong>Leads &amp; Kanban</strong> to see its live Solar Quotation status here.</div>') +
+      '</div>'
+    );
+  }
+
+  function renderCrmMarketingTab() {
+    const camps = crmState.campaigns;
+    const totalSpend = camps.reduce((s, c) => s + (Number(c.spend) || 0), 0);
+    const totalBudget = camps.reduce((s, c) => s + (Number(c.budget) || 0), 0);
+
+    const campStats = camps.map((c) => {
+      const attributed = crmState.leads.filter((l) => (
+        l.campaignId === c.id ||
+        (c.channel && String(l.source || '').toLowerCase() === String(c.channel || '').toLowerCase() && !l.campaignId)
+      ));
+      const won = attributed.filter((l) => l.stage === 'Won');
+      const rev = won.reduce((s, l) => s + (Number(l.estimatedValue) || crmEstimateValue(l.capacityKw, l.monthlyBill)), 0);
+      const pipe = attributed.reduce((s, l) => s + (Number(l.estimatedValue) || crmEstimateValue(l.capacityKw, l.monthlyBill)), 0);
+      const cpl = attributed.length > 0 && c.spend > 0 ? Math.round(c.spend / attributed.length) : 0;
+      const ctr = c.impressions > 0 ? ((c.clicks / c.impressions) * 100).toFixed(2) : '0.00';
+      return { camp: c, leadsCount: attributed.length, wonCount: won.length, rev, pipe, cpl, ctr };
+    });
+
+    const mktLeadsCount = crmState.leads.filter((l) => l.campaignId || ['Facebook Ads', 'Instagram', 'Google Ads', 'IndiaMART', 'JustDial', 'TradeIndia', 'WhatsApp'].includes(l.source)).length;
+    const avgCpl = mktLeadsCount > 0 && totalSpend > 0 ? Math.round(totalSpend / mktLeadsCount) : 0;
+    const totalMktPipe = campStats.reduce((s, x) => s + x.pipe, 0);
+
+    const builtUtm = crmState.utmResult || (
+      crmState.utmUrl.replace(/\/?$/, '/') +
+      '?utm_source=' + encodeURIComponent(crmState.utmSource || 'facebook') +
+      '&utm_medium=' + encodeURIComponent(crmState.utmMedium || 'paid_social') +
+      '&utm_campaign=' + encodeURIComponent(crmState.utmCampaign || 'solar_rooftop')
+    );
+
+    return (
+      '<div class="crm-solid-kpis">' +
+        '<div class="crm-solid-kpi is-slate" style="cursor:default;"><div class="crm-solid-kpi-top"><span class="crm-solid-kpi-label">Total Ad Spend</span><span class="crm-solid-kpi-icon">₹</span></div><div class="crm-solid-kpi-val">' + formatInrCompact(totalSpend) + '</div><div class="crm-solid-kpi-sub">Planned budget: ' + formatInrCompact(totalBudget) + '</div></div>' +
+        '<div class="crm-solid-kpi is-orange" style="cursor:default;"><div class="crm-solid-kpi-top"><span class="crm-solid-kpi-label">Marketing Leads</span><span class="crm-solid-kpi-icon">' + CRM_ICO.megaphone + '</span></div><div class="crm-solid-kpi-val">' + mktLeadsCount + '</div><div class="crm-solid-kpi-sub">Across Paid Ads, Marketplaces &amp; WaBa</div></div>' +
+        '<div class="crm-solid-kpi is-blue" style="cursor:default;"><div class="crm-solid-kpi-top"><span class="crm-solid-kpi-label">Avg Cost / Lead (CPL)</span><span class="crm-solid-kpi-icon">' + CRM_ICO.target + '</span></div><div class="crm-solid-kpi-val">' + (avgCpl ? ('₹' + avgCpl.toLocaleString('en-IN')) : '—') + '</div><div class="crm-solid-kpi-sub">Real spend ÷ captured leads</div></div>' +
+        '<div class="crm-solid-kpi is-green" style="cursor:default;"><div class="crm-solid-kpi-top"><span class="crm-solid-kpi-label">Campaign Pipeline</span><span class="crm-solid-kpi-icon">' + CRM_ICO.trend + '</span></div><div class="crm-solid-kpi-val">' + formatInrCompact(totalMktPipe) + '</div><div class="crm-solid-kpi-sub">' + camps.filter((c) => c.status === 'Active').length + ' active campaigns</div></div>' +
+      '</div>' +
+
+      '<div class="crm-panel-card">' +
+        '<div class="crm-card-head">' +
+          '<div><h3>Digital Marketing &amp; Lead Generation Campaigns</h3><p>Track Meta/Facebook Lead Ads, Instagram Reels, Google Search, IndiaMART, JustDial &amp; WhatsApp broadcasts.</p></div>' +
+          '<button type="button" class="crm-btn-orange" data-crm-action="new-campaign">+ Launch Campaign</button>' +
+        '</div>' +
+        (campStats.length
+          ? '<div class="crm-table-wrap"><table class="crm-table"><thead><tr><th>Campaign</th><th>Channel</th><th>Status</th><th>Spend / Budget</th><th>Clicks (CTR)</th><th>Leads</th><th>CPL</th><th>Pipeline / Won</th><th>Actions</th></tr></thead><tbody>' +
+            campStats.map(({ camp: c, leadsCount, wonCount, pipe, cpl, ctr }) => (
+              '<tr>' +
+                '<td><strong>' + escapeHtml(c.name) + '</strong>' + (c.utmCampaign ? '<br><small style="color:var(--muted)">utm: ' + escapeHtml(c.utmCampaign) + '</small>' : '') + '</td>' +
+                '<td><span class="crm-badge src-pill">' + escapeHtml(c.channel) + '</span></td>' +
+                '<td><span class="crm-badge ' + (c.status === 'Active' ? 'kw-pill' : '') + '">' + escapeHtml(c.status) + '</span></td>' +
+                '<td><strong>' + formatInrCompact(c.spend) + '</strong> / <small>' + formatInrCompact(c.budget) + '</small></td>' +
+                '<td>' + (c.clicks || 0).toLocaleString('en-IN') + ' <small>(' + ctr + '%)</small></td>' +
+                '<td><strong>' + leadsCount + '</strong></td>' +
+                '<td>' + (cpl ? ('₹' + cpl.toLocaleString('en-IN')) : '—') + '</td>' +
+                '<td>' + formatInrCompact(pipe) + (wonCount ? ' · <strong style="color:#059669">' + wonCount + ' Won</strong>' : '') + '</td>' +
+                '<td><div class="crm-mini-btns">' +
+                  '<button type="button" class="crm-mini-btn" data-crm-edit-camp="' + escapeHtml(c.id) + '">Edit</button>' +
+                  '<button type="button" class="crm-mini-btn" data-crm-toggle-camp="' + escapeHtml(c.id) + '">' + (c.status === 'Active' ? 'Pause' : 'Activate') + '</button>' +
+                  '<button type="button" class="crm-mini-btn" data-crm-del-camp="' + escapeHtml(c.id) + '">×</button>' +
+                '</div></td>' +
+              '</tr>'
+            )).join('') +
+            '</tbody></table></div>'
+          : '<div style="padding:24px;text-align:center;color:var(--muted);font-size:13px;">No marketing campaigns added yet. Click <strong>+ Launch Campaign</strong> to track Meta Ads, Google Ads, IndiaMART or WhatsApp ROI.</div>') +
+      '</div>' +
+
+      '<div class="crm-panel-card">' +
+        '<div class="crm-card-head"><div><h3>UTM Campaign &amp; Ad Tracking URL Builder</h3><p>Generate tagged landing links for Meta Lead Ads, Instagram bio, Google Ads &amp; WhatsApp broadcasts.</p></div></div>' +
+        '<div class="crm-form-grid" style="margin-top:4px;">' +
+          '<label>Landing Page URL<input type="url" id="crmUtmUrl" class="input" value="' + escapeHtml(crmState.utmUrl) + '" /></label>' +
+          '<label>UTM Source<input type="text" id="crmUtmSource" class="input" value="' + escapeHtml(crmState.utmSource) + '" placeholder="facebook, google, indiamart, whatsapp" /></label>' +
+          '<label>UTM Medium<input type="text" id="crmUtmMedium" class="input" value="' + escapeHtml(crmState.utmMedium) + '" placeholder="paid_social, cpc, broadcast" /></label>' +
+          '<label>UTM Campaign<input type="text" id="crmUtmCamp" class="input" value="' + escapeHtml(crmState.utmCampaign) + '" placeholder="pune_suryaghar_subsidy" /></label>' +
+        '</div>' +
+        '<div style="margin-top:12px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;">' +
+          '<code class="crm-code-box" style="flex:1;min-width:240px;" id="crmUtmPreview">' + escapeHtml(builtUtm) + '</code>' +
+          '<button type="button" class="crm-btn-orange" data-crm-copy-utm="1">Copy Tracked URL</button>' +
+        '</div>' +
+      '</div>'
+    );
+  }
+
+  function renderCrmChannelsTab() {
+    const origin = window.location.origin;
+    const key = crmState.intakeKey || 'admin-only-key';
+    const webhookUrl = origin + '/api/crm/intake?key=' + encodeURIComponent(key);
+    const samplePayload = JSON.stringify({
+      name: 'Vikram Deshmukh',
+      company: 'Skyline Heights CHS',
+      phone: '+91 98230 55112',
+      city: 'Baner, Pune',
+      source: 'IndiaMART',
+      category: 'Society / RWA',
+      capacityKw: 25,
+      monthlyBill: 32000,
+      message: 'Common meter rooftop solar enquiry'
+    }, null, 2);
+
+    const cards = CRM_CHANNELS_CATALOG.map((ch) => {
+      const count = crmState.leads.filter((l) => String(l.source || '').toLowerCase() === ch.key.toLowerCase()).length;
+      return '<div class="crm-channel-card">' +
+        '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">' +
+          '<div><strong style="font-size:14px;color:var(--ink);">' + escapeHtml(ch.name) + '</strong><div style="font-size:11px;font-weight:700;color:' + ch.color + ';">' + escapeHtml(ch.tag) + '</div></div>' +
+          '<span class="crm-badge kw-pill">' + count + ' leads</span>' +
+        '</div>' +
+        '<p style="margin:0;font-size:12px;color:var(--muted);line-height:1.45;">' + escapeHtml(ch.desc) + '</p>' +
+        '<div style="display:flex;align-items:center;gap:6px;margin-top:auto;padding-top:6px;">' +
+          '<button type="button" class="crm-mini-btn is-quote" data-crm-test-intake="' + escapeHtml(ch.key) + '">Send Test Enquiry</button>' +
+          '<button type="button" class="crm-mini-btn" data-crm-filter-source="' + escapeHtml(ch.key) + '">View Leads →</button>' +
+        '</div>' +
+      '</div>';
+    }).join('');
+
+    return (
+      '<div class="crm-panel-card">' +
+        '<div class="crm-card-head">' +
+          '<div><h3>Live Multi-Channel Lead Webhook Endpoint</h3><p>Connect IndiaMART, JustDial, Meta Lead Ads (Zapier/Make), Google Ads Lead Forms &amp; Website Calculators directly to your CRM.</p></div>' +
+          (crmState.intakeKey ? '<div style="display:flex;gap:8px;"><button type="button" class="crm-btn-soft" data-crm-copy-webhook="1">Copy Webhook URL</button><button type="button" class="crm-btn-soft" data-crm-rotate-key="1">Rotate Key</button></div>' : '') +
+        '</div>' +
+        (crmState.intakeKey
+          ? '<div class="crm-code-box" style="margin-bottom:10px;">POST ' + escapeHtml(webhookUrl) + '</div>' +
+            '<details><summary style="cursor:pointer;font-size:12px;font-weight:700;color:#ea580c;">View JSON Payload Format (IndiaMART / Meta / Website)</summary><pre class="crm-code-box" style="margin-top:8px;">' + escapeHtml(samplePayload) + '</pre></details>'
+          : '<div style="font-size:12.5px;color:var(--muted);">Sign in with Admin / Owner permissions to view or rotate the workspace webhook intake key.</div>') +
+      '</div>' +
+      '<div class="crm-channels-grid">' + cards + '</div>'
+    );
+  }
+
+  function renderCrmAutomationsTab() {
+    const autos = crmState.automations;
+    return (
+      '<div class="crm-panel-card">' +
+        '<div class="crm-card-head">' +
+          '<div><h3>Workflow Automation Engine</h3><p>Trigger → Condition → Action rules that execute automatically whenever enquiries arrive or change stage.</p></div>' +
+          '<button type="button" class="crm-btn-orange" data-crm-action="new-automation">+ New Automation Rule</button>' +
+        '</div>' +
+        (autos.length
+          ? '<div class="crm-table-wrap"><table class="crm-table"><thead><tr><th>Rule Name</th><th>Trigger</th><th>Conditions</th><th>Automated Action</th><th>Runs</th><th>Active</th><th></th></tr></thead><tbody>' +
+            autos.map((a) => {
+              const actDesc = a.actionType === 'assign_owner'
+                ? ('Assign to ' + (a.actionOwnerName || 'Rep'))
+                : a.actionType === 'set_priority_hot'
+                  ? 'Mark Priority Hot 🔥'
+                  : a.actionType === 'add_timeline_note'
+                    ? ('Note: ' + a.actionValue)
+                    : ('Follow-up in ' + (a.actionValue || '2') + 'h');
+              return '<tr>' +
+                '<td><strong>' + escapeHtml(a.name) + '</strong></td>' +
+                '<td><span class="crm-badge src-pill">' + escapeHtml(a.triggerEvent) + '</span></td>' +
+                '<td><small>Channel: <strong>' + escapeHtml(a.conditionSource || 'All') + '</strong> · Segment: <strong>' + escapeHtml(a.conditionCategory || 'All') + '</strong>' + (a.minBill ? (' · Bill ≥ ₹' + Number(a.minBill).toLocaleString('en-IN')) : '') + '</small></td>' +
+                '<td><strong>' + escapeHtml(actDesc) + '</strong></td>' +
+                '<td>' + (a.runsCount || 0) + '</td>' +
+                '<td><input type="checkbox" data-crm-toggle-auto="' + escapeHtml(a.id) + '"' + (a.enabled ? ' checked' : '') + ' /></td>' +
+                '<td><button type="button" class="crm-mini-btn" data-crm-del-auto="' + escapeHtml(a.id) + '">Delete</button></td>' +
+              '</tr>';
+            }).join('') +
+            '</tbody></table></div>'
+          : '<div style="padding:22px;text-align:center;color:var(--muted);">No automation rules configured.</div>') +
+      '</div>'
+    );
+  }
+
+  function renderCrmWorkspace() {
+    const root = $('crmOsRoot');
+    if (!root) return;
+    bindCrmEventsOnce();
+    const m = computeCrmMetrics();
+    let tabBody = '';
+    if (crmState.tab === 'leads') tabBody = renderCrmLeadsTab();
+    else if (crmState.tab === 'sales') tabBody = renderCrmSalesTab(m);
+    else if (crmState.tab === 'marketing') tabBody = renderCrmMarketingTab();
+    else if (crmState.tab === 'channels') tabBody = renderCrmChannelsTab();
+    else if (crmState.tab === 'automations') tabBody = renderCrmAutomationsTab();
+    else tabBody = renderCrmOverviewTab(m);
+
+    const syncLabel = crmState.fallbackLocal ? 'Workspace Store Active' : 'Live Cloud CRM Synced';
+
+    root.innerHTML =
+      '<div class="crm-hero-head">' +
+        '<div class="crm-hero-title-group">' +
+          '<div class="crm-eyebrow-row">' +
+            '<span class="crm-eyebrow">KTM SOLAR REVENUE &amp; GROWTH OS</span>' +
+            '<span class="crm-sync-pill' + (crmState.fallbackLocal ? ' is-local' : '') + '">' + escapeHtml(syncLabel) + '</span>' +
+          '</div>' +
+          '<h2 class="crm-hero-title">CRM, Sales, Leads &amp; Digital Marketing</h2>' +
+          '<p class="crm-hero-sub">Multi-channel lead capture, Kanban sales pipeline, Meta/Google/IndiaMART campaign ROI &amp; 1-click Solar Quotation conversion.</p>' +
+        '</div>' +
+        '<div class="crm-hero-actions">' +
+          '<button type="button" class="crm-btn-soft" data-crm-action="new-campaign">+ Campaign</button>' +
+          '<button type="button" class="crm-btn-soft" data-crm-action="new-automation">+ Automation</button>' +
+          '<button type="button" class="crm-btn-orange" data-crm-action="new-lead">+ Add New Lead</button>' +
+        '</div>' +
+      '</div>' +
+      '<nav class="crm-nav-tabs" aria-label="CRM and Marketing sections">' +
+        '<button type="button" class="crm-nav-tab' + (crmState.tab === 'overview' ? ' is-active' : '') + '" data-crm-tab="overview">Lead &amp; Sales Hub</button>' +
+        '<button type="button" class="crm-nav-tab' + (crmState.tab === 'leads' ? ' is-active' : '') + '" data-crm-tab="leads">Leads &amp; Kanban <span class="crm-nav-badge">' + crmState.leads.length + '</span></button>' +
+        '<button type="button" class="crm-nav-tab' + (crmState.tab === 'sales' ? ' is-active' : '') + '" data-crm-tab="sales">Sales &amp; Quotations</button>' +
+        '<button type="button" class="crm-nav-tab' + (crmState.tab === 'marketing' ? ' is-active' : '') + '" data-crm-tab="marketing">Digital Marketing <span class="crm-nav-badge">' + crmState.campaigns.length + '</span></button>' +
+        '<button type="button" class="crm-nav-tab' + (crmState.tab === 'channels' ? ' is-active' : '') + '" data-crm-tab="channels">Channels &amp; Webhooks</button>' +
+        '<button type="button" class="crm-nav-tab' + (crmState.tab === 'automations' ? ' is-active' : '') + '" data-crm-tab="automations">Automations <span class="crm-nav-badge">' + crmState.automations.filter((a) => a.enabled).length + '</span></button>' +
+      '</nav>' +
+      tabBody;
+  }
+
+  function populateCrmDialogSelects(selectedCampId = '', selectedOwnerId = '') {
+    const campSel = $('crmLeadCampaign');
+    if (campSel) {
+      campSel.innerHTML = '<option value="">Direct / Organic</option>' +
+        crmState.campaigns.map((c) => '<option value="' + escapeHtml(c.id) + '"' + (c.id === selectedCampId ? ' selected' : '') + '>' + escapeHtml(c.name + ' (' + c.channel + ')') + '</option>').join('');
+    }
+    const ownSel = $('crmLeadOwner');
+    const defOwner = selectedOwnerId || (user && user.id) || '';
+    if (ownSel) {
+      ownSel.innerHTML = crmState.members.map((mb) => '<option value="' + escapeHtml(mb.id) + '"' + (mb.id === defOwner ? ' selected' : '') + '>' + escapeHtml(mb.name) + '</option>').join('');
+    }
+    const autoOwnSel = $('crmAutoOwner');
+    if (autoOwnSel) {
+      autoOwnSel.innerHTML = '<option value="">Select team member</option>' +
+        crmState.members.map((mb) => '<option value="' + escapeHtml(mb.id) + '">' + escapeHtml(mb.name) + '</option>').join('');
+    }
+  }
+
+  function openCrmLeadModal(editLead = null) {
+    const dlg = $('crmLeadDialog');
+    if (!dlg) return;
+    populateCrmDialogSelects(editLead ? editLead.campaignId : '', editLead ? editLead.assignedTo : '');
+    $('crmLeadDlgTitle').textContent = editLead ? ('Edit Lead · ' + (editLead.leadCode || editLead.name)) : 'Add New Solar Lead';
+    $('crmLeadId').value = editLead ? editLead.id : '';
+    $('crmLeadName').value = editLead ? (editLead.name || '') : '';
+    $('crmLeadCompany').value = editLead ? (editLead.company || '') : '';
+    $('crmLeadPhone').value = editLead ? (editLead.phone || '') : '';
+    $('crmLeadWhatsapp').value = editLead ? (editLead.whatsapp || '') : '';
+    $('crmLeadEmail').value = editLead ? (editLead.email || '') : '';
+    $('crmLeadCity').value = editLead ? (editLead.city || '') : '';
+    $('crmLeadAddress').value = editLead ? (editLead.address || '') : '';
+    $('crmLeadSource').value = editLead ? (editLead.source || 'WhatsApp') : 'WhatsApp';
+    $('crmLeadCategory').value = editLead ? (editLead.category || 'Residential') : 'Residential';
+    $('crmLeadPriority').value = editLead ? (editLead.priority || 'Warm') : 'Warm';
+    $('crmLeadKw').value = editLead && editLead.capacityKw ? String(editLead.capacityKw) : '';
+    $('crmLeadBill').value = editLead && editLead.monthlyBill ? String(editLead.monthlyBill) : '';
+    $('crmLeadValue').value = editLead && editLead.estimatedValue ? String(editLead.estimatedValue) : '';
+    $('crmLeadStage').value = editLead ? (editLead.stage || 'New') : 'New';
+    $('crmLeadFollowup').value = editLead && editLead.nextFollowupAt ? String(editLead.nextFollowupAt).slice(0, 16) : '';
+    $('crmLeadNote').value = editLead ? (editLead.nextAction || '') : '';
+    if (typeof dlg.showModal === 'function') dlg.showModal();
+    else dlg.setAttribute('open', 'open');
+  }
+
+  function openCrmCampaignModal(editCamp = null) {
+    const dlg = $('crmCampaignDialog');
+    if (!dlg) return;
+    $('crmCampDlgTitle').textContent = editCamp ? 'Edit Marketing Campaign' : 'Launch Digital Marketing Campaign';
+    $('crmCampId').value = editCamp ? editCamp.id : '';
+    $('crmCampName').value = editCamp ? (editCamp.name || '') : '';
+    $('crmCampChannel').value = editCamp ? (editCamp.channel || 'Facebook Ads') : 'Facebook Ads';
+    $('crmCampStatus').value = editCamp ? (editCamp.status || 'Active') : 'Active';
+    $('crmCampBudget').value = editCamp && editCamp.budget ? String(editCamp.budget) : '';
+    $('crmCampSpend').value = editCamp && editCamp.spend ? String(editCamp.spend) : '';
+    $('crmCampImpressions').value = editCamp && editCamp.impressions ? String(editCamp.impressions) : '';
+    $('crmCampClicks').value = editCamp && editCamp.clicks ? String(editCamp.clicks) : '';
+    $('crmCampStart').value = editCamp ? (editCamp.startDate || '') : '';
+    $('crmCampEnd').value = editCamp ? (editCamp.endDate || '') : '';
+    $('crmCampUtmSource').value = editCamp ? (editCamp.utmSource || '') : '';
+    $('crmCampUtmName').value = editCamp ? (editCamp.utmCampaign || '') : '';
+    $('crmCampNotes').value = editCamp ? (editCamp.notes || '') : '';
+    if (typeof dlg.showModal === 'function') dlg.showModal();
+    else dlg.setAttribute('open', 'open');
+  }
+
+  function openCrmAutoModal() {
+    const dlg = $('crmAutoDialog');
+    if (!dlg) return;
+    populateCrmDialogSelects();
+    $('crmAutoName').value = '';
+    $('crmAutoValue').value = '2';
+    $('crmAutoMinBill').value = '0';
+    if (typeof dlg.showModal === 'function') dlg.showModal();
+    else dlg.setAttribute('open', 'open');
+  }
+
+  function renderCrm360Modal(leadId) {
+    const lead = crmState.leads.find((l) => l.id === leadId);
+    const dlg = $('crm360Dialog');
+    const body = $('crm360Body');
+    if (!lead || !dlg || !body) return;
+    crmState.activeLeadId = leadId;
+    const wa = crmWhatsAppHref(lead);
+    const val = Number(lead.estimatedValue) || crmEstimateValue(lead.capacityKw, lead.monthlyBill);
+    const stageSteps = CRM_STAGE_LIST.map((st) => (
+      '<button type="button" class="crm-stage-pill' + (lead.stage === st ? ' is-active' : '') + '" data-crm-move-id="' + escapeHtml(lead.id) + '" data-crm-move-stage="' + escapeHtml(st) + '">' + escapeHtml(st) + '</button>'
+    )).join('');
+
+    const tlItems = Array.isArray(lead.timeline) && lead.timeline.length
+      ? lead.timeline.map((t) => (
+          '<div class="crm-tl-item">' +
+            '<strong>[' + escapeHtml(String(t.type || 'note').toUpperCase()) + ']</strong> ' + escapeHtml(t.text || '') +
+            '<small>' + escapeHtml(t.byName || 'Team') + ' · ' + (t.createdAt ? new Date(t.createdAt).toLocaleString('en-IN') : '') + '</small>' +
+          '</div>'
+        )).join('')
+      : '<div style="font-size:12px;color:var(--muted);">No activity logged yet.</div>';
+
+    body.innerHTML =
+      '<div style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;padding-right:28px;">' +
+        '<div>' +
+          '<div style="display:flex;align-items:center;gap:8px;"><span class="crm-badge src-pill">' + escapeHtml(lead.leadCode || 'LEAD') + '</span><span class="crm-badge prio-' + escapeHtml(lead.priority) + '">' + escapeHtml(lead.priority) + ' Priority</span><span class="crm-badge kw-pill">' + escapeHtml(lead.source) + '</span></div>' +
+          '<h2 id="crm360Title" style="margin:6px 0 2px;">' + escapeHtml(lead.name) + (lead.company ? ' · ' + escapeHtml(lead.company) : '') + '</h2>' +
+          '<p class="sub" style="margin:0;">' + escapeHtml([lead.city, lead.address, lead.phone, lead.email].filter(Boolean).join(' · ') || 'Customer 360° Profile') + '</p>' +
+        '</div>' +
+        '<div style="display:flex;gap:7px;flex-wrap:wrap;">' +
+          (wa ? '<a class="crm-btn-soft" style="border-color:#16a34a;color:#15803d;text-decoration:none;" href="' + escapeHtml(wa) + '" target="_blank" rel="noopener">WhatsApp</a>' : '') +
+          (lead.phone ? '<a class="crm-btn-soft" style="text-decoration:none;" href="tel:' + escapeHtml(lead.phone) + '">Call</a>' : '') +
+          '<button type="button" class="crm-btn-orange" data-crm-convert="' + escapeHtml(lead.id) + '">' + (lead.linkedProposalId ? 'Open Solar Quotation ↗' : 'Convert → Solar Quotation') + '</button>' +
+          (lead.stage === 'Won' && !lead.linkedAmcId ? '<button type="button" class="crm-btn-soft" data-crm-amc="' + escapeHtml(lead.id) + '">Hand off to AMC</button>' : '') +
+          '<button type="button" class="crm-btn-soft" data-crm-edit-lead="' + escapeHtml(lead.id) + '">Edit</button>' +
+          '<button type="button" class="crm-btn-soft" style="color:#dc2626;" data-crm-del-lead="' + escapeHtml(lead.id) + '">Delete</button>' +
+        '</div>' +
+      '</div>' +
+      '<div class="crm-stage-pills" style="margin-top:14px;">' + stageSteps + '</div>' +
+      '<div class="crm-360-layout">' +
+        '<div class="crm-panel-card" style="padding:14px 16px;">' +
+          '<h3 style="margin:0 0 10px;font-size:14px;">Solar Sizing &amp; Deal Snapshot</h3>' +
+          '<div style="display:grid;grid-template-columns:repeat(2,1fr);gap:10px;font-size:12.5px;">' +
+            '<div><span style="color:var(--muted)">Segment:</span><br><strong>' + escapeHtml(lead.category) + '</strong></div>' +
+            '<div><span style="color:var(--muted)">Est. Capacity:</span><br><strong>' + (lead.capacityKw ? (escapeHtml(String(lead.capacityKw)) + ' kWp') : 'Not sized yet') + '</strong></div>' +
+            '<div><span style="color:var(--muted)">Monthly Bill:</span><br><strong>' + (lead.monthlyBill ? ('₹' + Number(lead.monthlyBill).toLocaleString('en-IN')) : '—') + '</strong></div>' +
+            '<div><span style="color:var(--muted)">Est. Deal Value:</span><br><strong>' + (val ? formatInrCompact(val) : '—') + '</strong></div>' +
+            '<div><span style="color:var(--muted)">Assigned Owner:</span><br><strong>' + escapeHtml(lead.assignedName || 'Unassigned') + '</strong></div>' +
+            '<div><span style="color:var(--muted)">Next Follow-up:</span><br><strong>' + (lead.nextFollowupAt ? new Date(lead.nextFollowupAt).toLocaleString('en-IN') : 'None scheduled') + '</strong></div>' +
+          '</div>' +
+          '<form id="crm360NoteForm" style="margin-top:16px;padding-top:12px;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:8px;">' +
+            '<strong style="font-size:12.5px;">Log Call, WhatsApp, Site Survey or Decision Note</strong>' +
+            '<div style="display:flex;gap:8px;">' +
+              '<select id="crm360NoteType" class="crm-filter-select"><option value="call">Call</option><option value="whatsapp">WhatsApp</option><option value="survey">Site Survey</option><option value="meeting">Meeting</option><option value="note">Note</option></select>' +
+              '<input type="text" id="crm360NoteText" class="input" style="flex:1;" required placeholder="Type summary (e.g. Terrace shadow-free, 6 kWp hybrid requested)..." />' +
+              '<button type="submit" class="crm-btn-orange">Log</button>' +
+            '</div>' +
+          '</form>' +
+        '</div>' +
+        '<div class="crm-panel-card" style="padding:14px 16px;">' +
+          '<h3 style="margin:0 0 10px;font-size:14px;">Customer 360° Timeline</h3>' +
+          '<div class="crm-timeline-list">' + tlItems + '</div>' +
+        '</div>' +
+      '</div>';
+
+    if (!dlg.open) {
+      if (typeof dlg.showModal === 'function') dlg.showModal();
+      else dlg.setAttribute('open', 'open');
+    }
+  }
+
+  async function saveCrmLeadUpdate(leadId, patch) {
+    const idx = crmState.leads.findIndex((l) => l.id === leadId);
+    if (idx < 0) return null;
+    if (crmState.fallbackLocal) {
+      const cur = crmState.leads[idx];
+      const next = Object.assign({}, cur, patch, { updatedAt: new Date().toISOString() });
+      if (patch.timelineEntry) {
+        next.timeline = [{ id: 'tl_' + Date.now(), type: patch.timelineEntry.type || 'note', text: patch.timelineEntry.text, byName: (user && user.name) || 'Team', createdAt: next.updatedAt }, ...(cur.timeline || [])];
+      }
+      crmState.leads[idx] = next;
+      crmLocalSave();
+      renderCrmWorkspace();
+      if (crmState.activeLeadId === leadId && $('crm360Dialog')?.open) renderCrm360Modal(leadId);
+      return next;
+    }
+    const res = await api.updateCrmLead(leadId, patch);
+    if (res && res.lead) {
+      crmState.leads[idx] = res.lead;
+      renderCrmWorkspace();
+      if (crmState.activeLeadId === leadId && $('crm360Dialog')?.open) renderCrm360Modal(leadId);
+      return res.lead;
+    }
+    return null;
+  }
+
+  async function convertCrmLeadToProposal(leadId) {
+    const lead = crmState.leads.find((l) => l.id === leadId);
+    if (!lead) return;
+    if (lead.linkedProposalId) {
+      openInStudio(lead.linkedProposalId);
+      return;
+    }
+    try {
+      const catMap = { 'Residential': 'residential', 'Society / RWA': 'rwa', 'Commercial': 'commercial', 'Industrial': 'industrial' };
+      const custType = catMap[lead.category] || 'residential';
+      const kwp = Number(lead.capacityKw) || (lead.monthlyBill ? Math.max(2, Math.round((lead.monthlyBill / 1100) * 2) / 2) : 5);
+      const custTitle = lead.company ? (lead.company + ' (' + lead.name + ')') : lead.name;
+      const addr = [lead.address, lead.city].filter(Boolean).join(', ');
+      const res = await api.createProposal({
+        status: 'draft',
+        title: custTitle + ' — ' + kwp + ' kWp',
+        form: {
+          custName: custTitle,
+          custAddress: addr,
+          capacity: String(kwp),
+          customerType: custType,
+          prepName: lead.assignedName || (user && user.name) || ''
+        }
+      });
+      const createdId = res && res.proposal && res.proposal.id;
+      const createdRef = (res && res.proposal && res.proposal.ref) || 'Solar Quotation';
+      if (createdId) {
+        await saveCrmLeadUpdate(lead.id, {
+          stage: ['Won', 'Negotiation'].includes(lead.stage) ? lead.stage : 'Quoted',
+          capacityKw: lead.capacityKw || kwp,
+          linkedProposalId: createdId,
+          timelineEntry: { type: 'quote', text: 'Converted to 15-page Solar Quotation (' + createdRef + ')' }
+        });
+        toast('Lead converted to Solar Quotation ' + createdRef, 'ok');
+        openInStudio(createdId);
+      }
+    } catch (err) {
+      toast((err && err.message) || 'Could not create quotation from lead', 'err');
+    }
+  }
+
+  async function handoffCrmLeadToAmc(leadId) {
+    const lead = crmState.leads.find((l) => l.id === leadId);
+    if (!lead) return;
+    try {
+      const res = await api.createAmc({
+        customerName: lead.company || lead.name,
+        siteName: (lead.company || lead.name) + ' Solar Plant',
+        phone: lead.phone || lead.whatsapp || '',
+        location: [lead.address, lead.city].filter(Boolean).join(', '),
+        capacityKw: String(lead.capacityKw || ''),
+        subsidy: lead.category === 'Residential' ? 'Subsidy' : 'Non-subsidy',
+        amcStatus: 'Active',
+        serviceScope: 'Cleaning + Visit',
+        visitFreq: 'Quarterly',
+        planType: 'Comprehensive',
+        status: 'active',
+        notes: 'Handed off from CRM Lead ' + (lead.leadCode || lead.name)
+      });
+      const amcId = res && res.contract && res.contract.id;
+      if (amcId) {
+        await saveCrmLeadUpdate(lead.id, {
+          linkedAmcId: amcId,
+          timelineEntry: { type: 'amc', text: 'Commissioned plant handed off to AMC & Maintenance fleet' }
+        });
+        toast('Site onboarded to AMC & Maintenance!', 'ok');
+      }
+    } catch (err) {
+      toast((err && err.message) || 'Could not create AMC site', 'err');
+    }
+  }
+
+  function exportCrmLeadsCsv() {
+    const rows = crmFilteredLeads();
+    const headers = ['LeadCode', 'Name', 'Company', 'Phone', 'Email', 'City', 'Source', 'Category', 'CapacityKw', 'MonthlyBill', 'EstimatedValue', 'Stage', 'Priority', 'Owner'];
+    const escCsv = (v) => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+    const lines = [headers.join(',')].concat(rows.map((l) => [
+      l.leadCode, l.name, l.company, l.phone, l.email, l.city, l.source, l.category,
+      l.capacityKw, l.monthlyBill, l.estimatedValue, l.stage, l.priority, l.assignedName
+    ].map(escCsv).join(',')));
+    const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'ktm-crm-leads-' + new Date().toISOString().slice(0, 10) + '.csv';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    toast('Exported ' + rows.length + ' leads to CSV', 'ok');
+  }
+
+  function bindCrmEventsOnce() {
+    if (crmEventsBound) return;
+    crmEventsBound = true;
+
+    const closeDlg = (id) => { const d = $(id); if (d) { if (typeof d.close === 'function') d.close(); else d.removeAttribute('open'); } };
+    $('crmLeadDlgClose')?.addEventListener('click', () => closeDlg('crmLeadDialog'));
+    $('crmLeadCancel')?.addEventListener('click', () => closeDlg('crmLeadDialog'));
+    $('crm360Close')?.addEventListener('click', () => closeDlg('crm360Dialog'));
+    $('crmCampDlgClose')?.addEventListener('click', () => closeDlg('crmCampaignDialog'));
+    $('crmCampCancel')?.addEventListener('click', () => closeDlg('crmCampaignDialog'));
+    $('crmAutoDlgClose')?.addEventListener('click', () => closeDlg('crmAutoDialog'));
+    $('crmAutoCancel')?.addEventListener('click', () => closeDlg('crmAutoDialog'));
+
+    /* Delegated clicks inside #crmOsRoot and #crm360Dialog */
+    const handleCrmClick = async (e) => {
+      const stopWrap = e.target.closest('[data-crm-stop]');
+      const tabBtn = e.target.closest('[data-crm-tab]');
+      if (tabBtn) { crmState.tab = tabBtn.dataset.crmTab; renderCrmWorkspace(); return; }
+
+      const goTab = e.target.closest('[data-crm-go-tab]');
+      if (goTab) { crmState.tab = goTab.dataset.crmGoTab; renderCrmWorkspace(); return; }
+
+      const goPanel = e.target.closest('[data-go-panel]');
+      if (goPanel) { showPanel(goPanel.dataset.goPanel); return; }
+
+      const srcBtn = e.target.closest('[data-crm-filter-source]');
+      if (srcBtn) {
+        crmState.sourceFilter = srcBtn.dataset.crmFilterSource;
+        crmState.stageFilter = 'All';
+        crmState.tab = 'leads';
+        renderCrmWorkspace();
+        return;
+      }
+
+      const stPill = e.target.closest('[data-crm-stage-pill]');
+      if (stPill) { crmState.stageFilter = stPill.dataset.crmStagePill; renderCrmWorkspace(); return; }
+
+      const viewBtn = e.target.closest('[data-crm-view]');
+      if (viewBtn) { crmState.leadsView = viewBtn.dataset.crmView; renderCrmWorkspace(); return; }
+
+      const actBtn = e.target.closest('[data-crm-action]');
+      if (actBtn) {
+        const act = actBtn.dataset.crmAction;
+        if (act === 'new-lead') openCrmLeadModal(null);
+        else if (act === 'new-campaign') openCrmCampaignModal(null);
+        else if (act === 'new-automation') openCrmAutoModal();
+        else if (act === 'export-csv') exportCrmLeadsCsv();
+        else if (act === 'import-csv') $('crmCsvFileInput')?.click();
+        return;
+      }
+
+      const convBtn = e.target.closest('[data-crm-convert]');
+      if (convBtn) { e.stopPropagation(); await convertCrmLeadToProposal(convBtn.dataset.crmConvert); return; }
+
+      const amcBtn = e.target.closest('[data-crm-amc]');
+      if (amcBtn) { e.stopPropagation(); await handoffCrmLeadToAmc(amcBtn.dataset.crmAmc); return; }
+
+      const moveBtn = e.target.closest('[data-crm-move-id]');
+      if (moveBtn) {
+        e.stopPropagation();
+        await saveCrmLeadUpdate(moveBtn.dataset.crmMoveId, { stage: moveBtn.dataset.crmMoveStage });
+        toast('Moved lead to ' + moveBtn.dataset.crmMoveStage, 'ok');
+        return;
+      }
+
+      const editLeadBtn = e.target.closest('[data-crm-edit-lead]');
+      if (editLeadBtn) {
+        const ld = crmState.leads.find((l) => l.id === editLeadBtn.dataset.crmEditLead);
+        closeDlg('crm360Dialog');
+        if (ld) openCrmLeadModal(ld);
+        return;
+      }
+
+      const delLeadBtn = e.target.closest('[data-crm-del-lead]');
+      if (delLeadBtn) {
+        const id = delLeadBtn.dataset.crmDelLead;
+        if (crmState.fallbackLocal) {
+          crmState.leads = crmState.leads.filter((l) => l.id !== id);
+          crmLocalSave();
+        } else {
+          await api.deleteCrmLead(id);
+          crmState.leads = crmState.leads.filter((l) => l.id !== id);
+        }
+        closeDlg('crm360Dialog');
+        renderCrmWorkspace();
+        toast('Lead removed', 'ok');
+        return;
+      }
+
+      const editCampBtn = e.target.closest('[data-crm-edit-camp]');
+      if (editCampBtn) {
+        const c = crmState.campaigns.find((x) => x.id === editCampBtn.dataset.crmEditCamp);
+        if (c) openCrmCampaignModal(c);
+        return;
+      }
+
+      const togCampBtn = e.target.closest('[data-crm-toggle-camp]');
+      if (togCampBtn) {
+        const c = crmState.campaigns.find((x) => x.id === togCampBtn.dataset.crmToggleCamp);
+        if (c) {
+          const nextSt = c.status === 'Active' ? 'Paused' : 'Active';
+          if (!crmState.fallbackLocal) await api.updateCrmCampaign(c.id, { status: nextSt });
+          c.status = nextSt;
+          crmLocalSave();
+          renderCrmWorkspace();
+        }
+        return;
+      }
+
+      const delCampBtn = e.target.closest('[data-crm-del-camp]');
+      if (delCampBtn) {
+        const cid = delCampBtn.dataset.crmDelCamp;
+        if (!crmState.fallbackLocal) await api.deleteCrmCampaign(cid);
+        crmState.campaigns = crmState.campaigns.filter((x) => x.id !== cid);
+        crmLocalSave();
+        renderCrmWorkspace();
+        toast('Campaign deleted', 'ok');
+        return;
+      }
+
+      const delAutoBtn = e.target.closest('[data-crm-del-auto]');
+      if (delAutoBtn) {
+        const aid = delAutoBtn.dataset.crmDelAuto;
+        if (!crmState.fallbackLocal) await api.deleteCrmAutomation(aid);
+        crmState.automations = crmState.automations.filter((x) => x.id !== aid);
+        crmLocalSave();
+        renderCrmWorkspace();
+        toast('Automation rule removed', 'ok');
+        return;
+      }
+
+      const copyUtm = e.target.closest('[data-crm-copy-utm]');
+      if (copyUtm) {
+        const txt = $('crmUtmPreview')?.textContent || '';
+        navigator.clipboard?.writeText(txt).catch(() => {});
+        toast('Tracked UTM link copied to clipboard', 'ok');
+        return;
+      }
+
+      const copyWh = e.target.closest('[data-crm-copy-webhook]');
+      if (copyWh) {
+        const url = window.location.origin + '/api/crm/intake?key=' + encodeURIComponent(crmState.intakeKey || '');
+        navigator.clipboard?.writeText(url).catch(() => {});
+        toast('Webhook intake URL copied', 'ok');
+        return;
+      }
+
+      const rotKey = e.target.closest('[data-crm-rotate-key]');
+      if (rotKey) {
+        if (!crmState.fallbackLocal) {
+          const r = await api.saveCrmTargets({ rotateIntakeKey: true });
+          if (r && r.intakeKey) crmState.intakeKey = r.intakeKey;
+        } else {
+          crmState.intakeKey = 'ktm_local_' + Date.now().toString(36);
+          crmLocalSave();
+        }
+        renderCrmWorkspace();
+        toast('Webhook key rotated', 'ok');
+        return;
+      }
+
+      const testIntake = e.target.closest('[data-crm-test-intake]');
+      if (testIntake) {
+        const ch = testIntake.dataset.crmTestIntake;
+        const payload = {
+          name: ch + ' Solar Enquiry',
+          company: 'Pune Rooftop Inquiry',
+          phone: '+91 98220 00111',
+          city: 'Pune',
+          source: ch,
+          category: ch === 'TradeIndia' ? 'Industrial' : 'Residential',
+          capacityKw: ch === 'TradeIndia' ? 50 : 6,
+          monthlyBill: ch === 'TradeIndia' ? 65000 : 7200,
+          note: 'Live channel intake verification from ' + ch
+        };
+        try {
+          if (!crmState.fallbackLocal && crmState.intakeKey) {
+            await api.sendCrmIntake(crmState.intakeKey, payload);
+            await refreshCrmPanel(true);
+          } else if (!crmState.fallbackLocal) {
+            const r = await api.createCrmLead(payload);
+            if (r && r.lead) crmState.leads.unshift(r.lead);
+            renderCrmWorkspace();
+          } else {
+            crmState.leads.unshift(Object.assign({ id: 'ld_' + Date.now(), leadCode: 'LD-' + String(crmState.leads.length + 1).padStart(3, '0'), stage: 'New', priority: 'Warm', estimatedValue: crmEstimateValue(payload.capacityKw, payload.monthlyBill), timeline: [{ id: 'tl_1', type: 'intake', text: 'Captured via ' + ch, byName: ch, createdAt: new Date().toISOString() }], createdAt: new Date().toISOString() }, payload));
+            crmLocalSave();
+            renderCrmWorkspace();
+          }
+          toast('Captured live enquiry from ' + ch + '!', 'ok');
+        } catch (err) {
+          toast((err && err.message) || 'Intake test failed', 'err');
+        }
+        return;
+      }
+
+      if (stopWrap) return;
+      const open360 = e.target.closest('[data-crm-open-360]');
+      if (open360) {
+        renderCrm360Modal(open360.getAttribute('data-crm-open-360'));
+      }
+    };
+
+    $('crmOsRoot')?.addEventListener('click', handleCrmClick);
+    $('crm360Dialog')?.addEventListener('click', handleCrmClick);
+
+    /* Filter inputs & toggles inside #crmOsRoot */
+    $('crmOsRoot')?.addEventListener('input', (e) => {
+      if (e.target.id === 'crmSearchInput') {
+        crmState.search = e.target.value;
+        const pos = e.target.selectionStart;
+        renderCrmWorkspace();
+        const el = $('crmSearchInput');
+        if (el) { el.focus(); try { el.setSelectionRange(pos, pos); } catch (_) {} }
+      } else if (['crmUtmUrl', 'crmUtmSource', 'crmUtmMedium', 'crmUtmCamp'].includes(e.target.id)) {
+        crmState.utmUrl = $('crmUtmUrl')?.value || 'https://ktmenergyexperts.com/';
+        crmState.utmSource = $('crmUtmSource')?.value || 'facebook';
+        crmState.utmMedium = $('crmUtmMedium')?.value || 'paid_social';
+        crmState.utmCampaign = $('crmUtmCamp')?.value || 'solar';
+        const prev = $('crmUtmPreview');
+        if (prev) {
+          prev.textContent = crmState.utmUrl.replace(/\/?$/, '/') +
+            '?utm_source=' + encodeURIComponent(crmState.utmSource) +
+            '&utm_medium=' + encodeURIComponent(crmState.utmMedium) +
+            '&utm_campaign=' + encodeURIComponent(crmState.utmCampaign);
+        }
+      }
+    });
+
+    $('crmOsRoot')?.addEventListener('change', async (e) => {
+      if (e.target.id === 'crmFilterSource') { crmState.sourceFilter = e.target.value; renderCrmWorkspace(); }
+      else if (e.target.id === 'crmFilterCategory') { crmState.categoryFilter = e.target.value; renderCrmWorkspace(); }
+      else if (e.target.id === 'crmFilterOwner') { crmState.ownerFilter = e.target.value; renderCrmWorkspace(); }
+      else if (e.target.dataset && e.target.dataset.crmToggleAuto) {
+        const aid = e.target.dataset.crmToggleAuto;
+        const enabled = !!e.target.checked;
+        if (!crmState.fallbackLocal) await api.updateCrmAutomation(aid, { enabled });
+        const hit = crmState.automations.find((a) => a.id === aid);
+        if (hit) hit.enabled = enabled;
+        crmLocalSave();
+        renderCrmWorkspace();
+        toast('Automation ' + (enabled ? 'enabled' : 'paused'), 'ok');
+      }
+    });
+
+    /* Targets form & 360 note form */
+    $('crmOsRoot')?.addEventListener('submit', async (e) => {
+      if (e.target.id === 'crmTargetsForm') {
+        e.preventDefault();
+        const payload = {
+          monthlyRevenueTarget: Number($('crmTargetRev')?.value) || 0,
+          monthlyKwTarget: Number($('crmTargetKw')?.value) || 0,
+          monthlyDealsTarget: Number($('crmTargetDeals')?.value) || 0
+        };
+        if (!crmState.fallbackLocal) await api.saveCrmTargets(payload);
+        crmState.targets = Object.assign({}, crmState.targets, payload);
+        crmLocalSave();
+        renderCrmWorkspace();
+        toast('Monthly sales targets saved', 'ok');
+      }
+    });
+
+    $('crm360Dialog')?.addEventListener('submit', async (e) => {
+      if (e.target.id === 'crm360NoteForm') {
+        e.preventDefault();
+        const txt = String($('crm360NoteText')?.value || '').trim();
+        const tp = $('crm360NoteType')?.value || 'note';
+        if (!txt || !crmState.activeLeadId) return;
+        await saveCrmLeadUpdate(crmState.activeLeadId, { timelineEntry: { type: tp, text: txt } });
+        toast('Activity logged on customer timeline', 'ok');
+      }
+    });
+
+    /* Lead Form submit */
+    $('crmLeadForm')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const editId = $('crmLeadId').value;
+      const ownerSel = $('crmLeadOwner');
+      const assignedTo = ownerSel ? ownerSel.value : '';
+      const assignedName = ownerSel && ownerSel.selectedOptions[0] ? ownerSel.selectedOptions[0].textContent : '';
+      const payload = {
+        name: $('crmLeadName').value.trim(),
+        company: $('crmLeadCompany').value.trim(),
+        phone: $('crmLeadPhone').value.trim(),
+        whatsapp: $('crmLeadWhatsapp').value.trim(),
+        email: $('crmLeadEmail').value.trim(),
+        city: $('crmLeadCity').value.trim(),
+        address: $('crmLeadAddress').value.trim(),
+        source: $('crmLeadSource').value,
+        campaignId: $('crmLeadCampaign').value,
+        category: $('crmLeadCategory').value,
+        priority: $('crmLeadPriority').value,
+        capacityKw: Number($('crmLeadKw').value) || 0,
+        monthlyBill: Number($('crmLeadBill').value) || 0,
+        estimatedValue: Number($('crmLeadValue').value) || 0,
+        stage: $('crmLeadStage').value,
+        assignedTo,
+        assignedName,
+        nextFollowupAt: $('crmLeadFollowup').value ? new Date($('crmLeadFollowup').value).toISOString() : '',
+        nextAction: $('crmLeadNote').value.trim(),
+        note: $('crmLeadNote').value.trim()
+      };
+      try {
+        if (editId) {
+          await saveCrmLeadUpdate(editId, payload);
+          toast('Lead updated', 'ok');
+        } else if (crmState.fallbackLocal) {
+          const now = new Date().toISOString();
+          crmState.leads.unshift(Object.assign({
+            id: 'ld_' + Date.now(),
+            leadCode: 'LD-' + String(crmState.leads.length + 1).padStart(3, '0'),
+            estimatedValue: payload.estimatedValue || crmEstimateValue(payload.capacityKw, payload.monthlyBill),
+            timeline: [{ id: 'tl_1', type: 'created', text: 'Lead created via ' + payload.source, byName: (user && user.name) || 'Team', createdAt: now }],
+            createdAt: now,
+            updatedAt: now
+          }, payload));
+          crmLocalSave();
+          renderCrmWorkspace();
+          toast('New lead added to CRM', 'ok');
+        } else {
+          await api.createCrmLead(payload);
+          await refreshCrmPanel(true);
+          toast('New lead saved & automation rules checked', 'ok');
+        }
+        closeDlg('crmLeadDialog');
+      } catch (err) {
+        toast((err && err.message) || 'Failed to save lead', 'err');
+      }
+    });
+
+    /* Campaign Form submit */
+    $('crmCampForm')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const editId = $('crmCampId').value;
+      const payload = {
+        name: $('crmCampName').value.trim(),
+        channel: $('crmCampChannel').value,
+        status: $('crmCampStatus').value,
+        budget: Number($('crmCampBudget').value) || 0,
+        spend: Number($('crmCampSpend').value) || 0,
+        impressions: Number($('crmCampImpressions').value) || 0,
+        clicks: Number($('crmCampClicks').value) || 0,
+        startDate: $('crmCampStart').value,
+        endDate: $('crmCampEnd').value,
+        utmSource: $('crmCampUtmSource').value.trim(),
+        utmCampaign: $('crmCampUtmName').value.trim(),
+        notes: $('crmCampNotes').value.trim()
+      };
+      try {
+        if (editId) {
+          if (!crmState.fallbackLocal) {
+            const r = await api.updateCrmCampaign(editId, payload);
+            const idx = crmState.campaigns.findIndex((c) => c.id === editId);
+            if (idx >= 0 && r && r.campaign) crmState.campaigns[idx] = r.campaign;
+          } else {
+            const idx = crmState.campaigns.findIndex((c) => c.id === editId);
+            if (idx >= 0) crmState.campaigns[idx] = Object.assign({}, crmState.campaigns[idx], payload);
+          }
+          toast('Campaign updated', 'ok');
+        } else if (!crmState.fallbackLocal) {
+          const r = await api.createCrmCampaign(payload);
+          if (r && r.campaign) crmState.campaigns.unshift(r.campaign);
+          toast('Campaign launched!', 'ok');
+        } else {
+          crmState.campaigns.unshift(Object.assign({ id: 'cmp_' + Date.now(), createdAt: new Date().toISOString() }, payload));
+          toast('Campaign launched!', 'ok');
+        }
+        crmLocalSave();
+        closeDlg('crmCampaignDialog');
+        renderCrmWorkspace();
+      } catch (err) {
+        toast((err && err.message) || 'Failed to save campaign', 'err');
+      }
+    });
+
+    /* Automation Form submit */
+    $('crmAutoForm')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const ownSel = $('crmAutoOwner');
+      const payload = {
+        name: $('crmAutoName').value.trim(),
+        triggerEvent: $('crmAutoTrigger').value,
+        conditionSource: $('crmAutoSource').value,
+        conditionCategory: $('crmAutoCategory').value,
+        minBill: Number($('crmAutoMinBill').value) || 0,
+        actionType: $('crmAutoActionType').value,
+        actionValue: $('crmAutoValue').value.trim(),
+        actionOwnerId: ownSel ? ownSel.value : '',
+        actionOwnerName: ownSel && ownSel.selectedOptions[0] && ownSel.value ? ownSel.selectedOptions[0].textContent : '',
+        enabled: true
+      };
+      try {
+        if (!crmState.fallbackLocal) {
+          const r = await api.createCrmAutomation(payload);
+          if (r && r.automation) crmState.automations.push(r.automation);
+        } else {
+          crmState.automations.push(Object.assign({ id: 'cauto_' + Date.now(), runsCount: 0 }, payload));
+        }
+        crmLocalSave();
+        closeDlg('crmAutoDialog');
+        renderCrmWorkspace();
+        toast('Workflow automation created', 'ok');
+      } catch (err) {
+        toast((err && err.message) || 'Failed to save automation', 'err');
+      }
+    });
+
+    /* CSV Import */
+    $('crmCsvFileInput')?.addEventListener('change', async (e) => {
+      const file = e.target.files && e.target.files[0];
+      e.target.value = '';
+      if (!file) return;
+      try {
+        const text = await file.text();
+        const lines = text.split(/\r?\n/).filter((ln) => ln.trim());
+        if (lines.length < 2) { toast('CSV needs a header row and at least 1 lead row', 'err'); return; }
+        const splitCsv = (ln) => ln.split(',').map((s) => s.replace(/^"|"$/g, '').trim());
+        const hdr = splitCsv(lines[0]).map((h) => h.toLowerCase());
+        const idxOf = (names) => hdr.findIndex((h) => names.some((n) => h.includes(n)));
+        const iName = idxOf(['name', 'customer', 'contact']);
+        const iComp = idxOf(['company', 'society', 'org']);
+        const iPhone = idxOf(['phone', 'mobile', 'whatsapp', 'contact']);
+        const iEmail = idxOf(['email']);
+        const iCity = idxOf(['city', 'location', 'area']);
+        const iSrc = idxOf(['source', 'channel']);
+        const iCat = idxOf(['category', 'segment', 'type']);
+        const iKw = idxOf(['kw', 'capacity']);
+        const iBill = idxOf(['bill']);
+        const batch = [];
+        for (let r = 1; r < lines.length; r++) {
+          const cols = splitCsv(lines[r]);
+          const nm = iName >= 0 ? cols[iName] : cols[0];
+          const ph = iPhone >= 0 ? cols[iPhone] : (cols[1] || '');
+          if (!nm && !ph) continue;
+          batch.push({
+            name: nm || 'Imported Lead',
+            company: iComp >= 0 ? cols[iComp] : '',
+            phone: ph,
+            email: iEmail >= 0 ? cols[iEmail] : '',
+            city: iCity >= 0 ? cols[iCity] : '',
+            source: (iSrc >= 0 && cols[iSrc]) ? cols[iSrc] : 'CSV Import',
+            category: (iCat >= 0 && cols[iCat]) ? cols[iCat] : 'Residential',
+            capacityKw: iKw >= 0 ? (parseFloat(cols[iKw]) || 0) : 0,
+            monthlyBill: iBill >= 0 ? (parseFloat(cols[iBill]) || 0) : 0
+          });
+        }
+        if (!batch.length) { toast('No valid lead rows found in CSV', 'err'); return; }
+        if (!crmState.fallbackLocal) {
+          const res = await api.importCrmLeads({ leads: batch });
+          await refreshCrmPanel(true);
+          toast('Imported ' + ((res && res.imported) || batch.length) + ' leads into CRM!', 'ok');
+        } else {
+          batch.forEach((b, idx) => {
+            crmState.leads.unshift(Object.assign({ id: 'ld_' + Date.now() + '_' + idx, leadCode: 'LD-' + String(crmState.leads.length + 1).padStart(3, '0'), stage: 'New', priority: 'Warm', timeline: [], createdAt: new Date().toISOString() }, b));
+          });
+          crmLocalSave();
+          renderCrmWorkspace();
+          toast('Imported ' + batch.length + ' leads!', 'ok');
+        }
+      } catch (err) {
+        toast((err && err.message) || 'CSV import failed', 'err');
+      }
+    });
   }
 
   if (document.readyState === 'loading') {

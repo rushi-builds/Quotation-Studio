@@ -480,6 +480,45 @@
     downloadAmcWorkbook() {
       return requestBlob('/api/amc/excel/export');
     },
+    crmBootstrap() {
+      return request('GET', '/api/crm/bootstrap');
+    },
+    createCrmLead(payload) {
+      return mutate('crm', () => request('POST', '/api/crm/leads', payload || {}));
+    },
+    updateCrmLead(id, payload) {
+      return mutate('crm', () => request('PUT', '/api/crm/leads/' + encodeURIComponent(id), payload || {}));
+    },
+    deleteCrmLead(id) {
+      return mutate('crm', () => request('DELETE', '/api/crm/leads/' + encodeURIComponent(id)));
+    },
+    importCrmLeads(payload) {
+      return mutate('crm', () => request('POST', '/api/crm/leads/import', payload || {}));
+    },
+    createCrmCampaign(payload) {
+      return mutate('crm', () => request('POST', '/api/crm/campaigns', payload || {}));
+    },
+    updateCrmCampaign(id, payload) {
+      return mutate('crm', () => request('PUT', '/api/crm/campaigns/' + encodeURIComponent(id), payload || {}));
+    },
+    deleteCrmCampaign(id) {
+      return mutate('crm', () => request('DELETE', '/api/crm/campaigns/' + encodeURIComponent(id)));
+    },
+    createCrmAutomation(payload) {
+      return mutate('crm', () => request('POST', '/api/crm/automations', payload || {}));
+    },
+    updateCrmAutomation(id, payload) {
+      return mutate('crm', () => request('PUT', '/api/crm/automations/' + encodeURIComponent(id), payload || {}));
+    },
+    deleteCrmAutomation(id) {
+      return mutate('crm', () => request('DELETE', '/api/crm/automations/' + encodeURIComponent(id)));
+    },
+    saveCrmTargets(payload) {
+      return mutate('crm', () => request('PUT', '/api/crm/targets', payload || {}));
+    },
+    sendCrmIntake(key, payload) {
+      return mutate('crm', () => request('POST', '/api/crm/intake?key=' + encodeURIComponent(key || ''), payload || {}));
+    },
     reportSummary() {
       return request('GET', '/api/reports/summary');
     },

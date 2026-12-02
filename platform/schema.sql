@@ -515,4 +515,90 @@ CREATE TABLE IF NOT EXISTS access_requests (
 CREATE INDEX IF NOT EXISTS idx_access_requests_user ON access_requests(user_id);
 CREATE INDEX IF NOT EXISTS idx_access_requests_status ON access_requests(status);
 
+-- Sales CRM, Multi-Channel Lead Management, Digital Marketing Campaigns & Workflow Automations.
+CREATE TABLE IF NOT EXISTS crm_leads (
+  id                 TEXT PRIMARY KEY,
+  owner_id           TEXT REFERENCES users(id) ON DELETE SET NULL,
+  lead_code          TEXT NOT NULL DEFAULT '',
+  name               TEXT NOT NULL DEFAULT '',
+  company            TEXT NOT NULL DEFAULT '',
+  phone              TEXT NOT NULL DEFAULT '',
+  whatsapp           TEXT NOT NULL DEFAULT '',
+  email              TEXT NOT NULL DEFAULT '',
+  city               TEXT NOT NULL DEFAULT '',
+  address            TEXT NOT NULL DEFAULT '',
+  source             TEXT NOT NULL DEFAULT 'Website',
+  campaign_id        TEXT NOT NULL DEFAULT '',
+  category           TEXT NOT NULL DEFAULT 'Residential',
+  capacity_kw        REAL NOT NULL DEFAULT 0,
+  monthly_bill       REAL NOT NULL DEFAULT 0,
+  estimated_value    REAL NOT NULL DEFAULT 0,
+  stage              TEXT NOT NULL DEFAULT 'New'
+                     CHECK (stage IN ('New', 'Contacted', 'Site Survey', 'Quoted', 'Negotiation', 'Won', 'Lost')),
+  priority           TEXT NOT NULL DEFAULT 'Warm'
+                     CHECK (priority IN ('Hot', 'Warm', 'Cold')),
+  assigned_to        TEXT NOT NULL DEFAULT '',
+  assigned_name      TEXT NOT NULL DEFAULT '',
+  next_followup_at   TEXT NOT NULL DEFAULT '',
+  next_action        TEXT NOT NULL DEFAULT '',
+  linked_proposal_id TEXT NOT NULL DEFAULT '',
+  linked_amc_id      TEXT NOT NULL DEFAULT '',
+  lost_reason        TEXT NOT NULL DEFAULT '',
+  tags_json          TEXT NOT NULL DEFAULT '[]',
+  timeline_json      TEXT NOT NULL DEFAULT '[]',
+  created_by_name    TEXT NOT NULL DEFAULT '',
+  created_at         TEXT NOT NULL,
+  updated_at         TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_crm_leads_owner ON crm_leads(owner_id);
+CREATE INDEX IF NOT EXISTS idx_crm_leads_assigned ON crm_leads(assigned_to);
+CREATE INDEX IF NOT EXISTS idx_crm_leads_stage ON crm_leads(stage);
+CREATE INDEX IF NOT EXISTS idx_crm_leads_source ON crm_leads(source);
+CREATE INDEX IF NOT EXISTS idx_crm_leads_followup ON crm_leads(next_followup_at);
+
+CREATE TABLE IF NOT EXISTS crm_campaigns (
+  id            TEXT PRIMARY KEY,
+  owner_id      TEXT REFERENCES users(id) ON DELETE SET NULL,
+  name          TEXT NOT NULL DEFAULT '',
+  channel       TEXT NOT NULL DEFAULT 'Facebook Ads',
+  status        TEXT NOT NULL DEFAULT 'Active'
+                CHECK (status IN ('Active', 'Paused', 'Completed')),
+  objective     TEXT NOT NULL DEFAULT 'Lead Generation',
+  budget        REAL NOT NULL DEFAULT 0,
+  spend         REAL NOT NULL DEFAULT 0,
+  impressions   INTEGER NOT NULL DEFAULT 0,
+  clicks        INTEGER NOT NULL DEFAULT 0,
+  start_date    TEXT NOT NULL DEFAULT '',
+  end_date      TEXT NOT NULL DEFAULT '',
+  utm_source    TEXT NOT NULL DEFAULT '',
+  utm_medium    TEXT NOT NULL DEFAULT 'cpc',
+  utm_campaign  TEXT NOT NULL DEFAULT '',
+  landing_url   TEXT NOT NULL DEFAULT '',
+  notes         TEXT NOT NULL DEFAULT '',
+  owner_name    TEXT NOT NULL DEFAULT '',
+  created_at    TEXT NOT NULL,
+  updated_at    TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_crm_campaigns_channel ON crm_campaigns(channel);
+CREATE INDEX IF NOT EXISTS idx_crm_campaigns_status ON crm_campaigns(status);
+
+CREATE TABLE IF NOT EXISTS crm_automations (
+  id                 TEXT PRIMARY KEY,
+  name               TEXT NOT NULL DEFAULT '',
+  trigger_event      TEXT NOT NULL DEFAULT 'lead.created',
+  condition_source   TEXT NOT NULL DEFAULT 'All',
+  condition_category TEXT NOT NULL DEFAULT 'All',
+  min_bill           REAL NOT NULL DEFAULT 0,
+  action_type        TEXT NOT NULL DEFAULT 'set_followup_hours',
+  action_value       TEXT NOT NULL DEFAULT '4',
+  action_assignee_id TEXT NOT NULL DEFAULT '',
+  action_assignee_name TEXT NOT NULL DEFAULT '',
+  enabled            INTEGER NOT NULL DEFAULT 1,
+  runs_count         INTEGER NOT NULL DEFAULT 0,
+  last_run_at        TEXT NOT NULL DEFAULT '',
+  created_at         TEXT NOT NULL,
+  updated_at         TEXT NOT NULL
+);
+
+
 

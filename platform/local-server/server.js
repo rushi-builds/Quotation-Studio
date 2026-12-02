@@ -2501,6 +2501,217 @@ function touchSyncState(db, scopeName) {
   if (scopeName) db.sync_state.scopes[scopeName] = db.sync_state.seq + ':' + stamp;
   return db.sync_state;
 }
+
+const CRM_STAGES = new Set(['New', 'Contacted', 'Site Survey', 'Quoted', 'Negotiation', 'Won', 'Lost']);
+const CRM_PRIORITIES = new Set(['Hot', 'Warm', 'Cold']);
+const CRM_CAMPAIGN_STATUSES = new Set(['Active', 'Paused', 'Completed']);
+const CRM_DEFAULT_AUTOMATIONS = [
+  {
+    id: 'cauto_marketplace_fast',
+    name: 'IndiaMART & JustDial 2-Hour Fast Follow-up',
+    trigger_event: 'lead.created',
+    condition_source: 'IndiaMART,JustDial',
+    condition_category: 'All',
+    min_bill: 0,
+    action_type: 'set_followup_hours',
+    action_value: '2',
+    action_owner_id: '',
+    action_owner_name: '',
+    enabled: 1,
+    runs_count: 0,
+    last_run_at: ''
+  },
+  {
+    id: 'cauto_high_bill_hot',
+    name: 'High Electricity Bill (₹8,000+) Escalate to Hot Priority',
+    trigger_event: 'lead.created',
+    condition_source: 'All',
+    condition_category: 'All',
+    min_bill: 8000,
+    action_type: 'set_priority_hot',
+    action_value: 'Hot',
+    action_owner_id: '',
+    action_owner_name: '',
+    enabled: 1,
+    runs_count: 0,
+    last_run_at: ''
+  },
+  {
+    id: 'cauto_quoted_nudge',
+    name: 'Proposal Sent 48-Hour Decision Follow-up',
+    trigger_event: 'lead.stage_changed',
+    condition_source: 'All',
+    condition_category: 'All',
+    min_bill: 0,
+    action_type: 'set_followup_hours',
+    action_value: '48',
+    action_owner_id: '',
+    action_owner_name: '',
+    enabled: 1,
+    runs_count: 0,
+    last_run_at: ''
+  }
+];
+function ensureCrmStore(db) {
+  if (!Array.isArray(db.crm_leads)) db.crm_leads = [];
+  if (!Array.isArray(db.crm_campaigns)) db.crm_campaigns = [];
+  if (!Array.isArray(db.crm_automations)) db.crm_automations = [];
+  if (!db.crm_meta || typeof db.crm_meta !== 'object') db.crm_meta = {};
+  if (!db.crm_meta.automationsSeeded) {
+    if (db.crm_automations.length === 0) {
+      const ts = nowISO();
+      db.crm_automations = CRM_DEFAULT_AUTOMATIONS.map((a) => ({ ...a, created_at: ts, updated_at: ts }));
+    }
+    db.crm_meta.automationsSeeded = true;
+  }
+  if (!db.crm_meta.intakeKey || String(db.crm_meta.intakeKey).length < 16) {
+    db.crm_meta.intakeKey = 'ktm_in_' + uid('').replace(/[^a-zA-Z0-9]/g, '') + uid('').replace(/[^a-zA-Z0-9]/g, '');
+  }
+  if (!db.crm_meta.targets || typeof db.crm_meta.targets !== 'object') {
+    db.crm_meta.targets = { monthlyRevenueTarget: 2500000, monthlyKwTarget: 45, monthlyDealsTarget: 8, memberTargets: {} };
+  }
+}
+function estimateSolarDealValue(kw, bill) {
+  const k = Number(kw) || 0;
+  if (k > 0) return Math.round(k * 58000);
+  const b = Number(bill) || 0;
+  if (b > 0) return Math.round(Math.max(2, b / 1100) * 58000);
+  return 0;
+}
+function nextLocalCrmLeadCode(db) {
+  ensureCrmStore(db);
+  db.crm_meta.leadSeq = Math.max(Number(db.crm_meta.leadSeq) || 0, db.crm_leads.length) + 1;
+  return 'LD-' + String(db.crm_meta.leadSeq).padStart(3, '0');
+}
+function publicCrmLead(r) {
+  if (!r) return null;
+  return {
+    id: r.id,
+    ownerId: r.owner_id || '',
+    leadCode: r.lead_code || '',
+    name: r.name || '',
+    company: r.company || '',
+    phone: r.phone || '',
+    whatsapp: r.whatsapp || r.phone || '',
+    email: r.email || '',
+    city: r.city || '',
+    address: r.address || '',
+    source: r.source || 'Website',
+    campaignId: r.campaign_id || '',
+    category: r.category || 'Residential',
+    capacityKw: Number(r.capacity_kw) || 0,
+    monthlyBill: Number(r.monthly_bill) || 0,
+    estimatedValue: Number(r.estimated_value) || 0,
+    stage: CRM_STAGES.has(r.stage) ? r.stage : 'New',
+    priority: CRM_PRIORITIES.has(r.priority) ? r.priority : 'Warm',
+    assignedTo: r.assigned_to || '',
+    assignedName: r.assigned_name || '',
+    nextFollowupAt: r.next_followup_at || '',
+    nextAction: r.next_action || '',
+    linkedProposalId: r.linked_proposal_id || '',
+    linkedAmcId: r.linked_amc_id || '',
+    lostReason: r.lost_reason || '',
+    tags: Array.isArray(r.tags) ? r.tags : [],
+    timeline: Array.isArray(r.timeline) ? r.timeline : [],
+    createdByName: r.created_by_name || '',
+    createdAt: r.created_at || '',
+    updatedAt: r.updated_at || ''
+  };
+}
+function publicCrmCampaign(r) {
+  if (!r) return null;
+  return {
+    id: r.id,
+    ownerId: r.owner_id || '',
+    name: r.name || '',
+    channel: r.channel || 'Facebook Ads',
+    status: CRM_CAMPAIGN_STATUSES.has(r.status) ? r.status : 'Active',
+    objective: r.objective || 'Lead Generation',
+    budget: Number(r.budget) || 0,
+    spend: Number(r.spend) || 0,
+    impressions: Number(r.impressions) || 0,
+    clicks: Number(r.clicks) || 0,
+    startDate: r.start_date || '',
+    endDate: r.end_date || '',
+    utmSource: r.utm_source || '',
+    utmMedium: r.utm_medium || 'cpc',
+    utmCampaign: r.utm_campaign || '',
+    landingUrl: r.landing_url || '',
+    notes: r.notes || '',
+    ownerName: r.owner_name || '',
+    createdAt: r.created_at || '',
+    updatedAt: r.updated_at || ''
+  };
+}
+function publicCrmAutomation(r) {
+  if (!r) return null;
+  return {
+    id: r.id,
+    name: r.name || '',
+    triggerEvent: r.trigger_event || 'lead.created',
+    conditionSource: r.condition_source || 'All',
+    conditionCategory: r.condition_category || 'All',
+    minBill: Number(r.min_bill) || 0,
+    actionType: r.action_type || 'set_followup_hours',
+    actionValue: r.action_value || '',
+    actionOwnerId: r.action_owner_id || '',
+    actionOwnerName: r.action_owner_name || '',
+    enabled: Number(r.enabled) === 1 || r.enabled === true,
+    runsCount: Number(r.runs_count) || 0,
+    lastRunAt: r.last_run_at || '',
+    createdAt: r.created_at || '',
+    updatedAt: r.updated_at || ''
+  };
+}
+function applyLocalCrmAutomations(db, leadObj, eventName) {
+  ensureCrmStore(db);
+  const stamp = nowISO();
+  for (const rule of db.crm_automations) {
+    if (!rule || !(Number(rule.enabled) === 1 || rule.enabled === true)) continue;
+    if (rule.trigger_event !== eventName) continue;
+    const srcCond = String(rule.condition_source || 'All').trim();
+    if (srcCond && srcCond.toLowerCase() !== 'all') {
+      const allowedSources = srcCond.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+      if (allowedSources.length && !allowedSources.includes(String(leadObj.source || '').toLowerCase())) continue;
+    }
+    const catCond = String(rule.condition_category || 'All').trim();
+    if (catCond && catCond.toLowerCase() !== 'all') {
+      if (String(leadObj.category || '').toLowerCase() !== catCond.toLowerCase()) continue;
+    }
+    const minBill = Number(rule.min_bill) || 0;
+    if (minBill > 0 && (Number(leadObj.monthly_bill) || 0) < minBill) continue;
+    if (eventName === 'lead.stage_changed' && rule.id === 'cauto_quoted_nudge' && leadObj.stage !== 'Quoted') continue;
+
+    let fired = false;
+    if (rule.action_type === 'assign_owner' && rule.action_owner_id && !leadObj.assigned_to) {
+      leadObj.assigned_to = rule.action_owner_id;
+      leadObj.assigned_name = rule.action_owner_name || leadObj.assigned_name || '';
+      fired = true;
+    } else if (rule.action_type === 'set_followup_hours') {
+      const hrs = Math.max(1, Number(rule.action_value) || 4);
+      if (!leadObj.next_followup_at || eventName === 'lead.stage_changed') {
+        leadObj.next_followup_at = new Date(Date.now() + hrs * 3600000).toISOString();
+        if (!leadObj.next_action) leadObj.next_action = eventName === 'lead.stage_changed' ? 'Follow up on sent quotation' : 'Initial qualification call';
+        fired = true;
+      }
+    } else if (rule.action_type === 'set_priority_hot' && leadObj.priority !== 'Hot') {
+      leadObj.priority = 'Hot';
+      fired = true;
+    } else if (rule.action_type === 'add_timeline_note' && rule.action_value) {
+      leadObj.timeline = Array.isArray(leadObj.timeline) ? leadObj.timeline : [];
+      leadObj.timeline.unshift({ id: uid('tl'), type: 'automation', text: String(rule.action_value).slice(0, 300), byName: 'Automation', createdAt: stamp });
+      fired = true;
+    }
+    if (fired) {
+      leadObj.timeline = Array.isArray(leadObj.timeline) ? leadObj.timeline : [];
+      leadObj.timeline.unshift({ id: uid('tl'), type: 'automation', text: 'Rule triggered: ' + (rule.name || rule.action_type), byName: 'Workflow Engine', createdAt: stamp });
+      rule.runs_count = (Number(rule.runs_count) || 0) + 1;
+      rule.last_run_at = stamp;
+      rule.updated_at = stamp;
+    }
+  }
+  return leadObj;
+}
 function readSyncState(db) {
   const st = (db && db.sync_state) || {};
   return {
@@ -3791,6 +4002,70 @@ async function handleApi(req, res, url) {
       db.galleryFeedback.push(row);
       saveDb(db);
       return sendJson(res, 201, { ok: true, id: row.id });
+    }
+
+    /* Multi-channel webhook intake (IndiaMART / JustDial / Meta Lead Ads / Google Ads / Website / WhatsApp). */
+    if (parts[0] === 'crm' && parts[1] === 'intake' && parts.length === 2 && method === 'POST') {
+      ensureCrmStore(db);
+      const expectedKey = String(db.crm_meta.intakeKey || '');
+      const providedKey = String(req.headers['x-crm-intake-key'] || url.searchParams.get('key') || '').trim();
+      if (!providedKey || providedKey !== expectedKey) {
+        return sendJson(res, 401, { error: 'Valid CRM intake key required' });
+      }
+      const body = await readBody(req);
+      const name = String(body.name || body.sender_name || body.full_name || body.customer_name || '').trim().slice(0, 140);
+      const phone = String(body.phone || body.sender_mobile || body.mobile || body.whatsapp || '').trim().slice(0, 40);
+      if (!name && !phone) return sendJson(res, 400, { error: 'Lead name or phone is required' });
+      const stamp = nowISO();
+      const kw = Math.max(0, Number(body.capacityKw || body.capacity_kw || body.kwp) || 0);
+      const bill = Math.max(0, Number(body.monthlyBill || body.monthly_bill || body.bill) || 0);
+      const val = Math.max(0, Number(body.estimatedValue || body.estimated_value) || estimateSolarDealValue(kw, bill));
+      const source = String(body.source || body.channel || url.searchParams.get('source') || 'Webhook').trim().slice(0, 60) || 'Webhook';
+      const ownerRow = (db.users || []).find((u) => ['owner', 'admin'].includes(String(u.role || '').toLowerCase()) || Number(u.is_admin || 0) === 1);
+      const leadCode = nextLocalCrmLeadCode(db);
+      let row = {
+        id: uid('ld'),
+        owner_id: ownerRow ? ownerRow.id : null,
+        lead_code: leadCode,
+        name: name || ('Enquiry ' + leadCode),
+        company: String(body.company || body.sender_company || '').trim().slice(0, 140),
+        phone,
+        whatsapp: String(body.whatsapp || phone).trim().slice(0, 40),
+        email: String(body.email || body.sender_email || '').trim().slice(0, 140),
+        city: String(body.city || body.sender_city || '').trim().slice(0, 80),
+        address: String(body.address || body.location || '').trim().slice(0, 240),
+        source,
+        campaign_id: String(body.campaignId || body.campaign_id || '').trim().slice(0, 80),
+        category: String(body.category || 'Residential').trim().slice(0, 50) || 'Residential',
+        capacity_kw: kw,
+        monthly_bill: bill,
+        estimated_value: val,
+        stage: 'New',
+        priority: bill >= 8000 || kw >= 10 ? 'Hot' : 'Warm',
+        assigned_to: ownerRow ? ownerRow.id : '',
+        assigned_name: ownerRow ? (ownerRow.name || '') : '',
+        next_followup_at: '',
+        next_action: String(body.message || body.subject || 'Respond to incoming ' + source + ' enquiry').trim().slice(0, 200),
+        linked_proposal_id: '',
+        linked_amc_id: '',
+        lost_reason: '',
+        tags: [source],
+        timeline: [{
+          id: uid('tl'),
+          type: 'intake',
+          text: 'Captured via ' + source + (body.message || body.subject ? ': ' + String(body.message || body.subject).slice(0, 240) : ''),
+          byName: source + ' Webhook',
+          createdAt: stamp
+        }],
+        created_by_name: source + ' Intake',
+        created_at: stamp,
+        updated_at: stamp
+      };
+      row = applyLocalCrmAutomations(db, row, 'lead.created');
+      db.crm_leads.unshift(row);
+      touchSyncState(db, 'crm');
+      saveDb(db);
+      return sendJson(res, 201, { ok: true, lead: publicCrmLead(row) });
     }
 
     /* Everything below needs a staff session */
@@ -7063,6 +7338,414 @@ async function handleApi(req, res, url) {
         setImmediate(() => { sendAccessDecisionEmail(targetUser.email, targetUser.name, permLabel, decision, note, mailOrigin, targetUser.mail_off).catch(() => {}); });
       }
       return sendJson(res, 200, { ok: true, id: reqRow.id, status: decision, rules: updatedRules });
+    }
+
+    /* ---- Sales CRM, Multi-Channel Leads, Digital Marketing Campaigns & Automations ---- */
+    if (parts[0] === 'crm') {
+      ensureCrmStore(db);
+      const visibleLead = (r) => r && (inScope(scope, r.owner_id) || String(r.assigned_to || '') === String(user.id || ''));
+
+      if (parts[1] === 'bootstrap' && parts.length === 2 && method === 'GET') {
+        const leads = db.crm_leads
+          .filter(visibleLead)
+          .slice()
+          .sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')))
+          .map(publicCrmLead);
+        const campaigns = db.crm_campaigns
+          .slice()
+          .sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')))
+          .map(publicCrmCampaign);
+        const automations = db.crm_automations.map(publicCrmAutomation);
+        const members = (db.users || []).map((m) => ({
+          id: m.id,
+          name: m.name || m.email || 'Member',
+          email: m.email || '',
+          role: m.role || 'sales',
+          department: m.department || ''
+        }));
+        saveDb(db);
+        return sendJson(res, 200, {
+          ok: true,
+          leads,
+          campaigns,
+          automations,
+          targets: db.crm_meta.targets,
+          intakeKey: canAdmin ? String(db.crm_meta.intakeKey || '') : '',
+          members
+        });
+      }
+
+      if (parts[1] === 'leads' && parts.length === 2 && method === 'GET') {
+        const leads = db.crm_leads
+          .filter(visibleLead)
+          .slice()
+          .sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')))
+          .map(publicCrmLead);
+        return sendJson(res, 200, { leads });
+      }
+
+      if (parts[1] === 'leads' && parts.length === 2 && method === 'POST') {
+        if (!canWrite && !canAdmin) return sendJson(res, 403, { error: 'Your role cannot create CRM leads.' });
+        const body = await readBody(req);
+        const name = String(body.name || '').trim().slice(0, 140);
+        const company = String(body.company || '').trim().slice(0, 140);
+        if (!name && !company) return sendJson(res, 400, { error: 'Lead contact name or customer name is required.' });
+        const stamp = nowISO();
+        const kw = Math.max(0, Number(body.capacityKw) || 0);
+        const bill = Math.max(0, Number(body.monthlyBill) || 0);
+        const val = Math.max(0, Number(body.estimatedValue) || estimateSolarDealValue(kw, bill));
+        const stage = CRM_STAGES.has(body.stage) ? body.stage : 'New';
+        const priority = CRM_PRIORITIES.has(body.priority) ? body.priority : (bill >= 8000 || kw >= 10 ? 'Hot' : 'Warm');
+        const assignedTo = String(body.assignedTo || user.id || '').trim();
+        let assignedName = String(body.assignedName || '').trim();
+        if (assignedTo && !assignedName) {
+          const uRow = (db.users || []).find((u) => u.id === assignedTo);
+          assignedName = (uRow && uRow.name) || user.name || '';
+        }
+        const leadCode = nextLocalCrmLeadCode(db);
+        const initNote = String(body.note || '').trim().slice(0, 500);
+        let row = {
+          id: uid('ld'),
+          owner_id: user.id,
+          lead_code: leadCode,
+          name: name || company,
+          company,
+          phone: String(body.phone || '').trim().slice(0, 40),
+          whatsapp: String(body.whatsapp || body.phone || '').trim().slice(0, 40),
+          email: String(body.email || '').trim().slice(0, 140),
+          city: String(body.city || '').trim().slice(0, 80),
+          address: String(body.address || '').trim().slice(0, 240),
+          source: String(body.source || 'Website').trim().slice(0, 60) || 'Website',
+          campaign_id: String(body.campaignId || '').trim().slice(0, 80),
+          category: String(body.category || 'Residential').trim().slice(0, 50) || 'Residential',
+          capacity_kw: kw,
+          monthly_bill: bill,
+          estimated_value: val,
+          stage,
+          priority,
+          assigned_to: assignedTo,
+          assigned_name: assignedName,
+          next_followup_at: String(body.nextFollowupAt || '').trim().slice(0, 40),
+          next_action: String(body.nextAction || '').trim().slice(0, 200),
+          linked_proposal_id: String(body.linkedProposalId || '').trim().slice(0, 80),
+          linked_amc_id: String(body.linkedAmcId || '').trim().slice(0, 80),
+          lost_reason: '',
+          tags: Array.isArray(body.tags) ? body.tags.slice(0, 12) : [],
+          timeline: [{
+            id: uid('tl'),
+            type: 'created',
+            text: 'Lead created via ' + (body.source || 'Website') + (initNote ? ' — ' + initNote : ''),
+            byName: user.name || user.email || 'Team',
+            createdAt: stamp
+          }],
+          created_by_name: user.name || user.email || '',
+          created_at: stamp,
+          updated_at: stamp
+        };
+        row = applyLocalCrmAutomations(db, row, 'lead.created');
+        db.crm_leads.unshift(row);
+        logActivity(db, req, user, 'crm.lead_created', 'crm_lead', row.id, row.name, row.lead_code + ' · ' + row.source);
+        touchSyncState(db, 'crm');
+        saveDb(db);
+        return sendJson(res, 201, { ok: true, lead: publicCrmLead(row) });
+      }
+
+      if (parts[1] === 'leads' && parts[2] === 'import' && parts.length === 3 && method === 'POST') {
+        if (!canWrite && !canAdmin) return sendJson(res, 403, { error: 'Your role cannot import CRM leads.' });
+        const body = await readBody(req);
+        const items = Array.isArray(body.leads) ? body.leads.slice(0, 200) : [];
+        if (!items.length) return sendJson(res, 400, { error: 'Provide at least one lead row to import.' });
+        const created = [];
+        const stamp = nowISO();
+        for (const item of items) {
+          const name = String(item.name || item.customer || '').trim().slice(0, 140);
+          const phone = String(item.phone || item.mobile || '').trim().slice(0, 40);
+          if (!name && !phone) continue;
+          const kw = Math.max(0, Number(item.capacityKw || item.kwp) || 0);
+          const bill = Math.max(0, Number(item.monthlyBill || item.bill) || 0);
+          const val = Math.max(0, Number(item.estimatedValue || item.value) || estimateSolarDealValue(kw, bill));
+          const leadCode = nextLocalCrmLeadCode(db);
+          let row = {
+            id: uid('ld'),
+            owner_id: user.id,
+            lead_code: leadCode,
+            name: name || ('Enquiry ' + leadCode),
+            company: String(item.company || '').trim().slice(0, 140),
+            phone,
+            whatsapp: String(item.whatsapp || phone).trim().slice(0, 40),
+            email: String(item.email || '').trim().slice(0, 140),
+            city: String(item.city || '').trim().slice(0, 80),
+            address: String(item.address || '').trim().slice(0, 240),
+            source: String(item.source || 'CSV Import').trim().slice(0, 60) || 'CSV Import',
+            campaign_id: String(item.campaignId || '').trim().slice(0, 80),
+            category: String(item.category || 'Residential').trim().slice(0, 50) || 'Residential',
+            capacity_kw: kw,
+            monthly_bill: bill,
+            estimated_value: val,
+            stage: CRM_STAGES.has(item.stage) ? item.stage : 'New',
+            priority: CRM_PRIORITIES.has(item.priority) ? item.priority : (bill >= 8000 || kw >= 10 ? 'Hot' : 'Warm'),
+            assigned_to: user.id,
+            assigned_name: user.name || '',
+            next_followup_at: '',
+            next_action: 'Imported lead qualification',
+            linked_proposal_id: '',
+            linked_amc_id: '',
+            lost_reason: '',
+            tags: [],
+            timeline: [{ id: uid('tl'), type: 'import', text: 'Imported via CSV batch', byName: user.name || 'Team', createdAt: stamp }],
+            created_by_name: user.name || '',
+            created_at: stamp,
+            updated_at: stamp
+          };
+          row = applyLocalCrmAutomations(db, row, 'lead.created');
+          db.crm_leads.unshift(row);
+          created.push(publicCrmLead(row));
+        }
+        touchSyncState(db, 'crm');
+        saveDb(db);
+        return sendJson(res, 201, { ok: true, imported: created.length, leads: created });
+      }
+
+      if (parts[1] === 'leads' && parts[2] && parts.length === 3 && (method === 'PUT' || method === 'DELETE')) {
+        const leadId = decodeURIComponent(parts[2]);
+        const idx = db.crm_leads.findIndex((r) => r && r.id === leadId && visibleLead(r));
+        if (idx < 0) return sendJson(res, 404, { error: 'Lead not found' });
+        const existing = db.crm_leads[idx];
+        if (method === 'DELETE') {
+          if (!canAdmin && !inScope(user.id, existing.owner_id)) {
+            return sendJson(res, 403, { error: 'Only admins or the lead creator can delete leads.' });
+          }
+          db.crm_leads.splice(idx, 1);
+          touchSyncState(db, 'crm');
+          saveDb(db);
+          return sendJson(res, 200, { ok: true, id: leadId });
+        }
+        if (!canWrite && !canAdmin) return sendJson(res, 403, { error: 'Your role cannot edit CRM leads.' });
+        const body = await readBody(req);
+        const stamp = nowISO();
+        const prevStage = existing.stage;
+        const nextStage = body.stage && CRM_STAGES.has(body.stage) ? body.stage : existing.stage;
+        const kw = body.capacityKw !== undefined ? Math.max(0, Number(body.capacityKw) || 0) : (Number(existing.capacity_kw) || 0);
+        const bill = body.monthlyBill !== undefined ? Math.max(0, Number(body.monthlyBill) || 0) : (Number(existing.monthly_bill) || 0);
+        const val = body.estimatedValue !== undefined
+          ? Math.max(0, Number(body.estimatedValue) || 0)
+          : ((Number(existing.estimated_value) || 0) || estimateSolarDealValue(kw, bill));
+        let assignedTo = body.assignedTo !== undefined ? String(body.assignedTo || '').trim() : (existing.assigned_to || '');
+        let assignedName = body.assignedName !== undefined ? String(body.assignedName || '').trim() : (existing.assigned_name || '');
+        if (body.assignedTo !== undefined && assignedTo && !body.assignedName) {
+          const uRow = (db.users || []).find((u) => u.id === assignedTo);
+          assignedName = (uRow && uRow.name) || '';
+        }
+        const tl = Array.isArray(existing.timeline) ? existing.timeline.slice() : [];
+        if (nextStage !== prevStage) {
+          tl.unshift({
+            id: uid('tl'),
+            type: 'stage',
+            text: 'Stage moved from ' + prevStage + ' to ' + nextStage,
+            byName: user.name || user.email || 'Team',
+            createdAt: stamp
+          });
+        }
+        if (body.timelineEntry && typeof body.timelineEntry === 'object' && String(body.timelineEntry.text || '').trim()) {
+          tl.unshift({
+            id: uid('tl'),
+            type: String(body.timelineEntry.type || 'note').slice(0, 24),
+            text: String(body.timelineEntry.text).trim().slice(0, 600),
+            byName: user.name || user.email || 'Team',
+            createdAt: stamp
+          });
+        }
+        let updated = {
+          ...existing,
+          name: body.name !== undefined ? String(body.name || '').trim().slice(0, 140) || existing.name : existing.name,
+          company: body.company !== undefined ? String(body.company || '').trim().slice(0, 140) : existing.company,
+          phone: body.phone !== undefined ? String(body.phone || '').trim().slice(0, 40) : existing.phone,
+          whatsapp: body.whatsapp !== undefined ? String(body.whatsapp || '').trim().slice(0, 40) : existing.whatsapp,
+          email: body.email !== undefined ? String(body.email || '').trim().slice(0, 140) : existing.email,
+          city: body.city !== undefined ? String(body.city || '').trim().slice(0, 80) : existing.city,
+          address: body.address !== undefined ? String(body.address || '').trim().slice(0, 240) : existing.address,
+          source: body.source !== undefined ? (String(body.source || '').trim().slice(0, 60) || existing.source) : existing.source,
+          campaign_id: body.campaignId !== undefined ? String(body.campaignId || '').trim().slice(0, 80) : existing.campaign_id,
+          category: body.category !== undefined ? (String(body.category || '').trim().slice(0, 50) || existing.category) : existing.category,
+          capacity_kw: kw,
+          monthly_bill: bill,
+          estimated_value: val,
+          stage: nextStage,
+          priority: body.priority && CRM_PRIORITIES.has(body.priority) ? body.priority : existing.priority,
+          assigned_to: assignedTo,
+          assigned_name: assignedName,
+          next_followup_at: body.nextFollowupAt !== undefined ? String(body.nextFollowupAt || '').trim().slice(0, 40) : existing.next_followup_at,
+          next_action: body.nextAction !== undefined ? String(body.nextAction || '').trim().slice(0, 200) : existing.next_action,
+          linked_proposal_id: body.linkedProposalId !== undefined ? String(body.linkedProposalId || '').trim().slice(0, 80) : existing.linked_proposal_id,
+          linked_amc_id: body.linkedAmcId !== undefined ? String(body.linkedAmcId || '').trim().slice(0, 80) : existing.linked_amc_id,
+          lost_reason: body.lostReason !== undefined ? String(body.lostReason || '').trim().slice(0, 200) : existing.lost_reason,
+          tags: Array.isArray(body.tags) ? body.tags.slice(0, 12) : (existing.tags || []),
+          timeline: tl.slice(0, 120),
+          updated_at: stamp
+        };
+        if (nextStage !== prevStage) {
+          updated = applyLocalCrmAutomations(db, updated, 'lead.stage_changed');
+        }
+        db.crm_leads[idx] = updated;
+        touchSyncState(db, 'crm');
+        saveDb(db);
+        return sendJson(res, 200, { ok: true, lead: publicCrmLead(updated) });
+      }
+
+      if (parts[1] === 'campaigns' && parts.length === 2 && method === 'POST') {
+        if (!canWrite && !canAdmin) return sendJson(res, 403, { error: 'Your role cannot create campaigns.' });
+        const body = await readBody(req);
+        const name = String(body.name || '').trim().slice(0, 140);
+        if (!name) return sendJson(res, 400, { error: 'Campaign name is required.' });
+        const stamp = nowISO();
+        const row = {
+          id: uid('cmp'),
+          owner_id: user.id,
+          name,
+          channel: String(body.channel || 'Facebook Ads').trim().slice(0, 60) || 'Facebook Ads',
+          status: CRM_CAMPAIGN_STATUSES.has(body.status) ? body.status : 'Active',
+          objective: String(body.objective || 'Lead Generation').trim().slice(0, 80),
+          budget: Math.max(0, Number(body.budget) || 0),
+          spend: Math.max(0, Number(body.spend) || 0),
+          impressions: Math.max(0, Math.round(Number(body.impressions) || 0)),
+          clicks: Math.max(0, Math.round(Number(body.clicks) || 0)),
+          start_date: String(body.startDate || '').trim().slice(0, 20),
+          end_date: String(body.endDate || '').trim().slice(0, 20),
+          utm_source: String(body.utmSource || '').trim().slice(0, 60),
+          utm_medium: String(body.utmMedium || 'cpc').trim().slice(0, 60),
+          utm_campaign: String(body.utmCampaign || '').trim().slice(0, 100),
+          landing_url: String(body.landingUrl || '').trim().slice(0, 300),
+          notes: String(body.notes || '').trim().slice(0, 400),
+          owner_name: user.name || user.email || '',
+          created_at: stamp,
+          updated_at: stamp
+        };
+        db.crm_campaigns.unshift(row);
+        touchSyncState(db, 'crm');
+        saveDb(db);
+        return sendJson(res, 201, { ok: true, campaign: publicCrmCampaign(row) });
+      }
+
+      if (parts[1] === 'campaigns' && parts[2] && parts.length === 3 && (method === 'PUT' || method === 'DELETE')) {
+        if (!canWrite && !canAdmin) return sendJson(res, 403, { error: 'Your role cannot modify campaigns.' });
+        const campId = decodeURIComponent(parts[2]);
+        const idx = db.crm_campaigns.findIndex((c) => c && c.id === campId);
+        if (idx < 0) return sendJson(res, 404, { error: 'Campaign not found' });
+        if (method === 'DELETE') {
+          db.crm_campaigns.splice(idx, 1);
+          touchSyncState(db, 'crm');
+          saveDb(db);
+          return sendJson(res, 200, { ok: true, id: campId });
+        }
+        const existing = db.crm_campaigns[idx];
+        const body = await readBody(req);
+        const updated = {
+          ...existing,
+          name: body.name !== undefined ? (String(body.name || '').trim().slice(0, 140) || existing.name) : existing.name,
+          channel: body.channel !== undefined ? (String(body.channel || '').trim().slice(0, 60) || existing.channel) : existing.channel,
+          status: body.status && CRM_CAMPAIGN_STATUSES.has(body.status) ? body.status : existing.status,
+          objective: body.objective !== undefined ? String(body.objective || '').trim().slice(0, 80) : existing.objective,
+          budget: body.budget !== undefined ? Math.max(0, Number(body.budget) || 0) : existing.budget,
+          spend: body.spend !== undefined ? Math.max(0, Number(body.spend) || 0) : existing.spend,
+          impressions: body.impressions !== undefined ? Math.max(0, Math.round(Number(body.impressions) || 0)) : existing.impressions,
+          clicks: body.clicks !== undefined ? Math.max(0, Math.round(Number(body.clicks) || 0)) : existing.clicks,
+          start_date: body.startDate !== undefined ? String(body.startDate || '').trim().slice(0, 20) : existing.start_date,
+          end_date: body.endDate !== undefined ? String(body.endDate || '').trim().slice(0, 20) : existing.end_date,
+          utm_source: body.utmSource !== undefined ? String(body.utmSource || '').trim().slice(0, 60) : existing.utm_source,
+          utm_medium: body.utmMedium !== undefined ? String(body.utmMedium || '').trim().slice(0, 60) : existing.utm_medium,
+          utm_campaign: body.utmCampaign !== undefined ? String(body.utmCampaign || '').trim().slice(0, 100) : existing.utm_campaign,
+          landing_url: body.landingUrl !== undefined ? String(body.landingUrl || '').trim().slice(0, 300) : existing.landing_url,
+          notes: body.notes !== undefined ? String(body.notes || '').trim().slice(0, 400) : existing.notes,
+          updated_at: nowISO()
+        };
+        db.crm_campaigns[idx] = updated;
+        touchSyncState(db, 'crm');
+        saveDb(db);
+        return sendJson(res, 200, { ok: true, campaign: publicCrmCampaign(updated) });
+      }
+
+      if (parts[1] === 'automations' && parts.length === 2 && method === 'POST') {
+        if (!canWrite && !canAdmin) return sendJson(res, 403, { error: 'Your role cannot create automations.' });
+        const body = await readBody(req);
+        const name = String(body.name || '').trim().slice(0, 140);
+        if (!name) return sendJson(res, 400, { error: 'Automation rule name is required.' });
+        const stamp = nowISO();
+        const row = {
+          id: uid('cauto'),
+          name,
+          trigger_event: String(body.triggerEvent || 'lead.created').trim().slice(0, 40),
+          condition_source: String(body.conditionSource || 'All').trim().slice(0, 100),
+          condition_category: String(body.conditionCategory || 'All').trim().slice(0, 50),
+          min_bill: Math.max(0, Number(body.minBill) || 0),
+          action_type: String(body.actionType || 'set_followup_hours').trim().slice(0, 40),
+          action_value: String(body.actionValue || '4').trim().slice(0, 240),
+          action_owner_id: String(body.actionOwnerId || '').trim().slice(0, 80),
+          action_owner_name: String(body.actionOwnerName || '').trim().slice(0, 120),
+          enabled: body.enabled === false ? 0 : 1,
+          runs_count: 0,
+          last_run_at: '',
+          created_at: stamp,
+          updated_at: stamp
+        };
+        db.crm_automations.push(row);
+        touchSyncState(db, 'crm');
+        saveDb(db);
+        return sendJson(res, 201, { ok: true, automation: publicCrmAutomation(row) });
+      }
+
+      if (parts[1] === 'automations' && parts[2] && parts.length === 3 && (method === 'PUT' || method === 'DELETE')) {
+        if (!canWrite && !canAdmin) return sendJson(res, 403, { error: 'Your role cannot modify automations.' });
+        const autoId = decodeURIComponent(parts[2]);
+        const idx = db.crm_automations.findIndex((a) => a && a.id === autoId);
+        if (idx < 0) return sendJson(res, 404, { error: 'Automation rule not found' });
+        if (method === 'DELETE') {
+          db.crm_automations.splice(idx, 1);
+          touchSyncState(db, 'crm');
+          saveDb(db);
+          return sendJson(res, 200, { ok: true, id: autoId });
+        }
+        const existing = db.crm_automations[idx];
+        const body = await readBody(req);
+        const updated = {
+          ...existing,
+          name: body.name !== undefined ? (String(body.name || '').trim().slice(0, 140) || existing.name) : existing.name,
+          trigger_event: body.triggerEvent !== undefined ? String(body.triggerEvent || '').trim().slice(0, 40) : existing.trigger_event,
+          condition_source: body.conditionSource !== undefined ? String(body.conditionSource || 'All').trim().slice(0, 100) : existing.condition_source,
+          condition_category: body.conditionCategory !== undefined ? String(body.conditionCategory || 'All').trim().slice(0, 50) : existing.condition_category,
+          min_bill: body.minBill !== undefined ? Math.max(0, Number(body.minBill) || 0) : existing.min_bill,
+          action_type: body.actionType !== undefined ? String(body.actionType || '').trim().slice(0, 40) : existing.action_type,
+          action_value: body.actionValue !== undefined ? String(body.actionValue || '').trim().slice(0, 240) : existing.action_value,
+          action_owner_id: body.actionOwnerId !== undefined ? String(body.actionOwnerId || '').trim().slice(0, 80) : existing.action_owner_id,
+          action_owner_name: body.actionOwnerName !== undefined ? String(body.actionOwnerName || '').trim().slice(0, 120) : existing.action_owner_name,
+          enabled: body.enabled !== undefined ? (body.enabled ? 1 : 0) : existing.enabled,
+          updated_at: nowISO()
+        };
+        db.crm_automations[idx] = updated;
+        touchSyncState(db, 'crm');
+        saveDb(db);
+        return sendJson(res, 200, { ok: true, automation: publicCrmAutomation(updated) });
+      }
+
+      if (parts[1] === 'targets' && parts.length === 2 && method === 'PUT') {
+        if (!canAdmin && !canWrite) return sendJson(res, 403, { error: 'Insufficient access' });
+        const body = await readBody(req);
+        if (body.rotateIntakeKey && canAdmin) {
+          db.crm_meta.intakeKey = 'ktm_in_' + uid('').replace(/[^a-zA-Z0-9]/g, '') + uid('').replace(/[^a-zA-Z0-9]/g, '');
+          touchSyncState(db, 'crm');
+          saveDb(db);
+          return sendJson(res, 200, { ok: true, intakeKey: db.crm_meta.intakeKey });
+        }
+        const cur = db.crm_meta.targets || {};
+        db.crm_meta.targets = {
+          monthlyRevenueTarget: body.monthlyRevenueTarget !== undefined ? Math.max(0, Number(body.monthlyRevenueTarget) || 0) : (cur.monthlyRevenueTarget || 2500000),
+          monthlyKwTarget: body.monthlyKwTarget !== undefined ? Math.max(0, Number(body.monthlyKwTarget) || 0) : (cur.monthlyKwTarget || 45),
+          monthlyDealsTarget: body.monthlyDealsTarget !== undefined ? Math.max(0, Number(body.monthlyDealsTarget) || 0) : (cur.monthlyDealsTarget || 8),
+          memberTargets: body.memberTargets && typeof body.memberTargets === 'object' ? body.memberTargets : (cur.memberTargets || {})
+        };
+        touchSyncState(db, 'crm');
+        saveDb(db);
+        return sendJson(res, 200, { ok: true, targets: db.crm_meta.targets });
+      }
     }
 
     /* ---- Activity Log (GET /api/activity?limit=... or /api/admin/activity) ---- */
