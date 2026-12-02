@@ -459,7 +459,7 @@ async function runBrowserSuite(origin) {
 
     const logoBox = await page.locator('.sidebar .ktm-brand-logo').boundingBox();
     check('Compact brand logo ~108x64', Math.round(logoBox.width) === 108 && Math.round(logoBox.height) === 64, `${logoBox.width}x${logoBox.height}`);
-    check('Top-right #btnLogout is visible inside .gright', await page.locator('.gright #btnLogout').isVisible());
+    check('Top-right #btnUserChip avatar is visible inside .gright (avatar-only)', await page.locator('.gright #btnUserChip #userAv').isVisible() && await page.locator('.gright #userAccountMenu').isHidden());
 
     // Quotations sub-tabs behavior
     check('#quotationsSubtabs hidden on Overview', await page.locator('#quotationsSubtabs').isHidden());
@@ -788,8 +788,10 @@ async function runBrowserSuite(origin) {
     check('Mobile 390x844 AMC panel zero horizontal overflow', !(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)));
     await snap(page, 'mobile-amc-390.png');
 
-    // Top-right Logout
+    // Top-right Avatar Menu -> Logout
     await page.setViewportSize({ width: 1440, height: 900 });
+    await page.click('.gright #btnUserChip');
+    await page.waitForSelector('.gright #userAccountMenu:not([hidden])');
     await page.click('.gright #btnLogout');
     await page.waitForURL('**/index.html');
     check('Top-right #btnLogout signs out and redirects to index.html', page.url().includes('index.html'));

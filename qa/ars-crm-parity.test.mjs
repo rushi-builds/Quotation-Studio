@@ -408,8 +408,10 @@ test('Local Server parity + Real Chromium UI ARS-CRM workflows', async () => {
       await page.waitForURL(/dashboard\.html/);
       await page.waitForSelector('#userAv', { state: 'visible' });
 
-      // Open Settings -> Profile and upload an image through the 176x176 Cropper Modal
+      // Open Account avatar menu -> Profile & Settings and upload an image through the 176x176 Cropper Modal
       await page.click('#btnUserChip');
+      await page.waitForSelector('#userAccountMenu:not([hidden])');
+      await page.click('#userMenuSettings');
       await page.waitForSelector('#profilePhotoInput', { state: 'attached' });
       const pngBytes = Buffer.from(
         'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEklEQVR42mP8z8BQzwAEjFAMAA7AAv9h4U6zAAAAAElFTkSuQmCC',
@@ -447,6 +449,8 @@ test('Local Server parity + Real Chromium UI ARS-CRM workflows', async () => {
       await mPage.waitForURL(/dashboard\.html/);
       await mPage.waitForSelector('#btnUserChip');
       await mPage.click('#btnUserChip');
+      await mPage.waitForSelector('#userAccountMenu:not([hidden])');
+      await mPage.click('#userMenuSettings');
       await mPage.waitForSelector('#profileAccessCard');
 
       // Member pauses work mail & submits access request for allProposals
