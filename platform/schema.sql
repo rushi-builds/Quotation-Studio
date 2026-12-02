@@ -600,5 +600,93 @@ CREATE TABLE IF NOT EXISTS crm_automations (
   updated_at         TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS fin_invoices (
+  id                 TEXT PRIMARY KEY,
+  owner_id           TEXT NOT NULL,
+  invoice_no         TEXT NOT NULL DEFAULT '',
+  doc_type           TEXT NOT NULL DEFAULT 'Tax Invoice',
+  status             TEXT NOT NULL DEFAULT 'Pending',
+  issue_date         TEXT NOT NULL DEFAULT '',
+  due_date           TEXT NOT NULL DEFAULT '',
+  customer_name      TEXT NOT NULL DEFAULT '',
+  company            TEXT NOT NULL DEFAULT '',
+  customer_gstin     TEXT NOT NULL DEFAULT '',
+  phone              TEXT NOT NULL DEFAULT '',
+  email              TEXT NOT NULL DEFAULT '',
+  billing_address    TEXT NOT NULL DEFAULT '',
+  site_address       TEXT NOT NULL DEFAULT '',
+  place_of_supply    TEXT NOT NULL DEFAULT '27 - Maharashtra',
+  supply_type        TEXT NOT NULL DEFAULT 'INTRA',
+  capacity_kw        REAL NOT NULL DEFAULT 0,
+  gst_preset         TEXT NOT NULL DEFAULT 'solar_composite_8_9',
+  items_json         TEXT NOT NULL DEFAULT '[]',
+  milestones_json    TEXT NOT NULL DEFAULT '[]',
+  subtotal           REAL NOT NULL DEFAULT 0,
+  discount_total     REAL NOT NULL DEFAULT 0,
+  taxable_value      REAL NOT NULL DEFAULT 0,
+  cgst_total         REAL NOT NULL DEFAULT 0,
+  sgst_total         REAL NOT NULL DEFAULT 0,
+  igst_total         REAL NOT NULL DEFAULT 0,
+  tax_total          REAL NOT NULL DEFAULT 0,
+  round_off          REAL NOT NULL DEFAULT 0,
+  grand_total        REAL NOT NULL DEFAULT 0,
+  amount_paid        REAL NOT NULL DEFAULT 0,
+  balance_due        REAL NOT NULL DEFAULT 0,
+  linked_proposal_id TEXT NOT NULL DEFAULT '',
+  linked_lead_id     TEXT NOT NULL DEFAULT '',
+  linked_amc_id      TEXT NOT NULL DEFAULT '',
+  notes              TEXT NOT NULL DEFAULT '',
+  terms              TEXT NOT NULL DEFAULT '',
+  created_by_name    TEXT NOT NULL DEFAULT '',
+  created_at         TEXT NOT NULL,
+  updated_at         TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_fin_invoices_owner ON fin_invoices(owner_id);
+CREATE INDEX IF NOT EXISTS idx_fin_invoices_status ON fin_invoices(status);
+CREATE INDEX IF NOT EXISTS idx_fin_invoices_date ON fin_invoices(issue_date);
+
+CREATE TABLE IF NOT EXISTS fin_payments (
+  id               TEXT PRIMARY KEY,
+  owner_id         TEXT NOT NULL,
+  receipt_no       TEXT NOT NULL DEFAULT '',
+  invoice_id       TEXT NOT NULL DEFAULT '',
+  invoice_no       TEXT NOT NULL DEFAULT '',
+  customer_name    TEXT NOT NULL DEFAULT '',
+  payment_date     TEXT NOT NULL DEFAULT '',
+  amount           REAL NOT NULL DEFAULT 0,
+  mode             TEXT NOT NULL DEFAULT 'UPI',
+  reference_utr    TEXT NOT NULL DEFAULT '',
+  milestone_label  TEXT NOT NULL DEFAULT '',
+  bank_account     TEXT NOT NULL DEFAULT '',
+  notes            TEXT NOT NULL DEFAULT '',
+  recorded_by_name TEXT NOT NULL DEFAULT '',
+  created_at       TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_fin_payments_invoice ON fin_payments(invoice_id);
+CREATE INDEX IF NOT EXISTS idx_fin_payments_date ON fin_payments(payment_date);
+
+CREATE TABLE IF NOT EXISTS fin_expenses (
+  id             TEXT PRIMARY KEY,
+  owner_id       TEXT NOT NULL,
+  expense_code   TEXT NOT NULL DEFAULT '',
+  expense_date   TEXT NOT NULL DEFAULT '',
+  category       TEXT NOT NULL DEFAULT 'Solar Modules',
+  vendor_name    TEXT NOT NULL DEFAULT '',
+  vendor_gstin   TEXT NOT NULL DEFAULT '',
+  bill_no        TEXT NOT NULL DEFAULT '',
+  project_ref    TEXT NOT NULL DEFAULT '',
+  taxable_amount REAL NOT NULL DEFAULT 0,
+  gst_rate       REAL NOT NULL DEFAULT 18,
+  itc_gst_amount REAL NOT NULL DEFAULT 0,
+  total_amount   REAL NOT NULL DEFAULT 0,
+  payment_mode   TEXT NOT NULL DEFAULT 'NEFT / RTGS',
+  status         TEXT NOT NULL DEFAULT 'Paid',
+  notes          TEXT NOT NULL DEFAULT '',
+  created_at     TEXT NOT NULL,
+  updated_at     TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_fin_expenses_date ON fin_expenses(expense_date);
+
+
 
 

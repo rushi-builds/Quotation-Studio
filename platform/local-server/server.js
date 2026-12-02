@@ -2166,6 +2166,7 @@ const ARS_CUSTOM_GATES = new Set([
   'panel:proposals',
   'panel:amc',
   'panel:sales',
+  'panel:finance',
   'panel:reports',
   'panel:gallery',
   'action:amcExcelSync',
@@ -2591,6 +2592,230 @@ function ensureCrmStore(db) {
       db.crm_meta.channelConfigs[k] = Object.assign({}, chDefaults[k], db.crm_meta.channelConfigs[k] || {});
     }
   }
+}
+
+/* ---- Local Finance, GST Billing, Payment Milestones & Vendor ITC Helpers ---- */
+const FIN_DEFAULT_PROFILE = {
+  companyName: 'KTM Energy Experts',
+  tagline: 'Solar EPC · Design · Engineering · Procurement · Commissioning & O&M',
+  gstin: '',
+  pan: '',
+  stateCode: '27 - Maharashtra',
+  address: 'Pune, Maharashtra, India',
+  phone: '+91 98220 00000',
+  email: 'enquiry@ktmenergyexperts.com',
+  website: 'www.ktmenergyexperts.com',
+  bankName: '',
+  accountName: 'KTM Energy Experts',
+  accountNo: '',
+  ifsc: '',
+  branch: '',
+  upiId: '',
+  invoicePrefix: 'KTM/26-27',
+  defaultTerms: '1. Goods once sold will not be taken back.\n2. Solar PV Modules & Inverters carry manufacturer warranty as per datasheet.\n3. Payment as per agreed Solar EPC milestones.\n4. Subject to Pune, Maharashtra jurisdiction.'
+};
+function ensureFinanceStore(db) {
+  if (!Array.isArray(db.fin_invoices)) db.fin_invoices = [];
+  if (!Array.isArray(db.fin_payments)) db.fin_payments = [];
+  if (!Array.isArray(db.fin_expenses)) db.fin_expenses = [];
+  if (!db.fin_meta || typeof db.fin_meta !== 'object') db.fin_meta = {};
+  db.fin_meta.profile = Object.assign({}, FIN_DEFAULT_PROFILE, db.fin_meta.profile || {});
+}
+function computeFinanceInvoiceMath(rawItems, supplyType) {
+  const isInter = String(supplyType || 'INTRA').toUpperCase() === 'INTER';
+  const items = (Array.isArray(rawItems) ? rawItems : []).slice(0, 40).map((it, idx) => {
+    const qty = Math.max(0, Number(it && it.qty) || 0) || 1;
+    const rate = Math.max(0, Number(it && it.rate) || 0);
+    const discount = Math.max(0, Number(it && it.discount) || 0);
+    const gross = +(qty * rate).toFixed(2);
+    const taxableValue = +Math.max(0, gross - discount).toFixed(2);
+    const gstRate = Math.max(0, Math.min(28, Number(it && it.gstRate !== undefined ? it.gstRate : 5)));
+    const taxAmt = +((taxableValue * gstRate) / 100).toFixed(2);
+    const cgst = isInter ? 0 : +(taxAmt / 2).toFixed(2);
+    const sgst = isInter ? 0 : +(taxAmt - cgst).toFixed(2);
+    const igst = isInter ? taxAmt : 0;
+    const total = +(taxableValue + cgst + sgst + igst).toFixed(2);
+    return {
+      lineNo: idx + 1,
+      description: String((it && it.description) || 'Solar PV Power System').trim().slice(0, 260),
+      hsnSac: String((it && (it.hsnSac || it.hsn)) || '85414300').trim().slice(0, 24),
+      hsn: String((it && (it.hsnSac || it.hsn)) || '85414300').trim().slice(0, 24),
+      qty,
+      unit: String((it && it.unit) || 'Set').trim().slice(0, 20),
+      rate,
+      discount,
+      taxableValue,
+      gstRate,
+      cgst,
+      sgst,
+      igst,
+      total
+    };
+  });
+  const subtotal = +items.reduce((s, i) => s + i.qty * i.rate, 0).toFixed(2);
+  const discountTotal = +items.reduce((s, i) => s + i.discount, 0).toFixed(2);
+  const taxableValue = +items.reduce((s, i) => s + i.taxableValue, 0).toFixed(2);
+  const cgstTotal = +items.reduce((s, i) => s + i.cgst, 0).toFixed(2);
+  const sgstTotal = +items.reduce((s, i) => s + i.sgst, 0).toFixed(2);
+  const igstTotal = +items.reduce((s, i) => s + i.igst, 0).toFixed(2);
+  const taxTotal = +(cgstTotal + sgstTotal + igstTotal).toFixed(2);
+  const exactTotal = +(taxableValue + taxTotal).toFixed(2);
+  const grandTotal = Math.round(exactTotal);
+  const roundOff = +(grandTotal - exactTotal).toFixed(2);
+  return { items, subtotal, discountTotal, taxableValue, cgstTotal, sgstTotal, igstTotal, taxTotal, roundOff, grandTotal };
+}
+function normalizeFinMilestones(rawMilestones, grandTotal, amountPaid) {
+  const list = Array.isArray(rawMilestones) && rawMilestones.length ? rawMilestones : [
+    { stage: '1. Booking Advance', percent: 20 },
+    { stage: '2. Solar Modules & Inverter Dispatch', percent: 50 },
+    { stage: '3. Installation & MSEDCL Net-Metering', percent: 20 },
+    { stage: '4. Commissioning & Handover', percent: 10 }
+  ];
+  let remPaid = Math.max(0, Number(amountPaid) || 0);
+  return list.slice(0, 10).map((m) => {
+    const pct = Math.max(0, Math.min(100, Number(m && m.percent) || 0));
+    const amt = m && m.amount !== undefined && !pct ? Math.max(0, Number(m.amount) || 0) : Math.round((grandTotal * pct) / 100);
+    const covered = Math.min(amt, remPaid);
+    remPaid = Math.max(0, +(remPaid - covered).toFixed(2));
+    const status = amt > 0 && covered >= amt - 0.5 ? 'Paid' : (covered > 0 ? 'Partial' : 'Pending');
+    return {
+      stage: String((m && m.stage) || 'Milestone').trim().slice(0, 90),
+      percent: pct,
+      amount: amt,
+      paidAmount: +covered.toFixed(2),
+      status,
+      dueDate: String((m && m.dueDate) || '').trim().slice(0, 20)
+    };
+  });
+}
+function computeFinInvoiceStatus(docType, grandTotal, amountPaid, dueDate, requestedStatus) {
+  if (requestedStatus === 'Cancelled') return 'Cancelled';
+  if (requestedStatus === 'Draft') return 'Draft';
+  if (docType === 'Proforma Invoice' && (!amountPaid || amountPaid <= 0)) return 'Proforma';
+  if (grandTotal > 0 && amountPaid >= grandTotal - 0.5) return 'Paid';
+  const today = new Date().toISOString().slice(0, 10);
+  if (amountPaid > 0 && amountPaid < grandTotal) {
+    return (dueDate && dueDate < today) ? 'Overdue' : 'Partially Paid';
+  }
+  if (dueDate && dueDate < today && grandTotal > 0) return 'Overdue';
+  return 'Pending';
+}
+function publicFinInvoice(r) {
+  if (!r) return null;
+  const grandTotal = Number(r.grand_total) || 0;
+  const amountPaid = Number(r.amount_paid) || 0;
+  const balanceDue = Math.max(0, +(grandTotal - amountPaid).toFixed(2));
+  const rawItems = Array.isArray(r.items) ? r.items : [];
+  const rawMs = Array.isArray(r.milestones) ? r.milestones : [];
+  const status = computeFinInvoiceStatus(r.doc_type, grandTotal, amountPaid, r.due_date, r.status);
+  return {
+    id: r.id,
+    ownerId: r.owner_id || '',
+    invoiceNo: r.invoice_no || '',
+    docType: r.doc_type || 'Tax Invoice',
+    status,
+    issueDate: r.issue_date || '',
+    dueDate: r.due_date || '',
+    customerName: r.customer_name || '',
+    company: r.company || '',
+    customerGstin: r.customer_gstin || '',
+    phone: r.phone || '',
+    email: r.email || '',
+    billingAddress: r.billing_address || '',
+    siteAddress: r.site_address || '',
+    placeOfSupply: r.place_of_supply || '27 - Maharashtra',
+    supplyType: r.supply_type || 'INTRA',
+    capacityKw: Number(r.capacity_kw) || 0,
+    gstPreset: r.gst_preset || 'solar_composite_8_9',
+    items: rawItems,
+    milestones: normalizeFinMilestones(rawMs, grandTotal, amountPaid),
+    subtotal: Number(r.subtotal) || 0,
+    discountTotal: Number(r.discount_total) || 0,
+    taxableValue: Number(r.taxable_value) || 0,
+    cgstTotal: Number(r.cgst_total) || 0,
+    sgstTotal: Number(r.sgst_total) || 0,
+    igstTotal: Number(r.igst_total) || 0,
+    taxTotal: Number(r.tax_total) || 0,
+    roundOff: Number(r.round_off) || 0,
+    grandTotal,
+    amountPaid,
+    balanceDue,
+    linkedProposalId: r.linked_proposal_id || '',
+    linkedLeadId: r.linked_lead_id || '',
+    linkedAmcId: r.linked_amc_id || '',
+    notes: r.notes || '',
+    terms: r.terms || '',
+    createdByName: r.created_by_name || '',
+    createdAt: r.created_at || '',
+    updatedAt: r.updated_at || ''
+  };
+}
+function publicFinPayment(r) {
+  if (!r) return null;
+  return {
+    id: r.id,
+    ownerId: r.owner_id || '',
+    receiptNo: r.receipt_no || '',
+    invoiceId: r.invoice_id || '',
+    invoiceNo: r.invoice_no || '',
+    customerName: r.customer_name || '',
+    paymentDate: r.payment_date || '',
+    amount: Number(r.amount) || 0,
+    mode: r.mode || 'UPI',
+    referenceUtr: r.reference_utr || '',
+    milestoneLabel: r.milestone_label || '',
+    bankAccount: r.bank_account || '',
+    notes: r.notes || '',
+    recordedByName: r.recorded_by_name || '',
+    createdAt: r.created_at || ''
+  };
+}
+function publicFinExpense(r) {
+  if (!r) return null;
+  return {
+    id: r.id,
+    ownerId: r.owner_id || '',
+    expenseCode: r.expense_code || '',
+    expenseDate: r.expense_date || '',
+    category: r.category || 'Solar Modules',
+    vendorName: r.vendor_name || '',
+    vendorGstin: r.vendor_gstin || '',
+    billNo: r.bill_no || '',
+    projectRef: r.project_ref || '',
+    taxableAmount: Number(r.taxable_amount) || 0,
+    gstRate: Number(r.gst_rate) || 0,
+    itcGstAmount: Number(r.itc_gst_amount) || 0,
+    totalAmount: Number(r.total_amount) || 0,
+    paymentMode: r.payment_mode || 'NEFT / RTGS',
+    status: r.status || 'Paid',
+    notes: r.notes || '',
+    createdAt: r.created_at || '',
+    updatedAt: r.updated_at || ''
+  };
+}
+function nextLocalFinDocNo(list, prefix, tag, col) {
+  let n = (Array.isArray(list) ? list.length : 0) + 1;
+  while (n < 99999) {
+    const code = `${prefix}/${tag}-${String(n).padStart(3, '0')}`;
+    if (!list.some((r) => r && r[col] === code)) return code;
+    n += 1;
+  }
+  return `${prefix}/${tag}-${Date.now().toString().slice(-5)}`;
+}
+function recalcLocalInvoicePayments(db, invoiceId) {
+  const inv = db.fin_invoices.find((r) => r && r.id === invoiceId);
+  if (!inv) return null;
+  const paid = +db.fin_payments
+    .filter((p) => p && p.invoice_id === invoiceId)
+    .reduce((s, p) => s + (Number(p.amount) || 0), 0)
+    .toFixed(2);
+  const grand = Number(inv.grand_total) || 0;
+  inv.amount_paid = Math.max(0, paid);
+  inv.balance_due = Math.max(0, +(grand - inv.amount_paid).toFixed(2));
+  inv.status = computeFinInvoiceStatus(inv.doc_type, grand, inv.amount_paid, inv.due_date, inv.status === 'Cancelled' ? 'Cancelled' : '');
+  inv.milestones = normalizeFinMilestones(inv.milestones, grand, inv.amount_paid);
+  inv.updated_at = nowISO();
+  return inv;
 }
 function maskLocalSecret(val) {
   const s = String(val || '').trim();
@@ -3254,6 +3479,7 @@ const DASHBOARD_CLEAN_PATHS = new Set([
   '/proposals', '/quotations', '/quotes',
   '/amc',
   '/sales', '/growth', '/pulse',
+  '/finance', '/billing', '/invoices',
   '/tasks', '/followups',
   '/activity', '/feedback',
   '/send', '/publish',
@@ -4483,6 +4709,9 @@ async function handleApi(req, res, url) {
       }
       if (parts[0] === 'crm' && !(parts[1] === 'connections' && method === 'GET') && !checkArsCustomGate(arsResolved, 'panel:sales', true)) {
         return sendJson(res, 403, { error: 'Sales & CRM access is restricted for your account by Access Control.' });
+      }
+      if (parts[0] === 'finance' && !checkArsCustomGate(arsResolved, 'panel:finance', true)) {
+        return sendJson(res, 403, { error: 'Finance & Billing access is restricted for your account by Access Control.' });
       }
       if (parts[0] === 'gallery' && method !== 'GET' && !checkArsCustomGate(arsResolved, 'panel:gallery', true)) {
         return sendJson(res, 403, { error: 'Gallery management is restricted for your account by Access Control.' });
@@ -8283,6 +8512,313 @@ async function handleApi(req, res, url) {
         touchSyncState(db, 'crm');
         saveDb(db);
         return sendJson(res, 200, { ok: true, targets: db.crm_meta.targets });
+      }
+    }
+
+    /* ---- Finance, GST Billing, Payment Milestones & Vendor ITC ---- */
+    if (parts[0] === 'finance') {
+      ensureFinanceStore(db);
+      const canFinWrite = userPerms.quotationsWrite || requireRole(user, 'owner');
+      const canFinAdmin = requireRole(user, 'owner') || canManageTeam(user, arsRules);
+      const visibleFin = (r) => inScope(scope, r);
+
+      if (parts[1] === 'bootstrap' && parts.length === 2 && method === 'GET') {
+        const invoices = db.fin_invoices.filter((r) => r && visibleFin(r)).map(publicFinInvoice);
+        const payments = db.fin_payments.filter((r) => r && visibleFin(r)).map(publicFinPayment);
+        const expenses = db.fin_expenses.filter((r) => r && visibleFin(r)).map(publicFinExpense);
+        return sendJson(res, 200, {
+          ok: true,
+          canManage: !!canFinAdmin,
+          profile: db.fin_meta.profile,
+          invoices,
+          payments,
+          expenses
+        });
+      }
+
+      if (parts[1] === 'profile' && parts.length === 2 && method === 'PUT') {
+        if (!canFinAdmin && !canFinWrite) return sendJson(res, 403, { error: 'Insufficient permissions to update billing profile.' });
+        const body = await readBody(req);
+        const cur = db.fin_meta.profile;
+        const str = (v, fb, max = 180) => (v !== undefined ? String(v || '').trim().slice(0, max) : fb);
+        db.fin_meta.profile = {
+          companyName: str(body.companyName, cur.companyName, 140) || 'KTM Energy Experts',
+          tagline: str(body.tagline, cur.tagline, 200),
+          gstin: str(body.gstin, cur.gstin, 20).toUpperCase(),
+          pan: str(body.pan, cur.pan, 16).toUpperCase(),
+          stateCode: str(body.stateCode, cur.stateCode, 50) || '27 - Maharashtra',
+          address: str(body.address, cur.address, 300),
+          phone: str(body.phone, cur.phone, 40),
+          email: str(body.email, cur.email, 120),
+          website: str(body.website, cur.website, 120),
+          bankName: str(body.bankName, cur.bankName, 120),
+          accountName: str(body.accountName, cur.accountName, 120),
+          accountNo: str(body.accountNo, cur.accountNo, 40),
+          ifsc: str(body.ifsc, cur.ifsc, 20).toUpperCase(),
+          branch: str(body.branch, cur.branch, 120),
+          upiId: str(body.upiId, cur.upiId, 100),
+          invoicePrefix: str(body.invoicePrefix, cur.invoicePrefix, 24) || 'KTM/26-27',
+          defaultTerms: str(body.defaultTerms, cur.defaultTerms, 1200)
+        };
+        touchSyncState(db, 'finance');
+        saveDb(db);
+        return sendJson(res, 200, { ok: true, profile: db.fin_meta.profile });
+      }
+
+      if (parts[1] === 'invoices' && parts.length === 2 && method === 'POST') {
+        if (!canFinWrite && !canFinAdmin) return sendJson(res, 403, { error: 'Your role cannot create GST invoices.' });
+        const body = await readBody(req);
+        const customerName = String(body.customerName || '').trim().slice(0, 140);
+        if (!customerName) return sendJson(res, 400, { error: 'Customer / Party name is required.' });
+        const profile = db.fin_meta.profile;
+        const docType = ['Tax Invoice', 'Proforma Invoice', 'AMC Invoice', 'Credit Note'].includes(body.docType) ? body.docType : 'Tax Invoice';
+        const tag = docType === 'Proforma Invoice' ? 'PI' : docType === 'AMC Invoice' ? 'AMC' : docType === 'Credit Note' ? 'CN' : 'INV';
+        const prefix = String(profile.invoicePrefix || 'KTM/26-27').replace(/\/+$/, '');
+        const invoiceNo = String(body.invoiceNo || '').trim().slice(0, 40) || nextLocalFinDocNo(db.fin_invoices, prefix, tag, 'invoice_no');
+        const placeOfSupply = String(body.placeOfSupply || profile.stateCode || '27 - Maharashtra').trim().slice(0, 50);
+        const sellerState = String(profile.stateCode || '27').slice(0, 2);
+        const buyerState = placeOfSupply.slice(0, 2);
+        const supplyType = body.supplyType ? (String(body.supplyType).toUpperCase() === 'INTER' ? 'INTER' : 'INTRA') : (sellerState && buyerState && sellerState !== buyerState ? 'INTER' : 'INTRA');
+        const math = computeFinanceInvoiceMath(body.items, supplyType);
+        if (!math.items.length) return sendJson(res, 400, { error: 'Add at least one invoice line item.' });
+        const stamp = nowISO();
+        const issueDate = String(body.issueDate || stamp.slice(0, 10)).slice(0, 10);
+        const dueDate = String(body.dueDate || issueDate).slice(0, 10);
+        const initPaid = Math.max(0, Math.min(math.grandTotal, Number(body.initialPaid) || 0));
+        const balanceDue = Math.max(0, +(math.grandTotal - initPaid).toFixed(2));
+        const status = computeFinInvoiceStatus(docType, math.grandTotal, initPaid, dueDate, body.status || '');
+        const milestones = normalizeFinMilestones(body.milestones, math.grandTotal, initPaid);
+        const invRow = {
+          id: uid('inv'),
+          owner_id: user.id,
+          invoice_no: invoiceNo,
+          doc_type: docType,
+          status,
+          issue_date: issueDate,
+          due_date: dueDate,
+          customer_name: customerName,
+          company: String(body.company || '').trim().slice(0, 140),
+          customer_gstin: String(body.customerGstin || '').trim().toUpperCase().slice(0, 20),
+          phone: String(body.phone || '').trim().slice(0, 32),
+          email: String(body.email || '').trim().slice(0, 120),
+          billing_address: String(body.billingAddress || '').trim().slice(0, 300),
+          site_address: String(body.siteAddress || '').trim().slice(0, 300),
+          place_of_supply: placeOfSupply,
+          supply_type: supplyType,
+          capacity_kw: Math.max(0, Number(body.capacityKw) || 0),
+          gst_preset: String(body.gstPreset || 'solar_composite_8_9').slice(0, 40),
+          items: math.items,
+          milestones,
+          subtotal: math.subtotal,
+          discount_total: math.discountTotal,
+          taxable_value: math.taxableValue,
+          cgst_total: math.cgstTotal,
+          sgst_total: math.sgstTotal,
+          igst_total: math.igstTotal,
+          tax_total: math.taxTotal,
+          round_off: math.roundOff,
+          grand_total: math.grandTotal,
+          amount_paid: initPaid,
+          balance_due: balanceDue,
+          linked_proposal_id: String(body.linkedProposalId || '').slice(0, 80),
+          linked_lead_id: String(body.linkedLeadId || '').slice(0, 80),
+          linked_amc_id: String(body.linkedAmcId || '').slice(0, 80),
+          notes: String(body.notes || '').trim().slice(0, 600),
+          terms: String(body.terms !== undefined ? body.terms : profile.defaultTerms).trim().slice(0, 1200),
+          created_by_name: user.name || user.email || 'Team',
+          created_at: stamp,
+          updated_at: stamp
+        };
+        db.fin_invoices.unshift(invRow);
+        if (initPaid > 0) {
+          db.fin_payments.unshift({
+            id: uid('pay'),
+            owner_id: user.id,
+            receipt_no: nextLocalFinDocNo(db.fin_payments, prefix, 'RCPT', 'receipt_no'),
+            invoice_id: invRow.id,
+            invoice_no: invoiceNo,
+            customer_name: customerName,
+            payment_date: issueDate,
+            amount: initPaid,
+            mode: String(body.initialPaymentMode || 'UPI').slice(0, 40),
+            reference_utr: String(body.initialReferenceUtr || '').trim().slice(0, 80),
+            milestone_label: '1. Booking Advance',
+            bank_account: '',
+            notes: 'Initial advance recorded with invoice',
+            recorded_by_name: user.name || user.email || 'Team',
+            created_at: stamp
+          });
+        }
+        touchSyncState(db, 'finance');
+        saveDb(db);
+        return sendJson(res, 201, { ok: true, invoice: publicFinInvoice(invRow) });
+      }
+
+      if (parts[1] === 'invoices' && parts[2] && parts.length === 3 && (method === 'PUT' || method === 'DELETE')) {
+        if (!canFinWrite && !canFinAdmin) return sendJson(res, 403, { error: 'Insufficient permissions.' });
+        const invId = decodeURIComponent(parts[2]);
+        const idx = db.fin_invoices.findIndex((r) => r && r.id === invId && visibleFin(r));
+        if (idx < 0) return sendJson(res, 404, { error: 'Invoice not found.' });
+        if (method === 'DELETE') {
+          db.fin_invoices.splice(idx, 1);
+          db.fin_payments = db.fin_payments.filter((p) => !p || p.invoice_id !== invId);
+          touchSyncState(db, 'finance');
+          saveDb(db);
+          return sendJson(res, 200, { ok: true, id: invId });
+        }
+        const existing = db.fin_invoices[idx];
+        const body = await readBody(req);
+        const profile = db.fin_meta.profile;
+        const prefix = String(profile.invoicePrefix || 'KTM/26-27').replace(/\/+$/, '');
+        let docType = body.docType && ['Tax Invoice', 'Proforma Invoice', 'AMC Invoice', 'Credit Note'].includes(body.docType) ? body.docType : existing.doc_type;
+        let invoiceNo = body.invoiceNo !== undefined ? String(body.invoiceNo || '').trim().slice(0, 40) : existing.invoice_no;
+        if (body.convertProformaToTax && existing.doc_type === 'Proforma Invoice') {
+          docType = 'Tax Invoice';
+          invoiceNo = nextLocalFinDocNo(db.fin_invoices, prefix, 'INV', 'invoice_no');
+        }
+        const placeOfSupply = body.placeOfSupply !== undefined ? String(body.placeOfSupply || '').trim().slice(0, 50) : existing.place_of_supply;
+        const sellerState = String(profile.stateCode || '27').slice(0, 2);
+        const buyerState = placeOfSupply.slice(0, 2);
+        const supplyType = body.supplyType ? (String(body.supplyType).toUpperCase() === 'INTER' ? 'INTER' : 'INTRA') : (sellerState && buyerState && sellerState !== buyerState ? 'INTER' : 'INTRA');
+        const math = computeFinanceInvoiceMath(Array.isArray(body.items) ? body.items : existing.items, supplyType);
+        const amountPaid = Number(existing.amount_paid) || 0;
+        const balanceDue = Math.max(0, +(math.grandTotal - amountPaid).toFixed(2));
+        const issueDate = body.issueDate ? String(body.issueDate).slice(0, 10) : existing.issue_date;
+        const dueDate = body.dueDate ? String(body.dueDate).slice(0, 10) : existing.due_date;
+        const nextStatus = computeFinInvoiceStatus(docType, math.grandTotal, amountPaid, dueDate, body.status !== undefined ? body.status : (existing.status === 'Cancelled' ? 'Cancelled' : ''));
+        const updated = {
+          ...existing,
+          invoice_no: invoiceNo,
+          doc_type: docType,
+          status: nextStatus,
+          issue_date: issueDate,
+          due_date: dueDate,
+          customer_name: body.customerName !== undefined ? (String(body.customerName || '').trim().slice(0, 140) || existing.customer_name) : existing.customer_name,
+          company: body.company !== undefined ? String(body.company || '').trim().slice(0, 140) : existing.company,
+          customer_gstin: body.customerGstin !== undefined ? String(body.customerGstin || '').trim().toUpperCase().slice(0, 20) : existing.customer_gstin,
+          phone: body.phone !== undefined ? String(body.phone || '').trim().slice(0, 32) : existing.phone,
+          email: body.email !== undefined ? String(body.email || '').trim().slice(0, 120) : existing.email,
+          billing_address: body.billingAddress !== undefined ? String(body.billingAddress || '').trim().slice(0, 300) : existing.billing_address,
+          site_address: body.siteAddress !== undefined ? String(body.siteAddress || '').trim().slice(0, 300) : existing.site_address,
+          place_of_supply: placeOfSupply,
+          supply_type: supplyType,
+          capacity_kw: body.capacityKw !== undefined ? Math.max(0, Number(body.capacityKw) || 0) : existing.capacity_kw,
+          gst_preset: body.gstPreset !== undefined ? String(body.gstPreset || '').slice(0, 40) : existing.gst_preset,
+          items: math.items,
+          milestones: normalizeFinMilestones(Array.isArray(body.milestones) ? body.milestones : existing.milestones, math.grandTotal, amountPaid),
+          subtotal: math.subtotal,
+          discount_total: math.discountTotal,
+          taxable_value: math.taxableValue,
+          cgst_total: math.cgstTotal,
+          sgst_total: math.sgstTotal,
+          igst_total: math.igstTotal,
+          tax_total: math.taxTotal,
+          round_off: math.roundOff,
+          grand_total: math.grandTotal,
+          balance_due: balanceDue,
+          notes: body.notes !== undefined ? String(body.notes || '').trim().slice(0, 600) : existing.notes,
+          terms: body.terms !== undefined ? String(body.terms || '').trim().slice(0, 1200) : existing.terms,
+          updated_at: nowISO()
+        };
+        db.fin_invoices[idx] = updated;
+        touchSyncState(db, 'finance');
+        saveDb(db);
+        return sendJson(res, 200, { ok: true, invoice: publicFinInvoice(updated) });
+      }
+
+      if (parts[1] === 'payments' && parts.length === 2 && method === 'POST') {
+        if (!canFinWrite && !canFinAdmin) return sendJson(res, 403, { error: 'Your role cannot record payments.' });
+        const body = await readBody(req);
+        const invoiceId = String(body.invoiceId || '').trim();
+        const inv = db.fin_invoices.find((r) => r && r.id === invoiceId && visibleFin(r));
+        if (!inv) return sendJson(res, 404, { error: 'Select a valid invoice to record payment.' });
+        const amount = +(Math.max(0, Number(body.amount) || 0)).toFixed(2);
+        if (amount <= 0) return sendJson(res, 400, { error: 'Payment amount must be greater than zero.' });
+        const prefix = String(db.fin_meta.profile.invoicePrefix || 'KTM/26-27').replace(/\/+$/, '');
+        const stamp = nowISO();
+        const payRow = {
+          id: uid('pay'),
+          owner_id: inv.owner_id || user.id,
+          receipt_no: String(body.receiptNo || '').trim().slice(0, 40) || nextLocalFinDocNo(db.fin_payments, prefix, 'RCPT', 'receipt_no'),
+          invoice_id: inv.id,
+          invoice_no: inv.invoice_no,
+          customer_name: inv.customer_name,
+          payment_date: String(body.paymentDate || stamp.slice(0, 10)).slice(0, 10),
+          amount,
+          mode: String(body.mode || 'UPI').trim().slice(0, 40),
+          reference_utr: String(body.referenceUtr || '').trim().slice(0, 80),
+          milestone_label: String(body.milestoneLabel || '').trim().slice(0, 90),
+          bank_account: String(body.bankAccount || '').trim().slice(0, 80),
+          notes: String(body.notes || '').trim().slice(0, 400),
+          recorded_by_name: user.name || user.email || 'Team',
+          created_at: stamp
+        };
+        db.fin_payments.unshift(payRow);
+        const updatedInv = recalcLocalInvoicePayments(db, inv.id);
+        touchSyncState(db, 'finance');
+        saveDb(db);
+        return sendJson(res, 201, { ok: true, payment: publicFinPayment(payRow), invoice: publicFinInvoice(updatedInv) });
+      }
+
+      if (parts[1] === 'payments' && parts[2] && parts.length === 3 && method === 'DELETE') {
+        if (!canFinWrite && !canFinAdmin) return sendJson(res, 403, { error: 'Insufficient permissions.' });
+        const payId = decodeURIComponent(parts[2]);
+        const idx = db.fin_payments.findIndex((r) => r && r.id === payId && visibleFin(r));
+        if (idx < 0) return sendJson(res, 404, { error: 'Payment receipt not found.' });
+        const removed = db.fin_payments.splice(idx, 1)[0];
+        const updatedInv = recalcLocalInvoicePayments(db, removed.invoice_id);
+        touchSyncState(db, 'finance');
+        saveDb(db);
+        return sendJson(res, 200, { ok: true, id: payId, invoice: publicFinInvoice(updatedInv) });
+      }
+
+      if (parts[1] === 'expenses' && parts.length === 2 && method === 'POST') {
+        if (!canFinWrite && !canFinAdmin) return sendJson(res, 403, { error: 'Your role cannot record expenses.' });
+        const body = await readBody(req);
+        const vendorName = String(body.vendorName || '').trim().slice(0, 140);
+        if (!vendorName) return sendJson(res, 400, { error: 'Vendor / Supplier name is required.' });
+        const taxable = +(Math.max(0, Number(body.taxableAmount) || 0)).toFixed(2);
+        const gstRate = Math.max(0, Math.min(28, Number(body.gstRate !== undefined ? body.gstRate : 18)));
+        const itcGst = body.itcGstAmount !== undefined && body.itcGstAmount !== ''
+          ? +(Math.max(0, Number(body.itcGstAmount) || 0)).toFixed(2)
+          : +((taxable * gstRate) / 100).toFixed(2);
+        const total = +(taxable + itcGst).toFixed(2);
+        const stamp = nowISO();
+        const expRow = {
+          id: uid('exp'),
+          owner_id: user.id,
+          expense_code: nextLocalFinDocNo(db.fin_expenses, 'KTM', 'EXP', 'expense_code'),
+          expense_date: String(body.expenseDate || stamp.slice(0, 10)).slice(0, 10),
+          category: String(body.category || 'Solar Modules').trim().slice(0, 60),
+          vendor_name: vendorName,
+          vendor_gstin: String(body.vendorGstin || '').trim().toUpperCase().slice(0, 20),
+          bill_no: String(body.billNo || '').trim().slice(0, 50),
+          project_ref: String(body.projectRef || '').trim().slice(0, 100),
+          taxable_amount: taxable,
+          gst_rate: gstRate,
+          itc_gst_amount: itcGst,
+          total_amount: total,
+          payment_mode: String(body.paymentMode || 'NEFT / RTGS').trim().slice(0, 40),
+          status: body.status === 'Pending' ? 'Pending' : 'Paid',
+          notes: String(body.notes || '').trim().slice(0, 400),
+          created_at: stamp,
+          updated_at: stamp
+        };
+        db.fin_expenses.unshift(expRow);
+        touchSyncState(db, 'finance');
+        saveDb(db);
+        return sendJson(res, 201, { ok: true, expense: publicFinExpense(expRow) });
+      }
+
+      if (parts[1] === 'expenses' && parts[2] && parts.length === 3 && method === 'DELETE') {
+        if (!canFinWrite && !canFinAdmin) return sendJson(res, 403, { error: 'Insufficient permissions.' });
+        const expId = decodeURIComponent(parts[2]);
+        const idx = db.fin_expenses.findIndex((r) => r && r.id === expId && visibleFin(r));
+        if (idx < 0) return sendJson(res, 404, { error: 'Expense record not found.' });
+        db.fin_expenses.splice(idx, 1);
+        touchSyncState(db, 'finance');
+        saveDb(db);
+        return sendJson(res, 200, { ok: true, id: expId });
       }
     }
 

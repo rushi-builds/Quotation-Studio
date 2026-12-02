@@ -531,6 +531,33 @@
     crmSendWhatsApp(payload) {
       return mutate('crm', () => request('POST', '/api/crm/whatsapp/send', payload || {}));
     },
+    financeBootstrap() {
+      return request('GET', '/api/finance/bootstrap');
+    },
+    saveFinanceProfile(payload) {
+      return mutate('finance', () => request('PUT', '/api/finance/profile', payload || {}));
+    },
+    createFinanceInvoice(payload) {
+      return mutate('finance', () => request('POST', '/api/finance/invoices', payload || {}));
+    },
+    updateFinanceInvoice(id, payload) {
+      return mutate('finance', () => request('PUT', '/api/finance/invoices/' + encodeURIComponent(id), payload || {}));
+    },
+    deleteFinanceInvoice(id) {
+      return mutate('finance', () => request('DELETE', '/api/finance/invoices/' + encodeURIComponent(id)));
+    },
+    recordFinancePayment(payload) {
+      return mutate('finance', () => request('POST', '/api/finance/payments', payload || {}));
+    },
+    deleteFinancePayment(id) {
+      return mutate('finance', () => request('DELETE', '/api/finance/payments/' + encodeURIComponent(id)));
+    },
+    createFinanceExpense(payload) {
+      return mutate('finance', () => request('POST', '/api/finance/expenses', payload || {}));
+    },
+    deleteFinanceExpense(id) {
+      return mutate('finance', () => request('DELETE', '/api/finance/expenses/' + encodeURIComponent(id)));
+    },
     reportSummary() {
       return request('GET', '/api/reports/summary');
     },
