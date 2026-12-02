@@ -566,6 +566,7 @@ const ARS_CUSTOM_GATES = new Set([
   'panel:proposals',
   'panel:amc',
   'panel:sales',
+  'panel:finance',
   'panel:reports',
   'panel:gallery',
   'action:amcExcelSync',
@@ -1554,6 +1555,332 @@ function parseSafeJsonArray(raw) {
   } catch (_) {
     return [];
   }
+}
+
+/* ---- Finance, GST Billing, Payment Milestones & Vendor ITC Schema + Helpers ---- */
+const FIN_INVOICES_DDL = `CREATE TABLE IF NOT EXISTS fin_invoices (
+  id                 TEXT PRIMARY KEY,
+  owner_id           TEXT NOT NULL,
+  invoice_no         TEXT NOT NULL DEFAULT '',
+  doc_type           TEXT NOT NULL DEFAULT 'Tax Invoice',
+  status             TEXT NOT NULL DEFAULT 'Pending',
+  issue_date         TEXT NOT NULL DEFAULT '',
+  due_date           TEXT NOT NULL DEFAULT '',
+  customer_name      TEXT NOT NULL DEFAULT '',
+  company            TEXT NOT NULL DEFAULT '',
+  customer_gstin     TEXT NOT NULL DEFAULT '',
+  phone              TEXT NOT NULL DEFAULT '',
+  email              TEXT NOT NULL DEFAULT '',
+  billing_address    TEXT NOT NULL DEFAULT '',
+  site_address       TEXT NOT NULL DEFAULT '',
+  place_of_supply    TEXT NOT NULL DEFAULT '27 - Maharashtra',
+  supply_type        TEXT NOT NULL DEFAULT 'INTRA',
+  capacity_kw        REAL NOT NULL DEFAULT 0,
+  gst_preset         TEXT NOT NULL DEFAULT 'solar_composite_8_9',
+  items_json         TEXT NOT NULL DEFAULT '[]',
+  milestones_json    TEXT NOT NULL DEFAULT '[]',
+  subtotal           REAL NOT NULL DEFAULT 0,
+  discount_total     REAL NOT NULL DEFAULT 0,
+  taxable_value      REAL NOT NULL DEFAULT 0,
+  cgst_total         REAL NOT NULL DEFAULT 0,
+  sgst_total         REAL NOT NULL DEFAULT 0,
+  igst_total         REAL NOT NULL DEFAULT 0,
+  tax_total          REAL NOT NULL DEFAULT 0,
+  round_off          REAL NOT NULL DEFAULT 0,
+  grand_total        REAL NOT NULL DEFAULT 0,
+  amount_paid        REAL NOT NULL DEFAULT 0,
+  balance_due        REAL NOT NULL DEFAULT 0,
+  linked_proposal_id TEXT NOT NULL DEFAULT '',
+  linked_lead_id     TEXT NOT NULL DEFAULT '',
+  linked_amc_id      TEXT NOT NULL DEFAULT '',
+  notes              TEXT NOT NULL DEFAULT '',
+  terms              TEXT NOT NULL DEFAULT '',
+  created_by_name    TEXT NOT NULL DEFAULT '',
+  created_at         TEXT NOT NULL,
+  updated_at         TEXT NOT NULL
+)`;
+const FIN_PAYMENTS_DDL = `CREATE TABLE IF NOT EXISTS fin_payments (
+  id               TEXT PRIMARY KEY,
+  owner_id         TEXT NOT NULL,
+  receipt_no       TEXT NOT NULL DEFAULT '',
+  invoice_id       TEXT NOT NULL DEFAULT '',
+  invoice_no       TEXT NOT NULL DEFAULT '',
+  customer_name    TEXT NOT NULL DEFAULT '',
+  payment_date     TEXT NOT NULL DEFAULT '',
+  amount           REAL NOT NULL DEFAULT 0,
+  mode             TEXT NOT NULL DEFAULT 'UPI',
+  reference_utr    TEXT NOT NULL DEFAULT '',
+  milestone_label  TEXT NOT NULL DEFAULT '',
+  bank_account     TEXT NOT NULL DEFAULT '',
+  notes            TEXT NOT NULL DEFAULT '',
+  recorded_by_name TEXT NOT NULL DEFAULT '',
+  created_at       TEXT NOT NULL
+)`;
+const FIN_EXPENSES_DDL = `CREATE TABLE IF NOT EXISTS fin_expenses (
+  id             TEXT PRIMARY KEY,
+  owner_id       TEXT NOT NULL,
+  expense_code   TEXT NOT NULL DEFAULT '',
+  expense_date   TEXT NOT NULL DEFAULT '',
+  category       TEXT NOT NULL DEFAULT 'Solar Modules',
+  vendor_name    TEXT NOT NULL DEFAULT '',
+  vendor_gstin   TEXT NOT NULL DEFAULT '',
+  bill_no        TEXT NOT NULL DEFAULT '',
+  project_ref    TEXT NOT NULL DEFAULT '',
+  taxable_amount REAL NOT NULL DEFAULT 0,
+  gst_rate       REAL NOT NULL DEFAULT 18,
+  itc_gst_amount REAL NOT NULL DEFAULT 0,
+  total_amount   REAL NOT NULL DEFAULT 0,
+  payment_mode   TEXT NOT NULL DEFAULT 'NEFT / RTGS',
+  status         TEXT NOT NULL DEFAULT 'Paid',
+  notes          TEXT NOT NULL DEFAULT '',
+  created_at     TEXT NOT NULL,
+  updated_at     TEXT NOT NULL
+)`;
+const finSchemaReadyDbs = new WeakSet();
+async function ensureFinanceSchema(db) {
+  if (finSchemaReadyDbs.has(db)) return;
+  await ensureAppSettings(db);
+  await run(db, FIN_INVOICES_DDL);
+  await run(db, 'CREATE INDEX IF NOT EXISTS idx_fin_invoices_owner ON fin_invoices(owner_id)');
+  await run(db, 'CREATE INDEX IF NOT EXISTS idx_fin_invoices_status ON fin_invoices(status)');
+  await run(db, 'CREATE INDEX IF NOT EXISTS idx_fin_invoices_date ON fin_invoices(issue_date)');
+  await run(db, FIN_PAYMENTS_DDL);
+  await run(db, 'CREATE INDEX IF NOT EXISTS idx_fin_payments_invoice ON fin_payments(invoice_id)');
+  await run(db, 'CREATE INDEX IF NOT EXISTS idx_fin_payments_date ON fin_payments(payment_date)');
+  await run(db, FIN_EXPENSES_DDL);
+  await run(db, 'CREATE INDEX IF NOT EXISTS idx_fin_expenses_date ON fin_expenses(expense_date)');
+  finSchemaReadyDbs.add(db);
+}
+const FIN_DEFAULT_PROFILE = {
+  companyName: 'KTM Energy Experts',
+  tagline: 'Solar EPC · Design · Engineering · Procurement · Commissioning & O&M',
+  gstin: '',
+  pan: '',
+  stateCode: '27 - Maharashtra',
+  address: 'Pune, Maharashtra, India',
+  phone: '+91 98220 00000',
+  email: 'enquiry@ktmenergyexperts.com',
+  website: 'www.ktmenergyexperts.com',
+  bankName: '',
+  accountName: 'KTM Energy Experts',
+  accountNo: '',
+  ifsc: '',
+  branch: '',
+  upiId: '',
+  invoicePrefix: 'KTM/26-27',
+  defaultTerms: '1. Goods once sold will not be taken back.\n2. Solar PV Modules & Inverters carry manufacturer warranty as per datasheet.\n3. Payment as per agreed Solar EPC milestones.\n4. Subject to Pune, Maharashtra jurisdiction.'
+};
+async function loadFinBillingProfile(db) {
+  await ensureAppSettings(db);
+  const row = await one(db, 'SELECT value FROM app_settings WHERE key = ?', 'fin_billing_profile_v1');
+  if (row && row.value) {
+    try {
+      const p = JSON.parse(row.value);
+      if (p && typeof p === 'object') return Object.assign({}, FIN_DEFAULT_PROFILE, p);
+    } catch (_) {}
+  }
+  return Object.assign({}, FIN_DEFAULT_PROFILE);
+}
+function computeFinanceInvoiceMath(rawItems, supplyType) {
+  const isInter = String(supplyType || 'INTRA').toUpperCase() === 'INTER';
+  const items = (Array.isArray(rawItems) ? rawItems : []).slice(0, 40).map((it, idx) => {
+    const qty = Math.max(0, Number(it && it.qty) || 0) || 1;
+    const rate = Math.max(0, Number(it && it.rate) || 0);
+    const discount = Math.max(0, Number(it && it.discount) || 0);
+    const gross = +(qty * rate).toFixed(2);
+    const taxableValue = +Math.max(0, gross - discount).toFixed(2);
+    const gstRate = Math.max(0, Math.min(28, Number(it && it.gstRate !== undefined ? it.gstRate : 5)));
+    const taxAmt = +((taxableValue * gstRate) / 100).toFixed(2);
+    const cgst = isInter ? 0 : +(taxAmt / 2).toFixed(2);
+    const sgst = isInter ? 0 : +(taxAmt - cgst).toFixed(2);
+    const igst = isInter ? taxAmt : 0;
+    const total = +(taxableValue + cgst + sgst + igst).toFixed(2);
+    return {
+      lineNo: idx + 1,
+      description: String((it && it.description) || 'Solar PV Power System').trim().slice(0, 260),
+      hsnSac: String((it && (it.hsnSac || it.hsn)) || '85414300').trim().slice(0, 24),
+      hsn: String((it && (it.hsnSac || it.hsn)) || '85414300').trim().slice(0, 24),
+      qty,
+      unit: String((it && it.unit) || 'Set').trim().slice(0, 20),
+      rate,
+      discount,
+      taxableValue,
+      gstRate,
+      cgst,
+      sgst,
+      igst,
+      total
+    };
+  });
+  const subtotal = +items.reduce((s, i) => s + i.qty * i.rate, 0).toFixed(2);
+  const discountTotal = +items.reduce((s, i) => s + i.discount, 0).toFixed(2);
+  const taxableValue = +items.reduce((s, i) => s + i.taxableValue, 0).toFixed(2);
+  const cgstTotal = +items.reduce((s, i) => s + i.cgst, 0).toFixed(2);
+  const sgstTotal = +items.reduce((s, i) => s + i.sgst, 0).toFixed(2);
+  const igstTotal = +items.reduce((s, i) => s + i.igst, 0).toFixed(2);
+  const taxTotal = +(cgstTotal + sgstTotal + igstTotal).toFixed(2);
+  const exactTotal = +(taxableValue + taxTotal).toFixed(2);
+  const grandTotal = Math.round(exactTotal);
+  const roundOff = +(grandTotal - exactTotal).toFixed(2);
+  return { items, subtotal, discountTotal, taxableValue, cgstTotal, sgstTotal, igstTotal, taxTotal, roundOff, grandTotal };
+}
+function normalizeFinMilestones(rawMilestones, grandTotal, amountPaid) {
+  const list = Array.isArray(rawMilestones) && rawMilestones.length ? rawMilestones : [
+    { stage: '1. Booking Advance', percent: 20 },
+    { stage: '2. Solar Modules & Inverter Dispatch', percent: 50 },
+    { stage: '3. Installation & MSEDCL Net-Metering', percent: 20 },
+    { stage: '4. Commissioning & Handover', percent: 10 }
+  ];
+  let remPaid = Math.max(0, Number(amountPaid) || 0);
+  return list.slice(0, 10).map((m) => {
+    const pct = Math.max(0, Math.min(100, Number(m && m.percent) || 0));
+    const amt = m && m.amount !== undefined && !pct ? Math.max(0, Number(m.amount) || 0) : Math.round((grandTotal * pct) / 100);
+    const covered = Math.min(amt, remPaid);
+    remPaid = Math.max(0, +(remPaid - covered).toFixed(2));
+    const status = amt > 0 && covered >= amt - 0.5 ? 'Paid' : (covered > 0 ? 'Partial' : 'Pending');
+    return {
+      stage: String((m && m.stage) || 'Milestone').trim().slice(0, 90),
+      percent: pct,
+      amount: amt,
+      paidAmount: +covered.toFixed(2),
+      status,
+      dueDate: String((m && m.dueDate) || '').trim().slice(0, 20)
+    };
+  });
+}
+function computeFinInvoiceStatus(docType, grandTotal, amountPaid, dueDate, requestedStatus) {
+  if (requestedStatus === 'Cancelled') return 'Cancelled';
+  if (requestedStatus === 'Draft') return 'Draft';
+  if (docType === 'Proforma Invoice' && (!amountPaid || amountPaid <= 0)) return 'Proforma';
+  if (grandTotal > 0 && amountPaid >= grandTotal - 0.5) return 'Paid';
+  const today = new Date().toISOString().slice(0, 10);
+  if (amountPaid > 0 && amountPaid < grandTotal) {
+    return (dueDate && dueDate < today) ? 'Overdue' : 'Partially Paid';
+  }
+  if (dueDate && dueDate < today && grandTotal > 0) return 'Overdue';
+  return 'Pending';
+}
+function publicFinInvoice(r) {
+  if (!r) return null;
+  const grandTotal = Number(r.grand_total) || 0;
+  const amountPaid = Number(r.amount_paid) || 0;
+  const balanceDue = Math.max(0, +(grandTotal - amountPaid).toFixed(2));
+  const rawItems = typeof r.items_json === 'string' ? parseSafeJsonArray(r.items_json) : (Array.isArray(r.items) ? r.items : []);
+  const rawMs = typeof r.milestones_json === 'string' ? parseSafeJsonArray(r.milestones_json) : (Array.isArray(r.milestones) ? r.milestones : []);
+  const status = computeFinInvoiceStatus(r.doc_type, grandTotal, amountPaid, r.due_date, r.status);
+  return {
+    id: r.id,
+    ownerId: r.owner_id || '',
+    invoiceNo: r.invoice_no || '',
+    docType: r.doc_type || 'Tax Invoice',
+    status,
+    issueDate: r.issue_date || '',
+    dueDate: r.due_date || '',
+    customerName: r.customer_name || '',
+    company: r.company || '',
+    customerGstin: r.customer_gstin || '',
+    phone: r.phone || '',
+    email: r.email || '',
+    billingAddress: r.billing_address || '',
+    siteAddress: r.site_address || '',
+    placeOfSupply: r.place_of_supply || '27 - Maharashtra',
+    supplyType: r.supply_type || 'INTRA',
+    capacityKw: Number(r.capacity_kw) || 0,
+    gstPreset: r.gst_preset || 'solar_composite_8_9',
+    items: rawItems,
+    milestones: normalizeFinMilestones(rawMs, grandTotal, amountPaid),
+    subtotal: Number(r.subtotal) || 0,
+    discountTotal: Number(r.discount_total) || 0,
+    taxableValue: Number(r.taxable_value) || 0,
+    cgstTotal: Number(r.cgst_total) || 0,
+    sgstTotal: Number(r.sgst_total) || 0,
+    igstTotal: Number(r.igst_total) || 0,
+    taxTotal: Number(r.tax_total) || 0,
+    roundOff: Number(r.round_off) || 0,
+    grandTotal,
+    amountPaid,
+    balanceDue,
+    linkedProposalId: r.linked_proposal_id || '',
+    linkedLeadId: r.linked_lead_id || '',
+    linkedAmcId: r.linked_amc_id || '',
+    notes: r.notes || '',
+    terms: r.terms || '',
+    createdByName: r.created_by_name || '',
+    createdAt: r.created_at || '',
+    updatedAt: r.updated_at || ''
+  };
+}
+function publicFinPayment(r) {
+  if (!r) return null;
+  return {
+    id: r.id,
+    ownerId: r.owner_id || '',
+    receiptNo: r.receipt_no || '',
+    invoiceId: r.invoice_id || '',
+    invoiceNo: r.invoice_no || '',
+    customerName: r.customer_name || '',
+    paymentDate: r.payment_date || '',
+    amount: Number(r.amount) || 0,
+    mode: r.mode || 'UPI',
+    referenceUtr: r.reference_utr || '',
+    milestoneLabel: r.milestone_label || '',
+    bankAccount: r.bank_account || '',
+    notes: r.notes || '',
+    recordedByName: r.recorded_by_name || '',
+    createdAt: r.created_at || ''
+  };
+}
+function publicFinExpense(r) {
+  if (!r) return null;
+  return {
+    id: r.id,
+    ownerId: r.owner_id || '',
+    expenseCode: r.expense_code || '',
+    expenseDate: r.expense_date || '',
+    category: r.category || 'Solar Modules',
+    vendorName: r.vendor_name || '',
+    vendorGstin: r.vendor_gstin || '',
+    billNo: r.bill_no || '',
+    projectRef: r.project_ref || '',
+    taxableAmount: Number(r.taxable_amount) || 0,
+    gstRate: Number(r.gst_rate) || 0,
+    itcGstAmount: Number(r.itc_gst_amount) || 0,
+    totalAmount: Number(r.total_amount) || 0,
+    paymentMode: r.payment_mode || 'NEFT / RTGS',
+    status: r.status || 'Paid',
+    notes: r.notes || '',
+    createdAt: r.created_at || '',
+    updatedAt: r.updated_at || ''
+  };
+}
+async function nextFinDocNumberD1(db, prefix, tag, table, col) {
+  const cntRow = await one(db, `SELECT COUNT(*) AS c FROM ${table}`);
+  let n = (Number(cntRow && cntRow.c) || 0) + 1;
+  while (n < 99999) {
+    const code = `${prefix}/${tag}-${String(n).padStart(3, '0')}`;
+    const clash = await one(db, `SELECT id FROM ${table} WHERE ${col} = ?`, code);
+    if (!clash) return code;
+    n += 1;
+  }
+  return `${prefix}/${tag}-${Date.now().toString().slice(-5)}`;
+}
+async function recalcInvoicePaymentsD1(db, invoiceId) {
+  if (!invoiceId) return null;
+  const inv = await one(db, 'SELECT * FROM fin_invoices WHERE id = ?', invoiceId);
+  if (!inv) return null;
+  const sumRow = await one(db, 'SELECT COALESCE(SUM(amount), 0) AS paid FROM fin_payments WHERE invoice_id = ?', invoiceId);
+  const paid = Math.max(0, +(Number(sumRow && sumRow.paid) || 0).toFixed(2));
+  const grand = Number(inv.grand_total) || 0;
+  const bal = Math.max(0, +(grand - paid).toFixed(2));
+  const nextStatus = computeFinInvoiceStatus(inv.doc_type, grand, paid, inv.due_date, inv.status === 'Cancelled' ? 'Cancelled' : '');
+  const nextMs = normalizeFinMilestones(parseSafeJsonArray(inv.milestones_json), grand, paid);
+  const stamp = nowISO();
+  await run(
+    db,
+    'UPDATE fin_invoices SET amount_paid = ?, balance_due = ?, status = ?, milestones_json = ?, updated_at = ? WHERE id = ?',
+    paid, bal, nextStatus, JSON.stringify(nextMs), stamp, invoiceId
+  );
+  return one(db, 'SELECT * FROM fin_invoices WHERE id = ?', invoiceId);
 }
 function publicCrmLead(r) {
   if (!r) return null;
@@ -5218,6 +5545,9 @@ async function handleApi(request, env, url, ctx) {
       }
       if (parts[0] === 'crm' && !(parts[1] === 'connections' && method === 'GET') && !checkArsCustomGate(arsResolved, 'panel:sales', true)) {
         return json({ error: 'Sales & CRM access is restricted for your account by Access Control.' }, 403);
+      }
+      if (parts[0] === 'finance' && !checkArsCustomGate(arsResolved, 'panel:finance', true)) {
+        return json({ error: 'Finance & Billing access is restricted for your account by Access Control.' }, 403);
       }
       if (parts[0] === 'gallery' && method !== 'GET' && !checkArsCustomGate(arsResolved, 'panel:gallery', true)) {
         return json({ error: 'Gallery management is restricted for your account by Access Control.' }, 403);
@@ -9261,6 +9591,294 @@ async function handleApi(request, env, url, ctx) {
       }
     }
 
+    /* ---- Finance, GST Billing, Payment Milestones & Vendor ITC ---- */
+    if (parts[0] === 'finance') {
+      await ensureFinanceSchema(db);
+      const canFinWrite = userPerms.quotationsWrite || requireRole(user, 'owner', env);
+      const canFinAdmin = requireRole(user, 'owner', env) || canManageTeam(user, env, arsRules);
+
+      if (parts[1] === 'bootstrap' && parts.length === 2 && method === 'GET') {
+        const [invRows, payRows, expRows, profile] = await Promise.all([
+          all(db, 'SELECT * FROM fin_invoices WHERE (' + OWN_SCOPE + ') ORDER BY issue_date DESC, created_at DESC', scope, user.id),
+          all(db, 'SELECT * FROM fin_payments WHERE (' + OWN_SCOPE + ') ORDER BY payment_date DESC, created_at DESC', scope, user.id),
+          all(db, 'SELECT * FROM fin_expenses WHERE (' + OWN_SCOPE + ') ORDER BY expense_date DESC, created_at DESC', scope, user.id),
+          loadFinBillingProfile(db)
+        ]);
+        return json({
+          ok: true,
+          canManage: !!canFinAdmin,
+          profile,
+          invoices: invRows.map(publicFinInvoice),
+          payments: payRows.map(publicFinPayment),
+          expenses: expRows.map(publicFinExpense)
+        });
+      }
+
+      if (parts[1] === 'profile' && parts.length === 2 && method === 'PUT') {
+        if (!canFinAdmin && !canFinWrite) return json({ error: 'Insufficient permissions to update billing profile.' }, 403);
+        const body = await readBody(request);
+        const cur = await loadFinBillingProfile(db);
+        const str = (v, fb, max = 180) => (v !== undefined ? String(v || '').trim().slice(0, max) : fb);
+        const nextProfile = {
+          companyName: str(body.companyName, cur.companyName, 140) || 'KTM Energy Experts',
+          tagline: str(body.tagline, cur.tagline, 200),
+          gstin: str(body.gstin, cur.gstin, 20).toUpperCase(),
+          pan: str(body.pan, cur.pan, 16).toUpperCase(),
+          stateCode: str(body.stateCode, cur.stateCode, 50) || '27 - Maharashtra',
+          address: str(body.address, cur.address, 300),
+          phone: str(body.phone, cur.phone, 40),
+          email: str(body.email, cur.email, 120),
+          website: str(body.website, cur.website, 120),
+          bankName: str(body.bankName, cur.bankName, 120),
+          accountName: str(body.accountName, cur.accountName, 120),
+          accountNo: str(body.accountNo, cur.accountNo, 40),
+          ifsc: str(body.ifsc, cur.ifsc, 20).toUpperCase(),
+          branch: str(body.branch, cur.branch, 120),
+          upiId: str(body.upiId, cur.upiId, 100),
+          invoicePrefix: str(body.invoicePrefix, cur.invoicePrefix, 24) || 'KTM/26-27',
+          defaultTerms: str(body.defaultTerms, cur.defaultTerms, 1200)
+        };
+        await run(
+          db,
+          `INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)
+           ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+          'fin_billing_profile_v1', JSON.stringify(nextProfile), nowISO()
+        );
+        await touchSyncState(db, 'finance');
+        return json({ ok: true, profile: nextProfile });
+      }
+
+      if (parts[1] === 'invoices' && parts.length === 2 && method === 'POST') {
+        if (!canFinWrite && !canFinAdmin) return json({ error: 'Your role cannot create GST invoices.' }, 403);
+        const body = await readBody(request);
+        const customerName = String(body.customerName || '').trim().slice(0, 140);
+        if (!customerName) return json({ error: 'Customer / Party name is required.' }, 400);
+        const profile = await loadFinBillingProfile(db);
+        const docType = ['Tax Invoice', 'Proforma Invoice', 'AMC Invoice', 'Credit Note'].includes(body.docType) ? body.docType : 'Tax Invoice';
+        const tag = docType === 'Proforma Invoice' ? 'PI' : docType === 'AMC Invoice' ? 'AMC' : docType === 'Credit Note' ? 'CN' : 'INV';
+        const prefix = String(profile.invoicePrefix || 'KTM/26-27').replace(/\/+$/, '');
+        const invoiceNo = String(body.invoiceNo || '').trim().slice(0, 40) || await nextFinDocNumberD1(db, prefix, tag, 'fin_invoices', 'invoice_no');
+        const placeOfSupply = String(body.placeOfSupply || profile.stateCode || '27 - Maharashtra').trim().slice(0, 50);
+        const sellerState = String(profile.stateCode || '27').slice(0, 2);
+        const buyerState = placeOfSupply.slice(0, 2);
+        const supplyType = body.supplyType ? (String(body.supplyType).toUpperCase() === 'INTER' ? 'INTER' : 'INTRA') : (sellerState && buyerState && sellerState !== buyerState ? 'INTER' : 'INTRA');
+        const math = computeFinanceInvoiceMath(body.items, supplyType);
+        if (!math.items.length) return json({ error: 'Add at least one invoice line item.' }, 400);
+        const stamp = nowISO();
+        const issueDate = String(body.issueDate || stamp.slice(0, 10)).slice(0, 10);
+        const dueDate = String(body.dueDate || issueDate).slice(0, 10);
+        const initPaid = Math.max(0, Math.min(math.grandTotal, Number(body.initialPaid) || 0));
+        const balanceDue = Math.max(0, +(math.grandTotal - initPaid).toFixed(2));
+        const status = computeFinInvoiceStatus(docType, math.grandTotal, initPaid, dueDate, body.status || '');
+        const milestones = normalizeFinMilestones(body.milestones, math.grandTotal, initPaid);
+        const invId = uid('inv');
+        await run(
+          db,
+          `INSERT INTO fin_invoices (
+            id, owner_id, invoice_no, doc_type, status, issue_date, due_date, customer_name, company, customer_gstin,
+            phone, email, billing_address, site_address, place_of_supply, supply_type, capacity_kw, gst_preset,
+            items_json, milestones_json, subtotal, discount_total, taxable_value, cgst_total, sgst_total, igst_total,
+            tax_total, round_off, grand_total, amount_paid, balance_due, linked_proposal_id, linked_lead_id, linked_amc_id,
+            notes, terms, created_by_name, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          invId, user.id, invoiceNo, docType, status, issueDate, dueDate, customerName,
+          String(body.company || '').trim().slice(0, 140),
+          String(body.customerGstin || '').trim().toUpperCase().slice(0, 20),
+          String(body.phone || '').trim().slice(0, 32),
+          String(body.email || '').trim().slice(0, 120),
+          String(body.billingAddress || '').trim().slice(0, 300),
+          String(body.siteAddress || '').trim().slice(0, 300),
+          placeOfSupply, supplyType, Math.max(0, Number(body.capacityKw) || 0),
+          String(body.gstPreset || 'solar_composite_8_9').slice(0, 40),
+          JSON.stringify(math.items), JSON.stringify(milestones),
+          math.subtotal, math.discountTotal, math.taxableValue, math.cgstTotal, math.sgstTotal, math.igstTotal,
+          math.taxTotal, math.roundOff, math.grandTotal, initPaid, balanceDue,
+          String(body.linkedProposalId || '').slice(0, 80),
+          String(body.linkedLeadId || '').slice(0, 80),
+          String(body.linkedAmcId || '').slice(0, 80),
+          String(body.notes || '').trim().slice(0, 600),
+          String(body.terms !== undefined ? body.terms : profile.defaultTerms).trim().slice(0, 1200),
+          user.name || user.email || 'Team', stamp, stamp
+        );
+        if (initPaid > 0) {
+          const rcptNo = await nextFinDocNumberD1(db, prefix, 'RCPT', 'fin_payments', 'receipt_no');
+          await run(
+            db,
+            `INSERT INTO fin_payments (
+              id, owner_id, receipt_no, invoice_id, invoice_no, customer_name, payment_date, amount, mode,
+              reference_utr, milestone_label, bank_account, notes, recorded_by_name, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            uid('pay'), user.id, rcptNo, invId, invoiceNo, customerName, issueDate, initPaid,
+            String(body.initialPaymentMode || 'UPI').slice(0, 40),
+            String(body.initialReferenceUtr || '').trim().slice(0, 80),
+            '1. Booking Advance', '', 'Initial advance recorded with invoice', user.name || user.email || 'Team', stamp
+          );
+        }
+        const saved = await one(db, 'SELECT * FROM fin_invoices WHERE id = ?', invId);
+        await touchSyncState(db, 'finance');
+        return json({ ok: true, invoice: publicFinInvoice(saved) }, 201);
+      }
+
+      if (parts[1] === 'invoices' && parts[2] && parts.length === 3 && (method === 'PUT' || method === 'DELETE')) {
+        if (!canFinWrite && !canFinAdmin) return json({ error: 'Insufficient permissions.' }, 403);
+        const invId = decodeURIComponent(parts[2]);
+        const existing = await one(db, 'SELECT * FROM fin_invoices WHERE id = ? AND (' + OWN_SCOPE + ')', invId, scope, user.id);
+        if (!existing) return json({ error: 'Invoice not found.' }, 404);
+        if (method === 'DELETE') {
+          await run(db, 'DELETE FROM fin_payments WHERE invoice_id = ?', invId);
+          await run(db, 'DELETE FROM fin_invoices WHERE id = ?', invId);
+          await touchSyncState(db, 'finance');
+          return json({ ok: true, id: invId });
+        }
+        const body = await readBody(request);
+        const profile = await loadFinBillingProfile(db);
+        const prefix = String(profile.invoicePrefix || 'KTM/26-27').replace(/\/+$/, '');
+        let docType = body.docType && ['Tax Invoice', 'Proforma Invoice', 'AMC Invoice', 'Credit Note'].includes(body.docType) ? body.docType : existing.doc_type;
+        let invoiceNo = body.invoiceNo !== undefined ? String(body.invoiceNo || '').trim().slice(0, 40) : existing.invoice_no;
+        if (body.convertProformaToTax && existing.doc_type === 'Proforma Invoice') {
+          docType = 'Tax Invoice';
+          invoiceNo = await nextFinDocNumberD1(db, prefix, 'INV', 'fin_invoices', 'invoice_no');
+        }
+        const placeOfSupply = body.placeOfSupply !== undefined ? String(body.placeOfSupply || '').trim().slice(0, 50) : existing.place_of_supply;
+        const sellerState = String(profile.stateCode || '27').slice(0, 2);
+        const buyerState = placeOfSupply.slice(0, 2);
+        const supplyType = body.supplyType ? (String(body.supplyType).toUpperCase() === 'INTER' ? 'INTER' : 'INTRA') : (sellerState && buyerState && sellerState !== buyerState ? 'INTER' : 'INTRA');
+        const rawItems = Array.isArray(body.items) ? body.items : parseSafeJsonArray(existing.items_json);
+        const math = computeFinanceInvoiceMath(rawItems, supplyType);
+        const amountPaid = Number(existing.amount_paid) || 0;
+        const balanceDue = Math.max(0, +(math.grandTotal - amountPaid).toFixed(2));
+        const issueDate = body.issueDate ? String(body.issueDate).slice(0, 10) : existing.issue_date;
+        const dueDate = body.dueDate ? String(body.dueDate).slice(0, 10) : existing.due_date;
+        const nextStatus = computeFinInvoiceStatus(docType, math.grandTotal, amountPaid, dueDate, body.status !== undefined ? body.status : (existing.status === 'Cancelled' ? 'Cancelled' : ''));
+        const nextMilestones = normalizeFinMilestones(Array.isArray(body.milestones) ? body.milestones : parseSafeJsonArray(existing.milestones_json), math.grandTotal, amountPaid);
+        const stamp = nowISO();
+        await run(
+          db,
+          `UPDATE fin_invoices SET
+            invoice_no = ?, doc_type = ?, status = ?, issue_date = ?, due_date = ?, customer_name = ?, company = ?,
+            customer_gstin = ?, phone = ?, email = ?, billing_address = ?, site_address = ?, place_of_supply = ?, supply_type = ?,
+            capacity_kw = ?, gst_preset = ?, items_json = ?, milestones_json = ?, subtotal = ?, discount_total = ?,
+            taxable_value = ?, cgst_total = ?, sgst_total = ?, igst_total = ?, tax_total = ?, round_off = ?, grand_total = ?,
+            balance_due = ?, notes = ?, terms = ?, updated_at = ?
+           WHERE id = ?`,
+          invoiceNo, docType, nextStatus, issueDate, dueDate,
+          body.customerName !== undefined ? (String(body.customerName || '').trim().slice(0, 140) || existing.customer_name) : existing.customer_name,
+          body.company !== undefined ? String(body.company || '').trim().slice(0, 140) : existing.company,
+          body.customerGstin !== undefined ? String(body.customerGstin || '').trim().toUpperCase().slice(0, 20) : existing.customer_gstin,
+          body.phone !== undefined ? String(body.phone || '').trim().slice(0, 32) : existing.phone,
+          body.email !== undefined ? String(body.email || '').trim().slice(0, 120) : existing.email,
+          body.billingAddress !== undefined ? String(body.billingAddress || '').trim().slice(0, 300) : existing.billing_address,
+          body.siteAddress !== undefined ? String(body.siteAddress || '').trim().slice(0, 300) : existing.site_address,
+          placeOfSupply, supplyType,
+          body.capacityKw !== undefined ? Math.max(0, Number(body.capacityKw) || 0) : existing.capacity_kw,
+          body.gstPreset !== undefined ? String(body.gstPreset || '').slice(0, 40) : existing.gst_preset,
+          JSON.stringify(math.items), JSON.stringify(nextMilestones),
+          math.subtotal, math.discountTotal, math.taxableValue, math.cgstTotal, math.sgstTotal, math.igstTotal,
+          math.taxTotal, math.roundOff, math.grandTotal, balanceDue,
+          body.notes !== undefined ? String(body.notes || '').trim().slice(0, 600) : existing.notes,
+          body.terms !== undefined ? String(body.terms || '').trim().slice(0, 1200) : existing.terms,
+          stamp, invId
+        );
+        const updated = await one(db, 'SELECT * FROM fin_invoices WHERE id = ?', invId);
+        await touchSyncState(db, 'finance');
+        return json({ ok: true, invoice: publicFinInvoice(updated) });
+      }
+
+      if (parts[1] === 'payments' && parts.length === 2 && method === 'POST') {
+        if (!canFinWrite && !canFinAdmin) return json({ error: 'Your role cannot record payments.' }, 403);
+        const body = await readBody(request);
+        const invoiceId = String(body.invoiceId || '').trim();
+        const inv = await one(db, 'SELECT * FROM fin_invoices WHERE id = ? AND (' + OWN_SCOPE + ')', invoiceId, scope, user.id);
+        if (!inv) return json({ error: 'Select a valid invoice to record payment.' }, 404);
+        const amount = +(Math.max(0, Number(body.amount) || 0)).toFixed(2);
+        if (amount <= 0) return json({ error: 'Payment amount must be greater than zero.' }, 400);
+        const profile = await loadFinBillingProfile(db);
+        const prefix = String(profile.invoicePrefix || 'KTM/26-27').replace(/\/+$/, '');
+        const receiptNo = String(body.receiptNo || '').trim().slice(0, 40) || await nextFinDocNumberD1(db, prefix, 'RCPT', 'fin_payments', 'receipt_no');
+        const stamp = nowISO();
+        const payId = uid('pay');
+        await run(
+          db,
+          `INSERT INTO fin_payments (
+            id, owner_id, receipt_no, invoice_id, invoice_no, customer_name, payment_date, amount, mode,
+            reference_utr, milestone_label, bank_account, notes, recorded_by_name, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          payId, inv.owner_id || user.id, receiptNo, inv.id, inv.invoice_no, inv.customer_name,
+          String(body.paymentDate || stamp.slice(0, 10)).slice(0, 10),
+          amount,
+          String(body.mode || 'UPI').trim().slice(0, 40),
+          String(body.referenceUtr || '').trim().slice(0, 80),
+          String(body.milestoneLabel || '').trim().slice(0, 90),
+          String(body.bankAccount || '').trim().slice(0, 80),
+          String(body.notes || '').trim().slice(0, 400),
+          user.name || user.email || 'Team', stamp
+        );
+        const updatedInv = await recalcInvoicePaymentsD1(db, inv.id);
+        const payRow = await one(db, 'SELECT * FROM fin_payments WHERE id = ?', payId);
+        await touchSyncState(db, 'finance');
+        return json({ ok: true, payment: publicFinPayment(payRow), invoice: publicFinInvoice(updatedInv) }, 201);
+      }
+
+      if (parts[1] === 'payments' && parts[2] && parts.length === 3 && method === 'DELETE') {
+        if (!canFinWrite && !canFinAdmin) return json({ error: 'Insufficient permissions.' }, 403);
+        const payId = decodeURIComponent(parts[2]);
+        const payRow = await one(db, 'SELECT * FROM fin_payments WHERE id = ? AND (' + OWN_SCOPE + ')', payId, scope, user.id);
+        if (!payRow) return json({ error: 'Payment receipt not found.' }, 404);
+        await run(db, 'DELETE FROM fin_payments WHERE id = ?', payId);
+        const updatedInv = await recalcInvoicePaymentsD1(db, payRow.invoice_id);
+        await touchSyncState(db, 'finance');
+        return json({ ok: true, id: payId, invoice: publicFinInvoice(updatedInv) });
+      }
+
+      if (parts[1] === 'expenses' && parts.length === 2 && method === 'POST') {
+        if (!canFinWrite && !canFinAdmin) return json({ error: 'Your role cannot record expenses.' }, 403);
+        const body = await readBody(request);
+        const vendorName = String(body.vendorName || '').trim().slice(0, 140);
+        if (!vendorName) return json({ error: 'Vendor / Supplier name is required.' }, 400);
+        const taxable = +(Math.max(0, Number(body.taxableAmount) || 0)).toFixed(2);
+        const gstRate = Math.max(0, Math.min(28, Number(body.gstRate !== undefined ? body.gstRate : 18)));
+        const itcGst = body.itcGstAmount !== undefined && body.itcGstAmount !== ''
+          ? +(Math.max(0, Number(body.itcGstAmount) || 0)).toFixed(2)
+          : +((taxable * gstRate) / 100).toFixed(2);
+        const total = +(taxable + itcGst).toFixed(2);
+        const stamp = nowISO();
+        const expCode = await nextFinDocNumberD1(db, 'KTM', 'EXP', 'fin_expenses', 'expense_code');
+        const expId = uid('exp');
+        await run(
+          db,
+          `INSERT INTO fin_expenses (
+            id, owner_id, expense_code, expense_date, category, vendor_name, vendor_gstin, bill_no, project_ref,
+            taxable_amount, gst_rate, itc_gst_amount, total_amount, payment_mode, status, notes, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          expId, user.id, expCode,
+          String(body.expenseDate || stamp.slice(0, 10)).slice(0, 10),
+          String(body.category || 'Solar Modules').trim().slice(0, 60),
+          vendorName,
+          String(body.vendorGstin || '').trim().toUpperCase().slice(0, 20),
+          String(body.billNo || '').trim().slice(0, 50),
+          String(body.projectRef || '').trim().slice(0, 100),
+          taxable, gstRate, itcGst, total,
+          String(body.paymentMode || 'NEFT / RTGS').trim().slice(0, 40),
+          body.status === 'Pending' ? 'Pending' : 'Paid',
+          String(body.notes || '').trim().slice(0, 400),
+          stamp, stamp
+        );
+        const saved = await one(db, 'SELECT * FROM fin_expenses WHERE id = ?', expId);
+        await touchSyncState(db, 'finance');
+        return json({ ok: true, expense: publicFinExpense(saved) }, 201);
+      }
+
+      if (parts[1] === 'expenses' && parts[2] && parts.length === 3 && method === 'DELETE') {
+        if (!canFinWrite && !canFinAdmin) return json({ error: 'Insufficient permissions.' }, 403);
+        const expId = decodeURIComponent(parts[2]);
+        const row = await one(db, 'SELECT * FROM fin_expenses WHERE id = ? AND (' + OWN_SCOPE + ')', expId, scope, user.id);
+        if (!row) return json({ error: 'Expense record not found.' }, 404);
+        await run(db, 'DELETE FROM fin_expenses WHERE id = ?', expId);
+        await touchSyncState(db, 'finance');
+        return json({ ok: true, id: expId });
+      }
+    }
+
     /* ---- Activity Log (GET /api/activity?limit=... or /api/admin/activity) ----
        Admin/owner only can read the admin audit trail. Filterable & paginated, newest first. */
     if (((parts[0] === 'activity' && parts.length === 1) || (parts[0] === 'admin' && parts[1] === 'activity')) && method === 'GET') {
@@ -9777,6 +10395,7 @@ async function serve(request, env, ctx) {
       '/proposals', '/quotations', '/quotes',
       '/amc',
       '/sales', '/growth', '/pulse',
+      '/finance', '/billing', '/invoices',
       '/tasks', '/followups',
       '/activity', '/feedback',
       '/send', '/publish',

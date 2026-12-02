@@ -449,13 +449,19 @@ async function runBrowserSuite(origin) {
 
     const visiblePrimaryCount = await page.locator('.side-nav > .nav-item[data-panel]:not(#navSettings)').count();
     const visibleSecondaryCount = await page.locator('.side-nav > .nav-item[data-settings-nav], .side-nav > #navSettings').count();
-    check('Sidebar has compact 5 primary + 2 secondary items', visiblePrimaryCount === 5 && visibleSecondaryCount === 2, `${visiblePrimaryCount}+${visibleSecondaryCount}`);
+    check('Sidebar has compact 6 primary + 2 secondary items', visiblePrimaryCount === 6 && visibleSecondaryCount === 2, `${visiblePrimaryCount}+${visibleSecondaryCount}`);
 
     const salesOrderOk = await page.evaluate(() => {
       const amc = document.getElementById('navAmc');
       return amc && amc.nextElementSibling && amc.nextElementSibling.id === 'navSales' && amc.nextElementSibling.textContent.includes('Sales & CRM');
     });
     check('Sales & CRM nav item sits directly below AMC & Maintenance', salesOrderOk);
+
+    const financeOrderOk = await page.evaluate(() => {
+      const gal = document.getElementById('navGallery');
+      return gal && gal.nextElementSibling && gal.nextElementSibling.id === 'navFinance' && gal.nextElementSibling.textContent.includes('Finance & Billing');
+    });
+    check('Finance & Billing nav item sits directly below Project gallery', financeOrderOk);
 
     const logoBox = await page.locator('.sidebar .ktm-brand-logo').boundingBox();
     check('Compact brand logo ~108x64', Math.round(logoBox.width) === 108 && Math.round(logoBox.height) === 64, `${logoBox.width}x${logoBox.height}`);
@@ -697,9 +703,9 @@ async function runBrowserSuite(origin) {
     check('Laptop 1568x710 zero horizontal overflow', !(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)));
     const sidebarFitsLaptop = await page.evaluate(() => {
       const items = Array.from(document.querySelectorAll('.side-nav > .nav-item')).filter((el) => !el.hidden);
-      return items.length === 7 && items.every((el) => el.getBoundingClientRect().bottom <= window.innerHeight);
+      return items.length === 8 && items.every((el) => el.getBoundingClientRect().bottom <= window.innerHeight);
     });
-    check('Laptop 1568x710 all 7 sidebar nav items fit inside viewport height', sidebarFitsLaptop);
+    check('Laptop 1568x710 all 8 sidebar nav items fit inside viewport height', sidebarFitsLaptop);
     await snap(page, 'laptop-1568x710.png');
 
     // P3: Users & Access -> dedicated Users & roles view vs separate Settings view

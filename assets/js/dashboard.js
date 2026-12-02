@@ -725,7 +725,7 @@
   let lastLaunch = null, lastSendId = null, lastSendChannel = null;
   let amcLoadedOnce = false;
 
-  const PAGE_LABELS = {home:'Overview',proposals:'Quotations',amc:'AMC & Maintenance',tasks:'Follow-ups',activity:'Customer activity',feedback:'Feedback',send:'Sharing',publish:'Sharing',gallery:'Project gallery',reports:'Analytics',sales:'Sales & CRM',settings:'Settings'};
+  const PAGE_LABELS = {home:'Overview',proposals:'Quotations',amc:'AMC & Maintenance',tasks:'Follow-ups',activity:'Customer activity',feedback:'Feedback',send:'Sharing',publish:'Sharing',gallery:'Project gallery',finance:'Finance & Billing',reports:'Analytics',sales:'Sales & CRM',settings:'Settings'};
   const QUOTATIONS_GROUP_PANELS = new Set(['proposals', 'tasks', 'activity', 'feedback', 'send', 'publish', 'reports']);
   function syncQuotationsSubtabs(activePanel) {
     const bar = $('quotationsSubtabs');
@@ -785,6 +785,10 @@
     }
     if (name === 'sales') {
       refreshCrmPanel();
+      if (panel) animateCards(panel, { replay: true });
+    }
+    if (name === 'finance') {
+      refreshFinancePanel();
       if (panel) animateCards(panel, { replay: true });
     }
     if (name === 'gallery') refreshGalleryPanel();
@@ -3941,7 +3945,7 @@
         const handoff = new URLSearchParams(location.search), panel = handoff.get('panel'), id = handoff.get('proposal');
         if (panel === 'settings') {
           showSettings(handoff.get('section') || 'profile');
-        } else if (['home','proposals','amc','tasks','activity','feedback','reports','send','publish','gallery','sales'].includes(panel)) {
+        } else if (['home','proposals','amc','tasks','activity','feedback','reports','send','publish','gallery','finance','sales'].includes(panel)) {
           if (!id) {
             showPanel(panel);
           } else {
@@ -3961,6 +3965,7 @@
             send: 'send',
             publish: 'publish',
             'project-gallery': 'gallery',
+            finance: 'finance', billing: 'finance', invoices: 'finance',
             sales: 'sales', growth: 'sales', pulse: 'sales'
           };
           const PATH_SETTINGS_MAP = {
@@ -3976,7 +3981,7 @@
             showSettings(needsManage && !canManage() ? 'profile' : targetSection);
           } else if (Object.prototype.hasOwnProperty.call(PATH_PANEL_MAP, slug)) {
             const targetPanel = PATH_PANEL_MAP[slug];
-            if ((targetPanel === 'sales' || targetPanel === 'reports') && !canAnalytics()) {
+            if ((targetPanel === 'sales' || targetPanel === 'finance' || targetPanel === 'reports') && !canAnalytics()) {
               showPanel('home');
             } else if ((targetPanel === 'send' || targetPanel === 'publish') && !canExportShare()) {
               showPanel('proposals');
@@ -3989,6 +3994,9 @@
         setTimeout(() => {
           if (user && !amcLoadedOnce && !$('panel-amc')?.classList.contains('on')) {
             refreshAmcPanel(true);
+          }
+          if (user && !$('panel-finance')?.classList.contains('on')) {
+            refreshFinancePanel(true);
           }
         }, 180);
       } else {
@@ -4623,7 +4631,8 @@
       ['panel:amc', '[data-panel="amc"]'],
       ['panel:sales', '[data-panel="sales"]'],
       ['panel:reports', '[data-panel="reports"]'],
-      ['panel:gallery', '[data-panel="gallery"]']
+      ['panel:gallery', '[data-panel="gallery"]'],
+      ['panel:finance', '[data-panel="finance"]']
     ];
     panelMap.forEach(([gate, selector]) => {
       const allowed = hasCustomGate(gate);
@@ -6695,6 +6704,7 @@
     'panel:sales': 'Gates: Sales & CRM',
     'panel:reports': 'Gates: Reports & Analytics',
     'panel:gallery': 'Gates: Project Gallery',
+    'panel:finance': 'Gates: Finance & Billing',
     'action:amcExcelSync': 'Gates: AMC Excel Sync',
     'action:proposalDelete': 'Gates: Delete Quotations',
     'action:fieldEditTask': 'Gates: App Edit Schedule',
@@ -7162,6 +7172,7 @@
                 '<option value="panel:sales">Rule: Sales &amp; CRM Panel</option>' +
                 '<option value="panel:reports">Rule: Reports &amp; Analytics</option>' +
                 '<option value="panel:gallery">Rule: Project Gallery</option>' +
+                '<option value="panel:finance">Rule: Finance &amp; Billing</option>' +
                 '<option value="action:amcExcelSync">Rule: AMC Excel Sync</option>' +
                 '<option value="action:proposalDelete">Rule: Delete Quotations</option>'
               : '<option value="custom">Rule: Custom capability</option>' +
@@ -7170,6 +7181,7 @@
                 '<option value="panel:sales">Rule: Sales &amp; CRM Panel</option>' +
                 '<option value="panel:reports">Rule: Reports &amp; Analytics</option>' +
                 '<option value="panel:gallery">Rule: Project Gallery</option>' +
+                '<option value="panel:finance">Rule: Finance &amp; Billing</option>' +
                 '<option value="action:amcExcelSync">Rule: AMC Excel Sync</option>' +
                 '<option value="action:proposalDelete">Rule: Delete Quotations</option>' +
                 '<option value="action:fieldEditTask">Rule: Field App Edit Schedule</option>' +
@@ -7961,6 +7973,9 @@
     }
     if (scope === 'crm') {
       await refreshCrmPanel(true);
+    }
+    if (scope === 'finance') {
+      await refreshFinancePanel(true);
     }
     if (scope === 'gallery' && $('panel-gallery')?.classList.contains('on')) {
       await refreshGalleryPanel();
@@ -9047,6 +9062,7 @@
           (wa ? '<a class="crm-btn-soft" style="border-color:#16a34a;color:#15803d;text-decoration:none;" href="' + escapeHtml(wa) + '" target="_blank" rel="noopener">WhatsApp</a>' : '') +
           (lead.phone ? '<a class="crm-btn-soft" style="text-decoration:none;" href="tel:' + escapeHtml(lead.phone) + '">Call</a>' : '') +
           '<button type="button" class="crm-btn-orange" data-crm-convert="' + escapeHtml(lead.id) + '">' + (lead.linkedProposalId ? 'Open Solar Quotation ↗' : 'Convert → Solar Quotation') + '</button>' +
+          '<button type="button" class="crm-btn-soft" data-crm-bill-lead="' + escapeHtml(lead.id) + '">Generate GST Invoice</button>' +
           (lead.stage === 'Won' && !lead.linkedAmcId ? '<button type="button" class="crm-btn-soft" data-crm-amc="' + escapeHtml(lead.id) + '">Hand off to AMC</button>' : '') +
           '<button type="button" class="crm-btn-soft" data-crm-edit-lead="' + escapeHtml(lead.id) + '">Edit</button>' +
           '<button type="button" class="crm-btn-soft" style="color:#dc2626;" data-crm-del-lead="' + escapeHtml(lead.id) + '">Delete</button>' +
@@ -9259,6 +9275,18 @@
 
       const amcBtn = e.target.closest('[data-crm-amc]');
       if (amcBtn) { e.stopPropagation(); await handoffCrmLeadToAmc(amcBtn.dataset.crmAmc); return; }
+
+      const billLeadBtn = e.target.closest('[data-crm-bill-lead]');
+      if (billLeadBtn) {
+        e.stopPropagation();
+        const ld = crmState.leads.find((l) => l.id === billLeadBtn.getAttribute('data-crm-bill-lead'));
+        closeDlg('crm360Dialog');
+        showPanel('finance');
+        setTimeout(() => {
+          if (ld) openFinInvoiceFromLead(ld);
+        }, 80);
+        return;
+      }
 
       const moveBtn = e.target.closest('[data-crm-move-id]');
       if (moveBtn) {
@@ -9793,6 +9821,1890 @@
       } catch (err) {
         toast((err && err.message) || 'CSV import failed', 'err');
       }
+    });
+  }
+
+  /* ==========================================================================
+     FINANCE, GST BILLING, PAYMENT MILESTONES & BRANDED KTM REPORTS OS
+     Indian Solar EPC GST Engine (70:30 8.9% / 5% / 18%) · 100% Real D1 + Local
+     ========================================================================== */
+  const FIN_LOCAL_KEY = 'qs.fin.v1.fallback';
+  function openDlg(id) {
+    const d = $(id);
+    if (!d) return;
+    if (typeof d.showModal === 'function') {
+      if (!d.open) {
+        try { d.showModal(); } catch (_) { d.setAttribute('open', ''); }
+      }
+    } else {
+      d.setAttribute('open', '');
+    }
+  }
+  function closeDlg(id) {
+    const d = $(id);
+    if (!d) return;
+    if (typeof d.close === 'function') {
+      if (d.open) d.close();
+      d.removeAttribute('open');
+    } else {
+      d.removeAttribute('open');
+    }
+  }
+  const FIN_DEFAULT_SELLER = {
+    companyName: 'KTM Energy Experts',
+    tagline: 'Solar Rooftop EPC · O&M · Clean Energy Solutions',
+    gstin: '27AAFCK0000A1Z5',
+    pan: 'AAFCK0000A',
+    stateCode: '27 - Maharashtra',
+    address: 'Pune, Maharashtra, India',
+    phone: '+91 98220 00000',
+    email: 'accounts@ktmenergyexperts.co.in',
+    bankName: 'HDFC Bank',
+    accountName: 'KTM Energy Experts',
+    accountNo: '',
+    ifsc: '',
+    branch: 'Pune',
+    upiId: '',
+    invoicePrefix: 'KTM/26-27/',
+    receiptPrefix: 'RCPT/26-27/',
+    terms: '1. Goods once sold will not be taken back.\n2. Subject to Pune, Maharashtra jurisdiction.\n3. Solar PV modules & inverter warranty strictly as per OEM terms.\n4. Payment due as per agreed EPC milestone schedule.'
+  };
+
+  const finState = {
+    loaded: false,
+    loading: false,
+    fallbackLocal: false,
+    tab: 'overview',
+    search: '',
+    statusFilter: 'ALL',
+    invoices: [],
+    payments: [],
+    expenses: [],
+    profile: Object.assign({}, FIN_DEFAULT_SELLER),
+    draftLines: [],
+    eventsBound: false
+  };
+
+  const FIN_ICO = {
+    rupee: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12"/><path d="M6 8h12"/><path d="m6 13 8.5 8"/><path d="M6 13h3"/><path d="M9 13c6.667 0 6.667-10 0-10"/></svg>',
+    doc: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="16" y2="17"/></svg>',
+    check: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>',
+    clock: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>',
+    shield: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>',
+    print: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>',
+    plus: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>'
+  };
+
+  function fmtInrFull(val) {
+    const n = Number(val) || 0;
+    try {
+      return '₹' + Math.round(n).toLocaleString('en-IN');
+    } catch (_) {
+      return '₹' + Math.round(n);
+    }
+  }
+
+  function fmtInrExact(val) {
+    const n = Number(val) || 0;
+    try {
+      return '₹' + n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    } catch (_) {
+      return '₹' + n.toFixed(2);
+    }
+  }
+
+  function finNumberToIndianWords(amount) {
+    const rounded = Math.round(Math.abs(Number(amount) || 0));
+    if (rounded === 0) return 'Rupees Zero Only';
+    const ones = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten',
+      'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
+    const tens = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
+    function twoDigits(n) {
+      if (n < 20) return ones[n];
+      return tens[Math.floor(n / 10)] + (n % 10 ? ' ' + ones[n % 10] : '');
+    }
+    function threeDigits(n) {
+      let str = '';
+      if (n >= 100) {
+        str += ones[Math.floor(n / 100)] + ' Hundred';
+        n = n % 100;
+        if (n) str += ' ';
+      }
+      if (n > 0) str += twoDigits(n);
+      return str;
+    }
+    let n = rounded;
+    const parts = [];
+    const crore = Math.floor(n / 10000000);
+    n %= 10000000;
+    const lakh = Math.floor(n / 100000);
+    n %= 100000;
+    const thousand = Math.floor(n / 1000);
+    n %= 1000;
+    const rest = n;
+    if (crore > 0) parts.push(threeDigits(crore) + ' Crore');
+    if (lakh > 0) parts.push(twoDigits(lakh) + ' Lakh');
+    if (thousand > 0) parts.push(twoDigits(thousand) + ' Thousand');
+    if (rest > 0) parts.push(threeDigits(rest));
+    return 'Rupees ' + parts.join(' ') + ' Only';
+  }
+
+  function finLocalLoad() {
+    try {
+      const raw = localStorage.getItem(FIN_LOCAL_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed.invoices)) finState.invoices = parsed.invoices;
+      if (Array.isArray(parsed.payments)) finState.payments = parsed.payments;
+      if (Array.isArray(parsed.expenses)) finState.expenses = parsed.expenses;
+      if (parsed.profile && typeof parsed.profile === 'object') {
+        finState.profile = Object.assign({}, FIN_DEFAULT_SELLER, parsed.profile);
+      }
+    } catch (_) {}
+  }
+
+  function finLocalSave() {
+    try {
+      localStorage.setItem(FIN_LOCAL_KEY, JSON.stringify({
+        invoices: finState.invoices,
+        payments: finState.payments,
+        expenses: finState.expenses,
+        profile: finState.profile
+      }));
+    } catch (_) {}
+  }
+
+  function updateFinanceNavBadge() {
+    const badge = $('financeNavBadge');
+    if (!badge) return;
+    const openCount = finState.invoices.filter((inv) => (
+      inv.docType !== 'Proforma Invoice' &&
+      inv.status !== 'Paid' &&
+      inv.status !== 'Cancelled' &&
+      (Number(inv.balanceDue) || 0) > 0.5
+    )).length;
+    const totalCount = finState.invoices.length;
+    const displayNum = openCount > 0 ? openCount : totalCount;
+    badge.hidden = displayNum <= 0;
+    badge.textContent = String(displayNum);
+  }
+
+  function finNormalizeInvoice(r) {
+    if (!r) return r;
+    const items = (Array.isArray(r.items) ? r.items : []).map((it) => Object.assign({}, it, {
+      hsn: it.hsn || it.hsnSac || '85414300',
+      hsnSac: it.hsnSac || it.hsn || '85414300',
+      taxable: Number(it.taxable != null ? it.taxable : it.taxableValue) || 0,
+      taxableValue: Number(it.taxableValue != null ? it.taxableValue : it.taxable) || 0
+    }));
+    const milestones = (Array.isArray(r.milestones) ? r.milestones : []).map((ms) => Object.assign({}, ms, {
+      label: ms.label || ms.stage || 'Milestone',
+      pct: ms.pct != null ? ms.pct : ms.percent
+    }));
+    return Object.assign({}, r, {
+      invoiceNumber: r.invoiceNumber || r.invoiceNo || '',
+      invoiceNo: r.invoiceNo || r.invoiceNumber || '',
+      customerCompany: r.customerCompany || r.company || '',
+      customerPhone: r.customerPhone || r.phone || '',
+      customerEmail: r.customerEmail || r.email || '',
+      customerAddress: r.customerAddress || r.billingAddress || '',
+      gstScheme: r.gstScheme || r.gstPreset || 'solar_composite_8_9',
+      supplyType: String(r.supplyType || 'intra').toLowerCase() === 'inter' ? 'inter' : 'intra',
+      gstTotal: Number(r.gstTotal != null ? r.gstTotal : r.taxTotal) || 0,
+      items,
+      milestones
+    });
+  }
+
+  function finNormalizePayment(p) {
+    if (!p) return p;
+    return Object.assign({}, p, {
+      receiptNumber: p.receiptNumber || p.receiptNo || '',
+      invoiceNumber: p.invoiceNumber || p.invoiceNo || '',
+      paymentMode: p.paymentMode || p.mode || 'UPI',
+      referenceNo: p.referenceNo || p.referenceUtr || ''
+    });
+  }
+
+  function finNormalizeExpense(ex) {
+    if (!ex) return ex;
+    return Object.assign({}, ex, {
+      billDate: ex.billDate || ex.expenseDate || '',
+      billNumber: ex.billNumber || ex.billNo || '',
+      gstAmount: Number(ex.gstAmount != null ? ex.gstAmount : ex.itcGstAmount) || 0
+    });
+  }
+
+  let finLoadPromise = null;
+  async function refreshFinancePanel(silent = false) {
+    if (finLoadPromise) return finLoadPromise;
+    finState.loading = true;
+    finLoadPromise = (async () => {
+      try {
+        const data = await api.financeBootstrap();
+        finState.fallbackLocal = false;
+        finState.invoices = (Array.isArray(data && data.invoices) ? data.invoices : []).map(finNormalizeInvoice);
+        finState.payments = (Array.isArray(data && data.payments) ? data.payments : []).map(finNormalizePayment);
+        finState.expenses = (Array.isArray(data && data.expenses) ? data.expenses : []).map(finNormalizeExpense);
+        finState.profile = Object.assign({}, FIN_DEFAULT_SELLER, (data && data.profile) || {});
+        finState.loaded = true;
+      } catch (err) {
+        finState.fallbackLocal = true;
+        finLocalLoad();
+        finState.loaded = true;
+        if (!silent) toast('Using local Finance store (' + ((err && err.message) || 'offline') + ')', 'err');
+      } finally {
+        finState.loading = false;
+        finLoadPromise = null;
+        updateFinanceNavBadge();
+        if ($('finOsRoot') && ($('panel-finance')?.classList.contains('on') || !silent)) {
+          renderFinanceWorkspace();
+        }
+        bindFinanceGlobalEvents();
+      }
+    })();
+    return finLoadPromise;
+  }
+
+  function finSellerStatePrefix() {
+    const st = String((finState.profile && finState.profile.stateCode) || '27').trim();
+    const m = st.match(/^(\d{2})/);
+    return m ? m[1] : '27';
+  }
+
+  function finSupplyTypeForState(placeOfSupply) {
+    const pos = String(placeOfSupply || '27 - Maharashtra').trim();
+    const m = pos.match(/^(\d{2})/);
+    const buyerCode = m ? m[1] : '27';
+    return buyerCode === finSellerStatePrefix() ? 'intra' : 'inter';
+  }
+
+  function finComputeDraftMath(rawLines, placeOfSupply) {
+    const supplyType = finSupplyTypeForState(placeOfSupply);
+    const items = (Array.isArray(rawLines) ? rawLines : []).map((it, idx) => {
+      const qty = Math.max(0.01, Number(it.qty) || 1);
+      const rate = Math.max(0, Number(it.rate) || 0);
+      const gstRate = Math.max(0, Math.min(28, Number(it.gstRate != null ? it.gstRate : 18)));
+      const taxable = Math.round(qty * rate * 100) / 100;
+      const gstAmt = Math.round(taxable * (gstRate / 100) * 100) / 100;
+      const halfGst = Math.round((gstAmt / 2) * 100) / 100;
+      const cgst = supplyType === 'inter' ? 0 : halfGst;
+      const sgst = supplyType === 'inter' ? 0 : Math.round((gstAmt - halfGst) * 100) / 100;
+      const igst = supplyType === 'inter' ? gstAmt : 0;
+      return {
+        idx: idx + 1,
+        description: String(it.description || 'Solar Rooftop System Supply & EPC').trim(),
+        hsn: String(it.hsn || '85414300').trim(),
+        qty,
+        unit: String(it.unit || 'Set').trim(),
+        rate,
+        gstRate,
+        taxable,
+        cgst,
+        sgst,
+        igst,
+        total: Math.round((taxable + gstAmt) * 100) / 100
+      };
+    });
+    const subtotal = Math.round(items.reduce((s, i) => s + i.taxable, 0) * 100) / 100;
+    const cgstTotal = Math.round(items.reduce((s, i) => s + i.cgst, 0) * 100) / 100;
+    const sgstTotal = Math.round(items.reduce((s, i) => s + i.sgst, 0) * 100) / 100;
+    const igstTotal = Math.round(items.reduce((s, i) => s + i.igst, 0) * 100) / 100;
+    const gstTotal = Math.round((cgstTotal + sgstTotal + igstTotal) * 100) / 100;
+    const exactGrand = subtotal + gstTotal;
+    const grandTotal = Math.round(exactGrand);
+    const roundOff = Math.round((grandTotal - exactGrand) * 100) / 100;
+    return { supplyType, items, subtotal, cgstTotal, sgstTotal, igstTotal, gstTotal, roundOff, grandTotal };
+  }
+
+  function finBuildPresetLines(preset, baseVal, kw) {
+    const base = Math.max(0, Number(baseVal) || 0);
+    const kwLabel = (Number(kw) > 0) ? (' (' + Number(kw) + ' kWp)') : '';
+    if (preset === 'solar_composite_8_9') {
+      const supply70 = Math.round(base * 0.70 * 100) / 100;
+      const epc30 = Math.round((base - supply70) * 100) / 100;
+      return [
+        {
+          description: 'Supply of Solar PV Generating System — Modules, Inverter & BOS' + kwLabel + ' (70% Supply)',
+          hsn: '85414300',
+          qty: 1,
+          unit: 'Set',
+          rate: supply70,
+          gstRate: 5
+        },
+        {
+          description: 'Engineering, Installation, Testing, Net-Metering & Commissioning' + kwLabel + ' (30% EPC Service)',
+          hsn: '995461',
+          qty: 1,
+          unit: 'Job',
+          rate: epc30,
+          gstRate: 18
+        }
+      ];
+    }
+    if (preset === 'solar_goods_5') {
+      return [{
+        description: 'Supply of Solar Photovoltaic Modules & Grid-Tie Inverter Equipment' + kwLabel,
+        hsn: '85414300',
+        qty: 1,
+        unit: 'Set',
+        rate: base,
+        gstRate: 5
+      }];
+    }
+    if (preset === 'service_18') {
+      return [{
+        description: 'Solar Plant Annual Maintenance (AMC), Cleaning & Preventive O&M Service' + kwLabel,
+        hsn: '995461',
+        qty: 1,
+        unit: 'Contract',
+        rate: base,
+        gstRate: 18
+      }];
+    }
+    if (preset === 'solar_legacy_13_8') {
+      const supply70 = Math.round(base * 0.70 * 100) / 100;
+      const epc30 = Math.round((base - supply70) * 100) / 100;
+      return [
+        {
+          description: 'Solar PV Modules, Inverter & Balance of System Supply' + kwLabel + ' (70%)',
+          hsn: '85414300',
+          qty: 1,
+          unit: 'Set',
+          rate: supply70,
+          gstRate: 12
+        },
+        {
+          description: 'Solar Plant Installation & Commissioning Works' + kwLabel + ' (30%)',
+          hsn: '995461',
+          qty: 1,
+          unit: 'Job',
+          rate: epc30,
+          gstRate: 18
+        }
+      ];
+    }
+    return [{
+      description: 'Solar EPC / Equipment / Service' + kwLabel,
+      hsn: '85414300',
+      qty: 1,
+      unit: 'Nos',
+      rate: base,
+      gstRate: 18
+    }];
+  }
+
+  function finStatusPillClass(status) {
+    const s = String(status || '').toLowerCase();
+    if (s === 'paid') return 'fin-status-paid';
+    if (s.includes('partial')) return 'fin-status-partial';
+    if (s === 'overdue') return 'fin-status-overdue';
+    if (s === 'proforma') return 'fin-status-proforma';
+    if (s === 'draft' || s === 'cancelled') return 'fin-status-draft';
+    return 'fin-status-pending';
+  }
+
+  function finComputeSummaryMetrics() {
+    const activeTaxInvoices = finState.invoices.filter((i) => i.docType !== 'Proforma Invoice' && i.status !== 'Cancelled' && i.status !== 'Draft');
+    const proformas = finState.invoices.filter((i) => i.docType === 'Proforma Invoice' && i.status !== 'Cancelled');
+    const creditNotes = finState.invoices.filter((i) => i.docType === 'Credit Note' && i.status !== 'Cancelled');
+
+    const sign = (i) => (i.docType === 'Credit Note' ? -1 : 1);
+    const totalBilled = activeTaxInvoices.reduce((s, i) => s + sign(i) * (Number(i.grandTotal) || 0), 0);
+    const totalTaxable = activeTaxInvoices.reduce((s, i) => s + sign(i) * (Number(i.subtotal) || 0), 0);
+    const outputGst = activeTaxInvoices.reduce((s, i) => s + sign(i) * (Number(i.gstTotal) || 0), 0);
+    const totalCgst = activeTaxInvoices.reduce((s, i) => s + sign(i) * (Number(i.cgstTotal) || 0), 0);
+    const totalSgst = activeTaxInvoices.reduce((s, i) => s + sign(i) * (Number(i.sgstTotal) || 0), 0);
+    const totalIgst = activeTaxInvoices.reduce((s, i) => s + sign(i) * (Number(i.igstTotal) || 0), 0);
+    const totalKw = activeTaxInvoices.reduce((s, i) => s + (i.docType === 'Credit Note' ? 0 : (Number(i.capacityKw) || 0)), 0);
+
+    const totalCollected = finState.payments.reduce((s, p) => s + (Number(p.amount) || 0), 0);
+    const totalReceivable = activeTaxInvoices.reduce((s, i) => s + (i.docType === 'Credit Note' ? 0 : Math.max(0, Number(i.balanceDue) || 0)), 0);
+    const overdueInvoices = activeTaxInvoices.filter((i) => i.status === 'Overdue');
+    const overdueAmt = overdueInvoices.reduce((s, i) => s + Math.max(0, Number(i.balanceDue) || 0), 0);
+
+    const proformaValue = proformas.reduce((s, i) => s + (Number(i.grandTotal) || 0), 0);
+    const totalPurchases = finState.expenses.reduce((s, e) => s + (Number(e.totalAmount) || 0), 0);
+    const inputItc = finState.expenses.reduce((s, e) => s + (Number(e.gstAmount) || 0), 0);
+    const netGstPayable = Math.max(0, outputGst - inputItc);
+    const itcCarryForward = Math.max(0, inputItc - outputGst);
+    const collectionPct = totalBilled > 0 ? Math.min(100, Math.round((totalCollected / totalBilled) * 100)) : 0;
+
+    return {
+      activeTaxInvoices,
+      proformas,
+      creditNotes,
+      totalBilled,
+      totalTaxable,
+      outputGst,
+      totalCgst,
+      totalSgst,
+      totalIgst,
+      totalKw,
+      totalCollected,
+      totalReceivable,
+      overdueInvoices,
+      overdueAmt,
+      proformaValue,
+      totalPurchases,
+      inputItc,
+      netGstPayable,
+      itcCarryForward,
+      collectionPct
+    };
+  }
+
+  function renderFinanceWorkspace() {
+    const root = $('finOsRoot');
+    if (!root) return;
+    const m = finComputeSummaryMetrics();
+
+    let tabBody = '';
+    if (finState.tab === 'overview') tabBody = renderFinOverviewTab(m);
+    else if (finState.tab === 'invoices') tabBody = renderFinInvoicesTab(m);
+    else if (finState.tab === 'payments') tabBody = renderFinPaymentsTab(m);
+    else if (finState.tab === 'expenses') tabBody = renderFinExpensesTab(m);
+    else tabBody = renderFinReportsTab(m);
+
+    root.innerHTML =
+      '<div class="crm-hero-head">' +
+        '<div>' +
+          '<span class="crm-eyebrow">' + FIN_ICO.rupee + ' KTM SOLAR GST BILLING, MILESTONES &amp; FINANCIAL OS</span>' +
+          '<h1 id="finOsHeading" class="crm-hero-title">Finance &amp; GST Billing</h1>' +
+          '<p class="crm-hero-sub">Compliant Indian Solar EPC Tax Invoices (70:30 · 8.9% / 5% / 18% GST), 4-Stage Milestone Receipts, Input ITC &amp; KTM-Branded A4 Reports.</p>' +
+        '</div>' +
+        '<div class="crm-hero-actions">' +
+          '<button type="button" class="crm-btn-soft" data-fin-open-report="executive">' + FIN_ICO.print + ' KTM Financial Report</button>' +
+          '<button type="button" class="crm-btn-soft" data-fin-open-pay="">+ Record Payment</button>' +
+          '<button type="button" class="crm-btn-orange" data-fin-new-inv="Tax Invoice">+ Create GST Invoice</button>' +
+        '</div>' +
+      '</div>' +
+
+      '<div class="crm-nav-tabs" role="tablist" aria-label="Finance Sections">' +
+        '<button type="button" class="crm-nav-tab' + (finState.tab === 'overview' ? ' is-active' : '') + '" data-fin-tab="overview">Overview &amp; Cashflow</button>' +
+        '<button type="button" class="crm-nav-tab' + (finState.tab === 'invoices' ? ' is-active' : '') + '" data-fin-tab="invoices">GST Invoices <span class="crm-nav-badge">' + finState.invoices.length + '</span></button>' +
+        '<button type="button" class="crm-nav-tab' + (finState.tab === 'payments' ? ' is-active' : '') + '" data-fin-tab="payments">Payments &amp; Milestones <span class="crm-nav-badge">' + finState.payments.length + '</span></button>' +
+        '<button type="button" class="crm-nav-tab' + (finState.tab === 'expenses' ? ' is-active' : '') + '" data-fin-tab="expenses">Purchases &amp; Input ITC <span class="crm-nav-badge">' + finState.expenses.length + '</span></button>' +
+        '<button type="button" class="crm-nav-tab' + (finState.tab === 'reports' ? ' is-active' : '') + '" data-fin-tab="reports">GST Reports &amp; Billing Profile</button>' +
+      '</div>' +
+
+      tabBody;
+  }
+
+  function renderFinOverviewTab(m) {
+    // Build 6-month Billed vs Collected cashflow buckets
+    const now = new Date();
+    const months = [];
+    for (let i = 5; i >= 0; i--) {
+      const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+      const ym = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
+      const label = d.toLocaleDateString('en-IN', { month: 'short' });
+      months.push({ ym, label, billed: 0, collected: 0 });
+    }
+    m.activeTaxInvoices.forEach((inv) => {
+      const ym = String(inv.issueDate || inv.createdAt || '').slice(0, 7);
+      const bucket = months.find((b) => b.ym === ym);
+      if (bucket && inv.docType !== 'Credit Note') bucket.billed += (Number(inv.grandTotal) || 0);
+    });
+    finState.payments.forEach((pay) => {
+      const ym = String(pay.paymentDate || pay.createdAt || '').slice(0, 7);
+      const bucket = months.find((b) => b.ym === ym);
+      if (bucket) bucket.collected += (Number(pay.amount) || 0);
+    });
+    const maxChartVal = Math.max(100000, ...months.map((b) => Math.max(b.billed, b.collected)));
+
+    const barCols = months.map((b) => {
+      const hBill = Math.max(4, Math.round((b.billed / maxChartVal) * 130));
+      const hCol = Math.max(4, Math.round((b.collected / maxChartVal) * 130));
+      return '<div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:6px;min-width:0;">' +
+        '<div style="height:136px;display:flex;align-items:flex-end;gap:5px;">' +
+          '<div title="Billed: ' + fmtInrFull(b.billed) + '" style="width:14px;height:' + hBill + 'px;border-radius:5px 5px 2px 2px;background:linear-gradient(180deg,#3b82f6,#1d4ed8);"></div>' +
+          '<div title="Collected: ' + fmtInrFull(b.collected) + '" style="width:14px;height:' + hCol + 'px;border-radius:5px 5px 2px 2px;background:linear-gradient(180deg,#10b981,#047857);"></div>' +
+        '</div>' +
+        '<span style="font-size:11px;font-weight:600;color:var(--muted);">' + escapeHtml(b.label) + '</span>' +
+      '</div>';
+    }).join('');
+
+    // Status breakdown donut
+    const statusGroups = [
+      { label: 'Paid', count: finState.invoices.filter((i) => i.status === 'Paid').length, color: '#10b981' },
+      { label: 'Partially Paid', count: finState.invoices.filter((i) => i.status === 'Partially Paid').length, color: '#2563eb' },
+      { label: 'Pending', count: finState.invoices.filter((i) => i.status === 'Pending').length, color: '#f59e0b' },
+      { label: 'Overdue', count: finState.invoices.filter((i) => i.status === 'Overdue').length, color: '#ef4444' },
+      { label: 'Proforma', count: finState.invoices.filter((i) => i.docType === 'Proforma Invoice').length, color: '#6366f1' }
+    ];
+    const totalInvCount = Math.max(1, statusGroups.reduce((s, g) => s + g.count, 0));
+    let accDeg = 0;
+    const conicStops = statusGroups.map((g) => {
+      const deg = (g.count / totalInvCount) * 360;
+      const seg = g.color + ' ' + accDeg.toFixed(1) + 'deg ' + (accDeg + deg).toFixed(1) + 'deg';
+      accDeg += deg;
+      return seg;
+    }).join(', ');
+    const donutBg = finState.invoices.length ? ('conic-gradient(' + conicStops + ')') : 'conic-gradient(#cbd5e1 0deg 360deg)';
+
+    // Detect unbilled Won CRM deals & Accepted Proposals
+    const billedPropIds = new Set(finState.invoices.map((i) => i.linkedProposalId).filter(Boolean));
+    const billedLeadIds = new Set(finState.invoices.map((i) => i.linkedLeadId).filter(Boolean));
+    const readyToBill = [];
+    (crmState.leads || []).filter((l) => l.stage === 'Won' && !billedLeadIds.has(l.id)).slice(0, 3).forEach((l) => {
+      readyToBill.push({
+        kind: 'CRM Won Deal',
+        id: l.id,
+        sourceType: 'lead',
+        name: l.name,
+        sub: (l.company || l.city || 'Solar Project') + (l.capacityKw ? ' · ' + l.capacityKw + ' kWp' : ''),
+        amount: Number(l.estimatedValue) || 0
+      });
+    });
+    (allProposals || []).filter((p) => (p.status === 'accepted' || p.status === 'sent') && !billedPropIds.has(p.id)).slice(0, 3).forEach((p) => {
+      readyToBill.push({
+        kind: 'Quotation ' + (p.ref || ''),
+        id: p.id,
+        sourceType: 'proposal',
+        name: p.customerName || p.title || 'Solar Proposal',
+        sub: (p.location || 'Solar EPC') + (p.systemSizeKw ? ' · ' + p.systemSizeKw + ' kWp' : ''),
+        amount: Number(p.totalValue || p.quotedPrice || 0)
+      });
+    });
+
+    const recentInvoices = finState.invoices.slice(0, 6);
+
+    return (
+      '<div class="crm-solid-kpis">' +
+        '<div class="crm-solid-kpi is-blue" data-fin-tab="invoices">' +
+          '<div class="crm-solid-kpi-top"><span class="crm-solid-kpi-label">Total GST Billed</span><span class="crm-solid-kpi-icon">' + FIN_ICO.doc + '</span></div>' +
+          '<strong class="crm-solid-kpi-val">' + formatInrCompact(m.totalBilled) + '</strong>' +
+          '<span class="crm-solid-kpi-sub">' + m.activeTaxInvoices.length + ' Tax Invoices · ' + (m.totalKw ? m.totalKw.toFixed(1) + ' kWp billed' : 'Incl. GST') + '</span>' +
+        '</div>' +
+        '<div class="crm-solid-kpi is-green" data-fin-tab="payments">' +
+          '<div class="crm-solid-kpi-top"><span class="crm-solid-kpi-label">Payments Collected</span><span class="crm-solid-kpi-icon">' + FIN_ICO.check + '</span></div>' +
+          '<strong class="crm-solid-kpi-val">' + formatInrCompact(m.totalCollected) + '</strong>' +
+          '<span class="crm-solid-kpi-sub">' + m.collectionPct + '% collection efficiency · ' + finState.payments.length + ' receipts</span>' +
+        '</div>' +
+        '<div class="crm-solid-kpi is-orange" data-fin-tab="payments">' +
+          '<div class="crm-solid-kpi-top"><span class="crm-solid-kpi-label">Receivables Due</span><span class="crm-solid-kpi-icon">' + FIN_ICO.clock + '</span></div>' +
+          '<strong class="crm-solid-kpi-val">' + formatInrCompact(m.totalReceivable) + '</strong>' +
+          '<span class="crm-solid-kpi-sub">' + (m.overdueInvoices.length ? (m.overdueInvoices.length + ' overdue (' + formatInrCompact(m.overdueAmt) + ')') : 'All milestones within due dates') + '</span>' +
+        '</div>' +
+        '<div class="crm-solid-kpi is-slate" data-fin-tab="expenses">' +
+          '<div class="crm-solid-kpi-top"><span class="crm-solid-kpi-label">Net GST Payable</span><span class="crm-solid-kpi-icon">' + FIN_ICO.shield + '</span></div>' +
+          '<strong class="crm-solid-kpi-val">' + formatInrCompact(m.netGstPayable) + '</strong>' +
+          '<span class="crm-solid-kpi-sub">' + (m.itcCarryForward > 0 ? ('ITC Surplus: ' + formatInrCompact(m.itcCarryForward)) : ('Output ' + formatInrCompact(m.outputGst) + ' − ITC ' + formatInrCompact(m.inputItc))) + '</span>' +
+        '</div>' +
+      '</div>' +
+
+      '<div class="crm-micro-grid">' +
+        '<div class="crm-micro-card"><span class="crm-micro-ico is-blue">₹</span><div class="crm-micro-meta"><span>Output GST Collected</span><strong>' + fmtInrFull(m.outputGst) + '</strong></div></div>' +
+        '<div class="crm-micro-card"><span class="crm-micro-ico is-emerald">✓</span><div class="crm-micro-meta"><span>Input Tax Credit (ITC)</span><strong>' + fmtInrFull(m.inputItc) + '</strong></div></div>' +
+        '<div class="crm-micro-card"><span class="crm-micro-ico is-violet">◇</span><div class="crm-micro-meta"><span>Proforma Pipeline</span><strong>' + fmtInrFull(m.proformaValue) + '</strong></div></div>' +
+        '<div class="crm-micro-card"><span class="crm-micro-ico is-orange">▤</span><div class="crm-micro-meta"><span>Vendor Purchases &amp; BOS</span><strong>' + fmtInrFull(m.totalPurchases) + '</strong></div></div>' +
+      '</div>' +
+
+      '<div class="crm-quick-grid">' +
+        '<button type="button" class="crm-quick-tile" data-fin-new-inv="Tax Invoice"><div><strong>New Solar GST Invoice</strong><small>70:30 8.9% · 5% PV · 18% EPC</small></div><span class="crm-quick-arrow">+</span></button>' +
+        '<button type="button" class="crm-quick-tile" data-fin-new-inv="Proforma Invoice"><div><strong>Create Proforma Invoice</strong><small>For bank loan &amp; advance collection</small></div><span class="crm-quick-arrow">→</span></button>' +
+        '<button type="button" class="crm-quick-tile" data-fin-open-pay=""><div><strong>Record Milestone Receipt</strong><small>Instant KTM branded receipt PDF</small></div><span class="crm-quick-arrow">₹</span></button>' +
+        '<button type="button" class="crm-quick-tile" data-fin-open-report="gstr1"><div><strong>KTM GSTR-1 &amp; Tax Report</strong><small>A4 KTM Logo Report + CSV</small></div><span class="crm-quick-arrow">↗</span></button>' +
+      '</div>' +
+
+      '<div class="crm-charts-split">' +
+        '<div class="crm-panel-card">' +
+          '<div class="crm-card-head"><div><h3>6-Month GST Billing vs. Collections Cashflow</h3><p>Monthly Tax Invoices raised vs. customer milestone payments received.</p></div>' +
+            '<div style="display:flex;gap:12px;font-size:11.5px;"><span style="display:inline-flex;align-items:center;gap:5px;"><i style="width:9px;height:9px;border-radius:2px;background:#2563eb;display:inline-block;"></i>Billed</span><span style="display:inline-flex;align-items:center;gap:5px;"><i style="width:9px;height:9px;border-radius:2px;background:#10b981;display:inline-block;"></i>Collected</span></div>' +
+          '</div>' +
+          '<div style="display:flex;align-items:flex-end;justify-content:space-between;gap:10px;padding:12px 8px 4px;">' + barCols + '</div>' +
+        '</div>' +
+
+        '<div class="crm-panel-card">' +
+          '<div class="crm-card-head"><div><h3>Invoice &amp; Receivable Status Mix</h3><p>Live breakup across Tax &amp; Proforma documents.</p></div></div>' +
+          '<div style="display:flex;align-items:center;gap:20px;flex-wrap:wrap;padding:6px 4px;">' +
+            '<div style="width:118px;height:118px;border-radius:50%;background:' + donutBg + ';display:grid;place-items:center;flex-shrink:0;">' +
+              '<div style="width:76px;height:76px;border-radius:50%;background:var(--surface,#fff);display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1.15;">' +
+                '<strong style="font-size:19px;">' + finState.invoices.length + '</strong>' +
+                '<small style="font-size:10px;color:var(--muted);">Docs</small>' +
+              '</div>' +
+            '</div>' +
+            '<div style="flex:1;display:flex;flex-direction:column;gap:6px;min-width:150px;">' +
+              statusGroups.map((g) => (
+                '<div style="display:flex;align-items:center;justify-content:space-between;font-size:12px;">' +
+                  '<span style="display:inline-flex;align-items:center;gap:7px;"><i style="width:9px;height:9px;border-radius:50%;background:' + g.color + ';display:inline-block;"></i>' + escapeHtml(g.label) + '</span>' +
+                  '<strong>' + g.count + '</strong>' +
+                '</div>'
+              )).join('') +
+            '</div>' +
+          '</div>' +
+        '</div>' +
+      '</div>' +
+
+      (readyToBill.length
+        ? '<div class="crm-panel-card">' +
+            '<div class="crm-card-head"><div><h3>Ready for GST Billing — Won CRM Deals &amp; Accepted Quotations</h3><p>1-click auto-fills Customer, Plant kWp &amp; 70:30 Solar GST Breakup.</p></div></div>' +
+            '<div class="crm-table-wrap"><table class="crm-table"><thead><tr><th>Source</th><th>Customer / Site</th><th>Details</th><th>Est. Value</th><th>Action</th></tr></thead><tbody>' +
+              readyToBill.map((r) => (
+                '<tr>' +
+                  '<td><span class="crm-badge src-pill">' + escapeHtml(r.kind) + '</span></td>' +
+                  '<td><strong>' + escapeHtml(r.name) + '</strong></td>' +
+                  '<td>' + escapeHtml(r.sub) + '</td>' +
+                  '<td>' + (r.amount > 0 ? fmtInrFull(r.amount) : '—') + '</td>' +
+                  '<td><button type="button" class="crm-mini-btn is-quote" data-fin-bill-source="' + escapeHtml(r.sourceType + ':' + r.id) + '">+ Create GST Invoice</button></td>' +
+                '</tr>'
+              )).join('') +
+            '</tbody></table></div>' +
+          '</div>'
+        : '') +
+
+      '<div class="crm-panel-card">' +
+        '<div class="crm-card-head"><div><h3>Recent GST Invoices &amp; Milestone Collections</h3><p>Click Print / PDF on any invoice for an A4 KTM-branded GST document.</p></div>' +
+          '<button type="button" class="crm-btn-soft" data-fin-tab="invoices">View All Invoices →</button>' +
+        '</div>' +
+        renderFinInvoiceTableRows(recentInvoices) +
+      '</div>'
+    );
+  }
+
+  function renderFinMilestoneBar(inv) {
+    const ms = Array.isArray(inv.milestones) && inv.milestones.length ? inv.milestones : [];
+    if (!ms.length) return '';
+    return '<div class="fin-ms-track" title="4-Stage EPC Milestones (20% / 50% / 20% / 10%)">' +
+      ms.map((st) => {
+        const cls = st.status === 'Paid' ? ' is-paid' : (st.status === 'Partial' ? ' is-part' : '');
+        return '<span class="fin-ms-seg' + cls + '" title="' + escapeHtml(st.label + ': ' + st.status) + '"></span>';
+      }).join('') +
+    '</div>';
+  }
+
+  function renderFinInvoiceTableRows(list) {
+    if (!list.length) {
+      return '<div style="padding:28px 16px;text-align:center;color:var(--muted);font-size:13px;">' +
+        'No GST invoices generated yet. Click <strong>+ Create GST Invoice</strong> above to create a compliant KTM Solar Tax Invoice or Proforma Invoice.' +
+      '</div>';
+    }
+    return '<div class="crm-table-wrap"><table class="crm-table"><thead><tr>' +
+      '<th>Invoice No.</th><th>Customer &amp; GSTIN</th><th>kWp</th><th>Taxable + GST</th><th>Grand Total</th><th>Paid / Balance</th><th>Status</th><th>Actions</th>' +
+      '</tr></thead><tbody>' +
+      list.map((inv) => {
+        const gstLabel = inv.supplyType === 'inter'
+          ? ('IGST ' + fmtInrFull(inv.igstTotal))
+          : ('CGST+SGST ' + fmtInrFull(inv.gstTotal));
+        return '<tr>' +
+          '<td><strong>' + escapeHtml(inv.invoiceNumber) + '</strong><br><small style="color:var(--muted)">' + escapeHtml(inv.docType) + ' · ' + escapeHtml(inv.issueDate || '') + '</small></td>' +
+          '<td><strong>' + escapeHtml(inv.customerName) + '</strong>' +
+            (inv.customerCompany ? '<br><small style="color:var(--muted)">' + escapeHtml(inv.customerCompany) + '</small>' : '') +
+            (inv.customerGstin ? '<br><span class="crm-badge src-pill" style="font-size:10px;">GSTIN: ' + escapeHtml(inv.customerGstin) + '</span>' : '<br><small style="color:var(--muted)">B2C · ' + escapeHtml(inv.placeOfSupply || '') + '</small>') +
+          '</td>' +
+          '<td>' + (inv.capacityKw > 0 ? ('<span class="crm-badge kw-pill">' + escapeHtml(String(inv.capacityKw)) + ' kWp</span>') : '—') + '</td>' +
+          '<td>' + fmtInrFull(inv.subtotal) + '<br><small style="color:var(--muted)">+ ' + gstLabel + '</small></td>' +
+          '<td><strong style="font-size:13.5px;">' + fmtInrFull(inv.grandTotal) + '</strong></td>' +
+          '<td><span style="color:#059669;font-weight:600;">Paid: ' + fmtInrFull(inv.amountPaid) + '</span><br>' +
+            '<small style="color:' + ((Number(inv.balanceDue) || 0) > 0 ? '#d97706' : 'var(--muted)') + ';">Due: ' + fmtInrFull(inv.balanceDue) + '</small>' +
+            renderFinMilestoneBar(inv) +
+          '</td>' +
+          '<td><span class="fin-status-pill ' + finStatusPillClass(inv.status) + '">' + escapeHtml(inv.status) + '</span></td>' +
+          '<td><div class="crm-mini-btns">' +
+            '<button type="button" class="crm-mini-btn is-quote" data-fin-print-inv="' + escapeHtml(inv.id) + '" title="View & Print KTM Branded A4 Invoice">KTM PDF</button>' +
+            (inv.docType === 'Proforma Invoice'
+              ? '<button type="button" class="crm-mini-btn" data-fin-convert-tax="' + escapeHtml(inv.id) + '" title="Convert Proforma to Official GST Tax Invoice">→ Tax Inv</button>'
+              : ((Number(inv.balanceDue) || 0) > 0.5 ? '<button type="button" class="crm-mini-btn is-wa" data-fin-open-pay="' + escapeHtml(inv.id) + '">+ Pay</button>' : '')) +
+            '<button type="button" class="crm-mini-btn" data-fin-edit-inv="' + escapeHtml(inv.id) + '">Edit</button>' +
+            '<button type="button" class="crm-mini-btn" style="color:#dc2626;" data-fin-del-inv="' + escapeHtml(inv.id) + '">×</button>' +
+          '</div></td>' +
+        '</tr>';
+      }).join('') +
+      '</tbody></table></div>';
+  }
+
+  function renderFinInvoicesTab() {
+    const q = finState.search.trim().toLowerCase();
+    const filtered = finState.invoices.filter((inv) => {
+      if (finState.statusFilter !== 'ALL') {
+        if (finState.statusFilter === 'Proforma Invoice' && inv.docType !== 'Proforma Invoice') return false;
+        if (finState.statusFilter === 'Tax Invoice' && inv.docType !== 'Tax Invoice') return false;
+        if (!['Proforma Invoice', 'Tax Invoice'].includes(finState.statusFilter) && inv.status !== finState.statusFilter) return false;
+      }
+      if (!q) return true;
+      return [inv.invoiceNumber, inv.customerName, inv.customerCompany, inv.customerGstin, inv.customerPhone, inv.placeOfSupply]
+        .some((v) => String(v || '').toLowerCase().includes(q));
+    });
+
+    return (
+      '<div class="crm-toolbar">' +
+        '<div class="crm-toolbar-left">' +
+          '<input type="search" id="finSearchInput" class="crm-search-box" placeholder="Search invoice no, customer, GSTIN, phone..." value="' + escapeHtml(finState.search) + '" />' +
+          '<select id="finStatusSelect" class="crm-filter-select">' +
+            ['ALL', 'Tax Invoice', 'Proforma Invoice', 'Paid', 'Partially Paid', 'Pending', 'Overdue'].map((st) => (
+              '<option value="' + escapeHtml(st) + '"' + (finState.statusFilter === st ? ' selected' : '') + '>' + (st === 'ALL' ? 'All Documents & Statuses' : escapeHtml(st)) + '</option>'
+            )).join('') +
+          '</select>' +
+        '</div>' +
+        '<div class="crm-toolbar-right">' +
+          '<button type="button" class="crm-btn-soft" data-fin-export-csv="invoices">Export CSV</button>' +
+          '<button type="button" class="crm-btn-soft" data-fin-new-inv="Proforma Invoice">+ Proforma</button>' +
+          '<button type="button" class="crm-btn-orange" data-fin-new-inv="Tax Invoice">+ New GST Tax Invoice</button>' +
+        '</div>' +
+      '</div>' +
+      '<div class="crm-panel-card">' +
+        renderFinInvoiceTableRows(filtered) +
+      '</div>'
+    );
+  }
+
+  function renderFinPaymentsTab(m) {
+    const activeProjects = m.activeTaxInvoices.filter((i) => i.docType !== 'Credit Note');
+    return (
+      '<div class="crm-panel-card">' +
+        '<div class="crm-card-head">' +
+          '<div><h3>Solar EPC 4-Stage Payment Milestone Tracker</h3><p>Standard KTM EPC schedule: 20% Booking Advance · 50% Material Dispatch · 20% Installation &amp; Net-Metering · 10% Commissioning.</p></div>' +
+          '<button type="button" class="crm-btn-orange" data-fin-open-pay="">+ Record Payment Receipt</button>' +
+        '</div>' +
+        (activeProjects.length
+          ? '<div class="crm-table-wrap"><table class="crm-table"><thead><tr><th>Invoice &amp; Customer</th><th>20% Advance</th><th>50% Dispatch</th><th>20% Install</th><th>10% Handover</th><th>Balance</th><th>Action</th></tr></thead><tbody>' +
+              activeProjects.slice(0, 10).map((inv) => {
+                const ms = Array.isArray(inv.milestones) && inv.milestones.length === 4
+                  ? inv.milestones
+                  : [20, 50, 20, 10].map((pct) => ({ pct, amount: Math.round((Number(inv.grandTotal) || 0) * pct / 100), status: 'Pending' }));
+                return '<tr>' +
+                  '<td><strong>' + escapeHtml(inv.customerName) + '</strong><br><small style="color:var(--muted)">' + escapeHtml(inv.invoiceNumber) + (inv.capacityKw ? ' · ' + inv.capacityKw + ' kWp' : '') + '</small></td>' +
+                  ms.map((st) => {
+                    const cls = st.status === 'Paid' ? 'fin-status-paid' : (st.status === 'Partial' ? 'fin-status-partial' : 'fin-status-pending');
+                    return '<td><span class="fin-status-pill ' + cls + '" style="font-size:10px;">' + escapeHtml(st.status) + '</span><br><small>' + fmtInrFull(st.amount) + '</small></td>';
+                  }).join('') +
+                  '<td><strong>' + fmtInrFull(inv.balanceDue) + '</strong></td>' +
+                  '<td>' + ((Number(inv.balanceDue) || 0) > 0.5 ? '<button type="button" class="crm-mini-btn is-wa" data-fin-open-pay="' + escapeHtml(inv.id) + '">+ Collect</button>' : '<span class="crm-badge kw-pill">Settled ✓</span>') + '</td>' +
+                '</tr>';
+              }).join('') +
+            '</tbody></table></div>'
+          : '<div style="padding:20px;text-align:center;color:var(--muted);font-size:13px;">Create a GST Tax Invoice to track its 4-stage Solar EPC milestones automatically.</div>') +
+      '</div>' +
+
+      '<div class="crm-panel-card">' +
+        '<div class="crm-card-head"><div><h3>Official Payment Receipts Register</h3><p>Every collection generates a sequential KTM Payment Voucher with Amount in Words &amp; UTR reference.</p></div>' +
+          '<button type="button" class="crm-btn-soft" data-fin-export-csv="payments">Export Receipts CSV</button>' +
+        '</div>' +
+        (finState.payments.length
+          ? '<div class="crm-table-wrap"><table class="crm-table"><thead><tr><th>Receipt No.</th><th>Date</th><th>Customer &amp; Invoice</th><th>Milestone Stage</th><th>Mode &amp; UTR</th><th>Amount</th><th>Actions</th></tr></thead><tbody>' +
+              finState.payments.map((p) => (
+                '<tr>' +
+                  '<td><strong>' + escapeHtml(p.receiptNumber) + '</strong></td>' +
+                  '<td>' + escapeHtml(p.paymentDate) + '</td>' +
+                  '<td><strong>' + escapeHtml(p.customerName || '—') + '</strong><br><small style="color:var(--muted)">' + escapeHtml(p.invoiceNumber || '') + '</small></td>' +
+                  '<td>' + escapeHtml(p.milestoneLabel || 'Milestone Payment') + '</td>' +
+                  '<td><span class="crm-badge src-pill">' + escapeHtml(p.paymentMode) + '</span>' + (p.referenceNo ? '<br><small style="color:var(--muted)">Ref: ' + escapeHtml(p.referenceNo) + '</small>' : '') + '</td>' +
+                  '<td><strong style="color:#059669;">' + fmtInrFull(p.amount) + '</strong></td>' +
+                  '<td><div class="crm-mini-btns">' +
+                    '<button type="button" class="crm-mini-btn is-quote" data-fin-print-rcpt="' + escapeHtml(p.id) + '">KTM Receipt PDF</button>' +
+                    '<button type="button" class="crm-mini-btn" style="color:#dc2626;" data-fin-del-rcpt="' + escapeHtml(p.id) + '">×</button>' +
+                  '</div></td>' +
+                '</tr>'
+              )).join('') +
+            '</tbody></table></div>'
+          : '<div style="padding:24px;text-align:center;color:var(--muted);font-size:13px;">No payment receipts recorded yet.</div>') +
+      '</div>'
+    );
+  }
+
+  function renderFinExpensesTab(m) {
+    return (
+      '<div class="fin-gst-slab-grid">' +
+        '<div class="fin-gst-slab-card"><h4>Output GST (Sales)</h4><strong style="font-size:20px;color:#2563eb;">' + fmtInrFull(m.outputGst) + '</strong><p>CGST ' + fmtInrFull(m.totalCgst) + ' · SGST ' + fmtInrFull(m.totalSgst) + ' · IGST ' + fmtInrFull(m.totalIgst) + '</p></div>' +
+        '<div class="fin-gst-slab-card"><h4>Eligible Input ITC (Purchases)</h4><strong style="font-size:20px;color:#059669;">' + fmtInrFull(m.inputItc) + '</strong><p>From ' + finState.expenses.length + ' Solar Module, Inverter, Structure &amp; BOS bills</p></div>' +
+        '<div class="fin-gst-slab-card"><h4>Net Electronic Cash Ledger GST</h4><strong style="font-size:20px;color:#ea580c;">' + fmtInrFull(m.netGstPayable) + '</strong><p>' + (m.itcCarryForward > 0 ? ('Input Credit Excess: ' + fmtInrFull(m.itcCarryForward)) : 'Payable in GSTR-3B after ITC offset') + '</p></div>' +
+      '</div>' +
+
+      '<div class="crm-panel-card">' +
+        '<div class="crm-card-head">' +
+          '<div><h3>Vendor Purchase Bills &amp; Input GST (ITC) Ledger</h3><p>Log supplier GST bills (Waaree / Adani / Inverters / GI Structure / Cables) to compute exact Net GST Payable.</p></div>' +
+          '<button type="button" class="crm-btn-orange" id="btnFinOpenExpense">+ Log Purchase Bill / ITC</button>' +
+        '</div>' +
+        (finState.expenses.length
+          ? '<div class="crm-table-wrap"><table class="crm-table"><thead><tr><th>Date</th><th>Vendor &amp; GSTIN</th><th>Category &amp; Project</th><th>Bill No.</th><th>Taxable</th><th>Input GST (ITC)</th><th>Total</th><th>Status</th><th></th></tr></thead><tbody>' +
+              finState.expenses.map((ex) => (
+                '<tr>' +
+                  '<td>' + escapeHtml(ex.billDate) + '</td>' +
+                  '<td><strong>' + escapeHtml(ex.vendorName) + '</strong>' + (ex.vendorGstin ? '<br><small style="color:var(--muted)">GSTIN: ' + escapeHtml(ex.vendorGstin) + '</small>' : '') + '</td>' +
+                  '<td><span class="crm-badge src-pill">' + escapeHtml(ex.category) + '</span>' + (ex.projectRef ? '<br><small style="color:var(--muted)">' + escapeHtml(ex.projectRef) + '</small>' : '') + '</td>' +
+                  '<td>' + escapeHtml(ex.billNumber || '—') + '</td>' +
+                  '<td>' + fmtInrFull(ex.taxableAmount) + '</td>' +
+                  '<td><strong style="color:#059669;">' + fmtInrFull(ex.gstAmount) + '</strong> <small>(' + escapeHtml(String(ex.gstRate)) + '%)</small></td>' +
+                  '<td><strong>' + fmtInrFull(ex.totalAmount) + '</strong></td>' +
+                  '<td><span class="fin-status-pill ' + (ex.status === 'Paid' ? 'fin-status-paid' : 'fin-status-pending') + '">' + escapeHtml(ex.status) + '</span></td>' +
+                  '<td><button type="button" class="crm-mini-btn" style="color:#dc2626;" data-fin-del-exp="' + escapeHtml(ex.id) + '">×</button></td>' +
+                '</tr>'
+              )).join('') +
+            '</tbody></table></div>'
+          : '<div style="padding:24px;text-align:center;color:var(--muted);font-size:13px;">No vendor bills logged yet. Click <strong>+ Log Purchase Bill / ITC</strong> to record module, inverter, or structure purchases.</div>') +
+      '</div>'
+    );
+  }
+
+  function renderFinReportsTab() {
+    const p = finState.profile || FIN_DEFAULT_SELLER;
+    return (
+      '<div class="fin-gst-slab-grid">' +
+        '<div class="crm-panel-card" style="display:flex;flex-direction:column;justify-content:space-between;gap:12px;">' +
+          '<div><span class="crm-badge kw-pill">KTM LOGO A4 REPORT</span><h3 style="margin:8px 0 4px;font-size:15px;">1. Executive Financial &amp; GST Summary</h3><p style="margin:0;font-size:12px;color:var(--muted);">Branded KTM Energy Experts management statement with Total Billed, Collected, Receivables, Output GST, Input ITC &amp; Invoice Register.</p></div>' +
+          '<button type="button" class="crm-btn-orange" data-fin-open-report="executive">' + FIN_ICO.print + ' Open &amp; Print KTM Report</button>' +
+        '</div>' +
+        '<div class="crm-panel-card" style="display:flex;flex-direction:column;justify-content:space-between;gap:12px;">' +
+          '<div><span class="crm-badge src-pill">CA / GST PORTAL READY</span><h3 style="margin:8px 0 4px;font-size:15px;">2. GSTR-1 &amp; HSN/SAC Tax Statement</h3><p style="margin:0;font-size:12px;color:var(--muted);">B2B Registered vs B2C Unregistered outward supplies + consolidated HSN 85414300 &amp; SAC 995461 breakup with KTM letterhead.</p></div>' +
+          '<div style="display:flex;gap:8px;flex-wrap:wrap;">' +
+            '<button type="button" class="crm-btn-orange" data-fin-open-report="gstr1">' + FIN_ICO.print + ' KTM GSTR-1 PDF</button>' +
+            '<button type="button" class="crm-btn-soft" data-fin-export-csv="gstr1">Download GSTR-1 CSV</button>' +
+          '</div>' +
+        '</div>' +
+        '<div class="crm-panel-card" style="display:flex;flex-direction:column;justify-content:space-between;gap:12px;">' +
+          '<div><span class="crm-badge prio-Hot">COLLECTIONS AGING</span><h3 style="margin:8px 0 4px;font-size:15px;">3. Customer Receivables &amp; Milestones</h3><p style="margin:0;font-size:12px;color:var(--muted);">Project-wise pending balance, overdue aging days &amp; EPC milestone collection statement carrying the KTM logo.</p></div>' +
+          '<button type="button" class="crm-btn-orange" data-fin-open-report="aging">' + FIN_ICO.print + ' KTM Aging Report PDF</button>' +
+        '</div>' +
+      '</div>' +
+
+      '<div class="crm-panel-card">' +
+        '<div class="crm-card-head"><div><h3>2026 Indian Solar EPC GST Compliance Reference (Notifications 9/2025 &amp; 15/2025)</h3><p>Built-in HSN/SAC presets inside KTM GST Invoice Creator.</p></div></div>' +
+        '<div class="fin-gst-slab-grid">' +
+          '<div class="fin-gst-slab-card"><h4>HSN 85414300 · 5% GST</h4><p>Standalone supply of Solar PV Modules, Solar Generators &amp; Inverters (2.5% CGST + 2.5% SGST intra-state or 5% IGST).</p></div>' +
+          '<div class="fin-gst-slab-card"><h4>SAC 995461 · 18% GST</h4><p>Standalone Solar Installation, Commissioning, Net-Metering Liaisoning &amp; Annual Maintenance (AMC) Contracts (9% + 9%).</p></div>' +
+          '<div class="fin-gst-slab-card"><h4>Turnkey EPC 70:30 · 8.9% Effective</h4><p>70% Deemed Solar Equipment Supply @ 5% GST + 30% EPC Installation Service @ 18% GST = <strong>8.90% effective GST</strong>.</p></div>' +
+        '</div>' +
+      '</div>' +
+
+      '<div class="crm-panel-card">' +
+        '<div class="crm-card-head"><div><h3>KTM Company GSTIN, Bank NEFT/RTGS &amp; UPI Billing Profile</h3><p>Printed automatically on every KTM Tax Invoice, Proforma Invoice, Payment Receipt &amp; GST Report.</p></div></div>' +
+        '<form id="finProfileForm" class="crm-form-grid">' +
+          '<label>Registered Legal / Trade Name<input type="text" id="finProfCompany" class="input" value="' + escapeHtml(p.companyName || '') + '" required /></label>' +
+          '<label>Seller GSTIN (15-digit)<input type="text" id="finProfGstin" class="input" maxlength="15" style="text-transform:uppercase;" value="' + escapeHtml(p.gstin || '') + '" /></label>' +
+          '<label>Seller State Code<input type="text" id="finProfState" class="input" value="' + escapeHtml(p.stateCode || '27 - Maharashtra') + '" /></label>' +
+          '<label>PAN Number<input type="text" id="finProfPan" class="input" maxlength="10" style="text-transform:uppercase;" value="' + escapeHtml(p.pan || '') + '" /></label>' +
+          '<label>Registered Office Address<input type="text" id="finProfAddress" class="input" value="' + escapeHtml(p.address || '') + '" /></label>' +
+          '<label>Accounts Phone &amp; Email<div style="display:flex;gap:6px;"><input type="text" id="finProfPhone" class="input" placeholder="Phone" value="' + escapeHtml(p.phone || '') + '" /><input type="email" id="finProfEmail" class="input" placeholder="Email" value="' + escapeHtml(p.email || '') + '" /></div></label>' +
+          '<label>Bank Name &amp; Branch<div style="display:flex;gap:6px;"><input type="text" id="finProfBank" class="input" placeholder="Bank Name" value="' + escapeHtml(p.bankName || '') + '" /><input type="text" id="finProfBranch" class="input" placeholder="Branch" value="' + escapeHtml(p.branch || '') + '" /></div></label>' +
+          '<label>Current Account No. &amp; IFSC<div style="display:flex;gap:6px;"><input type="text" id="finProfAccNo" class="input" placeholder="Account No." value="' + escapeHtml(p.accountNo || '') + '" /><input type="text" id="finProfIfsc" class="input" placeholder="IFSC Code" style="text-transform:uppercase;" value="' + escapeHtml(p.ifsc || '') + '" /></div></label>' +
+          '<label>Company UPI ID (For Invoice Payment QR)<input type="text" id="finProfUpi" class="input" placeholder="e.g. ktmenergy@hdfcbank" value="' + escapeHtml(p.upiId || '') + '" /></label>' +
+          '<label>Invoice &amp; Receipt Prefixes<div style="display:flex;gap:6px;"><input type="text" id="finProfInvPre" class="input" placeholder="KTM/26-27/" value="' + escapeHtml(p.invoicePrefix || 'KTM/26-27/') + '" /><input type="text" id="finProfRcptPre" class="input" placeholder="RCPT/26-27/" value="' + escapeHtml(p.receiptPrefix || 'RCPT/26-27/') + '" /></div></label>' +
+          '<label class="crm-span-2">Invoice Terms &amp; Conditions<textarea id="finProfTerms" class="input" rows="3">' + escapeHtml(p.terms || '') + '</textarea></label>' +
+          '<div class="crm-span-2"><button type="submit" class="crm-btn-orange">Save KTM Billing Profile</button></div>' +
+        '</form>' +
+      '</div>'
+    );
+  }
+
+  /* ---------- Invoice Editor Modal & Auto-Split ---------- */
+  function populateFinSourcePicker() {
+    const sel = $('finInvSourcePicker');
+    if (!sel) return;
+    let html = '<option value="">— Select Proposal, CRM Deal or AMC Site to auto-fill —</option>';
+    if (Array.isArray(allProposals) && allProposals.length) {
+      html += '<optgroup label="Solar Quotations / Proposals">';
+      allProposals.slice(0, 40).forEach((p) => {
+        const lbl = (p.ref ? p.ref + ' · ' : '') + (p.customerName || p.title || 'Proposal') + (p.systemSizeKw ? ' (' + p.systemSizeKw + ' kWp)' : '');
+        html += '<option value="proposal:' + escapeHtml(p.id) + '">' + escapeHtml(lbl) + '</option>';
+      });
+      html += '</optgroup>';
+    }
+    if (Array.isArray(crmState.leads) && crmState.leads.length) {
+      html += '<optgroup label="Sales & CRM Leads / Deals">';
+      crmState.leads.slice(0, 40).forEach((l) => {
+        const lbl = (l.leadCode ? l.leadCode + ' · ' : '') + l.name + ' [' + l.stage + ']' + (l.capacityKw ? ' · ' + l.capacityKw + ' kWp' : '');
+        html += '<option value="lead:' + escapeHtml(l.id) + '">' + escapeHtml(lbl) + '</option>';
+      });
+      html += '</optgroup>';
+    }
+    if (typeof amcSites !== 'undefined' && Array.isArray(amcSites) && amcSites.length) {
+      html += '<optgroup label="AMC & O&M Sites">';
+      amcSites.slice(0, 40).forEach((s) => {
+        const lbl = (s.customerName || s.siteName || 'AMC Site') + (s.capacityKw ? ' (' + s.capacityKw + ' kWp)' : '');
+        html += '<option value="amc:' + escapeHtml(s.id) + '">' + escapeHtml(lbl) + '</option>';
+      });
+      html += '</optgroup>';
+    }
+    sel.innerHTML = html;
+  }
+
+  function renderFinDraftLines() {
+    const host = $('finInvLinesHost');
+    const totalsEl = $('finInvLiveTotals');
+    if (!host || !totalsEl) return;
+    if (!finState.draftLines.length) {
+      finState.draftLines = finBuildPresetLines('solar_composite_8_9', 0, 0);
+    }
+    host.innerHTML = finState.draftLines.map((ln, idx) => (
+      '<div class="fin-line-row" data-fin-line-idx="' + idx + '">' +
+        '<input type="text" class="input" data-fin-lf="description" placeholder="Item / Service Description" value="' + escapeHtml(ln.description || '') + '" />' +
+        '<input type="text" class="input" data-fin-lf="hsn" placeholder="HSN/SAC" value="' + escapeHtml(ln.hsn || '85414300') + '" />' +
+        '<input type="number" class="input" data-fin-lf="qty" min="0.01" step="0.01" placeholder="Qty" value="' + escapeHtml(String(ln.qty != null ? ln.qty : 1)) + '" />' +
+        '<input type="text" class="input" data-fin-lf="unit" placeholder="Unit" value="' + escapeHtml(ln.unit || 'Set') + '" />' +
+        '<input type="number" class="input" data-fin-lf="rate" min="0" step="0.01" placeholder="Rate (Ex-GST ₹)" value="' + escapeHtml(String(ln.rate != null ? ln.rate : 0)) + '" />' +
+        '<select class="input" data-fin-lf="gstRate">' +
+          [0, 5, 12, 18, 28].map((r) => '<option value="' + r + '"' + (Number(ln.gstRate) === r ? ' selected' : '') + '>' + r + '% GST</option>').join('') +
+        '</select>' +
+        '<button type="button" class="fin-line-del" data-fin-del-line="' + idx + '" title="Remove line">&times;</button>' +
+      '</div>'
+    )).join('');
+    updateFinDraftLiveTotals();
+  }
+
+  function updateFinDraftLiveTotals() {
+    const totalsEl = $('finInvLiveTotals');
+    if (!totalsEl) return;
+    const pos = ($('finInvState') && $('finInvState').value) || '27 - Maharashtra';
+    const math = finComputeDraftMath(finState.draftLines, pos);
+    const effPct = math.subtotal > 0 ? ((math.gstTotal / math.subtotal) * 100).toFixed(2) : '0.00';
+    const taxText = math.supplyType === 'inter'
+      ? ('IGST: <strong>' + fmtInrExact(math.igstTotal) + '</strong>')
+      : ('CGST: <strong>' + fmtInrExact(math.cgstTotal) + '</strong> + SGST: <strong>' + fmtInrExact(math.sgstTotal) + '</strong>');
+    totalsEl.innerHTML =
+      '<div>Taxable: <strong>' + fmtInrExact(math.subtotal) + '</strong> · ' + taxText + ' <span style="color:var(--muted)">(Eff. ' + effPct + '% GST)</span></div>' +
+      '<div style="font-size:14px;">Grand Total: <strong style="color:#ea580c;">' + fmtInrFull(math.grandTotal) + '</strong></div>';
+  }
+
+  function openFinInvoiceModal(existingInv, defaultDocType) {
+    populateFinSourcePicker();
+    const today = new Date().toISOString().slice(0, 10);
+    const dueDefault = new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10);
+
+    if (existingInv) {
+      $('finInvDlgTitle').textContent = 'Edit ' + existingInv.invoiceNumber;
+      $('finInvEditId').value = existingInv.id;
+      $('finInvDocType').value = existingInv.docType || 'Tax Invoice';
+      $('finInvPreset').value = existingInv.gstScheme || 'custom';
+      $('finInvCustomer').value = existingInv.customerName || '';
+      $('finInvCompany').value = existingInv.customerCompany || '';
+      $('finInvGstin').value = existingInv.customerGstin || '';
+      $('finInvState').value = existingInv.placeOfSupply || '27 - Maharashtra';
+      $('finInvPhone').value = existingInv.customerPhone || '';
+      $('finInvEmail').value = existingInv.customerEmail || '';
+      $('finInvIssueDate').value = existingInv.issueDate || today;
+      $('finInvDueDate').value = existingInv.dueDate || dueDefault;
+      $('finInvKw').value = existingInv.capacityKw || '';
+      $('finInvQuickBase').value = existingInv.subtotal || '';
+      $('finInvAddress').value = existingInv.customerAddress || '';
+      $('finInvNotes').value = existingInv.notes || '';
+      if ($('finInvInitPaidWrap')) $('finInvInitPaidWrap').hidden = true;
+      if ($('finInvInitModeWrap')) $('finInvInitModeWrap').hidden = true;
+      finState.draftLines = Array.isArray(existingInv.items) && existingInv.items.length
+        ? existingInv.items.map((x) => Object.assign({}, x))
+        : finBuildPresetLines('solar_composite_8_9', existingInv.subtotal || 0, existingInv.capacityKw || 0);
+    } else {
+      const docType = defaultDocType || 'Tax Invoice';
+      $('finInvDlgTitle').textContent = 'Create ' + docType;
+      $('finInvEditId').value = '';
+      $('finInvDocType').value = docType;
+      $('finInvPreset').value = docType === 'AMC Invoice' ? 'service_18' : 'solar_composite_8_9';
+      $('finInvCustomer').value = '';
+      $('finInvCompany').value = '';
+      $('finInvGstin').value = '';
+      $('finInvState').value = '27 - Maharashtra';
+      $('finInvPhone').value = '';
+      $('finInvEmail').value = '';
+      $('finInvIssueDate').value = today;
+      $('finInvDueDate').value = dueDefault;
+      $('finInvKw').value = '';
+      $('finInvQuickBase').value = '';
+      $('finInvAddress').value = '';
+      $('finInvInitialPaid').value = '0';
+      $('finInvInitialUtr').value = '';
+      $('finInvNotes').value = 'Solar Rooftop Turnkey EPC — Warranty & MSEDCL Net-Metering as per KTM Quotation.';
+      if ($('finInvInitPaidWrap')) $('finInvInitPaidWrap').hidden = (docType === 'Proforma Invoice');
+      if ($('finInvInitModeWrap')) $('finInvInitModeWrap').hidden = (docType === 'Proforma Invoice');
+      finState.draftLines = finBuildPresetLines($('finInvPreset').value, 0, 0);
+    }
+    $('finInvSourcePicker').dataset.linkedProposalId = (existingInv && existingInv.linkedProposalId) || '';
+    $('finInvSourcePicker').dataset.linkedLeadId = (existingInv && existingInv.linkedLeadId) || '';
+    $('finInvSourcePicker').dataset.linkedAmcId = (existingInv && existingInv.linkedAmcId) || '';
+    renderFinDraftLines();
+    openDlg('finInvoiceDialog');
+  }
+
+  function applyFinSourceSelection(val) {
+    const [kind, id] = String(val || '').split(':');
+    if (!kind || !id) return;
+    $('finInvSourcePicker').dataset.linkedProposalId = '';
+    $('finInvSourcePicker').dataset.linkedLeadId = '';
+    $('finInvSourcePicker').dataset.linkedAmcId = '';
+
+    if (kind === 'proposal') {
+      const p = (allProposals || []).find((x) => String(x.id) === id);
+      if (!p) return;
+      $('finInvSourcePicker').dataset.linkedProposalId = p.id;
+      $('finInvCustomer').value = p.customerName || p.title || '';
+      $('finInvPhone').value = p.customerPhone || '';
+      $('finInvEmail').value = p.customerEmail || '';
+      $('finInvAddress').value = p.location || '';
+      const kw = Number(p.systemSizeKw) || 0;
+      if (kw > 0) $('finInvKw').value = String(kw);
+      const gross = Number(p.totalValue || p.quotedPrice || 0);
+      const base = gross > 0 ? Math.round((gross / 1.089) * 100) / 100 : (kw > 0 ? kw * 52000 : 0);
+      $('finInvQuickBase').value = base > 0 ? String(Math.round(base)) : '';
+      $('finInvPreset').value = 'solar_composite_8_9';
+      finState.draftLines = finBuildPresetLines('solar_composite_8_9', base, kw);
+      renderFinDraftLines();
+    } else if (kind === 'lead') {
+      const l = (crmState.leads || []).find((x) => String(x.id) === id);
+      if (!l) return;
+      openFinInvoiceFromLead(l, true);
+    } else if (kind === 'amc') {
+      const s = (typeof amcSites !== 'undefined' && Array.isArray(amcSites)) ? amcSites.find((x) => String(x.id) === id) : null;
+      if (!s) return;
+      $('finInvSourcePicker').dataset.linkedAmcId = s.id;
+      $('finInvDocType').value = 'AMC Invoice';
+      $('finInvPreset').value = 'service_18';
+      $('finInvCustomer').value = s.customerName || s.siteName || '';
+      $('finInvPhone').value = s.phone || '';
+      $('finInvAddress').value = s.location || s.city || '';
+      const kw = Number(s.capacityKw) || 0;
+      if (kw > 0) $('finInvKw').value = String(kw);
+      const base = Number(s.contractValue) || (kw > 0 ? Math.round(kw * 1800) : 15000);
+      $('finInvQuickBase').value = String(base);
+      finState.draftLines = finBuildPresetLines('service_18', base, kw);
+      renderFinDraftLines();
+    }
+  }
+
+  function openFinInvoiceFromLead(lead, alreadyOpen) {
+    if (!alreadyOpen) openFinInvoiceModal(null, 'Tax Invoice');
+    $('finInvSourcePicker').dataset.linkedLeadId = lead.id || '';
+    $('finInvSourcePicker').dataset.linkedProposalId = lead.linkedProposalId || '';
+    $('finInvCustomer').value = lead.name || '';
+    $('finInvCompany').value = lead.company || '';
+    $('finInvPhone').value = lead.phone || '';
+    $('finInvEmail').value = lead.email || '';
+    $('finInvAddress').value = [lead.address, lead.city].filter(Boolean).join(', ');
+    const kw = Number(lead.capacityKw) || 0;
+    if (kw > 0) $('finInvKw').value = String(kw);
+    const estGross = Number(lead.estimatedValue) || (kw > 0 ? kw * 55000 : 0);
+    const base = estGross > 0 ? Math.round(estGross / 1.089) : 0;
+    $('finInvQuickBase').value = base > 0 ? String(base) : '';
+    $('finInvPreset').value = 'solar_composite_8_9';
+    finState.draftLines = finBuildPresetLines('solar_composite_8_9', base, kw);
+    renderFinDraftLines();
+  }
+
+  function openFinPaymentModal(invoiceId) {
+    const sel = $('finPayInvoiceId');
+    if (!sel) return;
+    const payable = finState.invoices.filter((i) => i.docType !== 'Proforma Invoice' && i.status !== 'Cancelled');
+    if (!payable.length) {
+      toast('Create a GST Tax Invoice first before recording a payment receipt', 'err');
+      return;
+    }
+    sel.innerHTML = payable.map((i) => (
+      '<option value="' + escapeHtml(i.id) + '"' + (i.id === invoiceId ? ' selected' : '') + '>' +
+        escapeHtml(i.invoiceNumber + ' · ' + i.customerName + ' (Balance: ' + fmtInrFull(i.balanceDue) + ')') +
+      '</option>'
+    )).join('');
+    const chosen = payable.find((i) => i.id === invoiceId) || payable[0];
+    const nextMs = Array.isArray(chosen.milestones) ? chosen.milestones.find((m) => m.status !== 'Paid') : null;
+    $('finPayAmount').value = String(Math.max(0, Math.round(Number(chosen.balanceDue) || 0)));
+    $('finPayDate').value = new Date().toISOString().slice(0, 10);
+    if (nextMs && $('finPayMilestone')) {
+      const matchOpt = [...$('finPayMilestone').options].find((o) => o.value.slice(0, 4) === String(nextMs.label || '').slice(0, 4));
+      if (matchOpt) $('finPayMilestone').value = matchOpt.value;
+    }
+    $('finPayUtr').value = '';
+    $('finPayBank').value = (finState.profile && finState.profile.bankName) || 'HDFC Bank Current A/c';
+    $('finPayNotes').value = '';
+    openDlg('finPaymentDialog');
+  }
+
+  /* ==========================================================================
+     BRANDED KTM ENERGY EXPERTS A4 PRINTABLE DOCUMENTS (LOGO + GST BREAKUP)
+     ========================================================================== */
+  function renderKtmDocHeader(badgeText, docNo, dateLinesHtml) {
+    const p = finState.profile || FIN_DEFAULT_SELLER;
+    return (
+      '<div class="fin-doc-banner">' +
+        '<div class="fin-doc-brand">' +
+          '<div class="fin-doc-logo-box"><img src="/assets/images/ktm-logo-light.png" alt="KTM Energy Experts" /></div>' +
+          '<div class="fin-doc-company">' +
+            '<h2>' + escapeHtml(p.companyName || 'KTM Energy Experts') + '</h2>' +
+            '<p>' + escapeHtml(p.tagline || 'Solar Rooftop EPC · O&M · Clean Energy Solutions') + '</p>' +
+            '<p>' + escapeHtml(p.address || 'Pune, Maharashtra, India') +
+              (p.phone ? ' · Tel: ' + escapeHtml(p.phone) : '') +
+              (p.email ? ' · ' + escapeHtml(p.email) : '') + '</p>' +
+            '<p><strong>GSTIN: ' + escapeHtml(p.gstin || '27AAFCK0000A1Z5') + '</strong> · State: ' + escapeHtml(p.stateCode || '27 - Maharashtra') +
+              (p.pan ? ' · PAN: ' + escapeHtml(p.pan) : '') + '</p>' +
+          '</div>' +
+        '</div>' +
+        '<div class="fin-doc-title-box">' +
+          '<span class="fin-doc-badge">' + escapeHtml(badgeText) + '</span>' +
+          '<div class="fin-doc-number">' + escapeHtml(docNo) + '</div>' +
+          '<div style="font-size:10.5px;color:#475569;">' + dateLinesHtml + '</div>' +
+        '</div>' +
+      '</div>'
+    );
+  }
+
+  function openFinPrintInvoice(invId) {
+    const inv = finState.invoices.find((i) => i.id === invId);
+    if (!inv) return;
+    const p = finState.profile || FIN_DEFAULT_SELLER;
+    const isInter = inv.supplyType === 'inter';
+    const items = Array.isArray(inv.items) ? inv.items : [];
+
+    // Group HSN/SAC tax summary (standard Indian Tally / Zoho Books GST table)
+    const hsnMap = new Map();
+    items.forEach((it) => {
+      const key = (it.hsn || '85414300') + '|' + Number(it.gstRate || 0);
+      const cur = hsnMap.get(key) || { hsn: it.hsn || '85414300', gstRate: Number(it.gstRate || 0), taxable: 0, cgst: 0, sgst: 0, igst: 0, taxTotal: 0 };
+      cur.taxable += Number(it.taxable) || 0;
+      cur.cgst += Number(it.cgst) || 0;
+      cur.sgst += Number(it.sgst) || 0;
+      cur.igst += Number(it.igst) || 0;
+      cur.taxTotal += (Number(it.cgst) || 0) + (Number(it.sgst) || 0) + (Number(it.igst) || 0);
+      hsnMap.set(key, cur);
+    });
+
+    const upiUri = p.upiId
+      ? ('upi://pay?pa=' + encodeURIComponent(p.upiId) + '&pn=' + encodeURIComponent(p.companyName || 'KTM Energy Experts') + '&am=' + encodeURIComponent(String(Math.max(0, Number(inv.balanceDue) || Number(inv.grandTotal) || 0))) + '&cu=INR&tn=' + encodeURIComponent(inv.invoiceNumber))
+      : '';
+
+    const sheet = $('finPrintableSheet');
+    if (!sheet) return;
+    $('finPrintDlgTitle').textContent = inv.docType + ' · ' + inv.invoiceNumber;
+
+    const waBtn = $('finPrintWhatsAppBtn');
+    if (waBtn) {
+      const digits = String(inv.customerPhone || '').replace(/\D/g, '');
+      if (digits.length >= 10) {
+        const waPhone = digits.length === 10 ? ('91' + digits) : digits;
+        const msg = 'Namaste ' + inv.customerName + ',\nSharing your ' + inv.docType + ' *' + inv.invoiceNumber + '* from *' + (p.companyName || 'KTM Energy Experts') + '*.\nTotal Amount: *' + fmtInrFull(inv.grandTotal) + '*\nPaid: ' + fmtInrFull(inv.amountPaid) + ' | Balance Due: *' + fmtInrFull(inv.balanceDue) + '*' + (p.upiId ? '\nPay via UPI: ' + p.upiId : '');
+        waBtn.href = 'https://wa.me/' + waPhone + '?text=' + encodeURIComponent(msg);
+        waBtn.hidden = false;
+      } else {
+        waBtn.hidden = true;
+      }
+    }
+
+    sheet.innerHTML =
+      renderKtmDocHeader(
+        inv.docType || 'TAX INVOICE',
+        inv.invoiceNumber,
+        'Date: <strong>' + escapeHtml(inv.issueDate || '—') + '</strong> · Due: <strong>' + escapeHtml(inv.dueDate || '—') + '</strong>' +
+        (inv.capacityKw > 0 ? '<br>Solar Plant Size: <strong>' + escapeHtml(String(inv.capacityKw)) + ' kWp</strong>' : '')
+      ) +
+
+      '<div class="fin-doc-party-grid">' +
+        '<div class="fin-doc-box">' +
+          '<div class="fin-doc-box-label">Billed To (Buyer / Customer)</div>' +
+          '<strong style="font-size:13px;color:#0f172a;">' + escapeHtml(inv.customerName) + '</strong>' +
+          (inv.customerCompany ? '<div><strong>' + escapeHtml(inv.customerCompany) + '</strong></div>' : '') +
+          (inv.customerAddress ? '<div style="color:#334155;">' + escapeHtml(inv.customerAddress) + '</div>' : '') +
+          '<div style="margin-top:4px;color:#334155;">' +
+            (inv.customerPhone ? 'Phone: ' + escapeHtml(inv.customerPhone) + ' · ' : '') +
+            '<strong>GSTIN: ' + escapeHtml(inv.customerGstin || 'Unregistered (B2C)') + '</strong>' +
+          '</div>' +
+        '</div>' +
+        '<div class="fin-doc-box">' +
+          '<div class="fin-doc-box-label">GST Supply &amp; Project Metadata</div>' +
+          '<div>Place of Supply: <strong>' + escapeHtml(inv.placeOfSupply || '27 - Maharashtra') + '</strong></div>' +
+          '<div>Tax Type: <strong>' + (isInter ? 'Inter-State (IGST)' : 'Intra-State (CGST + SGST)') + '</strong></div>' +
+          '<div>Reverse Charge: <strong>No</strong></div>' +
+          '<div>Payment Status: <strong>' + escapeHtml(inv.status) + '</strong></div>' +
+        '</div>' +
+      '</div>' +
+
+      '<table class="fin-doc-table">' +
+        '<thead><tr>' +
+          '<th style="width:28px;">#</th>' +
+          '<th>Description of Solar Goods / EPC Services</th>' +
+          '<th style="width:74px;">HSN/SAC</th>' +
+          '<th class="fin-doc-num" style="width:58px;">Qty</th>' +
+          '<th class="fin-doc-num" style="width:88px;">Rate</th>' +
+          '<th class="fin-doc-num" style="width:92px;">Taxable</th>' +
+          (isInter
+            ? '<th class="fin-doc-num" style="width:88px;">IGST</th>'
+            : '<th class="fin-doc-num" style="width:76px;">CGST</th><th class="fin-doc-num" style="width:76px;">SGST</th>') +
+          '<th class="fin-doc-num" style="width:96px;">Total</th>' +
+        '</tr></thead>' +
+        '<tbody>' +
+          items.map((it, i) => {
+            const halfR = (Number(it.gstRate) || 0) / 2;
+            return '<tr>' +
+              '<td>' + (i + 1) + '</td>' +
+              '<td><strong>' + escapeHtml(it.description) + '</strong></td>' +
+              '<td>' + escapeHtml(it.hsn || '85414300') + '</td>' +
+              '<td class="fin-doc-num">' + escapeHtml(String(it.qty)) + ' ' + escapeHtml(it.unit || '') + '</td>' +
+              '<td class="fin-doc-num">' + fmtInrExact(it.rate) + '</td>' +
+              '<td class="fin-doc-num">' + fmtInrExact(it.taxable) + '</td>' +
+              (isInter
+                ? '<td class="fin-doc-num">' + fmtInrExact(it.igst) + '<br><small style="color:#64748b">(' + it.gstRate + '%)</small></td>'
+                : '<td class="fin-doc-num">' + fmtInrExact(it.cgst) + '<br><small style="color:#64748b">(' + halfR + '%)</small></td>' +
+                  '<td class="fin-doc-num">' + fmtInrExact(it.sgst) + '<br><small style="color:#64748b">(' + halfR + '%)</small></td>') +
+              '<td class="fin-doc-num"><strong>' + fmtInrExact(it.total) + '</strong></td>' +
+            '</tr>';
+          }).join('') +
+        '</tbody>' +
+      '</table>' +
+
+      '<div class="fin-doc-summary-grid">' +
+        '<div style="display:flex;flex-direction:column;gap:10px;">' +
+          '<div class="fin-doc-box">' +
+            '<div class="fin-doc-box-label">Total Invoice Amount in Words</div>' +
+            '<strong style="color:#0c1e30;">' + escapeHtml(finNumberToIndianWords(inv.grandTotal)) + '</strong>' +
+          '</div>' +
+          '<div class="fin-doc-box">' +
+            '<div class="fin-doc-box-label">Company Bank NEFT / RTGS &amp; UPI Payment Details</div>' +
+            '<div>Bank: <strong>' + escapeHtml(p.bankName || 'HDFC Bank') + '</strong>' + (p.branch ? ' (' + escapeHtml(p.branch) + ')' : '') + '</div>' +
+            '<div>Account Name: <strong>' + escapeHtml(p.accountName || p.companyName || 'KTM Energy Experts') + '</strong></div>' +
+            (p.accountNo ? '<div>A/c No: <strong>' + escapeHtml(p.accountNo) + '</strong> · IFSC: <strong>' + escapeHtml(p.ifsc || '') + '</strong></div>' : '<div><small style="color:#64748b;">Set Current A/c No. &amp; IFSC in Finance → Billing Profile</small></div>') +
+            (p.upiId ? '<div style="margin-top:3px;">UPI ID: <strong style="color:#ea580c;">' + escapeHtml(p.upiId) + '</strong>' + (upiUri ? ' · <a href="' + escapeHtml(upiUri) + '" style="color:#2563eb;">Pay via UPI App</a>' : '') + '</div>' : '') +
+          '</div>' +
+        '</div>' +
+
+        '<div>' +
+          '<table class="fin-doc-totals-table">' +
+            '<tr><td>Taxable Value</td><td class="fin-doc-num"><strong>' + fmtInrExact(inv.subtotal) + '</strong></td></tr>' +
+            (isInter
+              ? '<tr><td>IGST Total</td><td class="fin-doc-num">' + fmtInrExact(inv.igstTotal) + '</td></tr>'
+              : '<tr><td>CGST Total</td><td class="fin-doc-num">' + fmtInrExact(inv.cgstTotal) + '</td></tr>' +
+                '<tr><td>SGST Total</td><td class="fin-doc-num">' + fmtInrExact(inv.sgstTotal) + '</td></tr>') +
+            (inv.roundOff ? '<tr><td>Round Off</td><td class="fin-doc-num">' + (inv.roundOff > 0 ? '+' : '') + inv.roundOff.toFixed(2) + '</td></tr>' : '') +
+            '<tr class="grand-row"><td>GRAND TOTAL (INR)</td><td class="fin-doc-num">' + fmtInrFull(inv.grandTotal) + '</td></tr>' +
+            '<tr><td style="color:#059669;font-weight:700;">Amount Received</td><td class="fin-doc-num" style="color:#059669;font-weight:700;">' + fmtInrFull(inv.amountPaid) + '</td></tr>' +
+            '<tr><td style="color:#dc2626;font-weight:800;">Balance Due</td><td class="fin-doc-num" style="color:#dc2626;font-weight:800;">' + fmtInrFull(inv.balanceDue) + '</td></tr>' +
+          '</table>' +
+        '</div>' +
+      '</div>' +
+
+      '<div style="margin-top:12px;">' +
+        '<div class="fin-doc-box-label">HSN / SAC Tax Breakup Summary</div>' +
+        '<table class="fin-doc-table" style="margin:4px 0 10px;">' +
+          '<thead><tr><th>HSN / SAC</th><th class="fin-doc-num">GST %</th><th class="fin-doc-num">Taxable Value</th>' +
+            (isInter ? '<th class="fin-doc-num">IGST Amt</th>' : '<th class="fin-doc-num">CGST Amt</th><th class="fin-doc-num">SGST Amt</th>') +
+            '<th class="fin-doc-num">Total Tax</th></tr></thead>' +
+          '<tbody>' +
+            [...hsnMap.values()].map((h) => (
+              '<tr><td><strong>' + escapeHtml(h.hsn) + '</strong></td><td class="fin-doc-num">' + h.gstRate + '%</td><td class="fin-doc-num">' + fmtInrExact(h.taxable) + '</td>' +
+              (isInter ? '<td class="fin-doc-num">' + fmtInrExact(h.igst) + '</td>' : '<td class="fin-doc-num">' + fmtInrExact(h.cgst) + '</td><td class="fin-doc-num">' + fmtInrExact(h.sgst) + '</td>') +
+              '<td class="fin-doc-num"><strong>' + fmtInrExact(h.taxTotal) + '</strong></td></tr>'
+            )).join('') +
+          '</tbody>' +
+        '</table>' +
+      '</div>' +
+
+      '<div class="fin-doc-sign-row">' +
+        '<div style="max-width:62%;font-size:10px;color:#475569;white-space:pre-line;">' +
+          '<strong style="color:#0f172a;">Terms &amp; Notes:</strong>\n' +
+          escapeHtml((inv.notes ? inv.notes + '\n' : '') + (p.terms || '')) +
+        '</div>' +
+        '<div style="text-align:right;min-width:190px;">' +
+          '<div style="font-size:11px;font-weight:700;color:#0c1e30;margin-bottom:34px;">For ' + escapeHtml(p.companyName || 'KTM Energy Experts') + '</div>' +
+          '<div style="border-top:1px solid #94a3b8;padding-top:4px;font-size:10.5px;color:#475569;">Authorized Signatory</div>' +
+        '</div>' +
+      '</div>';
+
+    openDlg('finPrintDialog');
+  }
+
+  function openFinPrintReceipt(payId) {
+    const pay = finState.payments.find((x) => x.id === payId);
+    if (!pay) return;
+    const inv = finState.invoices.find((i) => i.id === pay.invoiceId);
+    const p = finState.profile || FIN_DEFAULT_SELLER;
+    const sheet = $('finPrintableSheet');
+    if (!sheet) return;
+    $('finPrintDlgTitle').textContent = 'Payment Receipt · ' + pay.receiptNumber;
+    if ($('finPrintWhatsAppBtn')) $('finPrintWhatsAppBtn').hidden = true;
+
+    sheet.innerHTML =
+      renderKtmDocHeader(
+        'PAYMENT RECEIPT',
+        pay.receiptNumber,
+        'Receipt Date: <strong>' + escapeHtml(pay.paymentDate) + '</strong><br>Mode: <strong>' + escapeHtml(pay.paymentMode) + '</strong>'
+      ) +
+      '<div class="fin-doc-box" style="margin:18px 0;padding:18px 20px;">' +
+        '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;padding-bottom:12px;border-bottom:1px dashed #cbd5e1;">' +
+          '<div><div class="fin-doc-box-label">Received With Thanks From</div><strong style="font-size:15px;color:#0c1e30;">' + escapeHtml(pay.customerName || (inv && inv.customerName) || 'Valued Solar Customer') + '</strong></div>' +
+          '<div style="text-align:right;"><div class="fin-doc-box-label">Amount Received</div><strong style="font-size:22px;color:#059669;">' + fmtInrFull(pay.amount) + '</strong></div>' +
+        '</div>' +
+        '<div style="margin-top:12px;display:grid;grid-template-columns:repeat(2,1fr);gap:10px;font-size:12px;">' +
+          '<div><span style="color:#64748b;">Amount in Words:</span><br><strong>' + escapeHtml(finNumberToIndianWords(pay.amount)) + '</strong></div>' +
+          '<div><span style="color:#64748b;">Applied Against GST Invoice:</span><br><strong>' + escapeHtml(pay.invoiceNumber || (inv && inv.invoiceNumber) || '—') + '</strong></div>' +
+          '<div><span style="color:#64748b;">EPC Milestone Stage:</span><br><strong>' + escapeHtml(pay.milestoneLabel || 'Milestone Receipt') + '</strong></div>' +
+          '<div><span style="color:#64748b;">UTR / Cheque / Ref No.:</span><br><strong>' + escapeHtml(pay.referenceNo || 'Recorded') + '</strong></div>' +
+        '</div>' +
+        (inv ? '<div style="margin-top:14px;padding-top:12px;border-top:1px solid #e2e8f0;display:flex;justify-content:space-between;font-size:12px;">' +
+          '<span>Invoice Total: <strong>' + fmtInrFull(inv.grandTotal) + '</strong></span>' +
+          '<span style="color:#059669;">Total Paid To Date: <strong>' + fmtInrFull(inv.amountPaid) + '</strong></span>' +
+          '<span style="color:#dc2626;">Remaining Balance: <strong>' + fmtInrFull(inv.balanceDue) + '</strong></span>' +
+        '</div>' : '') +
+      '</div>' +
+      '<div class="fin-doc-sign-row">' +
+        '<div style="font-size:10.5px;color:#475569;">' + escapeHtml(pay.notes || 'Official computer-generated solar EPC payment receipt. Subject to realization of cheque/NEFT.') + '</div>' +
+        '<div style="text-align:right;min-width:190px;">' +
+          '<div style="font-size:11px;font-weight:700;color:#0c1e30;margin-bottom:32px;">For ' + escapeHtml(p.companyName || 'KTM Energy Experts') + '</div>' +
+          '<div style="border-top:1px solid #94a3b8;padding-top:4px;font-size:10.5px;color:#475569;">Authorized Signatory</div>' +
+        '</div>' +
+      '</div>';
+
+    openDlg('finPrintDialog');
+  }
+
+  function openFinPrintReport(kind) {
+    const m = finComputeSummaryMetrics();
+    const p = finState.profile || FIN_DEFAULT_SELLER;
+    const sheet = $('finPrintableSheet');
+    if (!sheet) return;
+    if ($('finPrintWhatsAppBtn')) $('finPrintWhatsAppBtn').hidden = true;
+    const genDate = new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+
+    if (kind === 'gstr1') {
+      $('finPrintDlgTitle').textContent = 'KTM GSTR-1 Outward Supplies Statement';
+      const b2b = m.activeTaxInvoices.filter((i) => i.customerGstin && i.customerGstin.length >= 15);
+      const b2c = m.activeTaxInvoices.filter((i) => !i.customerGstin || i.customerGstin.length < 15);
+      sheet.innerHTML =
+        renderKtmDocHeader('GSTR-1 TAX STATEMENT', 'FY 2026-27', 'Generated: <strong>' + escapeHtml(genDate) + '</strong>') +
+        '<div class="fin-doc-party-grid">' +
+          '<div class="fin-doc-box"><div class="fin-doc-box-label">B2B Registered Supplies (' + b2b.length + ' Invoices)</div><strong style="font-size:15px;">' + fmtInrFull(b2b.reduce((s, i) => s + (Number(i.grandTotal) || 0), 0)) + '</strong><div>Output GST: ' + fmtInrFull(b2b.reduce((s, i) => s + (Number(i.gstTotal) || 0), 0)) + '</div></div>' +
+          '<div class="fin-doc-box"><div class="fin-doc-box-label">B2C Unregistered Supplies (' + b2c.length + ' Invoices)</div><strong style="font-size:15px;">' + fmtInrFull(b2c.reduce((s, i) => s + (Number(i.grandTotal) || 0), 0)) + '</strong><div>Output GST: ' + fmtInrFull(b2c.reduce((s, i) => s + (Number(i.gstTotal) || 0), 0)) + '</div></div>' +
+        '</div>' +
+        '<table class="fin-doc-table"><thead><tr><th>Invoice No.</th><th>Date</th><th>Customer &amp; GSTIN</th><th>Place of Supply</th><th class="fin-doc-num">Taxable</th><th class="fin-doc-num">CGST</th><th class="fin-doc-num">SGST</th><th class="fin-doc-num">IGST</th><th class="fin-doc-num">Total</th></tr></thead><tbody>' +
+          (m.activeTaxInvoices.length
+            ? m.activeTaxInvoices.map((i) => (
+                '<tr><td><strong>' + escapeHtml(i.invoiceNumber) + '</strong></td><td>' + escapeHtml(i.issueDate) + '</td><td>' + escapeHtml(i.customerName) + '<br><small>' + escapeHtml(i.customerGstin || 'B2C') + '</small></td><td>' + escapeHtml(i.placeOfSupply) + '</td>' +
+                '<td class="fin-doc-num">' + fmtInrExact(i.subtotal) + '</td><td class="fin-doc-num">' + fmtInrExact(i.cgstTotal) + '</td><td class="fin-doc-num">' + fmtInrExact(i.sgstTotal) + '</td><td class="fin-doc-num">' + fmtInrExact(i.igstTotal) + '</td><td class="fin-doc-num"><strong>' + fmtInrFull(i.grandTotal) + '</strong></td></tr>'
+              )).join('')
+            : '<tr><td colspan="9" style="text-align:center;">No outward GST tax invoices recorded in current period.</td></tr>') +
+        '</tbody></table>' +
+        '<div class="fin-doc-sign-row"><div style="font-size:10px;color:#475569;">Prepared from KTM Cloud GST Billing Ledger · Ready for CA / GSTR-1 Verification.</div><div style="text-align:right;"><strong>For ' + escapeHtml(p.companyName || 'KTM Energy Experts') + '</strong></div></div>';
+    } else if (kind === 'aging') {
+      $('finPrintDlgTitle').textContent = 'KTM Customer Receivables & Milestone Aging Statement';
+      const dueList = m.activeTaxInvoices.filter((i) => (Number(i.balanceDue) || 0) > 0.5);
+      sheet.innerHTML =
+        renderKtmDocHeader('RECEIVABLES AGING', 'AS OF ' + genDate.toUpperCase(), 'Open Receivables: <strong>' + fmtInrFull(m.totalReceivable) + '</strong>') +
+        '<table class="fin-doc-table"><thead><tr><th>Invoice No.</th><th>Customer</th><th>Due Date</th><th class="fin-doc-num">Invoice Total</th><th class="fin-doc-num">Paid</th><th class="fin-doc-num">Balance Due</th><th>Status</th></tr></thead><tbody>' +
+          (dueList.length
+            ? dueList.map((i) => (
+                '<tr><td><strong>' + escapeHtml(i.invoiceNumber) + '</strong></td><td>' + escapeHtml(i.customerName) + (i.customerPhone ? '<br><small>' + escapeHtml(i.customerPhone) + '</small>' : '') + '</td><td>' + escapeHtml(i.dueDate || '—') + '</td>' +
+                '<td class="fin-doc-num">' + fmtInrFull(i.grandTotal) + '</td><td class="fin-doc-num">' + fmtInrFull(i.amountPaid) + '</td><td class="fin-doc-num"><strong>' + fmtInrFull(i.balanceDue) + '</strong></td><td><strong>' + escapeHtml(i.status) + '</strong></td></tr>'
+              )).join('')
+            : '<tr><td colspan="7" style="text-align:center;">All customer invoices are 100% collected — Zero pending receivables.</td></tr>') +
+        '</tbody></table>' +
+        '<div class="fin-doc-sign-row"><div style="font-size:10px;color:#475569;">KTM Energy Experts — Accounts &amp; Project Milestone Control</div><div style="text-align:right;"><strong>For ' + escapeHtml(p.companyName || 'KTM Energy Experts') + '</strong></div></div>';
+    } else {
+      $('finPrintDlgTitle').textContent = 'KTM Executive Financial & GST Summary Report';
+      sheet.innerHTML =
+        renderKtmDocHeader('EXECUTIVE GST REPORT', 'FY 2026-27', 'Report Date: <strong>' + escapeHtml(genDate) + '</strong>') +
+        '<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:16px 0;">' +
+          '<div class="fin-doc-box"><div class="fin-doc-box-label">Gross GST Billed</div><strong style="font-size:15px;">' + fmtInrFull(m.totalBilled) + '</strong></div>' +
+          '<div class="fin-doc-box"><div class="fin-doc-box-label">Total Collected</div><strong style="font-size:15px;color:#059669;">' + fmtInrFull(m.totalCollected) + '</strong></div>' +
+          '<div class="fin-doc-box"><div class="fin-doc-box-label">Receivables Due</div><strong style="font-size:15px;color:#ea580c;">' + fmtInrFull(m.totalReceivable) + '</strong></div>' +
+          '<div class="fin-doc-box"><div class="fin-doc-box-label">Net GST Payable</div><strong style="font-size:15px;color:#2563eb;">' + fmtInrFull(m.netGstPayable) + '</strong></div>' +
+        '</div>' +
+        '<div class="fin-doc-party-grid">' +
+          '<div class="fin-doc-box"><div class="fin-doc-box-label">GST Output vs Input ITC Reconciliation</div>' +
+            '<div>Taxable EPC Turnover: <strong>' + fmtInrFull(m.totalTaxable) + '</strong></div>' +
+            '<div>Output GST (CGST + SGST + IGST): <strong>' + fmtInrFull(m.outputGst) + '</strong></div>' +
+            '<div>Less: Vendor Input Tax Credit (ITC): <strong>' + fmtInrFull(m.inputItc) + '</strong></div>' +
+            '<div style="margin-top:4px;padding-top:4px;border-top:1px solid #cbd5e1;">Net Electronic Cash GST Liability: <strong>' + fmtInrFull(m.netGstPayable) + '</strong></div>' +
+          '</div>' +
+          '<div class="fin-doc-box"><div class="fin-doc-box-label">Solar EPC Billing Portfolio</div>' +
+            '<div>Total Tax Invoices: <strong>' + m.activeTaxInvoices.length + '</strong> (' + m.totalKw.toFixed(1) + ' kWp)</div>' +
+            '<div>Active Proforma Pipeline: <strong>' + fmtInrFull(m.proformaValue) + '</strong> (' + m.proformas.length + ')</div>' +
+            '<div>Logged Vendor Purchases: <strong>' + fmtInrFull(m.totalPurchases) + '</strong> (' + finState.expenses.length + ' bills)</div>' +
+            '<div>Collection Efficiency: <strong>' + m.collectionPct + '%</strong></div>' +
+          '</div>' +
+        '</div>' +
+        '<table class="fin-doc-table"><thead><tr><th>Invoice No.</th><th>Date</th><th>Customer</th><th class="fin-doc-num">kWp</th><th class="fin-doc-num">Grand Total</th><th class="fin-doc-num">Collected</th><th class="fin-doc-num">Balance</th><th>Status</th></tr></thead><tbody>' +
+          (finState.invoices.length
+            ? finState.invoices.slice(0, 25).map((i) => (
+                '<tr><td><strong>' + escapeHtml(i.invoiceNumber) + '</strong></td><td>' + escapeHtml(i.issueDate) + '</td><td>' + escapeHtml(i.customerName) + '</td><td class="fin-doc-num">' + (i.capacityKw || '—') + '</td>' +
+                '<td class="fin-doc-num">' + fmtInrFull(i.grandTotal) + '</td><td class="fin-doc-num">' + fmtInrFull(i.amountPaid) + '</td><td class="fin-doc-num">' + fmtInrFull(i.balanceDue) + '</td><td>' + escapeHtml(i.status) + '</td></tr>'
+              )).join('')
+            : '<tr><td colspan="8" style="text-align:center;">No invoices generated yet.</td></tr>') +
+        '</tbody></table>' +
+        '<div class="fin-doc-sign-row"><div style="font-size:10px;color:#475569;">Official KTM Energy Experts Financial &amp; GST Summary Report · Generated from https://cloud.ktmenergyexperts.co.in</div><div style="text-align:right;"><strong>For ' + escapeHtml(p.companyName || 'KTM Energy Experts') + '</strong></div></div>';
+    }
+    openDlg('finPrintDialog');
+  }
+
+  function exportFinanceCsv(kind) {
+    let rows = [];
+    let filename = 'ktm-gst-export.csv';
+    if (kind === 'payments') {
+      filename = 'ktm-payment-receipts.csv';
+      rows = [['Receipt No', 'Date', 'Customer', 'Invoice No', 'Milestone Stage', 'Mode', 'UTR / Reference', 'Amount (INR)']];
+      finState.payments.forEach((p) => {
+        rows.push([p.receiptNumber, p.paymentDate, p.customerName, p.invoiceNumber, p.milestoneLabel, p.paymentMode, p.referenceNo, p.amount]);
+      });
+    } else if (kind === 'gstr1') {
+      filename = 'ktm-gstr1-outward-supplies.csv';
+      rows = [['GSTIN/UIN of Recipient', 'Receiver Name', 'Invoice Number', 'Invoice Date', 'Invoice Value', 'Place Of Supply', 'Reverse Charge', 'Invoice Type', 'Taxable Value', 'CGST', 'SGST', 'IGST']];
+      finState.invoices.filter((i) => i.docType !== 'Proforma Invoice' && i.status !== 'Cancelled').forEach((i) => {
+        rows.push([i.customerGstin || 'URP', i.customerName, i.invoiceNumber, i.issueDate, i.grandTotal, i.placeOfSupply, 'N', 'Regular', i.subtotal, i.cgstTotal, i.sgstTotal, i.igstTotal]);
+      });
+    } else {
+      filename = 'ktm-gst-invoices.csv';
+      rows = [['Invoice No', 'Type', 'Date', 'Due Date', 'Customer', 'GSTIN', 'Place of Supply', 'Plant kWp', 'Taxable', 'CGST', 'SGST', 'IGST', 'Grand Total', 'Paid', 'Balance Due', 'Status']];
+      finState.invoices.forEach((i) => {
+        rows.push([i.invoiceNumber, i.docType, i.issueDate, i.dueDate, i.customerName, i.customerGstin, i.placeOfSupply, i.capacityKw, i.subtotal, i.cgstTotal, i.sgstTotal, i.igstTotal, i.grandTotal, i.amountPaid, i.balanceDue, i.status]);
+      });
+    }
+    const csv = '\uFEFF' + rows.map((r) => r.map((c) => '"' + String(c == null ? '' : c).replace(/"/g, '""') + '"').join(',')).join('\r\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 250);
+    toast('Downloaded ' + filename, 'ok');
+  }
+
+  function bindFinanceGlobalEvents() {
+    if (finState.eventsBound) return;
+    finState.eventsBound = true;
+
+    const root = $('finOsRoot');
+    if (root) {
+      root.addEventListener('click', async (e) => {
+        const tabBtn = e.target.closest('[data-fin-tab]');
+        if (tabBtn) {
+          finState.tab = tabBtn.getAttribute('data-fin-tab') || 'overview';
+          renderFinanceWorkspace();
+          return;
+        }
+        const newInvBtn = e.target.closest('[data-fin-new-inv]');
+        if (newInvBtn) {
+          openFinInvoiceModal(null, newInvBtn.getAttribute('data-fin-new-inv') || 'Tax Invoice');
+          return;
+        }
+        const billSrcBtn = e.target.closest('[data-fin-bill-source]');
+        if (billSrcBtn) {
+          openFinInvoiceModal(null, 'Tax Invoice');
+          applyFinSourceSelection(billSrcBtn.getAttribute('data-fin-bill-source'));
+          return;
+        }
+        const printInvBtn = e.target.closest('[data-fin-print-inv]');
+        if (printInvBtn) {
+          openFinPrintInvoice(printInvBtn.getAttribute('data-fin-print-inv'));
+          return;
+        }
+        const openPayBtn = e.target.closest('[data-fin-open-pay]');
+        if (openPayBtn) {
+          openFinPaymentModal(openPayBtn.getAttribute('data-fin-open-pay') || '');
+          return;
+        }
+        const editInvBtn = e.target.closest('[data-fin-edit-inv]');
+        if (editInvBtn) {
+          const inv = finState.invoices.find((i) => i.id === editInvBtn.getAttribute('data-fin-edit-inv'));
+          if (inv) openFinInvoiceModal(inv);
+          return;
+        }
+        const convTaxBtn = e.target.closest('[data-fin-convert-tax]');
+        if (convTaxBtn) {
+          const invId = convTaxBtn.getAttribute('data-fin-convert-tax');
+          try {
+            if (!finState.fallbackLocal) {
+              await api.updateFinanceInvoice(invId, { convertProformaToTax: true });
+              await refreshFinancePanel(true);
+            } else {
+              const inv = finState.invoices.find((i) => i.id === invId);
+              if (inv) {
+                inv.docType = 'Tax Invoice';
+                inv.invoiceNumber = (finState.profile.invoicePrefix || 'KTM/26-27/') + String(finState.invoices.length).padStart(4, '0');
+                inv.status = (Number(inv.amountPaid) || 0) >= (Number(inv.grandTotal) || 0) ? 'Paid' : 'Pending';
+                finLocalSave();
+                renderFinanceWorkspace();
+              }
+            }
+            toast('Converted Proforma into Official GST Tax Invoice!', 'ok');
+          } catch (err) {
+            toast((err && err.message) || 'Conversion failed', 'err');
+          }
+          return;
+        }
+        const delInvBtn = e.target.closest('[data-fin-del-inv]');
+        if (delInvBtn) {
+          const invId = delInvBtn.getAttribute('data-fin-del-inv');
+          if (!confirm('Delete this invoice and its linked payment records?')) return;
+          try {
+            if (!finState.fallbackLocal) {
+              await api.deleteFinanceInvoice(invId);
+              await refreshFinancePanel(true);
+            } else {
+              finState.invoices = finState.invoices.filter((i) => i.id !== invId);
+              finState.payments = finState.payments.filter((p) => p.invoiceId !== invId);
+              finLocalSave();
+              updateFinanceNavBadge();
+              renderFinanceWorkspace();
+            }
+            toast('Invoice deleted', 'ok');
+          } catch (err) {
+            toast((err && err.message) || 'Delete failed', 'err');
+          }
+          return;
+        }
+        const printRcptBtn = e.target.closest('[data-fin-print-rcpt]');
+        if (printRcptBtn) {
+          openFinPrintReceipt(printRcptBtn.getAttribute('data-fin-print-rcpt'));
+          return;
+        }
+        const delRcptBtn = e.target.closest('[data-fin-del-rcpt]');
+        if (delRcptBtn) {
+          const rcptId = delRcptBtn.getAttribute('data-fin-del-rcpt');
+          if (!confirm('Delete this payment receipt and recalculate invoice balance?')) return;
+          try {
+            if (!finState.fallbackLocal) {
+              await api.deleteFinancePayment(rcptId);
+              await refreshFinancePanel(true);
+            } else {
+              finState.payments = finState.payments.filter((p) => p.id !== rcptId);
+              finLocalSave();
+              renderFinanceWorkspace();
+            }
+            toast('Payment receipt removed', 'ok');
+          } catch (err) {
+            toast((err && err.message) || 'Delete failed', 'err');
+          }
+          return;
+        }
+        if (e.target.closest('#btnFinOpenExpense')) {
+          $('finExpVendor').value = '';
+          $('finExpGstin').value = '';
+          $('finExpBillNo').value = '';
+          $('finExpDate').value = new Date().toISOString().slice(0, 10);
+          $('finExpProject').value = '';
+          $('finExpTaxable').value = '';
+          openDlg('finExpenseDialog');
+          return;
+        }
+        const delExpBtn = e.target.closest('[data-fin-del-exp]');
+        if (delExpBtn) {
+          const expId = delExpBtn.getAttribute('data-fin-del-exp');
+          try {
+            if (!finState.fallbackLocal) {
+              await api.deleteFinanceExpense(expId);
+              await refreshFinancePanel(true);
+            } else {
+              finState.expenses = finState.expenses.filter((x) => x.id !== expId);
+              finLocalSave();
+              renderFinanceWorkspace();
+            }
+            toast('Vendor bill deleted', 'ok');
+          } catch (err) {
+            toast((err && err.message) || 'Delete failed', 'err');
+          }
+          return;
+        }
+        const repBtn = e.target.closest('[data-fin-open-report]');
+        if (repBtn) {
+          openFinPrintReport(repBtn.getAttribute('data-fin-open-report') || 'executive');
+          return;
+        }
+        const csvBtn = e.target.closest('[data-fin-export-csv]');
+        if (csvBtn) {
+          exportFinanceCsv(csvBtn.getAttribute('data-fin-export-csv') || 'invoices');
+          return;
+        }
+      });
+
+      root.addEventListener('input', (e) => {
+        if (e.target.id === 'finSearchInput') {
+          finState.search = e.target.value || '';
+          renderFinanceWorkspace();
+          const inp = $('finSearchInput');
+          if (inp) { inp.focus(); inp.setSelectionRange(finState.search.length, finState.search.length); }
+        }
+      });
+
+      root.addEventListener('change', (e) => {
+        if (e.target.id === 'finStatusSelect') {
+          finState.statusFilter = e.target.value || 'ALL';
+          renderFinanceWorkspace();
+        }
+      });
+
+      root.addEventListener('submit', async (e) => {
+        if (e.target.id === 'finProfileForm') {
+          e.preventDefault();
+          const payload = {
+            companyName: $('finProfCompany').value.trim(),
+            gstin: $('finProfGstin').value.trim().toUpperCase(),
+            stateCode: $('finProfState').value.trim(),
+            pan: $('finProfPan').value.trim().toUpperCase(),
+            address: $('finProfAddress').value.trim(),
+            phone: $('finProfPhone').value.trim(),
+            email: $('finProfEmail').value.trim(),
+            bankName: $('finProfBank').value.trim(),
+            branch: $('finProfBranch').value.trim(),
+            accountNo: $('finProfAccNo').value.trim(),
+            ifsc: $('finProfIfsc').value.trim().toUpperCase(),
+            upiId: $('finProfUpi').value.trim(),
+            invoicePrefix: $('finProfInvPre').value.trim() || 'KTM/26-27/',
+            receiptPrefix: $('finProfRcptPre').value.trim() || 'RCPT/26-27/',
+            terms: $('finProfTerms').value
+          };
+          try {
+            if (!finState.fallbackLocal) {
+              const r = await api.saveFinanceProfile(payload);
+              if (r && r.profile) finState.profile = Object.assign({}, FIN_DEFAULT_SELLER, r.profile);
+            } else {
+              finState.profile = Object.assign({}, finState.profile, payload);
+              finLocalSave();
+            }
+            toast('KTM Billing & GST Profile saved!', 'ok');
+          } catch (err) {
+            toast((err && err.message) || 'Could not save profile', 'err');
+          }
+        }
+      });
+    }
+
+    // Invoice Dialog bindings
+    $('finInvDlgClose')?.addEventListener('click', () => closeDlg('finInvoiceDialog'));
+    $('finInvCancel')?.addEventListener('click', () => closeDlg('finInvoiceDialog'));
+    $('finInvSourcePicker')?.addEventListener('change', (e) => applyFinSourceSelection(e.target.value));
+    $('finInvDocType')?.addEventListener('change', (e) => {
+      const isPf = e.target.value === 'Proforma Invoice';
+      if ($('finInvInitPaidWrap')) $('finInvInitPaidWrap').hidden = isPf;
+      if ($('finInvInitModeWrap')) $('finInvInitModeWrap').hidden = isPf;
+    });
+    $('finInvState')?.addEventListener('change', () => updateFinDraftLiveTotals());
+    $('finInvApplySplit')?.addEventListener('click', () => {
+      const base = Number($('finInvQuickBase').value) || 0;
+      const kw = Number($('finInvKw').value) || 0;
+      const preset = $('finInvPreset').value || 'solar_composite_8_9';
+      finState.draftLines = finBuildPresetLines(preset, base, kw);
+      renderFinDraftLines();
+    });
+    $('finInvPreset')?.addEventListener('change', () => {
+      const base = Number($('finInvQuickBase').value) || 0;
+      const kw = Number($('finInvKw').value) || 0;
+      if (base > 0 || !finState.draftLines.some((l) => Number(l.rate) > 0)) {
+        finState.draftLines = finBuildPresetLines($('finInvPreset').value, base, kw);
+        renderFinDraftLines();
+      }
+    });
+    $('finInvAddLine')?.addEventListener('click', () => {
+      finState.draftLines.push({ description: 'Additional Solar BOS / Net-Metering Item', hsn: '85414300', qty: 1, unit: 'Nos', rate: 0, gstRate: 18 });
+      renderFinDraftLines();
+    });
+    $('finInvLinesHost')?.addEventListener('input', (e) => {
+      const row = e.target.closest('[data-fin-line-idx]');
+      if (!row) return;
+      const idx = Number(row.getAttribute('data-fin-line-idx'));
+      const field = e.target.getAttribute('data-fin-lf');
+      if (!finState.draftLines[idx] || !field) return;
+      finState.draftLines[idx][field] = ['qty', 'rate', 'gstRate'].includes(field) ? (Number(e.target.value) || 0) : e.target.value;
+      updateFinDraftLiveTotals();
+    });
+    $('finInvLinesHost')?.addEventListener('change', (e) => {
+      const row = e.target.closest('[data-fin-line-idx]');
+      if (!row) return;
+      const idx = Number(row.getAttribute('data-fin-line-idx'));
+      const field = e.target.getAttribute('data-fin-lf');
+      if (!finState.draftLines[idx] || !field) return;
+      finState.draftLines[idx][field] = ['qty', 'rate', 'gstRate'].includes(field) ? (Number(e.target.value) || 0) : e.target.value;
+      updateFinDraftLiveTotals();
+    });
+    $('finInvLinesHost')?.addEventListener('click', (e) => {
+      const del = e.target.closest('[data-fin-del-line]');
+      if (!del) return;
+      const idx = Number(del.getAttribute('data-fin-del-line'));
+      if (finState.draftLines.length <= 1) { toast('Invoice requires at least one line item', 'err'); return; }
+      finState.draftLines.splice(idx, 1);
+      renderFinDraftLines();
+    });
+
+    $('finInvoiceForm')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const editId = $('finInvEditId').value.trim();
+      const pos = $('finInvState').value || '27 - Maharashtra';
+      const supplyType = finSupplyTypeForState(pos);
+      const math = finComputeDraftMath(finState.draftLines, pos);
+      if (math.grandTotal <= 0) {
+        toast('Enter an item rate or Quick Project Base Value greater than ₹0', 'err');
+        return;
+      }
+      const payload = {
+        docType: $('finInvDocType').value,
+        gstScheme: $('finInvPreset').value,
+        gstPreset: $('finInvPreset').value,
+        supplyType: supplyType.toUpperCase(),
+        customerName: $('finInvCustomer').value.trim(),
+        company: $('finInvCompany').value.trim(),
+        customerCompany: $('finInvCompany').value.trim(),
+        customerGstin: $('finInvGstin').value.trim().toUpperCase(),
+        phone: $('finInvPhone').value.trim(),
+        customerPhone: $('finInvPhone').value.trim(),
+        email: $('finInvEmail').value.trim(),
+        customerEmail: $('finInvEmail').value.trim(),
+        billingAddress: $('finInvAddress').value.trim(),
+        customerAddress: $('finInvAddress').value.trim(),
+        placeOfSupply: pos,
+        issueDate: $('finInvIssueDate').value,
+        dueDate: $('finInvDueDate').value,
+        capacityKw: Number($('finInvKw').value) || 0,
+        items: finState.draftLines,
+        notes: $('finInvNotes').value.trim(),
+        linkedProposalId: $('finInvSourcePicker').dataset.linkedProposalId || '',
+        linkedLeadId: $('finInvSourcePicker').dataset.linkedLeadId || '',
+        linkedAmcId: $('finInvSourcePicker').dataset.linkedAmcId || '',
+        initialPaid: !editId ? (Number($('finInvInitialPaid').value) || 0) : 0,
+        initialPaymentMode: $('finInvInitialMode').value || 'UPI',
+        initialReferenceUtr: $('finInvInitialUtr').value.trim(),
+        initialPaymentRef: $('finInvInitialUtr').value.trim()
+      };
+      const btn = $('finInvSave');
+      if (btn) btn.disabled = true;
+      try {
+        let savedInv = null;
+        if (!finState.fallbackLocal) {
+          const res = editId
+            ? await api.updateFinanceInvoice(editId, payload)
+            : await api.createFinanceInvoice(payload);
+          savedInv = res && res.invoice ? finNormalizeInvoice(res.invoice) : null;
+          if (savedInv && !finState.invoices.some((i) => i.id === savedInv.id)) {
+            finState.invoices.unshift(savedInv);
+          }
+          await refreshFinancePanel(true);
+        } else {
+          const id = editId || ('fin_' + Date.now());
+          savedInv = Object.assign({
+            id,
+            invoiceNumber: (finState.profile.invoicePrefix || 'KTM/26-27/') + String(finState.invoices.length + 1).padStart(4, '0'),
+            subtotal: math.subtotal,
+            cgstTotal: math.cgstTotal,
+            sgstTotal: math.sgstTotal,
+            igstTotal: math.igstTotal,
+            gstTotal: math.gstTotal,
+            roundOff: math.roundOff,
+            grandTotal: math.grandTotal,
+            amountPaid: payload.initialPaid || 0,
+            balanceDue: Math.max(0, math.grandTotal - (payload.initialPaid || 0)),
+            status: payload.docType === 'Proforma Invoice' ? 'Proforma' : ((payload.initialPaid || 0) >= math.grandTotal ? 'Paid' : ((payload.initialPaid || 0) > 0 ? 'Partially Paid' : 'Pending'))
+          }, payload, { items: math.items });
+          if (editId) {
+            finState.invoices = finState.invoices.map((x) => (x.id === editId ? savedInv : x));
+          } else {
+            finState.invoices.unshift(savedInv);
+          }
+          finLocalSave();
+          updateFinanceNavBadge();
+          renderFinanceWorkspace();
+        }
+        closeDlg('finInvoiceDialog');
+        toast(editId ? 'GST Invoice updated!' : 'GST Invoice generated!', 'ok');
+        if (savedInv && savedInv.id) openFinPrintInvoice(savedInv.id);
+      } catch (err) {
+        toast((err && err.message) || 'Could not save invoice', 'err');
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
+
+    // Payment Receipt Dialog bindings
+    $('finPayDlgClose')?.addEventListener('click', () => closeDlg('finPaymentDialog'));
+    $('finPayCancel')?.addEventListener('click', () => closeDlg('finPaymentDialog'));
+    $('finPayInvoiceId')?.addEventListener('change', (e) => {
+      const inv = finState.invoices.find((x) => x.id === e.target.value);
+      if (inv) $('finPayAmount').value = String(Math.max(0, Math.round(Number(inv.balanceDue) || 0)));
+    });
+    $('finPaymentForm')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const payload = {
+        invoiceId: $('finPayInvoiceId').value,
+        amount: Number($('finPayAmount').value) || 0,
+        paymentDate: $('finPayDate').value,
+        mode: $('finPayMode').value,
+        paymentMode: $('finPayMode').value,
+        milestoneLabel: $('finPayMilestone').value,
+        referenceUtr: $('finPayUtr').value.trim(),
+        referenceNo: $('finPayUtr').value.trim(),
+        bankAccount: $('finPayBank').value.trim(),
+        notes: $('finPayNotes').value.trim()
+      };
+      const btn = $('finPaySave');
+      if (btn) btn.disabled = true;
+      try {
+        let createdPay = null;
+        if (!finState.fallbackLocal) {
+          const res = await api.recordFinancePayment(payload);
+          createdPay = res && res.payment ? finNormalizePayment(res.payment) : null;
+          if (createdPay && !finState.payments.some((p) => p.id === createdPay.id)) {
+            finState.payments.unshift(createdPay);
+          }
+          await refreshFinancePanel(true);
+        } else {
+          const inv = finState.invoices.find((i) => i.id === payload.invoiceId);
+          createdPay = Object.assign({
+            id: 'pay_' + Date.now(),
+            receiptNumber: (finState.profile.receiptPrefix || 'RCPT/26-27/') + String(finState.payments.length + 1).padStart(4, '0'),
+            invoiceNumber: inv ? inv.invoiceNumber : '',
+            customerName: inv ? inv.customerName : ''
+          }, payload);
+          finState.payments.unshift(createdPay);
+          if (inv) {
+            inv.amountPaid = (Number(inv.amountPaid) || 0) + payload.amount;
+            inv.balanceDue = Math.max(0, (Number(inv.grandTotal) || 0) - inv.amountPaid);
+            inv.status = inv.balanceDue <= 0.5 ? 'Paid' : 'Partially Paid';
+          }
+          finLocalSave();
+          updateFinanceNavBadge();
+          renderFinanceWorkspace();
+        }
+        closeDlg('finPaymentDialog');
+        toast('Payment recorded & KTM Receipt generated!', 'ok');
+        if (createdPay && createdPay.id) openFinPrintReceipt(createdPay.id);
+      } catch (err) {
+        toast((err && err.message) || 'Could not record payment', 'err');
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
+
+    // Vendor Expense / Input ITC Dialog bindings
+    $('finExpDlgClose')?.addEventListener('click', () => closeDlg('finExpenseDialog'));
+    $('finExpCancel')?.addEventListener('click', () => closeDlg('finExpenseDialog'));
+    $('finExpenseForm')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const payload = {
+        vendorName: $('finExpVendor').value.trim(),
+        category: $('finExpCategory').value,
+        vendorGstin: $('finExpGstin').value.trim().toUpperCase(),
+        billNo: $('finExpBillNo').value.trim(),
+        billNumber: $('finExpBillNo').value.trim(),
+        expenseDate: $('finExpDate').value,
+        billDate: $('finExpDate').value,
+        projectRef: $('finExpProject').value.trim(),
+        taxableAmount: Number($('finExpTaxable').value) || 0,
+        gstRate: Number($('finExpGstRate').value) || 0,
+        paymentMode: $('finExpMode').value,
+        status: $('finExpStatus').value
+      };
+      const btn = $('finExpSave');
+      if (btn) btn.disabled = true;
+      try {
+        if (!finState.fallbackLocal) {
+          await api.createFinanceExpense(payload);
+          await refreshFinancePanel(true);
+        } else {
+          const gstAmount = Math.round(payload.taxableAmount * (payload.gstRate / 100) * 100) / 100;
+          finState.expenses.unshift(Object.assign({ id: 'exp_' + Date.now(), gstAmount, totalAmount: payload.taxableAmount + gstAmount }, payload));
+          finLocalSave();
+          renderFinanceWorkspace();
+        }
+        closeDlg('finExpenseDialog');
+        toast('Vendor bill & Input ITC logged!', 'ok');
+      } catch (err) {
+        toast((err && err.message) || 'Could not save vendor bill', 'err');
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
+
+    // KTM Branded Print / PDF Dialog bindings
+    $('finPrintCloseBtn')?.addEventListener('click', () => closeDlg('finPrintDialog'));
+    $('finPrintNowBtn')?.addEventListener('click', () => {
+      document.body.classList.add('printing-fin-sheet');
+      const cleanup = () => {
+        document.body.classList.remove('printing-fin-sheet');
+        window.removeEventListener('afterprint', cleanup);
+      };
+      window.addEventListener('afterprint', cleanup);
+      window.print();
+      setTimeout(cleanup, 1500);
     });
   }
 

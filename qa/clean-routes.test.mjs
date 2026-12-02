@@ -45,6 +45,7 @@ const DASHBOARD_ROUTES = [
   '/send', '/publish',
   '/reports', '/analytics',
   '/project-gallery',
+  '/finance', '/billing', '/invoices',
   '/settings', '/profile', '/security', '/connections',
   '/users', '/team', '/sessions'
 ];

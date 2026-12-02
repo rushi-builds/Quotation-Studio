@@ -17,7 +17,7 @@
         document.documentElement.dataset.theme = t === "dark" ? "dark" : "light";
       })();
     </script>
-      <link rel="stylesheet" href="assets/css/dashboard.css?v=crm-v3" />
+      <link rel="stylesheet" href="assets/css/dashboard.css?v=fin-v2" />
       <link rel="stylesheet" href="assets/css/dashboard-pearl.css?v=workspace7-ai4" />
       <link rel="stylesheet" href="assets/css/quotation-library.css?v=library1" />
         <link rel="stylesheet" href="assets/css/quote-summary.css" />
@@ -83,9 +83,14 @@
             <span class="ico" aria-hidden="true">◇</span>
             <span class="label">Sales &amp; CRM</span>
           </button>
-          <button type="button" class="nav-item" data-panel="gallery">
+          <button type="button" class="nav-item" data-panel="gallery" id="navGallery">
             <span class="ico" aria-hidden="true">◇</span>
             <span class="label">Project gallery</span>
+          </button>
+          <button type="button" class="nav-item" data-panel="finance" id="navFinance">
+            <span class="ico" aria-hidden="true">◇</span>
+            <span class="label">Finance &amp; Billing</span>
+            <span class="nav-badge" id="financeNavBadge" hidden>0</span>
           </button>
 
           <span class="nav-caption nav-admin-caption" id="navAdminCaption">ADMINISTRATION</span>
@@ -873,6 +878,9 @@
                 <p id="galleryMsg" role="status" class="micro"></p>
               </aside>
             </div>
+          </section>
+          <section id="panel-finance" class="panel" aria-labelledby="finOsHeading">
+            <div id="finOsRoot" class="crm-os-shell fin-os-shell"></div>
           </section>
           <section id="panel-amc" class="panel" aria-labelledby="amcHeading">
             <div class="amc-hero-header">
@@ -2871,10 +2879,253 @@
       </form>
     </dialog>
 
+    <!-- Finance & GST Billing: Create / Edit GST Invoice Dialog -->
+    <dialog id="finInvoiceDialog" class="member-dialog crm-dialog fin-wide-dialog" aria-labelledby="finInvDlgTitle">
+      <button type="button" class="dlg-close" id="finInvDlgClose" aria-label="Close invoice dialog">&times;</button>
+      <h2 id="finInvDlgTitle">Create GST Invoice</h2>
+      <p class="sub">Compliant Indian Solar EPC GST Billing — auto CGST + SGST / IGST, HSN/SAC breakup &amp; milestone schedule.</p>
+      <form id="finInvoiceForm" class="crm-form-grid">
+        <input type="hidden" id="finInvEditId" value="" />
+        <label class="crm-span-2">Auto-Fill From Existing Won CRM Deal / Proposal / AMC Site (Optional)
+          <select id="finInvSourcePicker" class="input">
+            <option value="">— Select Proposal, CRM Deal or AMC Site to auto-fill —</option>
+          </select>
+        </label>
+        <label>Document Type
+          <select id="finInvDocType" class="input">
+            <option value="Tax Invoice">GST Tax Invoice</option>
+            <option value="Proforma Invoice">Proforma Invoice</option>
+            <option value="AMC Invoice">AMC / O&amp;M Invoice</option>
+            <option value="Credit Note">Credit Note</option>
+          </select>
+        </label>
+        <label>Solar EPC GST Preset
+          <select id="finInvPreset" class="input">
+            <option value="solar_composite_8_9">Solar Turnkey 70:30 Split (8.9% Eff. · 5% Goods + 18% Service)</option>
+            <option value="solar_goods_5">Solar PV System / Modules Only (5% GST · HSN 85414300)</option>
+            <option value="service_18">Installation / AMC / O&amp;M Service (18% GST · SAC 995461)</option>
+            <option value="solar_legacy_13_8">Legacy Solar 70:30 Split (13.8% Eff. · 12% + 18%)</option>
+            <option value="custom">Custom Multi-Item GST / Non-GST</option>
+          </select>
+        </label>
+        <label>Customer / Party Name *
+          <input type="text" id="finInvCustomer" class="input" required placeholder="e.g. Rajesh Deshmukh / Sunrise CHS" />
+        </label>
+        <label>Company / Housing Society
+          <input type="text" id="finInvCompany" class="input" placeholder="e.g. Sunrise Co-op Housing Society" />
+        </label>
+        <label>Customer GSTIN (B2B — Leave blank for B2C)
+          <input type="text" id="finInvGstin" class="input" maxlength="15" placeholder="e.g. 27AAAAA0000A1Z5" style="text-transform:uppercase;" />
+        </label>
+        <label>Place of Supply (State Code)
+          <select id="finInvState" class="input">
+            <option value="27 - Maharashtra">27 - Maharashtra (CGST + SGST)</option>
+            <option value="24 - Gujarat">24 - Gujarat (IGST)</option>
+            <option value="29 - Karnataka">29 - Karnataka (IGST)</option>
+            <option value="23 - Madhya Pradesh">23 - Madhya Pradesh (IGST)</option>
+            <option value="36 - Telangana">36 - Telangana (IGST)</option>
+            <option value="30 - Goa">30 - Goa (IGST)</option>
+            <option value="08 - Rajasthan">08 - Rajasthan (IGST)</option>
+            <option value="07 - Delhi">07 - Delhi (IGST)</option>
+            <option value="09 - Uttar Pradesh">09 - Uttar Pradesh (IGST)</option>
+            <option value="33 - Tamil Nadu">33 - Tamil Nadu (IGST)</option>
+          </select>
+        </label>
+        <label>Mobile / WhatsApp
+          <input type="text" id="finInvPhone" class="input" placeholder="+91 98220 00000" />
+        </label>
+        <label>Email
+          <input type="email" id="finInvEmail" class="input" placeholder="accounts@client.in" />
+        </label>
+        <label>Invoice Date
+          <input type="date" id="finInvIssueDate" class="input" required />
+        </label>
+        <label>Due Date
+          <input type="date" id="finInvDueDate" class="input" required />
+        </label>
+        <label>Plant Capacity (kW)
+          <input type="number" id="finInvKw" class="input" min="0" step="0.1" placeholder="e.g. 10" />
+        </label>
+        <label>Quick Project Base Value (Excl. GST ₹ — Auto-Splits Lines)
+          <div style="display:flex;gap:6px;">
+            <input type="number" id="finInvQuickBase" class="input" min="0" step="100" placeholder="e.g. 500000" />
+            <button type="button" id="finInvApplySplit" class="crm-btn-soft" style="white-space:nowrap;">Apply Split</button>
+          </div>
+        </label>
+        <label class="crm-span-2">Billing / Site Installation Address
+          <input type="text" id="finInvAddress" class="input" placeholder="e.g. Kothrud, Pune, Maharashtra - 411038" />
+        </label>
+
+        <div class="crm-span-2 fin-items-editor-wrap">
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
+            <strong style="font-size:12.5px;">HSN / SAC Line Items</strong>
+            <button type="button" id="finInvAddLine" class="crm-mini-btn is-quote">+ Add Item Line</button>
+          </div>
+          <div id="finInvLinesHost" class="fin-lines-host"></div>
+          <div id="finInvLiveTotals" class="fin-live-totals"></div>
+        </div>
+
+        <label id="finInvInitPaidWrap">Initial Advance Received Now (₹ — Optional)
+          <input type="number" id="finInvInitialPaid" class="input" min="0" step="100" value="0" />
+        </label>
+        <label id="finInvInitModeWrap">Advance Payment Mode &amp; UTR
+          <div style="display:flex;gap:6px;">
+            <select id="finInvInitialMode" class="input" style="max-width:130px;">
+              <option value="UPI">UPI</option>
+              <option value="NEFT / RTGS">NEFT / RTGS</option>
+              <option value="Cheque">Cheque</option>
+              <option value="Bank Loan / Subsidy">Bank Loan</option>
+              <option value="Cash">Cash</option>
+            </select>
+            <input type="text" id="finInvInitialUtr" class="input" placeholder="UTR / Ref No." />
+          </div>
+        </label>
+
+        <label class="crm-span-2">Customer Notes / Remarks
+          <input type="text" id="finInvNotes" class="input" placeholder="e.g. PM Surya Ghar / MSEDCL Net-Metering included as per quotation" />
+        </label>
+        <div class="dc-actions crm-span-2">
+          <button type="button" id="finInvCancel" class="btn btn-ghost">Cancel</button>
+          <button type="submit" id="finInvSave" class="btn btn-primary">Save GST Invoice</button>
+        </div>
+      </form>
+    </dialog>
+
+    <!-- Finance: Record Payment Milestone Dialog -->
+    <dialog id="finPaymentDialog" class="member-dialog crm-dialog" aria-labelledby="finPayDlgTitle">
+      <button type="button" class="dlg-close" id="finPayDlgClose" aria-label="Close payment dialog">&times;</button>
+      <h2 id="finPayDlgTitle">Record Customer Payment</h2>
+      <p class="sub">Log UPI, NEFT/RTGS, Cheque or Subsidy receipt &amp; generate an instant KTM Payment Receipt.</p>
+      <form id="finPaymentForm" class="crm-form-grid">
+        <label class="crm-span-2">Select Invoice *
+          <select id="finPayInvoiceId" class="input" required></select>
+        </label>
+        <label>Amount Received (₹) *
+          <input type="number" id="finPayAmount" class="input" min="1" step="0.01" required placeholder="e.g. 120000" />
+        </label>
+        <label>Payment Date *
+          <input type="date" id="finPayDate" class="input" required />
+        </label>
+        <label>Payment Mode
+          <select id="finPayMode" class="input">
+            <option value="UPI">UPI / QR</option>
+            <option value="NEFT / RTGS">NEFT / RTGS</option>
+            <option value="IMPS">IMPS</option>
+            <option value="Cheque">Cheque / DD</option>
+            <option value="Bank Loan / Subsidy">Solar Loan / PM Surya Ghar Subsidy</option>
+            <option value="Cash">Cash</option>
+          </select>
+        </label>
+        <label>Solar EPC Milestone Stage
+          <select id="finPayMilestone" class="input">
+            <option value="1. Booking Advance (20%)">1. Booking Advance (20%)</option>
+            <option value="2. Solar Modules &amp; Inverter Dispatch (50%)">2. Modules &amp; Inverter Dispatch (50%)</option>
+            <option value="3. Installation &amp; MSEDCL Net-Metering (20%)">3. Installation &amp; Net-Metering (20%)</option>
+            <option value="4. Commissioning &amp; Handover (10%)">4. Commissioning &amp; Handover (10%)</option>
+            <option value="Full &amp; Final Settlement">Full &amp; Final Settlement</option>
+          </select>
+        </label>
+        <label>UTR / Transaction / Cheque No.
+          <input type="text" id="finPayUtr" class="input" placeholder="e.g. UTR43291882011" />
+        </label>
+        <label>Deposited To Bank / Account
+          <input type="text" id="finPayBank" class="input" placeholder="e.g. HDFC Current A/c" />
+        </label>
+        <label class="crm-span-2">Remarks
+          <input type="text" id="finPayNotes" class="input" placeholder="Optional note for payment receipt" />
+        </label>
+        <div class="dc-actions crm-span-2">
+          <button type="button" id="finPayCancel" class="btn btn-ghost">Cancel</button>
+          <button type="submit" id="finPaySave" class="btn btn-primary">Save Payment &amp; Generate Receipt</button>
+        </div>
+      </form>
+    </dialog>
+
+    <!-- Finance: Vendor Purchase / Expense & Input ITC Dialog -->
+    <dialog id="finExpenseDialog" class="member-dialog crm-dialog" aria-labelledby="finExpDlgTitle">
+      <button type="button" class="dlg-close" id="finExpDlgClose" aria-label="Close expense dialog">&times;</button>
+      <h2 id="finExpDlgTitle">Log Purchase Bill / Input GST (ITC)</h2>
+      <p class="sub">Track Solar Panel, Inverter, Structure &amp; BOS vendor bills to offset Output GST with Input Tax Credit (ITC).</p>
+      <form id="finExpenseForm" class="crm-form-grid">
+        <label>Vendor / Supplier Name *
+          <input type="text" id="finExpVendor" class="input" required placeholder="e.g. Waaree Energies / Solis / Local Steel" />
+        </label>
+        <label>Category
+          <select id="finExpCategory" class="input">
+            <option value="Solar Modules">Solar PV Modules</option>
+            <option value="Solar Inverters">Solar Inverters</option>
+            <option value="Mounting Structure">GI / HDG Mounting Structure</option>
+            <option value="BOS / Cables / Earthing">ACDB / DCDB / Cables / Earthing</option>
+            <option value="Installation Labour">Installation &amp; Civil Labour</option>
+            <option value="MSEDCL / Net-Metering">MSEDCL / Liaisoning / Net Meter</option>
+            <option value="Logistics / Transport">Transport &amp; Crane</option>
+            <option value="Marketing / Office">Marketing &amp; Operations</option>
+          </select>
+        </label>
+        <label>Vendor GSTIN (For Input ITC)
+          <input type="text" id="finExpGstin" class="input" maxlength="15" placeholder="e.g. 27BBBBB1111B1Z2" style="text-transform:uppercase;" />
+        </label>
+        <label>Supplier Bill / Invoice No.
+          <input type="text" id="finExpBillNo" class="input" placeholder="e.g. WR/26-27/9921" />
+        </label>
+        <label>Bill Date *
+          <input type="date" id="finExpDate" class="input" required />
+        </label>
+        <label>Project / Customer Reference
+          <input type="text" id="finExpProject" class="input" placeholder="e.g. Sunrise CHS 20kW" />
+        </label>
+        <label>Taxable Amount (Excl. GST ₹) *
+          <input type="number" id="finExpTaxable" class="input" min="1" step="0.01" required placeholder="e.g. 250000" />
+        </label>
+        <label>Input GST % (5% / 18% / 0%)
+          <select id="finExpGstRate" class="input">
+            <option value="5">5% GST (Solar Modules / Inverters)</option>
+            <option value="18" selected>18% GST (Structure / BOS / Service)</option>
+            <option value="12">12% GST</option>
+            <option value="0">0% / Non-GST / Unregistered</option>
+          </select>
+        </label>
+        <label>Payment Mode
+          <select id="finExpMode" class="input">
+            <option value="NEFT / RTGS">NEFT / RTGS</option>
+            <option value="UPI">UPI</option>
+            <option value="Cheque">Cheque</option>
+            <option value="Cash">Cash</option>
+          </select>
+        </label>
+        <label>Payment Status
+          <select id="finExpStatus" class="input">
+            <option value="Paid">Paid</option>
+            <option value="Pending">Payable (Credit)</option>
+          </select>
+        </label>
+        <div class="dc-actions crm-span-2">
+          <button type="button" id="finExpCancel" class="btn btn-ghost">Cancel</button>
+          <button type="submit" id="finExpSave" class="btn btn-primary">Save Vendor Bill</button>
+        </div>
+      </form>
+    </dialog>
+
+    <!-- Finance: Branded KTM A4 Printable Document Viewer (GST Invoice / Payment Receipt / Financial & GSTR Report) -->
+    <dialog id="finPrintDialog" class="member-dialog fin-print-dialog" aria-labelledby="finPrintDlgTitle">
+      <div class="fin-print-toolbar no-print">
+        <div>
+          <strong id="finPrintDlgTitle" style="font-size:14px;">KTM Branded Document Preview</strong>
+          <span style="font-size:11.5px;color:var(--muted);margin-left:8px;">Ready for A4 Print / Save as PDF</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <a id="finPrintWhatsAppBtn" class="crm-btn-soft" href="#" target="_blank" rel="noopener" style="border-color:#16a34a;color:#15803d;text-decoration:none;" hidden>Share on WhatsApp</a>
+          <button type="button" id="finPrintNowBtn" class="crm-btn-orange">Print / Download PDF</button>
+          <button type="button" id="finPrintCloseBtn" class="btn btn-ghost">Close</button>
+        </div>
+      </div>
+      <div id="finPrintableSheet" class="fin-a4-sheet"></div>
+    </dialog>
+
     <div id="toast" role="status"></div>
-      <script defer src="assets/js/platform-api.js?v=crm-v3"></script>
-      <script defer src="assets/js/dashboard.js?v=crm-v3"></script>
-      <script defer src="assets/js/dashboard-home.js?v=crm-v3"></script>
+      <script defer src="assets/js/platform-api.js?v=fin-v2"></script>
+      <script defer src="assets/js/dashboard.js?v=fin-v2"></script>
+      <script defer src="assets/js/dashboard-home.js?v=fin-v2"></script>
     <script defer src="assets/js/finance.js?v=finance-fixes1"></script>
     <script defer src="assets/js/equipment.js?v=workspace7-ai4"></script>
     <script defer src="assets/js/assistant-actions.js?v=workspace7-ai4"></script>
