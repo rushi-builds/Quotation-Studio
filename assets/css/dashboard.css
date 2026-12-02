@@ -5275,11 +5275,139 @@ html[data-theme="dark"] .amc-kebab-item.is-danger:hover { background: rgba(220, 
 }
 
 /* ---------- ARS-CRM Parity: Avatars, Cropper, Mail Prefs, Self Sessions, Scoped ARS & Access Requests ---------- */
-#userAv, .profile-symbol, .mi-avatar, .team-mini-av {
+.user-menu-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+.main .userchip.userchip-avatar-only,
+.userchip.userchip-avatar-only {
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  min-height: 36px;
+  padding: 0;
+  border-radius: 999px !important;
+  border: 1.5px solid var(--line);
+  background: var(--surface);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: border-color .15s ease, box-shadow .15s ease, transform .12s ease;
+}
+.userchip.userchip-avatar-only:hover,
+.userchip.userchip-avatar-only[aria-expanded="true"] {
+  border-color: var(--brand, #ea580c);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand, #ea580c) 14%, transparent);
+}
+.userchip.userchip-avatar-only #userAv {
+  width: 100%;
+  height: 100%;
+}
+.user-account-menu {
+  position: absolute;
+  top: calc(100% + 10px);
+  right: 0;
+  z-index: 85;
+  width: 264px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  box-shadow: 0 18px 42px rgba(15, 23, 42, 0.18);
+  padding: 6px;
+}
+.user-account-menu[hidden] {
+  display: none !important;
+}
+.user-menu-head {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 10px 10px 9px;
+}
+.user-menu-av {
+  width: 40px;
+  height: 40px;
+  font-size: 14px;
+  flex: 0 0 40px;
+}
+.user-menu-identity {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.user-menu-identity b {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.user-menu-identity i {
+  font-style: normal;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--brand, #ea580c);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.user-menu-email {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.user-menu-divider {
+  height: 1px;
+  background: var(--line);
+  margin: 4px 4px;
+}
+.user-menu-items {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.user-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background .12s ease, color .12s ease;
+}
+.user-menu-item[hidden] {
+  display: none !important;
+}
+.user-menu-item svg {
+  flex: 0 0 16px;
+  opacity: 0.78;
+}
+.user-menu-item:hover {
+  background: var(--surface-soft);
+}
+.user-menu-logout:hover {
+  background: color-mix(in srgb, #dc2626 10%, var(--surface));
+  color: #dc2626;
+}
+#userAv, #menuUserAv, .profile-symbol, .mi-avatar, .team-mini-av {
   position: relative;
   overflow: hidden;
 }
 #userAv img.av-img,
+#menuUserAv img.av-img,
 .profile-symbol img.av-img,
 .mi-avatar img.av-img,
 .team-mini-av img.av-img {

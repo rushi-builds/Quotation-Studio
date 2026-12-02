@@ -109,7 +109,10 @@
         ? (dept ? (/^(super\s*admin|admin)$/i.test(dept) ? dept : 'Admin · ' + dept) : (custom || 'Admin'))
         : (dept || custom || CHIP_ROLE[u.roleLabel] || u.roleLabel || u.role || '');
       if (u.elevated) { const d = document.createElement('span'); d.className = 'admin-dot'; d.title = 'Admin mode'; d.setAttribute('aria-label', 'Admin mode'); $('chipRole').appendChild(d); }
-      $('userAv').textContent = (u.name || 'U').trim().charAt(0).toUpperCase();
+      const initChar = (u.name || 'U').trim().charAt(0).toUpperCase();
+      if ($('userAv') && !u.hasPhoto && !$('userAv').querySelector('img')) $('userAv').textContent = initChar;
+      if ($('menuUserAv') && !u.hasPhoto && !$('menuUserAv').querySelector('img')) $('menuUserAv').textContent = initChar;
+      if ($('menuUserEmail')) $('menuUserEmail').textContent = u.email || '';
     }
     if ($('homeDate')) $('homeDate').textContent = now.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'short', year: 'numeric' });
     if ($('homeSub')) $('homeSub').textContent = 'Solar EPC operations, O&M plant fleet, sales channels, inverter tech stack & live alerts — in one command center.';
@@ -272,7 +275,6 @@
     const ai = e.target.closest('#homeBody [data-ai-open]'); if (ai) { if ($('assistantPanel')?.hidden) $('assistantLauncher')?.click(); $('assistantPrompt')?.focus(); return; }
   });
   $('btnNewFollowup').addEventListener('click', () => { D.showTasks('all'); setTimeout(() => $('taskTitle') && $('taskTitle').focus(), 50); });
-  $('btnUserChip').addEventListener('click', () => D.show('settings'));
   const gs = $('gSearch'), searchBox = $('gResults');
   let results = [], activeResult = -1;
   const pages = [['home','Overview'],['proposals','Quotations'],['amc','AMC & Maintenance'],['sales','Sales & CRM'],['tasks','Follow-ups'],['activity','Customer activity'],['feedback','Feedback'],['send','Sharing'],['gallery','Project gallery'],['reports','Analytics'],['settings','Settings']];

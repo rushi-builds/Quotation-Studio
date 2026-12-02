@@ -445,6 +445,9 @@
           : (dept || custom || chipFallback[user.roleLabel] || user.roleLabel || user.role || '');
       }
       if ($('userAv')) $('userAv').innerHTML = avatarInnerHtml(user, 'U');
+      if ($('menuUserAv')) $('menuUserAv').innerHTML = avatarInnerHtml(user, 'U');
+      if ($('menuUserEmail')) $('menuUserEmail').textContent = user.email || '';
+      if ($('userMenuTeam')) $('userMenuTeam').hidden = !canManage();
     }
     if ($('profileSymbolAvatar')) {
       $('profileSymbolAvatar').innerHTML = user.hasPhoto ? avatarInnerHtml(user, '◎') : '◎';
@@ -3516,7 +3519,54 @@
       try { await api.logout(); } catch (_) {}
       location.href = 'index.html';
     }
-    if ($('btnLogout')) $('btnLogout').addEventListener('click', doLogout);
+    function closeUserAccountMenu() {
+      const menu = $('userAccountMenu');
+      const btn = $('btnUserChip');
+      if (menu) menu.hidden = true;
+      if (btn) btn.setAttribute('aria-expanded', 'false');
+    }
+    if ($('btnUserChip')) {
+      $('btnUserChip').addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        const menu = $('userAccountMenu');
+        if (!menu) { showSettings('profile'); return; }
+        const willOpen = menu.hidden;
+        if (willOpen) {
+          $('bellDrop')?.classList.remove('on');
+          $('btnBell')?.setAttribute('aria-expanded', 'false');
+          $('themeMenu')?.classList.remove('open');
+          $('themeTrigger')?.setAttribute('aria-expanded', 'false');
+          if ($('userMenuTeam')) $('userMenuTeam').hidden = !canManage();
+        }
+        menu.hidden = !willOpen;
+        $('btnUserChip').setAttribute('aria-expanded', String(willOpen));
+      });
+    }
+    $('userAccountMenu')?.addEventListener('click', (ev) => ev.stopPropagation());
+    $('userMenuSettings')?.addEventListener('click', () => {
+      closeUserAccountMenu();
+      showSettings('profile');
+    });
+    $('userMenuPassword')?.addEventListener('click', () => {
+      closeUserAccountMenu();
+      showSettings('security');
+      setTimeout(() => ($('currPassword') || $('newPassword'))?.focus(), 40);
+    });
+    $('userMenuTeam')?.addEventListener('click', () => {
+      closeUserAccountMenu();
+      showSettings('team');
+    });
+    document.addEventListener('click', (ev) => {
+      const wrap = $('userMenuWrap');
+      if (wrap && !wrap.contains(ev.target)) closeUserAccountMenu();
+    });
+    document.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Escape') closeUserAccountMenu();
+    });
+    if ($('btnLogout')) $('btnLogout').addEventListener('click', () => {
+      closeUserAccountMenu();
+      doLogout();
+    });
     if ($('btnLogout2')) $('btnLogout2').addEventListener('click', doLogout);
 
     if ($('btnChangePassword')) {
