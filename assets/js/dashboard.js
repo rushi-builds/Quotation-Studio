@@ -3410,9 +3410,11 @@
   function openInStudio(id, seedProposal) {
     try {
       sessionStorage.setItem('qs.cloudOpenId', id);
-      const src = seedProposal || (Array.isArray(state.proposals) ? state.proposals.find((x) => x && x.id === id) : null);
+      const src = seedProposal || (Array.isArray(allProposals) ? allProposals.find((x) => x && x.id === id) : null);
       const seedForm = src && ((src.payload && src.payload.form) || src.form);
-      if (src && seedForm && typeof seedForm === 'object') {
+      const hasFullForm = Boolean(seedProposal && seedForm && typeof seedForm === 'object') ||
+        Boolean(seedForm && typeof seedForm === 'object' && Object.keys(seedForm).length > 0);
+      if (src && hasFullForm) {
         sessionStorage.setItem('qs.cloudOpenSeed', JSON.stringify({
           id,
           ref: src.ref || '',

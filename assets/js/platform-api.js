@@ -85,11 +85,22 @@
       if (memoryToken) sessionStorage.setItem(TOKEN_KEY, memoryToken);
       else sessionStorage.removeItem(TOKEN_KEY);
     } catch (_) {}
+    bootWarmGets.clear();
     writeClientCookie(memoryToken);
   }
   function clearToken() { writeToken(''); }
 
   const inflightGets = new Map();
+  const bootWarmGets = new Map();
+  const moduleLoadedAt = Date.now();
+  const BOOT_CACHE_WINDOW_MS = 6000;
+  const BOOT_CACHE_TTL_MS = 3500;
+  function isBootCacheableGet(path) {
+    return path === '/api/health' ||
+      path === '/api/auth/me' ||
+      path === '/api/catalogue' ||
+      /^\/api\/proposals\/[^/?#]+$/.test(path);
+  }
 
   async function requestExec(method, path, body, timeoutMs, token) {
     const opts = {
@@ -138,15 +149,29 @@
     const token = readToken();
     if (method === 'GET' && body === undefined) {
       const key = token + '|' + path;
+      const now = Date.now();
+      if (now - moduleLoadedAt <= BOOT_CACHE_WINDOW_MS && isBootCacheableGet(path)) {
+        const warm = bootWarmGets.get(key);
+        if (warm && now - warm.at <= BOOT_CACHE_TTL_MS) {
+          return Promise.resolve(warm.data);
+        }
+        if (warm) bootWarmGets.delete(key);
+      }
       const existing = inflightGets.get(key);
       if (existing) return existing;
-      const p = requestExec(method, path, body, timeoutMs, token).finally(() => {
+      const p = requestExec(method, path, body, timeoutMs, token).then((data) => {
+        if (Date.now() - moduleLoadedAt <= BOOT_CACHE_WINDOW_MS && isBootCacheableGet(path)) {
+          bootWarmGets.set(key, { at: Date.now(), data });
+        }
+        return data;
+      }).finally(() => {
         if (inflightGets.get(key) === p) inflightGets.delete(key);
       });
       inflightGets.set(key, p);
       return p;
     }
     inflightGets.clear();
+    bootWarmGets.clear();
     return requestExec(method, path, body, timeoutMs, token);
   }
 
@@ -818,4 +843,25 @@
   };
 
   root.PlatformAPI = api;
+
+  /* Parallelize cloud-open bootstrap requests on Quotation Studio so opening
+     ?cloud=<id> resolves in a single network round-trip instead of 4 serial
+     fetches (health -> me -> me -> proposals/:id). */
+  try {
+    if (root.location && root.document && !isUnisolatedVercelPreview()) {
+      const pathName = String(root.location.pathname || '');
+      if (/(?:^|\/)(?:quotation(?:\.html)?|studio)$/i.test(pathName)) {
+        let earlyCloudId = '';
+        try { earlyCloudId = String(new URLSearchParams(root.location.search || '').get('cloud') || '').trim(); } catch (_) {}
+        if (!earlyCloudId) {
+          try { earlyCloudId = String(sessionStorage.getItem('qs.cloudOpenId') || '').trim(); } catch (_) {}
+        }
+        if (earlyCloudId) {
+          api.health().catch(() => {});
+          api.me().catch(() => {});
+          api.getProposal(earlyCloudId).catch(() => {});
+        }
+      }
+    }
+  } catch (_) {}
 })(typeof self !== 'undefined' ? self : this);

@@ -77,8 +77,9 @@
     const cleaned = String(raw || '')
       .replace(/[\/\\:*?"<>|_]+/g, ' ')
       .replace(/\s+/g, ' ')
-      .replace(/^[.\s-]+|[.\s-]+$/g, '')
+      .replace(/^[.,;\s-]+|[.,;\s-]+$/g, '')
       .slice(0, maxLen || 48)
+      .replace(/^[.,;\s-]+|[.,;\s-]+$/g, '')
       .trim();
     return cleaned || fallback;
   }
@@ -90,7 +91,7 @@
       .trim();
     if (!src) return 'Location NA';
     const chunks = src.split(/[,;\n]+/).map((x) => x.replace(/\s+/g, ' ').trim()).filter(Boolean);
-    let picked = src;
+    let picked = chunks.length ? chunks[0] : src;
     if (chunks.length >= 2) {
       const filtered = chunks.filter((c) => !/^(india|maharashtra|gujarat|karnataka|rajasthan|mp|up)$/i.test(c));
       const use = filtered.length ? filtered.slice(-2) : chunks.slice(-2);
@@ -357,6 +358,9 @@
 
   /* ---------- autosave ---------- */
   let saveTimer = null;
+  let cloudOpenInFlight = false;
+  let cloudOpenMappedLocalId = null;
+  let studioSetMode = null;
   function showSaveState(state) {
     const el = $('saveIndicator');
     if (!el) return;
@@ -370,9 +374,14 @@
     el.classList.add('on');
   }
   function scheduleSave() {
+    if (cloudOpenInFlight) return;
     clearTimeout(saveTimer);
     showSaveState('saving');
-    saveTimer = setTimeout(() => { saveNow(); refreshManager(false); }, 400);
+    saveTimer = setTimeout(() => {
+      if (cloudOpenInFlight) return;
+      saveNow();
+      refreshManager(false);
+    }, 400);
   }
   window.__qsScheduleSave = scheduleSave; /* used by the Advanced Edit panel */
   window.__qsSaveNow = saveNow;           /* used by harnesses / before navigation */
@@ -682,12 +691,23 @@
     if ($('advContainer')?.children.length) window.Editor.build();
   }
 
+  function setCloudOpeningHold() {
+    if (document.documentElement) document.documentElement.dataset.cloudOpening = '1';
+    const fp = document.querySelector('.form-panel');
+    if (fp) fp.dataset.cloudOpening = '1';
+  }
+
   function clearCloudOpeningHold() {
+    cloudOpenInFlight = false;
+    if (document.documentElement && document.documentElement.dataset.cloudOpening) {
+      delete document.documentElement.dataset.cloudOpening;
+    }
     const fp = document.querySelector('.form-panel');
     if (fp && fp.dataset.cloudOpening) delete fp.dataset.cloudOpening;
   }
 
   function reloadActiveIntoStudio() {
+    const wasCloudOpen = cloudOpenInFlight;
     clearCloudOpeningHold();
     loadActiveIntoUI();
     if (!window.__qsBooted) return;
@@ -702,6 +722,28 @@
     window.Bess?.syncControls?.(st);
     window.AdditionalSystems?.sync?.(st);
     window.Exporter?.updateLabel?.();
+    if (wasCloudOpen) {
+      const wsPrefs = currentWorkspace();
+      if (typeof studioSetMode === 'function') {
+        studioSetMode(wsPrefs.mode === 'all' ? 'all' : 'essentials', false);
+      }
+      const pdfSel = $('pdfFormat');
+      if (pdfSel) {
+        const targetFmt = (wsPrefs.pdfFormat && [...pdfSel.options].some((o) => o.value === wsPrefs.pdfFormat))
+          ? wsPrefs.pdfFormat
+          : 'full';
+        if ([...pdfSel.options].some((o) => o.value === targetFmt)) {
+          pdfSel.value = targetFmt;
+          window.Exporter?.updateLabel?.();
+        }
+      }
+      const panel = document.querySelector('.form-panel, .control-panel, aside.panel, #quotePanel');
+      if (panel && !wsPrefs.panelScroll) panel.scrollTop = 0;
+      const preview = previewScroller();
+      if (preview && !wsPrefs.pageScroll && !wsPrefs.pageId) preview.scrollTop = 0;
+      restoreWorkspacePosition();
+      showSaveState('saved');
+    }
     refreshManager();
     buildNav();
     fitPages();
@@ -728,13 +770,15 @@
   function currentWorkspace() {
     try {
       if (!window.WorkspacePrefs) return {};
+      if (cloudOpenInFlight && !cloudOpenMappedLocalId) return {};
       const id = window.Proposals.activeId && window.Proposals.activeId();
+      if (cloudOpenInFlight && cloudOpenMappedLocalId && id !== cloudOpenMappedLocalId) return {};
       return id ? window.WorkspacePrefs.read(id) : {};
     } catch (e) { return {}; }
   }
   function saveWorkspace(patch) {
     try {
-      if (!window.WorkspacePrefs) return false;
+      if (!window.WorkspacePrefs || cloudOpenInFlight) return false;
       const id = window.Proposals.activeId && window.Proposals.activeId();
       if (!id) return false;
       const form = $('quoteForm');
@@ -744,7 +788,7 @@
       const pageId = window.__qsLastPageId || null;
       const pdfSel = $('pdfFormat');
       const pdfFormat = pdfSel && !pdfSel.disabled ? pdfSel.value : null;
-      const panel = document.querySelector('.control-panel, aside.panel, #quotePanel');
+      const panel = document.querySelector('.form-panel, .control-panel, aside.panel, #quotePanel');
       const preview = previewScroller();
       const next = Object.assign({
         mode: form && form.classList.contains('qs-mode-essentials') ? 'essentials' : 'all',
@@ -761,6 +805,7 @@
   window.__qsSaveWorkspace = saveWorkspace;
 
   function restoreWorkspacePosition() {
+    if (cloudOpenInFlight) return;
     const prefs = currentWorkspace();
     /* Resume the chosen PDF format, but only while that report is still
        available for this proposal (the option is removed when it is not). */
@@ -786,7 +831,7 @@
     } else if (prefs.pageScroll) {
       if (preview) preview.scrollTop = prefs.pageScroll; else window.scrollTo(0, prefs.pageScroll);
     }
-    const panel = document.querySelector('.control-panel, aside.panel, #quotePanel');
+    const panel = document.querySelector('.form-panel, .control-panel, aside.panel, #quotePanel');
     if (panel && prefs.panelScroll) panel.scrollTop = prefs.panelScroll;
   }
 
@@ -1038,6 +1083,7 @@
        events (equipment cascades, tests, harnesses) render at once. */
     const onActivity = (e, delay) => {
       if (e.target && e.target.type === 'file') return;
+      if (e.isTrusted && cloudOpenInFlight) clearCloudOpeningHold();
       if (batchUserPick) { scheduleSave(); return; }
       if (e.isTrusted) scheduleRender(delay);
       else { cancelPendingRender(); window.Render.renderAll(); }
@@ -1344,6 +1390,7 @@
     const hadLocalProposals = window.Proposals.list().length > 0;
     window.Proposals.init({deferCreate:openingCloud && !openingNewBlank}); // Do not invent a local draft while a cloud quote loads.
     if (openingNewBlank) {
+      clearCloudOpeningHold();
       try {
         bootParams.delete('new');
         const qsRest = bootParams.toString();
@@ -1373,71 +1420,87 @@
       }
       loadActiveIntoUI();
     } else if (openingCloud) {
-      if (mappedLocalForCloud) {
-        window.Proposals.setActive(mappedLocalForCloud);
-        if (window.WorkspacePrefs) {
-          try { window.WorkspacePrefs.setLast(mappedLocalForCloud); } catch (_) {}
-        }
-        loadActiveIntoUI();
-      } else {
-        /* Never load an unrelated previous local quotation while the requested cloud quotation is opening. */
-        try { sessionStorage.removeItem('qstudio.tabActiveId'); } catch (_) {}
-        try { localStorage.removeItem('qstudio.activeId'); } catch (_) {}
-        resetFormToPristineDefaults();
-        let seededFromDashboard = false;
-        try {
-          const rawSeed = sessionStorage.getItem('qs.cloudOpenSeed');
-          if (rawSeed) {
-            sessionStorage.removeItem('qs.cloudOpenSeed');
-            const seed = JSON.parse(rawSeed);
-            if (seed && seed.id === requestedCloudId && seed.form && typeof seed.form === 'object') {
-              const seedForm = Object.assign({}, pristine || {});
-              try {
-                const rawCo = localStorage.getItem(COMPANY_KEY);
-                const co = rawCo ? JSON.parse(rawCo) : null;
-                if (co && typeof co === 'object' && !Array.isArray(co)) Object.assign(seedForm, co);
-              } catch (_) {}
-              Object.assign(seedForm, {
-                custName: '',
-                custAddress: '',
-                custPhone: '',
-                custEmail: '',
-                shareUrl: '',
-                propDate: today(),
-                propVersion: '1.0'
-              }, seed.form);
-              if (!seedForm.propRef && seed.ref) seedForm.propRef = seed.ref;
-              window.StateStore.applyForm(seedForm);
-              seededFromDashboard = true;
-            }
+      cloudOpenInFlight = true;
+      cloudOpenMappedLocalId = mappedLocalForCloud;
+      let seededFromDashboard = false;
+      try {
+        const rawSeed = sessionStorage.getItem('qs.cloudOpenSeed');
+        if (rawSeed) {
+          sessionStorage.removeItem('qs.cloudOpenSeed');
+          const seed = JSON.parse(rawSeed);
+          if (seed && seed.id === requestedCloudId && seed.form && typeof seed.form === 'object') {
+            resetFormToPristineDefaults();
+            const seedForm = Object.assign({}, pristine || {});
+            try {
+              const rawCo = localStorage.getItem(COMPANY_KEY);
+              const co = rawCo ? JSON.parse(rawCo) : null;
+              if (co && typeof co === 'object' && !Array.isArray(co)) Object.assign(seedForm, co);
+            } catch (_) {}
+            Object.assign(seedForm, {
+              custName: '',
+              custAddress: '',
+              custPhone: '',
+              custEmail: '',
+              shareUrl: '',
+              propDate: today(),
+              propVersion: '1.0'
+            }, seed.form);
+            if (!seedForm.propRef && seed.ref) seedForm.propRef = seed.ref;
+            window.StateStore.applyForm(seedForm);
+            seededFromDashboard = true;
           }
-        } catch (_) {}
-        if (!seededFromDashboard) {
+        }
+      } catch (_) {}
+      if (!seededFromDashboard) {
+        if (mappedLocalForCloud) {
+          window.Proposals.setActive(mappedLocalForCloud);
+          if (window.WorkspacePrefs) {
+            try { window.WorkspacePrefs.setLast(mappedLocalForCloud); } catch (_) {}
+          }
+          loadActiveIntoUI();
+        } else {
+          /* Never load an unrelated previous local quotation while the requested cloud quotation is opening. */
+          try { sessionStorage.removeItem('qstudio.tabActiveId'); } catch (_) {}
+          try { localStorage.removeItem('qstudio.activeId'); } catch (_) {}
+          resetFormToPristineDefaults();
+        }
+        const chipEl = $('cloudChip');
+        if (chipEl) {
+          chipEl.dataset.state = 'sync';
+          chipEl.textContent = 'Opening quotation…';
+        }
+        setCloudOpeningHold();
+        const started = Date.now();
+        const pollHold = setInterval(() => {
           const fp = document.querySelector('.form-panel');
-          if (fp) {
-            fp.dataset.cloudOpening = '1';
-            const started = Date.now();
-            const pollHold = setInterval(() => {
-              if (!fp.dataset.cloudOpening) { clearInterval(pollHold); return; }
-              const chipTxt = ($('cloudChip') && $('cloudChip').textContent) || '';
-              const statusTxt = ($('statusMsg') && $('statusMsg').textContent) || '';
-              const activeLoc = window.Proposals?.activeId?.();
-              const linked = activeLoc && window.CloudBridge?.cloudIdFor?.(activeLoc) === requestedCloudId;
-              if (
-                linked ||
-                chipTxt === 'Sign in on Dashboard' ||
-                chipTxt === 'Cloud error' ||
-                statusTxt.indexOf('Sign in on the Dashboard') !== -1 ||
-                Date.now() - started > 1800
-              ) {
-                clearCloudOpeningHold();
-                clearInterval(pollHold);
-              }
-            }, 40);
+          if (!cloudOpenInFlight || (!fp?.dataset.cloudOpening && !document.documentElement?.dataset.cloudOpening)) {
+            clearInterval(pollHold);
+            return;
           }
+          const chipTxt = ($('cloudChip') && $('cloudChip').textContent) || '';
+          const statusTxt = ($('statusMsg') && $('statusMsg').textContent) || '';
+          if (
+            chipTxt === 'Browser only' ||
+            chipTxt === 'Sign in on Dashboard' ||
+            chipTxt === 'Cloud error' ||
+            statusTxt.indexOf('Opened from cloud') === 0 ||
+            statusTxt.indexOf('Sign in on the Dashboard') !== -1 ||
+            Date.now() - started > 2200
+          ) {
+            clearCloudOpeningHold();
+            clearInterval(pollHold);
+          }
+        }, 35);
+      } else {
+        if (document.documentElement && document.documentElement.dataset.cloudOpening) {
+          delete document.documentElement.dataset.cloudOpening;
         }
+        const fp = document.querySelector('.form-panel');
+        if (fp && fp.dataset.cloudOpening) delete fp.dataset.cloudOpening;
+        setTimeout(() => { if (cloudOpenInFlight) cloudOpenInFlight = false; }, 2500);
       }
     } else {
+      clearCloudOpeningHold();
       if (!hadLocalProposals && window.Proposals.active()?.autoAssignedRef) window.__qsFreshLocalId = window.Proposals.activeId();
       /* Resume the proposal last open in this browser, when it still exists.
          A stale or unreadable preference only falls back to the first proposal -
@@ -1489,13 +1552,17 @@
         saveWorkspace();
       }
     };
+    studioSetMode = setMode;
     $('modeEss') && $('modeEss').addEventListener('click', () => setMode('essentials'));
     $('modeAll') && $('modeAll').addEventListener('click', () => setMode('all'));
     let savedMode = 'essentials';
     try { savedMode = localStorage.getItem(MODE_KEY) || 'essentials'; } catch (e) {}
     {
       const wsPrefs = currentWorkspace();
-      setMode(wsPrefs.mode || (savedMode === 'all' ? 'all' : 'essentials'), false);
+      const initialMode = (openingCloud || openingNewBlank)
+        ? (wsPrefs.mode === 'all' ? 'all' : 'essentials')
+        : (wsPrefs.mode || (savedMode === 'all' ? 'all' : 'essentials'));
+      setMode(initialMode, false);
     }
 
     /* 1-Click Quick Presets for Rapid Solar Quotations */
