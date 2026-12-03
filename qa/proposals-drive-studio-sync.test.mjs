@@ -71,12 +71,20 @@ test('Cloudflare Worker: Payback in quoteSnap + Google Drive non-duplicate PDF s
       });
     }
     if (u.startsWith('https://www.googleapis.com/drive/v3/files/')) {
+      const parsedMetaUrl = new URL(u);
       const idPart = decodeURIComponent(u.split('/drive/v3/files/')[1].split('?')[0]);
       const rec = driveFiles.get(idPart);
       if (!rec) return new Response(JSON.stringify({ error: { message: 'Not found' } }), { status: 404 });
-      if ((init.method || 'GET') === 'PATCH') {
-        const body = JSON.parse(String(init.body || '{}'));
+      if ((init.method || 'GET').toUpperCase() === 'PATCH') {
+        const body = init.body ? JSON.parse(String(init.body || '{}')) : {};
         Object.assign(rec, body);
+        const addParents = (parsedMetaUrl.searchParams.get('addParents') || '').split(',').filter(Boolean);
+        const removeParents = new Set((parsedMetaUrl.searchParams.get('removeParents') || '').split(',').filter(Boolean));
+        if (addParents.length || removeParents.size) {
+          const nextParents = (rec.parents || []).filter((p) => !removeParents.has(p));
+          for (const ap of addParents) if (!nextParents.includes(ap)) nextParents.push(ap);
+          rec.parents = nextParents;
+        }
       }
       return new Response(JSON.stringify(rec), { status: 200, headers: { 'Content-Type': 'application/json' } });
     }

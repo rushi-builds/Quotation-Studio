@@ -3120,7 +3120,7 @@ const DEFAULT_PROPOSALS_DRIVE_FOLDER_ID = '18_whN5mLdMVXkxyA03WHxXQBACVn2006';
 const DEFAULT_PROPOSALS_DRIVE_FOLDER_URL = 'https://drive.google.com/drive/folders/18_whN5mLdMVXkxyA03WHxXQBACVn2006?usp=sharing';
 const DEFAULT_PROPOSALS_DRIVE_POOL_FOLDER_ID = '1fLkJO0UVrUlxcpyAYwuJLAIOwYxbQSnl';
 const PROPOSALS_DRIVE_SETTINGS_KEY = 'proposals_drive_config_v1';
-const MAX_PROPOSAL_PDF_BYTES = 25 * 1024 * 1024;
+const MAX_PROPOSAL_PDF_BYTES = 50 * 1024 * 1024;
 const proposalsDriveTokenCache = { key: '', token: '', expiresAt: 0 };
 
 function parseProposalsDriveFolderInput(raw) {
@@ -3593,7 +3593,7 @@ async function syncProposalPdfToGoogleDrive(db, env, proposalRow, pdfBytes, opts
       method: 'PATCH',
       headers: { ...authHeaders, 'Content-Type': mp.contentType },
       body: mp.body,
-      signal: driveAbortSignal(25000)
+      signal: driveAbortSignal(55000)
     });
     if (patchRes.ok) {
       finalMeta = await patchRes.json().catch(() => ({ id: targetFileId, name: fileName }));
@@ -3621,7 +3621,7 @@ async function syncProposalPdfToGoogleDrive(db, env, proposalRow, pdfBytes, opts
       method: 'POST',
       headers: { ...authHeaders, 'Content-Type': mp.contentType },
       body: mp.body,
-      signal: driveAbortSignal(25000)
+      signal: driveAbortSignal(55000)
     });
     if (createRes.ok) {
       finalMeta = await createRes.json().catch(() => ({}));
@@ -3630,6 +3630,7 @@ async function syncProposalPdfToGoogleDrive(db, env, proposalRow, pdfBytes, opts
       const errMsg = String((errBody.error && errBody.error.message) || '');
       const quotaErr = createRes.status === 403 && (/storageQuotaExceeded|do not have storage quota/i.test(errMsg) ||
         JSON.stringify(errBody).includes('storageQuotaExceeded'));
+      let slotClaimError = '';
       /* Fallback 1: claim a pre-allocated owner-backed slot file (in folder or reserve pool) */
       if (quotaErr) {
         const poolFolderId = String(
@@ -3657,8 +3658,28 @@ async function syncProposalPdfToGoogleDrive(db, env, proposalRow, pdfBytes, opts
           }
         }
         if (slotFile && slotFile.id) {
+          let movedAlready = !slotParentId || slotParentId === folderId;
+          if (!movedAlready) {
+            const moveRes = await fetchImpl(
+              'https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(slotFile.id) +
+              '?supportsAllDrives=true&addParents=' + encodeURIComponent(folderId) +
+              '&removeParents=' + encodeURIComponent(slotParentId) + '&fields=id,parents',
+              {
+                method: 'PATCH',
+                headers: { ...authHeaders, 'Content-Type': 'application/json' },
+                body: JSON.stringify({ name: fileName, appProperties }),
+                signal: driveAbortSignal(15000)
+              }
+            ).catch(() => null);
+            if (moveRes && moveRes.ok) {
+              movedAlready = true;
+            } else if (moveRes) {
+              const moveErrBody = await moveRes.json().catch(() => ({}));
+              slotClaimError = String((moveErrBody.error && moveErrBody.error.message) || ('slot move HTTP ' + moveRes.status));
+            }
+          }
           const slotMp = buildDriveMultipartRelated({ name: fileName, appProperties }, pdfBytes);
-          const moveQuery = slotParentId && slotParentId !== folderId
+          const moveQuery = !movedAlready && slotParentId && slotParentId !== folderId
             ? '&addParents=' + encodeURIComponent(folderId) + '&removeParents=' + encodeURIComponent(slotParentId)
             : '';
           const claimRes = await fetchImpl(
@@ -3668,12 +3689,15 @@ async function syncProposalPdfToGoogleDrive(db, env, proposalRow, pdfBytes, opts
               method: 'PATCH',
               headers: { ...authHeaders, 'Content-Type': slotMp.contentType },
               body: slotMp.body,
-              signal: driveAbortSignal(25000)
+              signal: driveAbortSignal(55000)
             }
-          );
-          if (claimRes.ok) {
+          ).catch(() => null);
+          if (claimRes && claimRes.ok) {
             finalMeta = await claimRes.json().catch(() => ({ id: slotFile.id, name: fileName }));
             action = 'created';
+          } else if (claimRes) {
+            const claimErrBody = await claimRes.json().catch(() => ({}));
+            slotClaimError = String((claimErrBody.error && claimErrBody.error.message) || slotClaimError || ('slot upload HTTP ' + claimRes.status));
           }
         }
       }
@@ -3681,7 +3705,7 @@ async function syncProposalPdfToGoogleDrive(db, env, proposalRow, pdfBytes, opts
       if (!finalMeta && config.relayUrl) {
         const relayRes = await fetchImpl(config.relayUrl, {
           method: 'POST',
-          signal: driveAbortSignal(25000),
+          signal: driveAbortSignal(55000),
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             key: String((env && env.DRIVE_RELAY_KEY) || ''),
@@ -3699,11 +3723,12 @@ async function syncProposalPdfToGoogleDrive(db, env, proposalRow, pdfBytes, opts
         }
       }
       if (!finalMeta) {
+        const baseErr = errMsg || ('Google Drive upload failed (' + createRes.status + ')');
         return {
           ok: false,
           synced: false,
           reason: quotaErr ? 'DRIVE_SA_STORAGE_QUOTA' : 'DRIVE_CREATE_FAILED',
-          error: errMsg || ('Google Drive upload failed (' + createRes.status + ')'),
+          error: slotClaimError ? (baseErr + ' | ' + slotClaimError) : baseErr,
           fileName,
           folderId,
           folderUrl
@@ -3739,6 +3764,78 @@ async function syncProposalPdfToGoogleDrive(db, env, proposalRow, pdfBytes, opts
     webViewLink,
     syncedAt
   };
+}
+
+async function probeProposalsDriveReadiness(db, env) {
+  try {
+    const config = await getProposalsDriveConfig(db, env);
+    const folderId = config.folderId || DEFAULT_PROPOSALS_DRIVE_FOLDER_ID;
+    const poolFolderId = String((env && env.PROPOSALS_DRIVE_POOL_FOLDER_ID) || DEFAULT_PROPOSALS_DRIVE_POOL_FOLDER_ID).trim();
+    const sa = parseDriveServiceAccount(env);
+    if (!sa) {
+      return { configured: Boolean(config.relayUrl), relayConfigured: Boolean(config.relayUrl), tokenOk: false };
+    }
+    const token = await mintProposalsDriveToken(sa, fetch);
+    const authHeaders = { Authorization: 'Bearer ' + token };
+    const aboutRes = await fetch('https://www.googleapis.com/drive/v3/about?fields=storageQuota', {
+      headers: authHeaders,
+      signal: driveAbortSignal(8000)
+    }).catch(() => null);
+    const aboutJson = aboutRes && aboutRes.ok ? await aboutRes.json().catch(() => ({})) : {};
+    const sq = aboutJson && aboutJson.storageQuota ? aboutJson.storageQuota : {};
+    const quotaLimit = sq.limit != null ? Number(sq.limit) : null;
+    const quotaUsage = sq.usage != null ? Number(sq.usage) : null;
+    const canCreateDirectly = quotaLimit === null ? true : (quotaLimit > 0 && (quotaLimit - (quotaUsage || 0)) > 5 * 1024 * 1024);
+
+    const folderRes = await fetch(
+      'https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(folderId) +
+      '?supportsAllDrives=true&fields=id,capabilities(canAddChildren,canEdit)',
+      { headers: authHeaders, signal: driveAbortSignal(8000) }
+    ).catch(() => null);
+    const folderJson = folderRes && folderRes.ok ? await folderRes.json().catch(() => ({})) : null;
+
+    const folderSlotQ = "'" + escapeDriveQueryStr(folderId) + "' in parents and trashed = false and name contains '__qs_slot_'";
+    const folderSlotsRes = await fetch(
+      'https://www.googleapis.com/drive/v3/files?q=' + encodeURIComponent(folderSlotQ) +
+      '&supportsAllDrives=true&includeItemsFromAllDrives=true&pageSize=50&fields=files(id,capabilities(canEdit,canRename,canMoveItemWithinDrive))',
+      { headers: authHeaders, signal: driveAbortSignal(8000) }
+    ).catch(() => null);
+    const folderSlotsJson = folderSlotsRes && folderSlotsRes.ok ? await folderSlotsRes.json().catch(() => ({})) : {};
+    const folderSlots = Array.isArray(folderSlotsJson.files) ? folderSlotsJson.files : [];
+
+    let poolSlots = [];
+    if (poolFolderId && poolFolderId !== folderId) {
+      const poolSlotQ = "'" + escapeDriveQueryStr(poolFolderId) + "' in parents and trashed = false and name contains '__qs_slot_'";
+      const poolSlotsRes = await fetch(
+        'https://www.googleapis.com/drive/v3/files?q=' + encodeURIComponent(poolSlotQ) +
+        '&supportsAllDrives=true&includeItemsFromAllDrives=true&pageSize=50&fields=files(id,capabilities(canEdit,canRename,canMoveItemWithinDrive))',
+        { headers: authHeaders, signal: driveAbortSignal(8000) }
+      ).catch(() => null);
+      const poolSlotsJson = poolSlotsRes && poolSlotsRes.ok ? await poolSlotsRes.json().catch(() => ({})) : {};
+      poolSlots = Array.isArray(poolSlotsJson.files) ? poolSlotsJson.files : [];
+    }
+    const sampleSlot = folderSlots[0] || poolSlots[0] || null;
+    const slotCaps = (sampleSlot && sampleSlot.capabilities) || {};
+    return {
+      configured: true,
+      tokenOk: true,
+      quotaLimit,
+      quotaUsage,
+      canCreateDirectly,
+      folderAccessible: Boolean(folderJson && folderJson.id),
+      folderCanAddChildren: Boolean(folderJson && folderJson.capabilities && folderJson.capabilities.canAddChildren),
+      folderSlotsVisible: folderSlots.length,
+      poolSlotsVisible: poolSlots.length,
+      slotCanEdit: Boolean(slotCaps.canEdit),
+      slotCanMoveWithinDrive: Boolean(slotCaps.canMoveItemWithinDrive)
+    };
+  } catch (err) {
+    return {
+      configured: false,
+      tokenOk: false,
+      errorCode: 'PROBE_FAILED'
+    };
+  }
 }
 
 function tokenIsActive(t) {
@@ -5813,6 +5910,9 @@ async function handleApi(request, env, url, ctx) {
           ownerSeesAll: true,
           elevation: hasElevationColumn
         },
+        ...(url.searchParams.get('driveProbe') === '1'
+          ? { proposalsDriveProbe: await probeProposalsDriveReadiness(db, env) }
+          : {}),
         warnings
       });
     }

@@ -135,6 +135,16 @@
     }
   }
 
+  function hasStoredCloudSession() {
+    try {
+      if (localStorage.getItem('qs.sessionToken') || sessionStorage.getItem('qs.sessionToken')) return true;
+    } catch (_) {}
+    try {
+      if (typeof document !== 'undefined' && /(?:^|;\s*)qs_client=/.test(document.cookie || '')) return true;
+    } catch (_) {}
+    return false;
+  }
+
   async function uploadProposalPdfToDrive(pdfBlob, fileName, explicitCloudId) {
     const api = window.PlatformAPI;
     if (!api || !api.syncProposalToDrive || !pdfBlob) return { ok: false, synced: false, reason: 'UNAVAILABLE' };
@@ -142,13 +152,32 @@
       const avail = await api.isAvailable();
       if (!avail) return { ok: false, synced: false, reason: 'OFFLINE' };
       const user = await api.currentUser();
-      if (!user) return { ok: false, synced: false, reason: 'UNAUTHENTICATED' };
+      if (!user) {
+        if (!driveSyncContext.suppressBrowserDownload) {
+          studioToast('Downloaded locally · Sign in on Dashboard to auto-save to Google Drive', 'warn');
+        }
+        return { ok: false, synced: false, reason: 'UNAUTHENTICATED' };
+      }
+      try { if (typeof saveNow === 'function') saveNow(); } catch (_) {}
       let cloudId = explicitCloudId || (window.CloudBridge?.cloudIdFor?.(window.Proposals?.activeId?.()) || '');
-      if (!cloudId && window.CloudBridge?.saveCurrentToCloud) {
-        const saved = await window.CloudBridge.saveCurrentToCloud({ quiet: true });
-        if (saved && saved.id) cloudId = saved.id;
+      const hasUnsaved = Boolean(window.CloudBridge?.hasUnsavedChanges?.());
+      if ((!cloudId || (!explicitCloudId && hasUnsaved)) && typeof window.CloudBridge?.saveToCloud === 'function') {
+        const saved = await window.CloudBridge.saveToCloud(true);
+        if (saved && saved.proposal && saved.proposal.id) {
+          cloudId = saved.proposal.id;
+        } else if (!cloudId) {
+          cloudId = window.CloudBridge?.cloudIdFor?.(window.Proposals?.activeId?.()) || '';
+        }
+      }
+      if (!cloudId && typeof api.createProposal === 'function') {
+        const formNow = window.StateStore?.collectForm?.() || {};
+        const cr = await api.createProposal({ status: 'draft', form: formNow });
+        if (cr && cr.proposal && cr.proposal.id) cloudId = cr.proposal.id;
       }
       if (!cloudId) return { ok: false, synced: false, reason: 'NO_CLOUD_ID' };
+      if (!driveSyncContext.suppressBrowserDownload) {
+        studioToast('Uploading quotation PDF to Google Drive…', 'info');
+      }
       const res = await api.syncProposalToDrive(cloudId, pdfBlob, {
         fileName,
         date: formatIstDateDDMMYYYY()
@@ -156,11 +185,18 @@
       if (res && res.folderUrl && $('studioDriveFolderLink')) {
         $('studioDriveFolderLink').href = res.folderUrl;
       }
-      if (res && res.synced && !driveSyncContext.suppressBrowserDownload) {
-        studioToast('Synced to Google Drive · ' + (res.fileName || fileName), 'ok');
+      if (res && res.synced) {
+        if (!driveSyncContext.suppressBrowserDownload) {
+          studioToast('Auto-saved to Google Drive · ' + (res.fileName || fileName), 'ok');
+        }
+      } else if (!driveSyncContext.suppressBrowserDownload) {
+        studioToast('Google Drive sync failed: ' + ((res && res.error) || 'check Drive folder access'), 'err');
       }
       return res || { ok: false, synced: false };
     } catch (err) {
+      if (!driveSyncContext.suppressBrowserDownload) {
+        studioToast('Google Drive sync failed: ' + (err && err.message ? err.message : 'network error'), 'err');
+      }
       return { ok: false, synced: false, error: err && err.message ? err.message : 'Drive sync failed' };
     }
   }
@@ -171,21 +207,28 @@
     inst.save = function patchedInstanceSave(defaultName) {
       const stateSnapshot = (window.Render && window.Render.lastState) || (window.StateStore && window.StateStore.collectForm && window.StateStore.collectForm()) || {};
       const canonicalFileName = buildProposalPdfFileName(stateSnapshot);
-      const hasSession = Boolean(window.PlatformAPI && (
-        (typeof window.PlatformAPI.getSessionToken === 'function' && window.PlatformAPI.getSessionToken()) ||
-        (typeof window.PlatformAPI.getStoredToken === 'function' && window.PlatformAPI.getStoredToken())
-      ));
-      const isFullProposal = !defaultName || /^Proposal_/i.test(String(defaultName));
-      const downloadName = (isFullProposal && (hasSession || driveSyncContext.forceCanonicalName))
+      const hasSession = hasStoredCloudSession();
+      const rawName = String(defaultName || '');
+      const isDetailedProposal = !rawName || /^Proposal_/i.test(rawName);
+      const isSyncableProposal = isDetailedProposal || /^Power_Proposal_/i.test(rawName);
+      const downloadName = (isDetailedProposal && (hasSession || driveSyncContext.forceCanonicalName))
         ? canonicalFileName
         : (defaultName || canonicalFileName);
       let pdfBlob = null;
-      try { if (typeof inst.output === 'function') pdfBlob = inst.output('blob'); } catch (_) { pdfBlob = null; }
+      try {
+        if (typeof inst.output === 'function') {
+          pdfBlob = inst.output('blob');
+          if (!pdfBlob) {
+            const ab = inst.output('arraybuffer');
+            if (ab) pdfBlob = new Blob([ab], { type: 'application/pdf' });
+          }
+        }
+      } catch (_) { pdfBlob = null; }
       let ret;
       if (!driveSyncContext.suppressBrowserDownload) {
         ret = origSave(downloadName);
       }
-      if (pdfBlob && (isFullProposal || driveSyncContext.explicitCloudId)) {
+      if (pdfBlob && (isSyncableProposal || driveSyncContext.explicitCloudId)) {
         const targetCloud = driveSyncContext.explicitCloudId || '';
         driveSyncContext.lastPromise = uploadProposalPdfToDrive(pdfBlob, canonicalFileName, targetCloud);
       }
