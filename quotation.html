@@ -20,7 +20,7 @@
 <link rel="stylesheet" href="assets/css/app.css?v=cover-v83">
 <link rel="stylesheet" href="assets/css/bess.css">
 <link rel="stylesheet" href="assets/css/experience.css?v=power-scope-warranty3">
-<link rel="stylesheet" href="assets/css/control-panel.css?v=start-first-fold3">
+<link rel="stylesheet" href="assets/css/control-panel.css?v=smooth-open5">
 <link rel="stylesheet" href="assets/css/studio-assistant.css?v=knowledge3">
 <link rel="stylesheet" href="assets/css/document-studio.css?v=document-studio9">
 <link rel="stylesheet" href="assets/css/proposal-review.css?v=review-live-items1">
@@ -34,11 +34,14 @@
 .app{display:flex;min-height:100vh;}
 .form-panel{position:relative;box-sizing:border-box;}
 #studioCloudBar{display:flex;align-items:center;height:36px;min-height:36px;max-height:36px;margin:0 0 12px;padding:4px 8px;box-sizing:border-box;overflow:hidden;}
+.cloud-drive-link{display:inline-flex;align-items:center;gap:4px;font-weight:600;color:#1e6b52;background:#e7f6f0;padding:4px 9px;border-radius:999px;border:1px solid #bce4d4;text-decoration:none;font-size:10.5px;}
+#quoteForm,#formMode,.studio-search,.qrw-launch,.preview-panel>*{transition:opacity .16s ease;}
 @keyframes qsStudioFallbackShow{to{opacity:1;visibility:visible;pointer-events:auto;}}
 @keyframes qsStudioSkeletonHide{to{opacity:0;visibility:hidden;}}
 @keyframes qsStudioShimmer{0%{background-position:100% 0;}100%{background-position:0 0;}}
 @media(min-width:1101px){
   .form-panel{width:438px;flex-shrink:0;padding:22px 22px 0;background:#f6f8fb;border-right:1px solid #dce3ec;gap:0;}
+  .preview-panel{background:#eaf0f5;}
 }
 @media(max-width:1100px){
   .app{flex-direction:column;}
@@ -51,9 +54,10 @@
 .form-panel[data-cloud-opening="1"] #formMode,
 .form-panel[data-cloud-opening="1"] .studio-search,
 .form-panel[data-cloud-opening="1"] .qrw-launch,
-.form-panel[data-cloud-opening="1"] .form-actions{
+.form-panel[data-cloud-opening="1"] .form-actions,
+html[data-cloud-opening="1"] .preview-panel>*{
   opacity:0;visibility:hidden;pointer-events:none;
-  animation:qsStudioFallbackShow 0s linear 2.2s forwards;
+  animation:qsStudioFallbackShow 0s linear 2.4s forwards;
 }
 .form-panel:not(.studio-ready)::after,
 .form-panel[data-cloud-opening="1"]::after{
@@ -63,7 +67,7 @@
     linear-gradient(90deg,rgba(226,232,240,.5) 25%,rgba(241,245,249,.9) 50%,rgba(226,232,240,.5) 75%) 0 124px/220% 42px no-repeat,
     linear-gradient(90deg,rgba(226,232,240,.45) 25%,rgba(241,245,249,.88) 50%,rgba(226,232,240,.45) 75%) 0 180px/220% 80px no-repeat,
     linear-gradient(90deg,rgba(226,232,240,.45) 25%,rgba(241,245,249,.88) 50%,rgba(226,232,240,.45) 75%) 0 272px/220% 80px no-repeat;
-  animation:qsStudioShimmer 1.2s ease-in-out infinite,qsStudioSkeletonHide 0s linear 2.2s forwards;
+  animation:qsStudioShimmer 1.2s ease-in-out infinite,qsStudioSkeletonHide 0s linear 2.4s forwards;
 }
 </style>
 </head>
@@ -87,6 +91,9 @@
       <a class="cloud-dash-link cloud-drive-link" id="studioDriveFolderLink" href="https://drive.google.com/drive/folders/18_whN5mLdMVXkxyA03WHxXQBACVn2006?usp=sharing" target="_blank" rel="noopener noreferrer" title="All quotations auto-save to Google Drive without duplicates">Drive ↗</a>
       <button type="button" class="link-btn" id="cloudSaveBtn" hidden title="Save this proposal to your cloud workspace">Save to cloud</button>
     </div>
+    <script>
+    (function(){try{var p=new URLSearchParams(location.search||''),cid=String(p.get('cloud')||'').trim()||String(sessionStorage.getItem('qs.cloudOpenId')||'').trim();if(!cid)return;var sd=sessionStorage.getItem('qs.cloudOpenSeed');if(sd){try{var j=JSON.parse(sd);if(j&&j.id===cid&&j.form&&typeof j.form==='object')return;}catch(_){}}document.documentElement.dataset.cloudOpening='1';var fp=document.querySelector('.form-panel');if(fp)fp.dataset.cloudOpening='1';var ch=document.getElementById('cloudChip');if(ch){ch.dataset.state='sync';ch.textContent='Opening quotation…';}}catch(_){}})();
+    </script>
 
     <form id="quoteForm" autocomplete="off">
       <div class="form-mode" id="formMode">
@@ -1708,12 +1715,12 @@ fill="#fff"/><path fill="#25d366" d="m79 434 25.7-93.9a181.1 181.2 0 1170.3 68.7
 <script defer src="assets/js/briefing.js"></script>
 <script defer src="assets/js/export.js?v=vivid-pdf4"></script>
 <script defer src="assets/js/workspace-prefs.js"></script>
-<script defer src="assets/js/platform-api.js?v=drive-autosync3"></script>
+<script defer src="assets/js/platform-api.js?v=smooth-open5"></script>
 <script defer src="assets/js/cloud-bridge.js?v=start-first-fold1"></script>
 <script defer src="assets/js/custom-art.js?v=custom-art1"></script>
-<script defer src="assets/js/app.js?v=drive-autosync3"></script>
+<script defer src="assets/js/app.js?v=smooth-open5"></script>
 <script defer src="assets/js/pricing-auto.js?v=2"></script>
-<script defer src="assets/js/control-panel.js?v=drive-autosync3"></script>
+<script defer src="assets/js/control-panel.js?v=smooth-open5"></script>
 <script defer src="assets/js/excel-catalogue.js?v=excel-lock-info1"></script>
 <script defer src="assets/js/assistant-actions.js?v=knowledge3"></script>
 <script defer src="assets/js/assistant-chat.js?v=knowledge3"></script>

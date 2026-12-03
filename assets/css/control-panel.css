@@ -4,6 +4,7 @@
 .studio-heading .brand-row{margin-bottom:12px;}
 .studio-heading .brand-row img{height:42px;width:auto;object-fit:contain;}
 .studio-heading .save-flag{opacity:1;font-size:10px;background:#eaf3ef;color:#317259;padding:6px 9px;font-weight:500;}
+.studio-heading .save-flag:empty{opacity:0;pointer-events:none;}
 .studio-heading .save-flag:before{content:'';display:inline-block;width:5px;height:5px;border-radius:50%;background:currentColor;margin-right:6px;vertical-align:middle;}
 .studio-heading .save-flag[data-state=saving]{color:#8c661c;background:#fff1d9;}
 .studio-heading .save-flag[data-state=error]{color:#a23333;background:#fceaea;}
@@ -13,7 +14,7 @@
 /* The live summary pins to the top of the scrolling form panel, so the effect
    of an input is visible while the field itself is being edited further down.
    The wrapper supplies the white backdrop the card needs once it is stuck. */
-.studio-overview-bar{position:sticky;top:0;z-index:30;background:#fff;margin-left:-22px;margin-right:-22px;padding-left:22px;padding-right:22px;padding-bottom:18px;}
+.studio-overview-bar{position:sticky;top:0;z-index:30;background:#fff;border-radius:13px;margin:0 0 14px;padding:0;transition:opacity .16s ease;}
 .studio-overview{flex-shrink:0;background:linear-gradient(118deg,#172b40,#243e55);border:1px solid #30485c;border-radius:13px;padding:15px 16px 17px;color:#fff;box-shadow:0 6px 16px #142c4310;}
 .studio-overview-top{display:flex;align-items:center;justify-content:space-between;margin-bottom:15px;font-size:8px;letter-spacing:1.2px;color:#c7d6e4;}
 .studio-overview-top i{display:inline-block;width:5px;height:5px;background:#80c9ad;border-radius:50%;margin-right:6px;vertical-align:1px;}
@@ -121,22 +122,22 @@ form.qs-mode-essentials #advancedWrap [data-adv]{display:block !important;}
 
 .studio-ready details.advanced{background:#f1f4f8;border:1px solid #dce4ed;border-radius:10px;margin-bottom:10px;}
 .studio-ready details.advanced>summary{padding:14px;font:600 11px 'Inter',sans-serif;color:#52677e;}
-.studio-ready .form-actions{flex-shrink:0;margin:18px -22px 0;padding:14px 22px 12px;background:#fffffffa;border-top:1px solid #dfe5ed;box-shadow:0 -8px 22px #263a5106;backdrop-filter:blur(12px);z-index:50;}
-.studio-ready .pdf-format-label{font:600 9px 'Inter',sans-serif;color:#7d899b;letter-spacing:.7px;text-transform:uppercase;margin-bottom:6px;}
-.studio-ready .pdf-format{border:1px solid #dbe3ed;border-radius:7px;font-size:10px;color:#5a6c81;background:#f9fbfd;min-height:33px;margin-bottom:9px;}
-.studio-ready #downloadBtn{font:600 11px 'Inter',sans-serif;min-height:42px;padding:12px 8px;border-radius:8px;background:#e98330;box-shadow:0 3px 8px #d5752220;}
+.studio-ready .form-actions{flex-shrink:0;margin:14px -22px 0;padding:11px 22px 10px;background:#fffffffa;border-top:1px solid #dfe5ed;box-shadow:0 -8px 22px #263a5106;backdrop-filter:blur(12px);z-index:50;transition:opacity .16s ease;}
+.studio-ready .pdf-format-label{font:600 9px 'Inter',sans-serif;color:#7d899b;letter-spacing:.7px;text-transform:uppercase;margin-bottom:5px;}
+.studio-ready .pdf-format{border:1px solid #dbe3ed;border-radius:7px;font-size:10px;color:#5a6c81;background:#f9fbfd;min-height:32px;margin-bottom:8px;}
+.studio-ready #downloadBtn{font:600 11px 'Inter',sans-serif;min-height:40px;padding:10px 8px;border-radius:8px;background:#e98330;box-shadow:0 3px 8px #d5752220;}
 .studio-ready #downloadBtn:hover{background:#d97627;}
 .studio-ready #downloadBtn:disabled{background:#a4adb8;box-shadow:none;}
-.studio-secondary{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:9px;}
-.studio-ready #custViewBtn{font-size:10px;background:#fff;border:1px solid #dce3eb;color:#4f647b;flex:1;min-height:32px;}
+.studio-secondary{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:8px;}
+.studio-ready #custViewBtn{font-size:10px;background:#fff;border:1px solid #dce3eb;color:#4f647b;flex:1;min-height:31px;}
 .studio-tools{position:relative;flex:1;}
-.studio-tools>summary{font-size:10px;color:#697b90;cursor:pointer;list-style:none;text-align:center;padding:9px 5px;}
+.studio-tools>summary{font-size:10px;color:#697b90;cursor:pointer;list-style:none;text-align:center;padding:8px 5px;}
 .studio-tools>summary:after{content:' ▴';}
 .studio-tools .form-links{position:absolute;bottom:100%;right:0;min-width:175px;display:flex;flex-direction:column;background:#fff;border:1px solid #dce3ed;border-radius:9px;box-shadow:0 -6px 24px #1a314d1c;padding:8px;}
 .studio-ready .link-btn{font-size:10px;font-weight:500;border-color:#e0e6ed;border-radius:6px;}
 .studio-ready #resetBtn{color:#a45049;background:#fff7f6;border-color:#f0deda;}
-.studio-ready #statusMsg{margin-top:6px;font-size:10px;min-height:0;line-height:1.5;}
-.studio-ready #statusMsg:empty{display:none;}
+.studio-ready #statusMsg{margin-top:5px;font-size:10px;min-height:15px;line-height:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.studio-ready #statusMsg:empty{visibility:hidden;}
 .studio-ready :is(button,input,select,textarea,summary,a,[role=button]):focus-visible{outline:2px solid #d9823a;outline-offset:3px;}
 .studio-ready [hidden]{display:none!important;}
 .preview-panel .page-wrap{scroll-margin-top:145px;}
