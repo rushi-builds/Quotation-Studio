@@ -15,7 +15,7 @@ const {chromium}=require('playwright'),pkg=require('@sparticuz/chromium'),bundle
   for(const type of ['residential','commercial','industrial','rwa']) {
    await page.selectOption('#customerType',type);
    await page.evaluate(async()=>{await coverArtwork.decode();await document.fonts.ready;});
-   const result=await page.evaluate(()=>({src:coverArtwork.getAttribute('src'),height:coverArtwork.naturalHeight,rect:[coverArtwork.width,coverArtwork.height],overlay:v_coverBadgeGen.textContent,expected:Finance.fmtNum(Finance.compute(Render.lastState).annualGen)+' kWh',count:document.querySelectorAll('#coverArtwork').length}));
+   const result=await page.evaluate(()=>({src:coverArtwork.getAttribute('src'),height:coverArtwork.naturalHeight,rect:[coverArtwork.width,coverArtwork.height],overlay:v_coverBadgeGen.textContent,expected:Finance.fmtINR(Finance.compute(Render.lastState).annualSaving),count:document.querySelectorAll('#coverArtwork').length}));
    assert.equal(result.count,1);assert.equal(result.overlay,result.expected);
    assert.equal(result.src,type==='residential'?'assets/images/cover-editable-background.png':`assets/images/cover-${type}-background.webp`);
    assert.equal(result.height,type==='residential'?2223:4096);

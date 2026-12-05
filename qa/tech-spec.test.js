@@ -119,9 +119,9 @@ const t = (name, condition) => {
       el.dispatchEvent(new Event('input', { bubbles: true }));
     });
     t('20 kWp investment unchanged', await page.$eval('#v_inCostNet', (el) => el.textContent === '₹13,07,208'));
-    t('20 kWp cover badge shows generation, not pricing', await page.evaluate(() =>
+    t('20 kWp cover badge shows annual savings, not pricing', await page.evaluate(() =>
       document.getElementById('v_coverBadgeGen').textContent ===
-      Finance.fmtNum(Finance.compute(Render.lastState).annualGen) + ' kWh'));
+      Finance.fmtINR(Finance.compute(Render.lastState).annualSaving)));
     t('20 kWp installed array shows 20.165 kWp beside the contracted 20 kWp', await page.$eval('#v_tsTable', el => [...el.querySelectorAll('tr')].some(row => row.querySelector('.spec-k')?.textContent === 'Installed Array Size' && row.querySelector('.spec-v')?.textContent === '20.165 kWp (contracted 20 kWp)')));
     t('20 kWp module count unchanged', await page.$eval('#v_tsTable', (el) => el.textContent.includes('37 modules')));
     /* The page is a fixed A4 box with overflow hidden, so an engineering basis

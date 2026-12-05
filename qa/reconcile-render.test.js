@@ -100,7 +100,7 @@ function expected(cap, cfg) {
     cum += annualGen * Math.pow(1 - cfg.deg / 100, y) * cfg.tariff * Math.pow(1 + cfg.esc / 100, y);
     if (Number.isNaN(payback) && cum >= net) payback = y + (net - before) / (cum - before);
   }
-  return { count, installed, cost, gross, subsidy, net, annualGen, lifetime: cum, payback };
+  return { count, installed, cost, gross, subsidy, net, annualGen, annualSaving: annualGen * cfg.tariff, lifetime: cum, payback };
 }
 
 const inr = (n) => '₹' + Math.round(n).toLocaleString('en-IN');
@@ -337,7 +337,7 @@ for (const cap of [1, 2, 2.5, 3, 7, 10, 25, 100]) {
 
     /* cover */
     assert.equal(txt('v_coverCapacity'), cap + ' kWp', 'cover capacity');
-    assert.equal(txt('v_coverBadgeGen'), num(e.annualGen) + ' kWh', 'cover generation badge');
+    assert.equal(txt('v_coverBadgeGen'), inr(e.annualSaving), 'cover annual savings badge');
     assert.equal(txt('v_inCostSub'), '− ' + inr(e.subsidy), 'investment subsidy');
     assert.equal(txt('v_exHeroLifetime'), '24/7', 'summary monitoring highlight');
     assert.equal(txt('v_exHeroSave'), w.Finance.compute(w.Render.lastState).installedKwp.toLocaleString('en-IN', {maximumFractionDigits:3}) + ' kWp', 'installed capacity precision');
@@ -433,11 +433,14 @@ check('commercial shows nil subsidy and gross investment', () => {
 });
 
 console.log('- Reconcile (rendered): the pages agree with each other -');
-check('opening pages are non-financial while investment retains the figures', () => {
+check('opening summary is non-financial while cover shows annual savings and investment retains pricing', () => {
   setInput('capacity', 7);
-  const net = inr(w.Finance.compute(w.Render.lastState).netInvestment);
-  assert.ok(!/₹|Payback|Estimated IRR|Net Investment|Effective Solar Cost|Estimated Subsidy/i.test(txt('pageCover') + txt('pageExec')));
-  assert.equal(txt('v_exHeroNet'), num(w.Finance.compute(w.Render.lastState).annualGen / 12) + ' kWh');
+  const f = w.Finance.compute(w.Render.lastState);
+  const net = inr(f.netInvestment);
+  assert.equal(txt('v_coverBadgeGen'), inr(f.annualSaving), 'cover shows annual savings');
+  assert.ok(!/Payback|Estimated IRR|Net Investment|Effective Solar Cost|Estimated Subsidy/i.test(txt('pageCover') + txt('pageExec')));
+  assert.ok(!/₹/i.test(txt('pageExec')));
+  assert.equal(txt('v_exHeroNet'), num(f.annualGen / 12) + ' kWh');
   assert.equal(txt('v_exEffectiveHint'), '');
   assert.equal(txt('v_inCostNet'), net, 'investment card must match the summary');
   assert.equal(txt('v_inCostSub'), '− ₹78,000', '7 kWp is above the subsidy cap');
