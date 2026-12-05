@@ -245,12 +245,12 @@
     }
     const full = id => [id, true];
     cluster('custName', 'Customer details', 'blue', [full('custName'), full('custAddress'), full('customerType'), full('coverSystemType')]);
-    cluster('custName', 'Site & system', 'mint', ['capacity', 'monthlyBill', full('siteFetchBtn')]);
+    cluster('custName', 'Site & system', 'mint', [full('capacity'), full('siteFetchBtn')]);
     cluster('custName', 'Proposal details', 'slate', [full('propRef'), 'propDate', 'propVersion', 'validityDays', 'prepName']);
     const sharing = cluster('custName', 'Sharing & audio', 'lavender', [full('shareUrl')]);
     if (audioAdv) sharing.append(audioAdv);
-    cluster('costPerWp', 'Project pricing', 'sand', ['costPerWp', 'gstPercent']);
-    cluster('costPerWp', 'Savings assumptions', 'blue', [full('tariff'), 'escalation', 'degradation']);
+    cluster('costPerWp', 'Project pricing', 'sand', ['costPerWp', 'gstPercent', full('totalProjectPrice')]);
+    cluster('costPerWp', 'Savings assumptions', 'blue', [full('monthlyBill'), full('tariff'), 'escalation', 'degradation']);
     cluster('costPerWp', 'Subsidy & support', 'mint', ['subsidyOverride', 'stateTopUp', full('rwaEligibleKwp')]);
     cluster('costPerWp', 'Environmental assumptions', 'slate', ['co2Factor', 'treeFactor']);
     const milestones = cluster('payAdvance', 'Payment milestones', 'sand', [full('payAdvance')]);
@@ -428,6 +428,24 @@
             window.Finance.fmtINR(f.grossTotal) + ' with GST.'
           : 'Enter a rate and capacity to see the project cost.';
       }
+      const billHint = $('hintMonthlyBill');
+      if (billHint) {
+        if (f.monthlyBill > 0) {
+          const annualBill = f.monthlyBill * 12;
+          const over = f.annualSaving > annualBill + 0.5;
+          billHint.dataset.warn = over ? 'over-bill' : '';
+          billHint.textContent = over
+            ? 'Annual bill ' + window.Finance.fmtINR(annualBill) + '/yr · Est. savings (' +
+              window.Finance.fmtINR(f.annualSaving) + '/yr) exceed current bill.'
+            : (f.annualSaving > 0
+              ? 'Annual bill ' + window.Finance.fmtINR(annualBill) + '/yr · ~' +
+                Math.round(f.billOffsetCapped) + '% offset (' + window.Finance.fmtINR(f.monthlyBillAfter) + '/mo left).'
+              : 'Annual bill ' + window.Finance.fmtINR(annualBill) + '/yr.');
+        } else {
+          billHint.dataset.warn = '';
+          billHint.textContent = 'Optional — shows monthly bill offset in proposal.';
+        }
+      }
       const summaries = {
         custName: state.custName || 'Add customer details',
         moduleMake: (state.moduleWattage || '-') + ' W modules · ' + (function () {
@@ -480,7 +498,7 @@
          panel; they surface once, in the export pre-flight. */
       const refIssue = referenceIssue(window.Render.lastState || window.Render.readState());
       if (refIssue) advisory.push({ id: 'propRef', message: refIssue });
-      const handled = new Set(['capacity','costPerWp',...pay,...loan]);
+      const handled = new Set(['capacity','costPerWp','totalProjectPrice',...pay,...loan]);
       const grossTotal = $('subsidyOverride')?.value !== '' ? window.Finance.compute(window.Render.lastState).grossTotal : Infinity;
       numberInputs.forEach(input => {
         if (handled.has(input.id)) return;
@@ -677,11 +695,14 @@
       // Proposal names are customer data, not static setting choices.
       if (input.id === 'proposalSelect') options.length = 0;
       const fieldAliases = {
-        costPerWp: 'price pricing rate cost per watt', custName: 'client consumer name',
+        costPerWp: 'price pricing rate cost per watt',
+        totalProjectPrice: 'total project price lump sum final amount gst inclusive',
+        monthlyBill: 'average monthly electricity bill offset',
+        custName: 'client consumer name',
         custAddress: 'location site address', capacity: 'system size kilowatt',
         moduleMake: 'solar panel manufacturer brand', moduleWattage: 'panel wattage watts rating',
         inverterMake: 'inverter manufacturer brand', cableMake: 'cables wiring cable brand',
-        galleryUrl: 'QR code qrcode link', tariff: 'electricity unit rate',
+        galleryUrl: 'QR code qrcode link', tariff: 'electricity unit rate blended tariff saved',
         syncCatalogueBtn: 'equipment library Excel workbook catalogue sync refresh',
         openCatalogueExcel: 'equipment library add update module inverter cable Excel workbook',
         catalogueStatusLink: 'equipment library Excel workbook catalogue status sync'

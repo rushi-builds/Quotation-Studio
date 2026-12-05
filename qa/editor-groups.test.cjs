@@ -16,7 +16,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   const original=await p.evaluate(capture);
   const folder=path.join(__dirname,'shots','editor-groups');fs.mkdirSync(folder,{recursive:true});
   const sections=['custName','moduleMake','costPerWp','payAdvance','optName','bomModules','pvsystUrl','durationText','companyName','up_cover','galleryUrl','systemEnabled','tiltDeg'];
-  const relationships={custName:'Customer details',capacity:'Site & system',propRef:'Proposal details',shareUrl:'Sharing & audio',costPerWp:'Project pricing',degradation:'Savings assumptions',subsidyOverride:'Subsidy & support',loanAmt:'Loan (optional)',companyEmail:'Contact & office',bomBos:'Structure & balance of system',galleryUrl:'QR destination'};
+  const relationships={custName:'Customer details',capacity:'Site & system',genFactor:'Generation assumption',propRef:'Proposal details',shareUrl:'Sharing & audio',costPerWp:'Project pricing',totalProjectPrice:'Project pricing',monthlyBill:'Savings assumptions',tariff:'Savings assumptions',degradation:'Savings assumptions',subsidyOverride:'Subsidy & support',loanAmt:'Loan (optional)',companyEmail:'Contact & office',bomBos:'Structure & balance of system',galleryUrl:'QR destination'};
   assert(await p.evaluate(map=>Object.entries(map).every(([id,title])=>document.getElementById(id).closest('.studio-input-cluster')?.querySelector('h3').textContent===title),relationships));
   for(const width of [1440,390,360]){
    await p.setViewportSize({width,height:1200});
