@@ -196,71 +196,119 @@ t('the pricing-info copy states the rate basis once, correctly', () => {
   assert.doesNotMatch(info, /by 20 kW|by 3 kW/);
 });
 
-/* ---------- Category auto tariff checks ---------- */
-console.log('\nquotation tariff — category defaults, manual override, reset');
+/* ---------- MSEDCL Maharashtra / Pune capacity-slab auto tariff checks ---------- */
+console.log('\nquotation tariff — MSEDCL Pune/Maharashtra capacity slabs, manual override, reset');
 
 const tCtx = page();
 const tField = () => tCtx.d.getElementById('tariff');
 const tMode = () => tCtx.d.getElementById('tariffMode').value;
 
-t('a new proposal starts on residential auto tariff ₹9.5/unit', () => {
+t('a new untouched proposal keeps its shipped ₹9.5/unit default while offering the MSEDCL slab', () => {
   assert.equal(tMode(), 'auto');
   assert.equal(tField().value, '9.5');
-  assert.match(tCtx.d.getElementById('tariffAutoPrice').textContent, /Auto ₹9\.5\/unit · residential/);
-  assert.equal(tCtx.d.getElementById('tariffAutoReset').hidden, true);
+  assert.match(tCtx.d.getElementById('tariffAutoPrice').textContent, /Auto ₹14\.5\/unit · 7 kWp · MSEDCL LT-I/);
+  assert.equal(tCtx.d.getElementById('tariffAutoReset').hidden, false);
+  assert.equal(tCtx.d.getElementById('tariffAutoReset').textContent, 'Use auto');
 });
 
-t('changing customer type updates an auto tariff across all four categories', () => {
+t('changing capacity or customer type updates an auto tariff across MSEDCL Pune/Maharashtra slabs', () => {
+  set(tCtx, 'capacity', '1');
+  assert.equal(tField().value, '8.5');
+  assert.match(tCtx.d.getElementById('tariffAutoPrice').textContent, /Auto ₹8\.5\/unit · 1 kWp · MSEDCL LT-I ≤1\.5 kW/);
+
+  set(tCtx, 'capacity', '3');
+  assert.equal(tField().value, '12.5');
+  assert.match(tCtx.d.getElementById('tariffAutoPrice').textContent, /Auto ₹12\.5\/unit · 3 kWp · MSEDCL LT-I >2\.5–4\.5 kW/);
+
+  set(tCtx, 'capacity', '5');
+  assert.equal(tField().value, '14.5');
+
+  set(tCtx, 'capacity', '10');
+  assert.equal(tField().value, '16.5');
+
   set(tCtx, 'customerType', 'commercial');
-  assert.equal(tField().value, '10');
-  assert.match(tCtx.d.getElementById('tariffAutoPrice').textContent, /Auto ₹10\/unit · commercial/);
+  assert.equal(tField().value, '11');
+  assert.match(tCtx.d.getElementById('tariffAutoPrice').textContent, /Auto ₹11\/unit · 10 kWp · MSEDCL LT-II\(A\)/);
+
+  set(tCtx, 'capacity', '30');
+  assert.equal(tField().value, '14.5');
+  assert.match(tCtx.d.getElementById('tariffAutoPrice').textContent, /MSEDCL LT-II\(B\)/);
+
+  set(tCtx, 'capacity', '75');
+  assert.equal(tField().value, '16.5');
+  assert.match(tCtx.d.getElementById('tariffAutoPrice').textContent, /MSEDCL LT-II\(C\)/);
+
+  set(tCtx, 'capacity', '200');
+  assert.equal(tField().value, '15');
+  assert.match(tCtx.d.getElementById('tariffAutoPrice').textContent, /MSEDCL HT-II/);
 
   set(tCtx, 'customerType', 'industrial');
+  assert.equal(tField().value, '9.5');
+  assert.match(tCtx.d.getElementById('tariffAutoPrice').textContent, /MSEDCL HT-I/);
+
+  set(tCtx, 'capacity', '15');
+  assert.equal(tField().value, '8.5');
+  assert.match(tCtx.d.getElementById('tariffAutoPrice').textContent, /MSEDCL LT-V\(A\)/);
+
+  set(tCtx, 'capacity', '50');
   assert.equal(tField().value, '10');
-  assert.match(tCtx.d.getElementById('tariffAutoPrice').textContent, /Auto ₹10\/unit · industrial/);
+  assert.match(tCtx.d.getElementById('tariffAutoPrice').textContent, /MSEDCL LT-V\(B\)/);
 
   set(tCtx, 'customerType', 'rwa');
-  assert.equal(tField().value, '15');
-  assert.match(tCtx.d.getElementById('tariffAutoPrice').textContent, /Auto ₹15\/unit · housing society/);
+  assert.equal(tField().value, '18');
+  assert.match(tCtx.d.getElementById('tariffAutoPrice').textContent, /MSEDCL LT-I society >20 kW/);
+
+  set(tCtx, 'capacity', '10');
+  assert.equal(tField().value, '16.5');
 
   set(tCtx, 'customerType', 'residential');
-  assert.equal(tField().value, '9.5');
+  assert.equal(tField().value, '16.5');
 });
 
-t('typing a custom tariff switches to manual and survives customer-type edits', () => {
-  set(tCtx, 'tariff', '12.5');
+t('typing a custom tariff switches to manual and survives both capacity and customer-type edits', () => {
+  set(tCtx, 'tariff', '11.75');
   assert.equal(tMode(), 'manual');
   assert.equal(tCtx.d.getElementById('tariffAutoReset').hidden, false);
+  assert.equal(tCtx.d.getElementById('tariffAutoReset').textContent, 'Reset to auto');
   assert.match(tCtx.d.getElementById('tariffAutoHint').textContent, /Your tariff/);
+  set(tCtx, 'capacity', '3');
+  assert.equal(tField().value, '11.75', 'manual tariff must survive capacity edits');
   set(tCtx, 'customerType', 'rwa');
-  assert.equal(tField().value, '12.5', 'manual tariff must not be overwritten');
+  assert.equal(tField().value, '11.75', 'manual tariff must survive customer-type edits');
 });
 
-t('clicking Reset to auto restores the selected category tariff', () => {
+t('clicking Reset to auto restores the active MSEDCL capacity-slab tariff', () => {
+  set(tCtx, 'capacity', '10');
+  set(tCtx, 'customerType', 'rwa');
   tCtx.d.getElementById('tariffAutoReset').click();
   assert.equal(tMode(), 'auto');
-  assert.equal(tField().value, '15', 'reset on rwa must restore ₹15/unit');
+  assert.equal(tField().value, '16.5', 'reset on 10 kWp rwa must restore ₹16.5/unit');
   assert.equal(tCtx.d.getElementById('tariffAutoReset').hidden, true);
   set(tCtx, 'customerType', 'commercial');
-  assert.equal(tField().value, '10', 'subsequent category change keeps following auto');
+  assert.equal(tField().value, '11', 'subsequent category change keeps following auto');
+  set(tCtx, 'capacity', '40');
+  assert.equal(tField().value, '14.5', 'subsequent capacity change keeps following auto');
 });
 
 t('a legacy proposal with a saved tariff opens as manual and never re-tariffs', () => {
-  tCtx.w.StateStore.applyForm({ custName: 'Legacy Tariff', customerType: 'residential', tariff: '10' });
+  tCtx.w.StateStore.applyForm({ custName: 'Legacy Tariff', capacity: '7', customerType: 'residential', tariff: '10' });
   assert.equal(tMode(), 'manual');
   assert.equal(tField().value, '10');
+  set(tCtx, 'capacity', '25');
+  assert.equal(tField().value, '10', 'opening an older proposal must never overwrite its saved tariff on capacity edit');
   set(tCtx, 'customerType', 'rwa');
-  assert.equal(tField().value, '10', 'opening an older proposal must never overwrite its saved tariff');
+  assert.equal(tField().value, '10', 'opening an older proposal must never overwrite its saved tariff on type edit');
 });
 
 t('a saved auto-tariff proposal reopens on auto and persists tariffMode', () => {
-  tCtx.w.StateStore.applyForm({ customerType: 'rwa', tariff: '15', tariffMode: 'auto' });
+  tCtx.w.StateStore.applyForm({ capacity: '10', customerType: 'rwa', tariff: '16.5', tariffMode: 'auto' });
   assert.equal(tMode(), 'auto');
-  assert.equal(tField().value, '15');
+  assert.equal(tField().value, '16.5');
   assert.equal(tCtx.w.StateStore.collectForm().tariffMode, 'auto');
+  set(tCtx, 'capacity', '3');
   set(tCtx, 'customerType', 'residential');
-  assert.equal(tField().value, '9.5');
-  assert.equal(tCtx.w.StateStore.collectForm().tariff, '9.5');
+  assert.equal(tField().value, '12.5');
+  assert.equal(tCtx.w.StateStore.collectForm().tariff, '12.5');
 });
 
 /* ---------- 2-way Total Project Price & Savings assumptions checks ---------- */

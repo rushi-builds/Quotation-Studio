@@ -57,7 +57,8 @@
      prices are allowed to sit anywhere above it. */
   const ABSOLUTE_FLOOR = Math.min.apply(null, Object.keys(BANDS).map(function (k) { return BANDS[k].floor; }));
 
-  /* Default electricity tariff (₹/unit) by customer category.
+  /* Default electricity tariff (₹/unit) by customer category when no capacity
+     is specified (e.g. bill-first sizing on the gallery quick calculator).
      Quotation spells housing societies `rwa`; gallery spells them `society`. */
   const TARIFFS = {
     residential: 9.5,
@@ -67,10 +68,60 @@
     industrial: 10
   };
 
-  function tariffFor(type) {
-    return Object.prototype.hasOwnProperty.call(TARIFFS, type)
-      ? TARIFFS[type]
-      : TARIFFS.residential;
+  /* Maharashtra / Pune MSEDCL (Mahavitaran) FY 2026-27 capacity-slab schedule
+     (MERC Case No. 75 of 2025, effective 1 April 2026 — variable energy +
+     wheeling + electricity duty, net of daytime solar-hour ToD adjustments):
+       - Residential LT-I(B): telescopic monthly slabs (0–100, 101–300,
+         301–500, >500 units/mo + ₹1.60/u wheeling + 16% ED) mapped by kWp.
+       - RWA / Housing Society LT-I(B): common-load meters (lifts, pumps,
+         corridor lighting) predominantly in upper 301–500 & >500 u/mo slabs.
+       - Commercial LT-II(A/B/C) & HT-II: ≤20 kW, >20–50 kW, >50–150 kW, >150 kW.
+       - Industrial LT-V(A/B) & HT-I(A): ≤20 kW, >20–100 kW, >100 kW. */
+  const TARIFF_SLABS = {
+    residential: [
+      { maxKwp: 1.5,      rate: 8.5,  slab: 'MSEDCL LT-I ≤1.5 kW' },
+      { maxKwp: 2.5,      rate: 10.5, slab: 'MSEDCL LT-I >1.5–2.5 kW' },
+      { maxKwp: 4.5,      rate: 12.5, slab: 'MSEDCL LT-I >2.5–4.5 kW' },
+      { maxKwp: 7.5,      rate: 14.5, slab: 'MSEDCL LT-I >4.5–7.5 kW' },
+      { maxKwp: Infinity, rate: 16.5, slab: 'MSEDCL LT-I >7.5 kW' }
+    ],
+    rwa: [
+      { maxKwp: 5,        rate: 14.5, slab: 'MSEDCL LT-I society ≤5 kW' },
+      { maxKwp: 20,       rate: 16.5, slab: 'MSEDCL LT-I society >5–20 kW' },
+      { maxKwp: Infinity, rate: 18,   slab: 'MSEDCL LT-I society >20 kW' }
+    ],
+    commercial: [
+      { maxKwp: 20,       rate: 11,   slab: 'MSEDCL LT-II(A) ≤20 kW' },
+      { maxKwp: 50,       rate: 14.5, slab: 'MSEDCL LT-II(B) >20–50 kW' },
+      { maxKwp: 150,      rate: 16.5, slab: 'MSEDCL LT-II(C) >50–150 kW' },
+      { maxKwp: Infinity, rate: 15,   slab: 'MSEDCL HT-II >150 kW' }
+    ],
+    industrial: [
+      { maxKwp: 20,       rate: 8.5,  slab: 'MSEDCL LT-V(A) ≤20 kW' },
+      { maxKwp: 100,      rate: 10,   slab: 'MSEDCL LT-V(B) >20–100 kW' },
+      { maxKwp: Infinity, rate: 9.5,  slab: 'MSEDCL HT-I >100 kW' }
+    ]
+  };
+  TARIFF_SLABS.society = TARIFF_SLABS.rwa;
+
+  function tariffInfo(type, kwp) {
+    const hasCat = Object.prototype.hasOwnProperty.call(TARIFFS, type);
+    const fallbackRate = hasCat ? TARIFFS[type] : TARIFFS.residential;
+    const key = Object.prototype.hasOwnProperty.call(TARIFF_SLABS, type) ? type : 'residential';
+    const size = (kwp === undefined || kwp === null || kwp === '') ? NaN : Number(kwp);
+    if (!Number.isFinite(size) || size <= 0) {
+      return { rate: fallbackRate, slab: key === 'society' || key === 'rwa' ? 'housing society' : key };
+    }
+    const rows = TARIFF_SLABS[key];
+    for (let i = 0; i < rows.length; i++) {
+      if (size <= rows[i].maxKwp) return { rate: rows[i].rate, slab: rows[i].slab };
+    }
+    const last = rows[rows.length - 1];
+    return { rate: last.rate, slab: last.slab };
+  }
+
+  function tariffFor(type, kwp) {
+    return tariffInfo(type, kwp).rate;
   }
 
   /* The quotation spells the housing society as `rwa`; the gallery spells it
@@ -96,5 +147,15 @@
     return Math.min(Math.max(rate, band.floor), ANCHOR);
   }
 
-  return { anchor: ANCHOR, absoluteFloor: ABSOLUTE_FLOOR, bands: BANDS, bandOf: bandOf, ratePerWp: ratePerWp, tariffs: TARIFFS, tariffFor: tariffFor };
+  return {
+    anchor: ANCHOR,
+    absoluteFloor: ABSOLUTE_FLOOR,
+    bands: BANDS,
+    bandOf: bandOf,
+    ratePerWp: ratePerWp,
+    tariffs: TARIFFS,
+    tariffSlabs: TARIFF_SLABS,
+    tariffInfo: tariffInfo,
+    tariffFor: tariffFor
+  };
 }));

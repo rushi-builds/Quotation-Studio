@@ -89,13 +89,13 @@ const OUT = __dirname + '/shots';
   await new Promise((r) => setTimeout(r, 300));
   const subCap = await page.$eval('#v_inCostSubCap', (e) => e.textContent);
   t('commercial subsidy caption', subCap.includes('Not applicable'), subCap);
-  t('commercial customer type auto-sets ₹10/unit tariff', await page.$eval('#tariff', (e) => e.value === '10'));
+  t('commercial customer type (7 kWp) auto-sets ₹11/unit MSEDCL LT-II(A) tariff', await page.$eval('#tariff', (e) => e.value === '11'));
   await page.select('#customerType', 'rwa');
   await new Promise((r) => setTimeout(r, 200));
-  t('housing society (rwa) customer type auto-sets ₹15/unit tariff', await page.$eval('#tariff', (e) => e.value === '15'));
+  t('housing society (rwa, 7 kWp) customer type auto-sets ₹16.5/unit MSEDCL LT-I society tariff', await page.$eval('#tariff', (e) => e.value === '16.5'));
   await page.select('#customerType', 'residential');
   await new Promise((r) => setTimeout(r, 200));
-  t('residential customer type restores ₹9.5/unit tariff', await page.$eval('#tariff', (e) => e.value === '9.5'));
+  t('residential customer type (7 kWp) auto-sets ₹14.5/unit MSEDCL LT-I slab tariff', await page.$eval('#tariff', (e) => e.value === '14.5'));
 
   await page.type('#bomModules', '300000');
   await page.type('#bomInverter', '80000');
