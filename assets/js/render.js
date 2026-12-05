@@ -121,8 +121,8 @@
     set('v_coverPrepLabel', CONTENT.cover.labels.preparedBy);
     set('v_coverPrepBy', s.prepName);
     set('v_coverBadgeKwp', s.capacity + ' kWp');
-    // Lead with energy potential; pricing remains on the Investment page.
-    set('v_coverBadgeGen', F.fmtNum(f.annualGen) + ' kWh');
+    // Lead with estimated first-year solar savings; commercial pricing remains on Investment.
+    set('v_coverBadgeGen', F.fmtINR(f.annualSaving));
     set('v_coverStatYears', s.statYears);
     set('v_coverStatProjects', s.statProjects);
     set('v_coverStatCapacity', s.statCapacity);
@@ -133,6 +133,8 @@
     // every render so shorter edits grow back; fonts.ready triggers another render.
     const artwork = document.querySelector('.ktm-cover__artwork');
     if (artwork && artwork.clientWidth) {
+      const costLabel = artwork.querySelector('.ktm-cover__cost-label');
+      if (costLabel) costLabel.style.fontSize = (22 * artwork.clientWidth / 1060) + 'px';
       artwork.querySelectorAll('[data-cover-font]').forEach((el) => {
         let size = Number(el.dataset.coverFont) * artwork.clientWidth / 1060;
         el.style.fontSize = size + 'px';

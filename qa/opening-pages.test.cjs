@@ -14,10 +14,11 @@ const {chromium}=require('playwright'),pkg=require('@sparticuz/chromium'),bundle
    await page.evaluate(cap=>{StateStore.applyForm({capacity:cap});Render.renderAll();},capacity);
    const result=await page.evaluate(()=>{
     const f=Finance.compute(Render.lastState),txt=id=>document.getElementById(id).textContent;
-    return {opening:txt('pageCover')+txt('pageExec'),cover:txt('v_coverBadgeGen'),generation:Finance.fmtNum(f.annualGen)+' kWh',hero:txt('v_exHeroNet'),monthly:Finance.fmtNum(f.annualGen / 12)+' kWh',payback:txt('v_inPayback'),expectedPayback:f.payback.toFixed(1)+' years',installed:txt('v_exHeroSave'),expectedInstalled:f.installedKwp.toLocaleString('en-IN',{maximumFractionDigits:3})+' kWp',net:txt('v_inCostNet'),expectedNet:Finance.fmtINR(f.netInvestment),base:txt('v_inCostBase'),expectedBase:Finance.fmtINR(f.projectCost),subsidy:txt('v_inCostSub'),expectedSubsidy:'− '+Finance.fmtINR(f.subsidy)};
+    return {opening:txt('pageCover')+txt('pageExec'),execText:txt('pageExec'),cover:txt('v_coverBadgeGen'),annualSaving:Finance.fmtINR(f.annualSaving),hero:txt('v_exHeroNet'),monthly:Finance.fmtNum(f.annualGen / 12)+' kWh',payback:txt('v_inPayback'),expectedPayback:f.payback.toFixed(1)+' years',installed:txt('v_exHeroSave'),expectedInstalled:f.installedKwp.toLocaleString('en-IN',{maximumFractionDigits:3})+' kWp',net:txt('v_inCostNet'),expectedNet:Finance.fmtINR(f.netInvestment),base:txt('v_inCostBase'),expectedBase:Finance.fmtINR(f.projectCost),subsidy:txt('v_inCostSub'),expectedSubsidy:'− '+Finance.fmtINR(f.subsidy)};
    });
-   assert.ok(!/₹|Project Cost|Net Investment|Payback|Estimated IRR|Effective Solar Cost|Estimated Subsidy/.test(result.opening));
-   assert.equal(result.cover,result.generation);assert.equal(result.hero,result.monthly);assert.equal(result.payback,result.expectedPayback);assert.equal(result.installed,result.expectedInstalled);assert.equal(result.net,result.expectedNet);assert.equal(result.base,result.expectedBase);assert.equal(result.subsidy,result.expectedSubsidy);
+   assert.ok(!/Project Cost|Net Investment|Payback|Estimated IRR|Effective Solar Cost|Estimated Subsidy/.test(result.opening));
+   assert.ok(!/₹/.test(result.execText));
+   assert.equal(result.cover,result.annualSaving);assert.equal(result.hero,result.monthly);assert.equal(result.payback,result.expectedPayback);assert.equal(result.installed,result.expectedInstalled);assert.equal(result.net,result.expectedNet);assert.equal(result.base,result.expectedBase);assert.equal(result.subsidy,result.expectedSubsidy);
   }
   const before=await page.locator('#pageExec').textContent();
   await page.evaluate(()=>{StateStore.applyForm({costPerWp:'90',gstPercent:'12',subsidyOverride:'12345'});Render.renderAll();});
@@ -44,8 +45,8 @@ const {chromium}=require('playwright'),pkg=require('@sparticuz/chromium'),bundle
    await proof.setContent('<base href="'+page.url()+'"><link rel="stylesheet" href="assets/css/app.css"><style>body{margin:0;padding:0;background:white}.page{margin:0;transform:none!important}</style>'+html);
    await proof.evaluate(()=>document.fonts.ready);await proof.waitForFunction(()=>[...document.images].every(i=>i.complete));
    await proof.screenshot({path:path.join(__dirname,'shots/opening-pages',id+'.png')});
-   await proof.emulateMedia({media:'print'});if(id==='pageExec')assert.ok(await proof.locator('.hero-tile .ht-v, .hero-tile .ht-l').evaluateAll(els=>els.every(el=>getComputedStyle(el).textAlign==='center')));if(id!=='pageInvestment')assert.ok(!(await proof.locator('#'+id).textContent()).includes('₹'));
-   else assert.equal(await proof.locator('#v_inPaybackLabel').textContent(),'Estimated Payback');
+   await proof.emulateMedia({media:'print'});if(id==='pageExec'){assert.ok(await proof.locator('.hero-tile .ht-v, .hero-tile .ht-l').evaluateAll(els=>els.every(el=>getComputedStyle(el).textAlign==='center')));assert.ok(!(await proof.locator('#'+id).textContent()).includes('₹'));}if(id==='pageCover')assert.match(await proof.locator('#v_coverBadgeGen').textContent(),/^₹/);
+   if(id==='pageInvestment')assert.equal(await proof.locator('#v_inPaybackLabel').textContent(),'Estimated Payback');
    await proof.close();
   }
   assert.deepEqual(errors,[]);

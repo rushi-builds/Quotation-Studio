@@ -148,18 +148,19 @@ check('control-panel.js places coverSystemType inside Customer details cluster a
 
 check('quotation.html, share.html, and power-preview.html load identical updated cache-busted runtime scripts & CSS', () => {
   const powerHtml = read('power-preview.html');
-  assert.match(html, /assets\/css\/app\.css\?v=cover-v83/);
-  assert.match(shareHtml, /assets\/css\/app\.css\?v=cover-v83/);
-  assert.match(powerHtml, /assets\/css\/app\.css\?v=cover-v83/);
-  assert.match(html, /assets\/css\/document-studio\.css\?v=document-studio8/);
-  assert.match(shareHtml, /assets\/css\/document-studio\.css\?v=document-studio8/);
-  assert.match(powerHtml, /assets\/css\/document-studio\.css\?v=document-studio8/);
-  assert.match(html, /assets\/js\/document-studio\.js\?v=vivid-doc10/);
-  assert.match(shareHtml, /assets\/js\/document-studio\.js\?v=vivid-doc10/);
-  assert.match(html, /assets\/js\/state\.js\?v=document-editor-state2/);
-  assert.match(shareHtml, /assets\/js\/state\.js\?v=document-editor-state2/);
+  assert.match(html, /assets\/css\/app\.css\?v=cover-v84/);
+  assert.match(shareHtml, /assets\/css\/app\.css\?v=cover-v84/);
+  assert.match(powerHtml, /assets\/css\/app\.css\?v=cover-v84/);
+  assert.match(html, /assets\/css\/document-studio\.css\?v=document-studio10/);
+  assert.match(shareHtml, /assets\/css\/document-studio\.css\?v=document-studio10/);
+  assert.match(powerHtml, /assets\/css\/document-studio\.css\?v=document-studio10/);
+  assert.match(html, /assets\/js\/document-studio\.js\?v=vivid-doc11/);
+  assert.match(shareHtml, /assets\/js\/document-studio\.js\?v=vivid-doc11/);
+  assert.match(html, /assets\/js\/state\.js\?v=tariff-auto1/);
+  assert.match(shareHtml, /assets\/js\/state\.js\?v=tariff-auto1/);
   assert.match(html, /assets\/js\/equipment\.js\?v=excel-catalogue2/);
   assert.match(shareHtml, /assets\/js\/equipment\.js\?v=excel-catalogue2/);
+  assert.match(html, /<span class="ktm-cover__cost-label">Annual Savings<\/span>/);
 });
 
 check('document-studio.css & app.css give equal spacing across all 5 cover metadata rows on all 4 PR #82 covers', () => {

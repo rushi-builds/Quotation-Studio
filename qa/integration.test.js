@@ -83,9 +83,9 @@ t('rendered all 22 page shells (optional reports including rainwater hidden by d
 t('page labels generated', /Page 1 of 15/.test(d.querySelector('[data-page="pageCover"] .page-label').textContent),
   d.querySelector('[data-page="pageCover"] .page-label').textContent);
 t('cover shows a neutral customer placeholder', d.getElementById('v_coverCustName').textContent === 'Customer Name');
-t('cover badge is estimated generation incl. GST', (() => {
+t('cover badge shows estimated annual savings', (() => {
   const f = w.Finance.compute(w.Render.lastState);
-  return d.getElementById('v_coverBadgeGen').textContent === w.Finance.fmtNum(f.annualGen) + ' kWh';
+  return d.getElementById('v_coverBadgeGen').textContent === w.Finance.fmtINR(f.annualSaving);
 })(), d.getElementById('v_coverBadgeGen').textContent);
 t('summary highlights remote monitoring', d.getElementById('v_exHeroLifetime').textContent === '24/7');
 t('investment net = ₹4,06,823', d.getElementById('v_inCostNet').textContent === '₹4,06,823',

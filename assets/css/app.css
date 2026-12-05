@@ -842,19 +842,32 @@ details.page-group > summary::-webkit-details-marker{display:none;}
 .ktm-cover__date { left: 22.925%; top: 74.4%; width: 23%; height: 1.7%; }
 .ktm-cover__capacity-kpi { left: 23.3%; top: 88.5%; width: 21%; height: 3.64%; font-weight: 700; white-space: nowrap; }
 .ktm-cover__savings-kpi { left: 67.925%; top: 88.5%; width: 28%; height: 3.64%; font-weight: 700; white-space: nowrap; color: #ff890b; }
-/* The cover artwork ships with a savings glyph and label baked in; these two
-   overlays replace them with an energy-generation label and sun icon. */
+/* The cover artwork ships with the native savings glyph baked into the white
+   circle and "Projected 25-year savings" baked into the navy strip; hide the
+   legacy icon overlay so the native savings glyph shows cleanly, and seamlessly
+   mask the baked 25-year label with each artwork's exact navy strip tone. */
 .ktm-cover__cost-icon {
-  position: absolute; left: 53.8%; top: 85.38%; width: 9.27%; height: 6.4%;
-  border-radius: 50%; background: #fff; color: #0b1c30;
-  display: flex; align-items: center; justify-content: center;
-  font-family: 'Poppins', 'Inter', Arial, sans-serif; font-weight: 700; font-size: 40px; line-height: 1;
+  display: none;
 }
 .ktm-cover__cost-label {
-  position: absolute; left: 67.9%; top: 86.15%; width: 25.7%; height: 2.1%;
-  background: #061729; color: #fff;
-  font-family: 'Inter', Arial, sans-serif; font-weight: 400; font-size: 19px; line-height: 1.2;
+  position: absolute; left: 67.9%; top: 86.05%; width: 26.8%; height: 2.05%;
+  padding-left: 0.24%; box-sizing: border-box;
+  background: linear-gradient(180deg, #00102e 0%, #001233 100%); color: #f4f7fb;
+  font-family: 'Poppins', 'Inter', Arial, sans-serif; font-weight: 400; font-size: 16.5px; line-height: 1;
+  letter-spacing: -0.005em; white-space: nowrap;
   display: flex; align-items: center;
+}
+#coverArtwork[src*="cover-commercial"] ~ .ktm-cover__cost-label {
+  top: 85.98%; left: 68.1%; width: 26.5%;
+  background: linear-gradient(180deg, #001931 0%, #001a33 100%);
+}
+#coverArtwork[src*="cover-industrial"] ~ .ktm-cover__cost-label {
+  top: 84.95%; left: 67.9%; width: 26.5%;
+  background: linear-gradient(180deg, #011931 0%, #001a33 100%);
+}
+#coverArtwork[src*="cover-rwa"] ~ .ktm-cover__cost-label {
+  top: 85.95%; left: 67.9%; width: 26.5%;
+  background: linear-gradient(180deg, #001a33 0%, #011b35 100%);
 }
 @media print { .ktm-cover { page-break-after: always; } }
 
