@@ -507,4 +507,6 @@ form.qs-mode-essentials #advancedWrap [data-adv]{display:block !important;}
 .form-panel .studio-cloud-bar .cloud-drive-link{display:inline-flex;align-items:center;gap:4px;font-weight:600;color:#1e6b52;background:#e7f6f0;padding:4px 8px;border-radius:999px;border:1px solid #bce4d4;text-decoration:none;font-size:10.5px;}
 .form-panel .studio-cloud-bar .cloud-drive-link:hover{background:#d7efe6;color:#14523e;}
 .form-panel .studio-cloud-bar #cloudSaveBtn{margin-left:auto;padding:4px 8px;font-size:10.5px;}
+.form-panel #hintMonthlyBill[data-warn="over-bill"]{color:#b45309;font-weight:600;}
+
 

@@ -47,6 +47,7 @@
 
   var writing = false;         /* true while WE write costPerWp, so we don't call it manual */
   var writingTariff = false;   /* true while WE write tariff, so we don't call it manual */
+  var writingFromTotal = false; /* true while #totalProjectPrice drives #costPerWp */
 
   function modeOf() {
     var el = $('rateMode');
@@ -90,6 +91,50 @@
   }
   function tariffMoney(n) {
     return '₹' + formatTariff(n) + '/unit';
+  }
+  function grossFactor() {
+    var cap = capacity();
+    if (cap === null) return 0;
+    var gstEl = $('gstPercent');
+    var gstRaw = gstEl ? parseFloat(gstEl.value) : NaN;
+    var gst = Number.isFinite(gstRaw) ? gstRaw : 0;
+    var mult = 1 + gst / 100;
+    return mult > 0 ? cap * 1000 * mult : 0;
+  }
+  function syncTotal(force) {
+    var totalEl = $('totalProjectPrice');
+    var rateEl = $('costPerWp');
+    if (!totalEl || !rateEl) return;
+    var cap = capacity();
+    var factor = grossFactor();
+    var hintEl = $('hintTotalProjectPrice');
+    if (!(factor > 0) || cap === null) {
+      totalEl.disabled = true;
+      totalEl.placeholder = 'Enter capacity first';
+      if (force || !writingFromTotal) totalEl.value = '';
+      if (hintEl) hintEl.textContent = 'Enter a system capacity above 0 kWp to enter or view total project price.';
+      return;
+    }
+    totalEl.disabled = false;
+    totalEl.placeholder = 'e.g. 484823';
+    var rate = parseFloat(rateEl.value);
+    if (!force && writingFromTotal) {
+      if (hintEl && Number.isFinite(rate) && rate > 0) {
+        var exGstLive = Math.round(rate * cap * 1000);
+        hintEl.textContent = '≈ ' + money(rate) + ' · ₹' + exGstLive.toLocaleString('en-IN') + ' ex-GST — edit either field.';
+      }
+      return;
+    }
+    if (!Number.isFinite(rate) || rate <= 0) {
+      totalEl.value = '';
+      if (hintEl) hintEl.textContent = 'Synced with Cost per Wp, GST & capacity — edit either field.';
+      return;
+    }
+    totalEl.value = String(Math.round(rate * factor));
+    if (hintEl) {
+      var exGst = Math.round(rate * cap * 1000);
+      hintEl.textContent = '≈ ' + money(rate) + ' · ₹' + exGst.toLocaleString('en-IN') + ' ex-GST — edit either field.';
+    }
   }
 
   function writeRate(value) {
@@ -158,6 +203,8 @@
          chosen - opening the page must not reprice an untouched number. */
       else hint.textContent = 'The band rate applies as soon as you pick a capacity or customer type.';
     }
+
+    syncTotal(false);
   }
 
   function renderTariff() {
@@ -209,7 +256,7 @@
       Repaints only: loading or resetting a proposal must never rewrite its
       price. The band writes to the field on an explicit capacity/type edit or
       when the dealer clicks the button - nothing else. */
-  function refresh() { render(); renderTariff(); }
+  function refresh() { render(); renderTariff(); syncTotal(true); }
 
   function mount() {
     var field = $('costPerWp');
@@ -231,8 +278,42 @@
         render();
       });
 
+      var gstEl = $('gstPercent');
+      if (gstEl) {
+        gstEl.addEventListener('input', function () { syncTotal(true); });
+        gstEl.addEventListener('change', function () { syncTotal(true); });
+      }
+
+      var totalEl = $('totalProjectPrice');
+      if (totalEl) {
+        totalEl.addEventListener('input', function (e) {
+          if (e && typeof e.stopPropagation === 'function') e.stopPropagation();
+          var raw = String(totalEl.value || '').trim();
+          if (!raw) return;
+          var gross = parseFloat(raw);
+          var factor = grossFactor();
+          if (!Number.isFinite(gross) || gross <= 0 || !(factor > 0)) return;
+          var exactRate = Number((gross / factor).toFixed(7));
+          if (!Number.isFinite(exactRate) || exactRate <= 0) return;
+          setMode('manual');
+          writingFromTotal = true;
+          writing = true;
+          field.value = String(exactRate);
+          render();
+          field.dispatchEvent(new root.Event('input', { bubbles: true }));
+          writing = false;
+          writingFromTotal = false;
+        });
+        totalEl.addEventListener('change', function (e) {
+          if (e && typeof e.stopPropagation === 'function') e.stopPropagation();
+        });
+        totalEl.addEventListener('blur', function () {
+          syncTotal(true);
+        });
+      }
+
       var button = $('rateAutoReset');
-      if (button) button.addEventListener('click', function () { setMode('auto'); sync(); });
+      if (button) button.addEventListener('click', function () { setMode('auto'); sync(); syncTotal(true); });
     }
 
     if (tariffField) {

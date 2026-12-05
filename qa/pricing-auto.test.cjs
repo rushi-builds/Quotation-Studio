@@ -263,4 +263,87 @@ t('a saved auto-tariff proposal reopens on auto and persists tariffMode', () => 
   assert.equal(tCtx.w.StateStore.collectForm().tariff, '9.5');
 });
 
+/* ---------- 2-way Total Project Price & Savings assumptions checks ---------- */
+console.log('\nquotation total project price — 2-way sync with Finance.compute');
+
+const Finance = require('../assets/js/finance.js');
+const pCtx = page();
+const totalEl = () => pCtx.d.getElementById('totalProjectPrice');
+const rateEl = () => pCtx.d.getElementById('costPerWp');
+const gstEl = () => pCtx.d.getElementById('gstPercent');
+const capEl = () => pCtx.d.getElementById('capacity');
+const rateModeEl = () => pCtx.d.getElementById('rateMode');
+
+t('boot syncs totalProjectPrice to default grossTotal without mutating rate or form state', () => {
+  assert.equal(rateModeEl().value, 'auto');
+  assert.equal(rateEl().value, '63.6');
+  assert.equal(totalEl().value, '484823');
+  assert.equal('totalProjectPrice' in pCtx.w.StateStore.collectForm(), false);
+  const f = Finance.compute({
+    capacity: capEl().value,
+    costPerKwp: String(parseFloat(rateEl().value) * 1000),
+    gstPercent: gstEl().value
+  });
+  assert.equal(Math.round(f.grossTotal), 484823);
+});
+
+t('typing totalProjectPrice syncs costPerWp with zero rupee discrepancy in Finance.compute', () => {
+  const cases = [
+    { cap: '5', gst: '8.9', total: 325000 },
+    { cap: '7', gst: '8.9', total: 480000 },
+    { cap: '3', gst: '12', total: 215000 },
+    { cap: '25', gst: '8.9', total: 1350000 },
+    { cap: '100', gst: '8.9', total: 5445000 },
+    { cap: '500', gst: '5', total: 25500000 }
+  ];
+  for (const c of cases) {
+    set(pCtx, 'capacity', c.cap);
+    set(pCtx, 'gstPercent', c.gst);
+    set(pCtx, 'totalProjectPrice', String(c.total));
+    assert.equal(rateModeEl().value, 'manual');
+    assert.equal(totalEl().value, String(c.total), 'typed total preserved');
+    const f = Finance.compute({
+      capacity: capEl().value,
+      costPerKwp: String(parseFloat(rateEl().value) * 1000),
+      gstPercent: gstEl().value
+    });
+    assert.equal(Math.round(f.grossTotal), c.total, `${c.cap} kWp @ ${c.gst}% GST -> expected ₹${c.total}, got ${f.grossTotal}`);
+  }
+});
+
+t('typing a total below the ₹45/Wp floor triggers the below-floor warning and Reset to auto restores band total', () => {
+  set(pCtx, 'customerType', 'commercial');
+  set(pCtx, 'capacity', '5');
+  set(pCtx, 'gstPercent', '8.9');
+  set(pCtx, 'totalProjectPrice', '200000');
+  assert.equal(pCtx.d.getElementById('rateAutoBox').dataset.warn, 'below-floor');
+  pCtx.d.getElementById('rateAutoReset').click();
+  assert.equal(rateModeEl().value, 'auto');
+  assert.equal(pCtx.d.getElementById('rateAutoBox').dataset.warn, '');
+  const expectedGross = Math.round(parseFloat(rateEl().value) * 5 * 1000 * 1.089);
+  assert.equal(totalEl().value, String(expectedGross));
+});
+
+t('editing costPerWp, gstPercent, capacity or loading a proposal updates totalProjectPrice', () => {
+  set(pCtx, 'capacity', '10');
+  set(pCtx, 'gstPercent', '8.9');
+  set(pCtx, 'costPerWp', '60');
+  assert.equal(totalEl().value, String(Math.round(10 * 60 * 1000 * 1.089)));
+  set(pCtx, 'gstPercent', '12');
+  assert.equal(totalEl().value, String(Math.round(10 * 60 * 1000 * 1.12)));
+  set(pCtx, 'capacity', '0');
+  assert.equal(totalEl().disabled, true);
+  assert.equal(totalEl().value, '');
+  pCtx.w.StateStore.applyForm({ capacity: '5', gstPercent: '8.9', costPerWp: '59.687787', rateMode: 'manual' });
+  assert.equal(totalEl().disabled, false);
+  assert.equal(totalEl().value, '325000');
+});
+
+t('tariff label is renamed to Electricity Unit Rate (₹/unit) and genFactor stays 1460', () => {
+  const tariffLabel = pCtx.d.querySelector('label[for="tariff"]');
+  assert.ok(tariffLabel, 'tariff label exists');
+  assert.equal(tariffLabel.textContent.trim(), 'Electricity Unit Rate (₹/unit)');
+  assert.equal(pCtx.d.getElementById('genFactor').value, '1460');
+});
+
 console.log(`\n${pass} pricing auto checks passed.`);
