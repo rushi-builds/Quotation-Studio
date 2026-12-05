@@ -82,9 +82,20 @@
     if (cap === null) return root.RateModel.anchor;
     return root.RateModel.ratePerWp(customerType(), cap);
   }
-  function autoTariff() {
+  function autoTariffInfo() {
     if (!root.RateModel || typeof root.RateModel.tariffFor !== 'function') return null;
-    return root.RateModel.tariffFor(customerType());
+    var cap = capacity();
+    if (typeof root.RateModel.tariffInfo === 'function') {
+      return root.RateModel.tariffInfo(customerType(), cap);
+    }
+    return {
+      rate: root.RateModel.tariffFor(customerType(), cap),
+      slab: TARIFF_TYPE_LABEL[customerType()] || customerType()
+    };
+  }
+  function autoTariff() {
+    var info = autoTariffInfo();
+    return info ? info.rate : null;
   }
   function formatTariff(n) {
     return String(Math.round(n * 100) / 100);
@@ -208,14 +219,18 @@
   }
 
   function renderTariff() {
-    var tariff = autoTariff();
+    var info = autoTariffInfo();
+    var tariff = info ? info.rate : null;
     var mode = tariffModeOf();
+    var cap = capacity();
     var type = customerType();
 
     var price = $('tariffAutoPrice');
     if (price) {
       price.textContent = tariff === null ? 'Tariff schedule unavailable'
-        : 'Auto ' + tariffMoney(tariff) + ' · ' + (TARIFF_TYPE_LABEL[type] || type);
+        : 'Auto ' + tariffMoney(tariff) +
+          (cap === null ? '' : ' · ' + cap + ' kWp') +
+          ' · ' + (info && info.slab ? info.slab : (TARIFF_TYPE_LABEL[type] || type));
     }
 
     var box = $('tariffAutoBox');
@@ -232,10 +247,10 @@
 
     var hint = $('tariffAutoHint');
     if (hint) {
-      if (tariff === null) hint.textContent = 'The category tariff schedule could not be loaded.';
+      if (tariff === null) hint.textContent = 'The MSEDCL slab schedule could not be loaded.';
       else if (mode === 'manual') hint.textContent = 'Your tariff. "Reset to auto" returns to ' + tariffMoney(tariff) + '.';
-      else if (onDefault) hint.textContent = 'Following the customer type. Type your own tariff here to take over.';
-      else hint.textContent = 'The category tariff applies as soon as you pick a customer type.';
+      else if (onDefault) hint.textContent = 'Following the MSEDCL Pune/Maharashtra slab. Type your own tariff here to take over.';
+      else hint.textContent = 'The MSEDCL slab rate applies as soon as you pick a capacity or customer type.';
     }
   }
 
@@ -317,11 +332,12 @@
     }
 
     if (tariffField) {
-      var typeEl = $('customerType');
-      if (typeEl) {
-        typeEl.addEventListener('input', syncTariff);
-        typeEl.addEventListener('change', syncTariff);
-      }
+      ['capacity', 'customerType'].forEach(function (id) {
+        var el = $(id);
+        if (!el) return;
+        el.addEventListener('input', syncTariff);
+        el.addEventListener('change', syncTariff);
+      });
 
       /* Typing a tariff takes the field out of auto for this proposal. */
       tariffField.addEventListener('input', function () {

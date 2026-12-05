@@ -180,15 +180,41 @@ t('the preset handler clamps to the model floor at apply time', () => {
   assert.match(app, /RateModel\.absoluteFloor/, 'the preset handler must take the floor from the model, not from a literal');
 });
 
-t('category tariffs are declared once on the model and read by both surfaces', () => {
+t('category baseline tariffs and MSEDCL Pune/Maharashtra capacity-slab tariffs are declared once on the model', () => {
   assert.equal(Model.tariffFor('residential'), 9.5);
   assert.equal(Model.tariffFor('commercial'), 10);
   assert.equal(Model.tariffFor('industrial'), 10);
   assert.equal(Model.tariffFor('rwa'), 15);
   assert.equal(Model.tariffFor('society'), 15);
   assert.equal(Model.tariffFor('unknown'), 9.5);
+
+  /* MSEDCL LT-I(B) Residential progressive capacity slabs */
+  assert.equal(Model.tariffFor('residential', 1), 8.5);
+  assert.equal(Model.tariffFor('residential', 2), 10.5);
+  assert.equal(Model.tariffFor('residential', 3), 12.5);
+  assert.equal(Model.tariffFor('residential', 5), 14.5);
+  assert.equal(Model.tariffFor('residential', 7), 14.5);
+  assert.equal(Model.tariffFor('residential', 10), 16.5);
+
+  /* MSEDCL LT-I(B) Housing Society / RWA common-facility slabs */
+  assert.equal(Model.tariffFor('rwa', 4), 14.5);
+  assert.equal(Model.tariffFor('rwa', 10), 16.5);
+  assert.equal(Model.tariffFor('rwa', 30), 18);
+  assert.equal(Model.tariffFor('society', 30), 18);
+
+  /* MSEDCL LT-II(A/B/C) & HT-II Commercial load slabs */
+  assert.equal(Model.tariffFor('commercial', 15), 11);
+  assert.equal(Model.tariffFor('commercial', 30), 14.5);
+  assert.equal(Model.tariffFor('commercial', 75), 16.5);
+  assert.equal(Model.tariffFor('commercial', 200), 15);
+
+  /* MSEDCL LT-V(A/B) & HT-I Industrial load slabs */
+  assert.equal(Model.tariffFor('industrial', 15), 8.5);
+  assert.equal(Model.tariffFor('industrial', 50), 10);
+  assert.equal(Model.tariffFor('industrial', 200), 9.5);
+
   const auto = fs.readFileSync(path.join(ROOT, 'assets/js/pricing-auto.js'), 'utf8');
-  assert.doesNotMatch(auto, /9\.5|15/, 'pricing-auto must read category tariffs from RateModel, not duplicate them');
+  assert.doesNotMatch(auto, /9\.5|15/, 'pricing-auto must read tariffs from RateModel, not duplicate them');
 });
 
 console.log(`\n${pass} rate model checks passed.`);

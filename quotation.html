@@ -306,7 +306,7 @@ html[data-cloud-opening="1"] .preview-panel>*{
         <div class="row2">
           <div class="field">
             <label for="tariff">Electricity Unit Rate (₹/unit)</label>
-            <input type="number" id="tariff" value="9.5" step="0.5" min="0">
+            <input type="number" id="tariff" value="9.5" step="0.01" min="0">
             <input type="hidden" id="tariffMode" value="auto">
             <div class="rate-auto" id="tariffAutoBox" data-mode="auto">
               <span class="rate-auto-price" id="tariffAutoPrice"></span>
@@ -339,7 +339,7 @@ html[data-cloud-opening="1"] .preview-panel>*{
             <b>Non-subsidy projects (commercial / industrial):</b> the rate slides to ₹45/Wp by 100 kW and stays there — it never drops below ₹45.<br>
             <b>Hard band:</b> whatever the capacity (even 100 kW or 500 kW), the rate always lands inside ₹45–₹63.6/Wp.<br>
             <b>Auto or your own:</b> a new proposal opens at ₹63.6/Wp (the band's 1 kW anchor) and follows the band once you pick a capacity or customer type. Type a rate and it is yours — nothing overwrites it. <b>Reset to auto</b> puts it back on the band. A saved proposal keeps the rate you actually sent.<br>
-            <b>Category tariffs (auto):</b> residential ₹9.5/unit, commercial &amp; industrial ₹10/unit, and RWA / housing society ₹15/unit. Type a tariff to override; <b>Reset to auto</b> restores the category rate.<br>
+            <b>MSEDCL Pune/Maharashtra slab tariffs (auto, FY 2026-27 MERC order):</b> residential LT-I ₹8.5–₹16.5/unit across capacity slabs, housing society (RWA) ₹14.5–₹18/unit, commercial LT-II / HT-II ₹11–₹16.5/unit, and industrial LT-V / HT-I ₹8.5–₹10/unit. Type your own unit rate to lock it; <b>Reset to auto</b> restores the slab rate.<br>
             <b>Per proposal:</b> this input is the per-proposal rate — set exactly what you agree after the site visit. The gallery quick-estimate follows the same band automatically and never shows the rate to customers.
           </div>
         </details>
@@ -1705,7 +1705,7 @@ fill="#fff"/><path fill="#25d366" d="m79 434 25.7-93.9a181.1 181.2 0 1170.3 68.7
 <script defer src="assets/js/icons.js?v=terms-icons1"></script>
 <script defer src="assets/js/charts.js?v=chart-ticks2"></script>
 <script defer src="assets/js/model.js"></script>
-<script defer src="assets/js/rate-model.js?v=2"></script>
+<script defer src="assets/js/rate-model.js?v=3"></script>
 <script defer src="assets/js/state.js?v=tariff-auto1"></script>
 <script defer src="assets/js/catalogue-data.js?v=excel-v37"></script>
 <script defer src="assets/js/equipment.js?v=excel-catalogue2"></script>
@@ -1721,7 +1721,7 @@ fill="#fff"/><path fill="#25d366" d="m79 434 25.7-93.9a181.1 181.2 0 1170.3 68.7
 <script defer src="assets/js/cloud-bridge.js?v=start-first-fold1"></script>
 <script defer src="assets/js/custom-art.js?v=custom-art1"></script>
 <script defer src="assets/js/app.js?v=smooth-open5"></script>
-<script defer src="assets/js/pricing-auto.js?v=3"></script>
+<script defer src="assets/js/pricing-auto.js?v=4"></script>
 <script defer src="assets/js/control-panel.js?v=pricing-sync1"></script>
 <script defer src="assets/js/excel-catalogue.js?v=excel-lock-info1"></script>
 <script defer src="assets/js/assistant-actions.js?v=knowledge3"></script>
