@@ -1844,9 +1844,22 @@ function saveLocalAmcExcelConfig(db, cfg) {
   db.app_settings.amc_excel_config = cfg;
   return cfg;
 }
+function amcSiteMissingFields(c) {
+  const missing = [];
+  if (c.amcStatus === 'Needs verification') missing.push('Verify AMC');
+  if (!String(c.customerName || '').trim()) missing.push('Customer');
+  if (!String(c.phone || '').trim()) missing.push('Phone');
+  if (!String(c.capacityKw || '').trim()) missing.push('Capacity');
+  if (c.serviceScope === 'Not confirmed') missing.push('Scope');
+  if (c.visitFreq === 'Not set') missing.push('Visit freq');
+  return missing;
+}
+function amcSiteMissingDetails(c) {
+  return amcSiteMissingFields(c).length > 0;
+}
 function publicAmc(r) {
   const amcStatus = amcLabelFromStatusCode(r.status, r.amc_status);
-  return {
+  const dto = {
     id: r.id,
     ownerId: r.owner_id || null,
     proposalId: r.proposal_id || null,
@@ -1876,6 +1889,10 @@ function publicAmc(r) {
     createdAt: r.created_at,
     updatedAt: r.updated_at
   };
+  const missingFields = amcSiteMissingFields(dto);
+  dto.missingFields = missingFields;
+  dto.missingDetails = missingFields.length > 0;
+  return dto;
 }
 function publicAmcWorkEntry(w, siteLookup) {
   let checklist = {}, photos = [];
@@ -2077,10 +2094,6 @@ function publicAmcAudit(a) {
     taskId: a.task_id || ''
   };
 }
-function amcSiteMissingDetails(c) {
-  return !String(c.phone || '').trim() || !String(c.capacityKw || '').trim() || !String(c.customerName || '').trim() ||
-    c.serviceScope === 'Not confirmed' || c.visitFreq === 'Not set' || c.amcStatus === 'Needs verification';
-}
 function summarizeAmcList(list, tasks = [], workEntries = [], viewerUserId = '') {
   const now = new Date();
   const todayStr = now.toISOString().slice(0, 10);
@@ -2112,7 +2125,7 @@ function summarizeAmcList(list, tasks = [], workEntries = [], viewerUserId = '')
       if (viewerUserId && t.assignedTo === viewerUserId) myTasksOpen += 1;
     }
   }
-  let active = 0, noAmc = 0, needsVerification = 0, expired = 0, paused = 0, missingDetails = 0;
+  let active = 0, noAmc = 0, needsVerification = 0, expired = 0, paused = 0, missingDetails = 0, missingActiveDetails = 0;
   let serviceDueThisMonth = 0, overdueSites = 0, expiringSoon = 0;
   for (const c of list) {
     const lbl = c.amcStatus || amcLabelFromStatusCode(c.status);
@@ -2121,7 +2134,11 @@ function summarizeAmcList(list, tasks = [], workEntries = [], viewerUserId = '')
     else if (lbl === 'Expired') expired += 1;
     else if (lbl === 'Paused') paused += 1;
     else noAmc += 1;
-    if (amcSiteMissingDetails(c)) missingDetails += 1;
+    const isMissing = Boolean(c.missingDetails != null ? c.missingDetails : amcSiteMissingDetails(c));
+    if (isMissing) {
+      missingDetails += 1;
+      if (lbl === 'Active' || lbl === 'Needs verification') missingActiveDetails += 1;
+    }
     if (c.status === 'active' || c.status === 'pending_renewal' || lbl === 'Active' || lbl === 'Needs verification') {
       const nextRaw = String(c.nextServiceAt || '').trim();
       const nextIso = nextRaw.slice(0, 10);
@@ -2151,6 +2168,7 @@ function summarizeAmcList(list, tasks = [], workEntries = [], viewerUserId = '')
     expired,
     paused,
     missingDetails,
+    missingActiveDetails,
     serviceDueThisMonth,
     overdueVisits,
     overdueSites,
@@ -6251,7 +6269,7 @@ async function handleApi(req, res, url) {
         location: String(body.location || '').trim().slice(0, 120),
         capacity_kw: String(body.capacityKw != null ? body.capacityKw : ((proposalRow && proposalRow.capacity) || '')).trim().slice(0, 40),
         subsidy, amc_status: amcStatus, service_scope: serviceScope, visit_freq: visitFreq, plan_type: planType,
-        start_date: body.startDate ? String(body.startDate).slice(0, 40) : ts.slice(0, 10),
+        start_date: body.startDate ? String(body.startDate).slice(0, 40) : (body.startDate === undefined && amcStatus === 'Active' ? ts.slice(0, 10) : null),
         end_date: body.endDate ? String(body.endDate).slice(0, 40) : null,
         next_service_at: body.nextServiceAt ? String(body.nextServiceAt).slice(0, 40) : null,
         last_service_at: body.lastServiceAt ? String(body.lastServiceAt).slice(0, 40) : null,
