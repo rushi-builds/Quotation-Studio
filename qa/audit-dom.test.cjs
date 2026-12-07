@@ -273,6 +273,46 @@ async function loadPage(base, pagePath, { cookie = '', preset = null } = {}) {
       window.close();
     }
 
+    /* C2. Unticking "Keep me signed in" scopes session strictly to that tab:
+       even if browser session cookies remain in the jar when a new tab opens,
+       closing the tab ends the session and requires signing in again. */
+    {
+      const { window, errors } = await loadPage(base, '/index.html');
+      const doc = window.document;
+      const rm = doc.getElementById('rememberMe');
+      rm.checked = false;
+      rm.dispatchEvent(new window.Event('change', { bubbles: true }));
+      const form = doc.getElementById('f-in');
+      form.querySelector('input[name="email"]').value = 'dom@example.test';
+      form.querySelector('input[name="password"]').value = 'Dom-pass-9';
+      form.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+      await sleep(1000);
+      const tabToken = window.sessionStorage.getItem('qs.sessionToken');
+      const scopeVal = window.localStorage.getItem('qs.sessionScope');
+      const savedCookie = window.document.cookie;
+      t('unticked sign-in stores token ONLY in sessionStorage (not localStorage)',
+        window.localStorage.getItem('qs.sessionToken') === null &&
+        !!tabToken &&
+        scopeVal === 'tab');
+      t('no page script errors during unticked sign-in', errors.length === 0, errors.join(' | '));
+      window.close();
+
+      // Simulate closing that tab and opening a brand-new tab in the same browser
+      // (localStorage + browser session cookies survive, sessionStorage is empty)
+      const nextTab = await loadPage(base, '/index.html', {
+        cookie: savedCookie + '; qs_session=' + encodeURIComponent(tabToken),
+        preset: (w) => {
+          w.localStorage.setItem('qs.keepSignedIn', '0');
+          w.localStorage.setItem('qs.sessionScope', 'tab');
+        }
+      });
+      await sleep(600);
+      const resumedUser = await nextTab.window.PlatformAPI.currentUser();
+      t('new tab after unticked sign-in ends session and stays signed out even with browser cookies present',
+        resumedUser === null && nextTab.window.localStorage.getItem('qs.sessionScope') === null);
+      nextTab.window.close();
+    }
+
     /* D. oauth-complete: stale bearer token cleared, cookie session confirmed.
        (jsdom cannot navigate, so the redirect itself is NOT verified here.) */
     {

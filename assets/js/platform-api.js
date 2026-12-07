@@ -50,6 +50,7 @@
      and browser restarts when "Keep me signed in" is enabled (the default). */
   const TOKEN_KEY = 'qs.sessionToken';
   const KEEP_SIGNED_KEY = 'qs.keepSignedIn';
+  const SESSION_SCOPE_KEY = 'qs.sessionScope';
   let memoryToken = '';
   let keepSignedInPref = true;
   try {
@@ -67,7 +68,18 @@
     keepSignedInPref = flag !== false;
     try { localStorage.setItem(KEEP_SIGNED_KEY, keepSignedInPref ? '1' : '0'); } catch (_) {}
   }
+  function isEndedTabSession() {
+    if (memoryToken) return false;
+    try {
+      if (localStorage.getItem(TOKEN_KEY)) return false;
+      if (sessionStorage.getItem(TOKEN_KEY)) return false;
+      return localStorage.getItem(SESSION_SCOPE_KEY) === 'tab';
+    } catch (_) {
+      return false;
+    }
+  }
   function readToken() {
+    if (isEndedTabSession()) return '';
     if (memoryToken) return memoryToken;
     try {
       const ls = localStorage.getItem(TOKEN_KEY);
@@ -80,7 +92,9 @@
     return '';
   }
   function hasStoredSession() {
+    if (isEndedTabSession()) return false;
     if (readToken()) return true;
+    if (!shouldPersistToken()) return false;
     try {
       if (typeof document !== 'undefined' && /\bqs_client=[^;\s]+/.test(document.cookie || '')) return true;
     } catch (_) {}
@@ -111,10 +125,32 @@
       if (memoryToken) sessionStorage.setItem(TOKEN_KEY, memoryToken);
       else sessionStorage.removeItem(TOKEN_KEY);
     } catch (_) {}
+    try {
+      if (memoryToken) localStorage.setItem(SESSION_SCOPE_KEY, persist ? 'persistent' : 'tab');
+      else localStorage.removeItem(SESSION_SCOPE_KEY);
+    } catch (_) {}
     bootWarmGets.clear();
     writeClientCookie(memoryToken, persist);
   }
   function clearToken() { writeToken(''); }
+
+  let endingTabSessionPromise = null;
+  function endTabOnlySession() {
+    if (endingTabSessionPromise) return endingTabSessionPromise;
+    clearToken();
+    endingTabSessionPromise = (async () => {
+      try {
+        await fetch(BASE + '/api/auth/logout', {
+          method: 'POST',
+          credentials: 'same-origin',
+          cache: 'no-store',
+          headers: { 'Content-Type': 'application/json' },
+          body: '{}'
+        });
+      } catch (_) {}
+    })().finally(() => { endingTabSessionPromise = null; });
+    return endingTabSessionPromise;
+  }
 
   const inflightGets = new Map();
   const bootWarmGets = new Map();
@@ -854,10 +890,16 @@
     },
     setKeepSignedIn,
     hasStoredSession,
+    isEndedTabSession,
+    endTabOnlySession,
     getStoredToken: readToken,
     clearSession() { clearToken(); },
     /** Current session user or null (never throws for 401). */
     async currentUser() {
+      if (isEndedTabSession()) {
+        await endTabOnlySession();
+        return null;
+      }
       try {
         const r = await this.me();
         return r && r.user ? r.user : null;
