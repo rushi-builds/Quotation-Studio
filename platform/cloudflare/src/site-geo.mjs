@@ -12,6 +12,88 @@ const RESOURCE_TTL_MS = 1000 * 60 * 60 * 24 * 30;
 
 let lastNominatimAt = 0;
 
+/* ---- forward geocode helpers -------------------------------------------
+   The dealer types what is on the bill: a village, a colony, a building or a
+   society name, sometimes the whole address with a house number. Nominatim's
+   free-form search returns nothing for many of those, which is why the studio
+   appeared to "not fetch" locations at all. Three fixes live here:
+
+     1. coordinates pasted as "18.52, 73.85" are used as they are;
+     2. a provider that understands bare Indian place names (Open-Meteo's
+        geocoder) is tried before giving up;
+     3. the query is retried in progressively simpler forms — last 3 address
+        parts, last 2, the locality alone — with "Maharashtra, India" added
+        when the text carries no state, because a bare colony name is
+        ambiguous worldwide but not in Maharashtra.
+   Every attempt is bounded and cached under the ORIGINAL query, so a repeat
+   resolve for the same address costs nothing. */
+const OPEN_METEO_GEOCODE_URL = 'https://geocoding-api.open-meteo.com/v1/search';
+
+function parseCoordinates(text) {
+  const m = String(text || '').match(/^\s*(-?\d{1,3}(?:\.\d+)?)\s*[, ]\s*(-?\d{1,3}(?:\.\d+)?)\s*$/);
+  if (!m) return null;
+  const lat = Number(m[1]), lng = Number(m[2]);
+  return isValidLatLng(lat, lng) ? { lat, lng } : null;
+}
+
+/* The same text in the forms a geocoder can actually match, best first. */
+function queryLadder(q) {
+  const seen = new Set();
+  const out = [];
+  const push = (s) => {
+    const v = normalizeQuery(s);
+    if (!v || v.length < 3) return;
+    const k = v.toLowerCase();
+    if (seen.has(k)) return;
+    seen.add(k);
+    out.push(v);
+  };
+  push(q);
+  const parts = q.split(',').map((s) => s.trim()).filter(Boolean);
+  if (parts.length > 1) {
+    push(parts.slice(-3).join(', '));
+    push(parts.slice(-2).join(', '));
+    push(parts[parts.length - 1]);
+  }
+  const hasState = /maharashtra|maharastra|india/i.test(q);
+  if (!hasState) {
+    push(q + ', Maharashtra, India');
+    if (parts.length > 1) push(parts.slice(-2).join(', ') + ', Maharashtra, India');
+    push(parts[parts.length - 1] + ', Maharashtra, India');
+  }
+  return out;
+}
+
+async function geocodeOpenMeteo(q) {
+  const url = OPEN_METEO_GEOCODE_URL + '?name=' + encodeURIComponent(q) +
+    '&count=1&language=en&format=json';
+  const res = await fetch(url, { headers: { 'User-Agent': NOMINATIM_UA } });
+  if (!res.ok) throw new Error('Open-Meteo geocoding failed (' + res.status + ')');
+  const data = await res.json().catch(() => ({}));
+  const hit = (data && Array.isArray(data.results) ? data.results : [])[0];
+  if (!hit) return null;
+  const lat = Number(hit.latitude), lng = Number(hit.longitude);
+  if (!isValidLatLng(lat, lng)) return null;
+  const label = [hit.name, hit.admin2, hit.admin1, hit.country].filter(Boolean).join(', ');
+  return { lat, lng, displayName: label || q, source: 'Open-Meteo Geocoding' };
+}
+
+async function geocodeNominatim(q) {
+  /* Nominatim policy: identifying User-Agent, max 1 request/second. */
+  const waitMs = 1100 - (Date.now() - lastNominatimAt);
+  if (waitMs > 0) await new Promise((r) => setTimeout(r, waitMs));
+  lastNominatimAt = Date.now();
+  const url = NOMINATIM_URL + '?q=' + encodeURIComponent(q) + '&format=jsonv2&limit=1&addressdetails=0';
+  const res = await fetch(url, { headers: { 'User-Agent': NOMINATIM_UA, 'Accept-Language': 'en' } });
+  if (!res.ok) throw new Error('Nominatim geocoding failed (' + res.status + ')');
+  const data = await res.json().catch(() => []);
+  const hit = (Array.isArray(data) ? data : [])[0];
+  if (!hit) return null;
+  const lat = Number(hit.lat), lng = Number(hit.lon);
+  if (!isValidLatLng(lat, lng)) return null;
+  return { lat, lng, displayName: String(hit.display_name || q), source: 'OpenStreetMap Nominatim' };
+}
+
 function normalizeQuery(q) {
   return String(q || '').trim().replace(/\s+/g, ' ');
 }
@@ -78,6 +160,12 @@ export async function resolveLocation(env, db, query) {
     throw e;
   }
   const key = geoKey(q);
+  /* Coordinates pasted straight from Google Maps skip geocoding entirely. */
+  const coords = parseCoordinates(q);
+  if (coords) {
+    const displayName = 'Coordinates ' + coords.lat.toFixed(4) + ', ' + coords.lng.toFixed(4);
+    return { lat: coords.lat, lng: coords.lng, displayName, source: 'Coordinates', cached: false, matchedQuery: q };
+  }
   const cached = await geoCacheGet(db, key);
   if (cached && cacheFresh(cached, GEO_TTL_MS)) {
     return {
@@ -108,25 +196,31 @@ export async function resolveLocation(env, db, query) {
     }
   }
 
-  /* Nominatim policy: identifying User-Agent, max 1 request/second. */
-  const waitMs = 1100 - (Date.now() - lastNominatimAt);
-  if (waitMs > 0) await new Promise((r) => setTimeout(r, waitMs));
-  lastNominatimAt = Date.now();
-  const url = NOMINATIM_URL + '?q=' + encodeURIComponent(q) + '&format=jsonv2&limit=1';
-  const res = await fetch(url, { headers: { 'User-Agent': NOMINATIM_UA, 'Accept-Language': 'en' } });
-  if (!res.ok) throw new Error('Nominatim geocoding failed (' + res.status + ')');
-  const data = await res.json().catch(() => []);
-  const hit = (Array.isArray(data) ? data : [])[0];
-  if (!hit) {
-    const e = new Error('No coordinates found for "' + q + '". Try a nearby town or add the district/state.');
-    e.code = 'NOT_FOUND';
-    throw e;
+  /* Walk the ladder. Open-Meteo first: it is built for place names and needs no
+     key, so "Sai Nagar, Phaltan" resolves where Nominatim's free-form search
+     often returns nothing. Nominatim follows for street-level and landmark
+     text. The first hit wins; a failed provider never throws past the ladder. */
+  const attempts = queryLadder(q);
+  let upstream = null;
+  for (const candidate of attempts) {
+    const om = await geocodeOpenMeteo(candidate).catch((err) => { upstream = err; return null; });
+    if (om) {
+      await geoCachePut(db, key, om.lat, om.lng, om.displayName, om.source);
+      return { ...om, cached: false, matchedQuery: candidate };
+    }
+    const nom = await geocodeNominatim(candidate).catch((err) => { upstream = err; return null; });
+    if (nom) {
+      await geoCachePut(db, key, nom.lat, nom.lng, nom.displayName, nom.source);
+      return { ...nom, cached: false, matchedQuery: candidate };
+    }
   }
-  const lat = Number(hit.lat), lng = Number(hit.lon);
-  if (!isValidLatLng(lat, lng)) throw new Error('Nominatim returned invalid coordinates');
-  const displayName = String(hit.display_name || q);
-  await geoCachePut(db, key, lat, lng, displayName, 'OpenStreetMap Nominatim');
-  return { lat, lng, displayName, source: 'OpenStreetMap Nominatim', cached: false };
+  /* Every provider refused the request — that is an outage, not "no such
+     place", and the dealer must be told which one it was. */
+  if (upstream) throw upstream;
+  const e = new Error('No coordinates found for "' + q + '". Tried ' + attempts.length +
+    ' forms of the address. Type a nearby town, or paste the latitude and longitude (18.52, 73.85).');
+  e.code = 'NOT_FOUND';
+  throw e;
 }
 
 function lastMonthWindow() {

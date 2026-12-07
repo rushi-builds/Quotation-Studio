@@ -13,10 +13,10 @@ check('generation: GHI 5.0 kWh/m2/day x 365 x PR 0.78 = 1423.5 kWh/kWp/yr', () =
   assert.equal(g.status, 'ESTIMATE');
 });
 
-check('generation uses the 0.75 default PR when none is given', () => {
+check('generation uses the 0.828 default PR (Excel loss stack) when none is given', () => {
   const g = S.generationEstimate({ ghiKwhPerM2Day: 4.0 });
   assert.equal(g.pr, S.DEFAULT_PR);
-  assert.ok(Math.abs(g.kwhPerKwpYear - 4.0 * 365 * 0.75) < 1e-9);
+  assert.ok(Math.abs(g.kwhPerKwpYear - 4.0 * 365 * 0.828) < 1e-9);
 });
 
 check('generation is null without GHI (no invented yield)', () => {
