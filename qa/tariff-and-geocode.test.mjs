@@ -83,6 +83,43 @@ try {
 
   /* 3. Street-level text still falls through to Nominatim when Open-Meteo misses. */
   stub((url) => {
+    if (url.includes('geocoding-api.open-meteo.com')) {
+      /* Only the town alone is in the dataset, as it is in reality. */
+      if (/name=Pune(&|$)/.test(url)) {
+        return ok({ results: [{ latitude: 18.52, longitude: 73.86, name: 'Pune', country_code: 'IN', admin1: 'Maharashtra', country: 'India' }] });
+      }
+      return ok({});
+    }
+    return ok([]);
+  });
+  const bare = await resolveLocation({}, noCache, 'Kothrud Pune');
+  assert.equal(bare.lat, 18.52, 'a comma-less "area town" resolves on the town');
+  assert.match(bare.displayName, /Pune/);
+
+  /* 3b. A foreign namesake never wins over the Indian place. */
+  stub(() => ok({ results: [
+    { latitude: -9.36, longitude: 124.31, name: 'Pune', country_code: 'TL', admin1: 'Oecusse', country: 'Timor-Leste' },
+    { latitude: 18.52, longitude: 73.86, name: 'Pune', country_code: 'IN', admin1: 'Maharashtra', country: 'India' }
+  ] }));
+  const indian = await resolveLocation({}, noCache, 'Pune');
+  assert.equal(indian.lat, 18.52, 'Indian result preferred over the foreign namesake');
+
+  /* 3c. And when ONLY a foreign namesake exists ("MIDC" → Midco, California)
+     the answer is "not found", never a quotation priced on a US grid point. */
+  stub((url) => (url.includes('open-meteo')
+    ? ok({ results: [{ latitude: 34.93, longitude: -120.46, name: 'Midco', country_code: 'US', admin1: 'California', country: 'United States' }] })
+    : ok([])));
+  await assert.rejects(() => resolveLocation({}, noCache, 'Baramati MIDC'), (e) => e.code === 'NOT_FOUND');
+
+  /* 3d. …unless the dealer really did type a foreign site. */
+  stub((url) => (url.includes('open-meteo')
+    ? ok({ results: [{ latitude: 34.93, longitude: -120.46, name: 'Midco', country_code: 'US', admin1: 'California', country: 'United States' }] })
+    : ok([])));
+  const foreign = await resolveLocation({}, noCache, 'Midco, California, USA');
+  assert.equal(foreign.lat, 34.93, 'an explicitly foreign query is allowed through');
+
+  /* 4. Street-level text still falls through to Nominatim when Open-Meteo misses. */
+  stub((url) => {
     if (url.includes('nominatim.openstreetmap.org')) {
       return ok([{ lat: '17.68', lon: '74.01', display_name: 'Satara, Maharashtra, India' }]);
     }

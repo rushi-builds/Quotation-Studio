@@ -36,46 +36,75 @@ function parseCoordinates(text) {
   return isValidLatLng(lat, lng) ? { lat, lng } : null;
 }
 
-/* The same text in the forms a geocoder can actually match, best first. */
+/* The same text in the forms a geocoder can actually match, best first.
+   Dealers type "Kothrud Pune", "Sai Nagar Phaltan", "Baramati MIDC" — no
+   commas, a locality in front and often a suffix (Nagar, MIDC, Colony,
+   Vasti) behind. So the ladder keeps shortening the text from BOTH ends,
+   longest first, and always prefers a word that is long enough to be a place
+   name on its own. */
 function queryLadder(q) {
   const seen = new Set();
   const out = [];
-  const push = (s) => {
+  const push = (s, minLen) => {
     const v = normalizeQuery(s);
-    if (!v || v.length < 3) return;
+    if (!v || v.length < (minLen || 4)) return;
     const k = v.toLowerCase();
     if (seen.has(k)) return;
     seen.add(k);
     out.push(v);
   };
-  push(q);
+  push(q, 3);
   const parts = q.split(',').map((s) => s.trim()).filter(Boolean);
   if (parts.length > 1) {
     push(parts.slice(-3).join(', '));
     push(parts.slice(-2).join(', '));
     push(parts[parts.length - 1]);
   }
-  const hasState = /maharashtra|maharastra|india/i.test(q);
-  if (!hasState) {
-    push(q + ', Maharashtra, India');
-    if (parts.length > 1) push(parts.slice(-2).join(', ') + ', Maharashtra, India');
-    push(parts[parts.length - 1] + ', Maharashtra, India');
+  const words = q.replace(/,/g, ' ').split(/\s+/).filter(Boolean);
+  if (words.length > 1) {
+    /* "Baramati MIDC" → "Baramati" before "MIDC": the leading word names the
+       town, the trailing one is usually the suffix. */
+    for (let k = words.length - 1; k >= 1; k--) {
+      push(words.slice(0, k).join(' '));
+      push(words.slice(-k).join(' '));
+    }
   }
-  return out;
+  /* Finally, the state: a bare colony name is ambiguous worldwide but not in
+     Maharashtra, and this is the form providers index most reliably. */
+  if (!/maharashtra|maharastra|india/i.test(q)) {
+    const bases = out.slice(0, 4);
+    for (const b of bases) push(b + ', Maharashtra, India', 3);
+  }
+  return out.slice(0, 8);
 }
+
+/* A quotation is for a site in India. A namesake abroad — "Midco" in
+   California, "Pune" in Timor-Leste — is a wrong answer, not a match, so a
+   foreign hit is skipped unless the dealer typed a foreign country. */
+const FOREIGN_QUERY = /\b(usa|u\.s\.a|united states|uk|england|uae|dubai|abu dhabi|nepal|sri lanka|bangladesh|bhutan|oman|qatar|saudi|kuwait|singapore|malaysia|australia|canada|germany|africa|kenya|timor)\b/i;
+function foreignAllowed(q) { return FOREIGN_QUERY.test(q); }
+function isIndian(hit) {
+  const code = String(hit && hit.countryCode || '').toUpperCase();
+  return code ? code === 'IN' : true; /* no code offered: the text check below decides */
+}
+
 
 async function geocodeOpenMeteo(q) {
   const url = OPEN_METEO_GEOCODE_URL + '?name=' + encodeURIComponent(q) +
-    '&count=1&language=en&format=json';
+    '&count=5&language=en&format=json';
   const res = await fetch(url, { headers: { 'User-Agent': NOMINATIM_UA } });
   if (!res.ok) throw new Error('Open-Meteo geocoding failed (' + res.status + ')');
   const data = await res.json().catch(() => ({}));
-  const hit = (data && Array.isArray(data.results) ? data.results : [])[0];
+  const results = (data && Array.isArray(data.results) ? data.results : []);
+  /* "Pune" also exists in Timor-Leste and "Phaltan" is not unique either. An
+     Indian quote must not land on a foreign grid point, so an Indian hit wins
+     whenever the provider offers one. */
+  const hit = results.find((r) => String(r.country_code || '').toUpperCase() === 'IN') || results[0];
   if (!hit) return null;
   const lat = Number(hit.latitude), lng = Number(hit.longitude);
   if (!isValidLatLng(lat, lng)) return null;
   const label = [hit.name, hit.admin2, hit.admin1, hit.country].filter(Boolean).join(', ');
-  return { lat, lng, displayName: label || q, source: 'Open-Meteo Geocoding' };
+  return { lat, lng, displayName: label || q, source: 'Open-Meteo Geocoding', countryCode: String(hit.country_code || '').toUpperCase() };
 }
 
 async function geocodeNominatim(q) {
@@ -83,7 +112,7 @@ async function geocodeNominatim(q) {
   const waitMs = 1100 - (Date.now() - lastNominatimAt);
   if (waitMs > 0) await new Promise((r) => setTimeout(r, waitMs));
   lastNominatimAt = Date.now();
-  const url = NOMINATIM_URL + '?q=' + encodeURIComponent(q) + '&format=jsonv2&limit=1&addressdetails=0';
+  const url = NOMINATIM_URL + '?q=' + encodeURIComponent(q) + '&format=jsonv2&limit=1&addressdetails=1';
   const res = await fetch(url, { headers: { 'User-Agent': NOMINATIM_UA, 'Accept-Language': 'en' } });
   if (!res.ok) throw new Error('Nominatim geocoding failed (' + res.status + ')');
   const data = await res.json().catch(() => []);
@@ -91,7 +120,8 @@ async function geocodeNominatim(q) {
   if (!hit) return null;
   const lat = Number(hit.lat), lng = Number(hit.lon);
   if (!isValidLatLng(lat, lng)) return null;
-  return { lat, lng, displayName: String(hit.display_name || q), source: 'OpenStreetMap Nominatim' };
+  const countryCode = String((hit.address && hit.address.country_code) || '').toUpperCase();
+  return { lat, lng, displayName: String(hit.display_name || q), source: 'OpenStreetMap Nominatim', countryCode };
 }
 
 function normalizeQuery(q) {
@@ -202,14 +232,15 @@ export async function resolveLocation(env, db, query) {
      text. The first hit wins; a failed provider never throws past the ladder. */
   const attempts = queryLadder(q);
   let upstream = null;
+  const allowForeign = foreignAllowed(q);
   for (const candidate of attempts) {
     const om = await geocodeOpenMeteo(candidate).catch((err) => { upstream = err; return null; });
-    if (om) {
+    if (om && (allowForeign || isIndian(om))) {
       await geoCachePut(db, key, om.lat, om.lng, om.displayName, om.source);
       return { ...om, cached: false, matchedQuery: candidate };
     }
     const nom = await geocodeNominatim(candidate).catch((err) => { upstream = err; return null; });
-    if (nom) {
+    if (nom && (allowForeign || isIndian(nom))) {
       await geoCachePut(db, key, nom.lat, nom.lng, nom.displayName, nom.source);
       return { ...nom, cached: false, matchedQuery: candidate };
     }
