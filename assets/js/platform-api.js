@@ -47,9 +47,26 @@
   /* Session token: memory + localStorage + sessionStorage.
      Preview iframes often block cookies; some also restrict sessionStorage.
      Memory always works for the tab lifetime; localStorage survives refresh
-     on the same origin. Cookie auth still works when the browser accepts it. */
+     and browser restarts when "Keep me signed in" is enabled (the default). */
   const TOKEN_KEY = 'qs.sessionToken';
+  const KEEP_SIGNED_KEY = 'qs.keepSignedIn';
   let memoryToken = '';
+  let keepSignedInPref = true;
+  try {
+    if (localStorage.getItem(KEEP_SIGNED_KEY) === '0') keepSignedInPref = false;
+  } catch (_) {}
+  function shouldPersistToken() {
+    try {
+      const v = localStorage.getItem(KEEP_SIGNED_KEY);
+      if (v === '0') return false;
+      if (v === '1') return true;
+    } catch (_) {}
+    return keepSignedInPref;
+  }
+  function setKeepSignedIn(flag) {
+    keepSignedInPref = flag !== false;
+    try { localStorage.setItem(KEEP_SIGNED_KEY, keepSignedInPref ? '1' : '0'); } catch (_) {}
+  }
   function readToken() {
     if (memoryToken) return memoryToken;
     try {
@@ -62,23 +79,32 @@
     } catch (_) {}
     return '';
   }
-  function writeClientCookie(token) {
+  function hasStoredSession() {
+    if (readToken()) return true;
+    try {
+      if (typeof document !== 'undefined' && /\bqs_client=[^;\s]+/.test(document.cookie || '')) return true;
+    } catch (_) {}
+    return false;
+  }
+  function writeClientCookie(token, persist) {
     try {
       /* Non-HttpOnly cookie the JS can set inside the preview frame.
          Secure+SameSite=None helps when the frame is HTTPS. */
       const secure = (typeof location !== 'undefined' && location.protocol === 'https:') ? '; Secure' : '';
       if (token) {
+        const maxAge = persist === false ? '' : '; Max-Age=2592000';
         document.cookie = 'qs_client=' + encodeURIComponent(token) +
-          '; Path=/; SameSite=' + (secure ? 'None' : 'Lax') + secure + '; Max-Age=2592000';
+          '; Path=/; SameSite=' + (secure ? 'None' : 'Lax') + secure + maxAge;
       } else {
         document.cookie = 'qs_client=; Path=/; SameSite=' + (secure ? 'None' : 'Lax') + secure + '; Max-Age=0';
       }
     } catch (_) {}
   }
-  function writeToken(token) {
+  function writeToken(token, persistOpt) {
     memoryToken = token ? String(token) : '';
+    const persist = typeof persistOpt === 'boolean' ? persistOpt : shouldPersistToken();
     try {
-      if (memoryToken) localStorage.setItem(TOKEN_KEY, memoryToken);
+      if (memoryToken && persist) localStorage.setItem(TOKEN_KEY, memoryToken);
       else localStorage.removeItem(TOKEN_KEY);
     } catch (_) {}
     try {
@@ -86,7 +112,7 @@
       else sessionStorage.removeItem(TOKEN_KEY);
     } catch (_) {}
     bootWarmGets.clear();
-    writeClientCookie(memoryToken);
+    writeClientCookie(memoryToken, persist);
   }
   function clearToken() { writeToken(''); }
 
@@ -335,10 +361,12 @@
       return mutate('team', () => request('POST', '/api/auth/register', body));
     },
     login(email, password, remember) {
-      /* remember === true ticks "Remember me": a 30-day cookie and session row.
-         Left off (the default) the server hands back a session cookie with no
-         Max-Age, so the browser drops it when it closes. */
-      return request('POST', '/api/auth/login', { email, password, remember: !!remember });
+      /* remember === true ("Keep me signed in", checked by default on the login
+         screen) issues a 30-day persistent cookie + sliding server session.
+         Explicitly unchecking it keeps the session browser-tab-scoped. */
+      const keep = !!remember;
+      setKeepSignedIn(keep);
+      return request('POST', '/api/auth/login', { email, password, remember: keep });
     },
     async logout() {
       try { return await request('POST', '/api/auth/logout', {}); }
@@ -820,9 +848,13 @@
     startSocial(provider, link = false, currentPassword = '') { return request('POST', '/api/auth/oauth/' + encodeURIComponent(provider) + '/start', {link, currentPassword}); },
     phoneVerify(idToken) { return request('POST', '/api/auth/phone/verify', {idToken}); },
     /** Persist a session token returned by login/register/reset. */
-    setSessionToken(token) {
-      if (token) writeToken(token);
+    setSessionToken(token, persistOpt) {
+      if (typeof persistOpt === 'boolean') setKeepSignedIn(persistOpt);
+      if (token) writeToken(token, persistOpt);
     },
+    setKeepSignedIn,
+    hasStoredSession,
+    getStoredToken: readToken,
     clearSession() { clearToken(); },
     /** Current session user or null (never throws for 401). */
     async currentUser() {

@@ -4162,17 +4162,32 @@ async function requireUser(request, db, env) {
     } catch (_) {}
   }
   const nowMs = Date.now();
+  const expMs = session.expires_at ? Date.parse(session.expires_at) : 0;
+  const createdMs = session.created_at ? Date.parse(session.created_at) : 0;
+  const isPersistent = expMs > 0 && createdMs > 0 && (expMs - createdMs) > (SESSION_HOURS_SHORT + 2) * 3600 * 1000;
+  const needsRenew = isPersistent && (expMs - nowMs) < (SESSION_DAYS - 1) * 864e5;
   const prevSeen = session.last_seen ? Date.parse(session.last_seen) : 0;
-  if (!prevSeen || (nowMs - prevSeen) > 120000) {
+  if (!prevSeen || (nowMs - prevSeen) > 120000 || needsRenew) {
     const stamp = nowISO();
+    const nextExp = needsRenew ? new Date(nowMs + SESSION_DAYS * 864e5).toISOString() : session.expires_at;
     const dev = session.device || parseDeviceSummary(request.headers.get('User-Agent'));
     const ip = session.ip || clientIp(request);
     try {
-      await run(db, 'UPDATE sessions SET last_seen = ?, device = ?, ip = ? WHERE token = ?', stamp, dev, ip, token);
+      await run(db, 'UPDATE sessions SET last_seen = ?, expires_at = ?, device = ?, ip = ? WHERE token = ?', stamp, nextExp, dev, ip, token);
       await run(db, 'UPDATE users SET last_seen = ? WHERE id = ?', stamp, user.id);
       user.last_seen = stamp;
-    } catch (_) {}
+      session.expires_at = nextExp;
+    } catch (_) {
+      if (needsRenew) {
+        try {
+          await run(db, 'UPDATE sessions SET expires_at = ? WHERE token = ?', nextExp, token);
+          session.expires_at = nextExp;
+        } catch (_) {}
+      }
+    }
   }
+  Object.defineProperty(user, '_sessionPersistent', { value: isPersistent, enumerable: false, configurable: true, writable: true });
+  Object.defineProperty(user, '_sessionToken', { value: token, enumerable: false, configurable: true, writable: true });
   return user;
 }
 /* On every authenticated request: ensure ADMIN_EMAIL account has 'admin' role.
@@ -5510,6 +5525,7 @@ async function handleApi(request, env, url, ctx) {
       const arsRules = await loadArsRules(db);
       const loginPerms = resolveArsPermissions(user, arsRules, env).effective;
       const loginIsField = request.headers.get('X-KTM-Surface') === 'field' || url.searchParams.get('surface') === 'field';
+      const effectiveRemember = remember || (loginIsField && body.remember === undefined);
       if (!isAdminEmail(user, env) && roleRank(permissionRole(user, env)) < roleRank('owner')) {
         if (loginIsField && loginPerms.fieldAppLogin === false) {
           return json({ error: 'Field App sign-in is disabled for your account by your administrator.', code: 'FIELD_APP_DISABLED' }, 403);
@@ -5518,13 +5534,13 @@ async function handleApi(request, env, url, ctx) {
           return json({ error: 'Portal sign-in for your account is currently paused by your administrator.', code: 'LOGIN_PAUSED' }, 403);
         }
       }
-      const ttlMs = remember ? SESSION_DAYS * 864e5 : SESSION_HOURS_SHORT * 3600 * 1000;
+      const ttlMs = effectiveRemember ? SESSION_DAYS * 864e5 : SESSION_HOURS_SHORT * 3600 * 1000;
       const sess = await createSession(db, user, ttlMs, request);
-      await logActivity(db, request, user, 'auth.login', 'session', '', user.name, remember ? 'Signed in (remember me)' : 'Signed in');
+      await logActivity(db, request, user, 'auth.login', 'session', '', user.name, effectiveRemember ? 'Signed in (keep signed in)' : 'Signed in');
       return json(
         { user: publicUser(user, env, arsRules), token: sess.token, expiresAt: sess.expiresAt },
         200,
-        authHeaders(sess.token, request, remember)
+        authHeaders(sess.token, request, effectiveRemember)
       );
     }
 
@@ -5546,7 +5562,10 @@ async function handleApi(request, env, url, ctx) {
       const user = await requireUser(request, db, env);
       if (!user) return json({ error: 'Not signed in' }, 401);
       const arsRules = await loadArsRules(db);
-      return json({ user: publicUser(user, env, arsRules) });
+      const extraHeaders = user._sessionPersistent && user._sessionToken
+        ? authHeaders(user._sessionToken, request, true)
+        : undefined;
+      return json({ user: publicUser(user, env, arsRules) }, 200, extraHeaders);
     }
 
     if (parts[0] === 'avatar' && parts[1] && parts.length === 2 && method === 'GET') {
