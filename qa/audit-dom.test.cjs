@@ -218,23 +218,27 @@ async function loadPage(base, pagePath, { cookie = '', preset = null } = {}) {
       t('sign-in submit button present', !!window.document.querySelector('#f-in button.cta2'));
       t('create-account link present', !!window.document.querySelector('#f-in [data-go="up"]'));
       t('forgot-password control present', !!window.document.getElementById('forgotPassword'));
-      /* "Remember me" (owner request, 2026-10-10) sits LEFT of Forgot password
-         on one row, UNCHECKED by default so a sign-in is browser-session-only
-         unless the user asks to be remembered. */
+      /* "Keep me signed in" (owner request, 2026-11-30) sits LEFT of Forgot
+         password on one row, CHECKED by default so signing in persists across
+         browser restarts without forcing daily re-logins. */
       const reco = window.document.querySelector('#f-in .reco');
-      t('remember-me row present', !!reco, reco ? '' : 'no .reco row');
+      t('keep-signed-in row present', !!reco, reco ? '' : 'no .reco row');
       const remember = window.document.getElementById('rememberMe');
-      t('remember-me checkbox present and UNCHECKED by default',
-        !!remember && remember.type === 'checkbox' && !remember.checked,
+      const rememberLabel = window.document.querySelector('label[for="rememberMe"]');
+      t('keep-signed-in label copy is concise ("Keep me signed in")',
+        !!rememberLabel && rememberLabel.textContent.trim() === 'Keep me signed in',
+        rememberLabel ? rememberLabel.textContent.trim() : 'missing');
+      t('keep-signed-in checkbox present and CHECKED by default',
+        !!remember && remember.type === 'checkbox' && remember.checked === true,
         remember ? 'type=' + remember.type + ' checked=' + remember.checked : 'missing');
-      t('remember-me and Forgot password share one row',
+      t('keep-signed-in and Forgot password share one row',
         !!reco && !!reco.querySelector('#rememberMe') && !!reco.querySelector('#forgotPassword'));
       /* Flex row reads left-to-right, so DOM order IS visual order here —
          measurable in any environment, unlike layout rects under jsdom. */
-      t('remember-me is to the LEFT of Forgot password',
+      t('keep-signed-in is to the LEFT of Forgot password',
         !!reco &&
         reco.innerHTML.indexOf('rememberMe') < reco.innerHTML.indexOf('id="forgotPassword"'));
-      t('remember-me is opted IN to the form (name="remember")',
+      t('keep-signed-in is opted IN to the form (name="remember")',
         !!remember && remember.getAttribute('name') === 'remember');
       window.close();
     }
@@ -263,6 +267,8 @@ async function loadPage(base, pagePath, { cookie = '', preset = null } = {}) {
       t('password sign-in succeeds end-to-end',
         /Signed in\. Opening your workspace/i.test(toast.textContent),
         toast.textContent.slice(0, 120));
+      t('default sign-in persists session token in localStorage',
+        !!window.localStorage.getItem('qs.sessionToken') && window.localStorage.getItem('qs.keepSignedIn') === '1');
       t('no page script errors during sign-in', errors.length === 0, errors.join(' | '));
       window.close();
     }

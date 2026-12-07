@@ -549,6 +549,41 @@ for (const [name, entry] of ENTRIES) {
       /^NODE · 0x01 · v2\.0\.2 · [0-9a-f]{7}$/.test(h2.release.label),
       JSON.stringify(h2.release));
   }
+
+  /* 10. Persistent "Keep me signed in" sessions slide forward 30 days & Field surface defaults to persistent. */
+  {
+    const db = freshDb();
+    await signupOwner(entry, db, 'stay@example.com');
+    // Field surface without explicit remember defaults to 30-day persistent session
+    const fieldRes = await entry.default.fetch(
+      new Request('https://studio.test/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-KTM-Surface': 'field', 'CF-Connecting-IP': '10.9.9.10' },
+        body: JSON.stringify({ email: 'stay@example.com', password: 'Audit-pass-9' })
+      }),
+      { DB: db, APP_URL: 'https://studio.test' },
+      {}
+    );
+    const fieldJson = await fieldRes.json();
+    const fieldDays = (Date.parse(fieldJson.expiresAt) - Date.now()) / 864e5;
+    t(`[${name}] Field App login defaults to 30-day persistent session`,
+      fieldRes.status === 200 && fieldDays > 29 && /Max-Age=2592000/.test(fieldRes.headers.get('Set-Cookie') || ''));
+
+    // Age session to 5 days left -> /api/auth/me slides expires_at back out to ~30 days and refreshes Set-Cookie
+    const oldCreated = new Date(Date.now() - 25 * 864e5).toISOString();
+    const nearExpiry = new Date(Date.now() + 5 * 864e5).toISOString();
+    await db.prepare('UPDATE sessions SET created_at = ?, expires_at = ? WHERE token = ?')
+      .bind(oldCreated, nearExpiry, fieldJson.token).run();
+
+    const meRes = await call(entry, db, 'GET', '/api/auth/me', {
+      headers: { Authorization: `Bearer ${fieldJson.token}` }
+    });
+    const renewedRow = await db.prepare('SELECT expires_at FROM sessions WHERE token = ?').bind(fieldJson.token).first();
+    const renewedDays = (Date.parse(renewedRow.expires_at) - Date.now()) / 864e5;
+    t(`[${name}] GET /api/auth/me slides persistent session back to ~30 days & refreshes cookie`,
+      meRes.status === 200 && renewedDays > 29 && /Max-Age=2592000/.test(meRes.headers.get('Set-Cookie') || ''),
+      `days=${renewedDays.toFixed(2)}`);
+  }
 }
 
 console.log(`\n${pass} passed, 0 failed`);

@@ -3653,16 +3653,23 @@ function requireUser(req, db) {
     if (resolveArsPermissions(user, loadArsRules(db)).effective.login === false) return null;
   }
   const nowMs = Date.now();
+  const expMs = session.expires_at ? Date.parse(session.expires_at) : 0;
+  const createdMs = session.created_at ? Date.parse(session.created_at) : 0;
+  const isPersistent = expMs > 0 && createdMs > 0 && (expMs - createdMs) > (SESSION_HOURS_SHORT + 2) * 3600 * 1000;
+  const needsRenew = isPersistent && (expMs - nowMs) < (SESSION_DAYS - 1) * 864e5;
   const prevSeen = session.last_seen ? Date.parse(session.last_seen) : 0;
-  if (!prevSeen || (nowMs - prevSeen) > 120000) {
+  if (!prevSeen || (nowMs - prevSeen) > 120000 || needsRenew) {
     const stamp = nowISO();
     session.last_seen = stamp;
+    if (needsRenew) session.expires_at = new Date(nowMs + SESSION_DAYS * 864e5).toISOString();
     session.device = session.device || parseDeviceSummary(req && req.headers && req.headers['user-agent']);
     session.ip = session.ip || clientIp(req);
     user.last_seen = stamp;
     dirty = true;
   }
   if (dirty) saveDb(db);
+  Object.defineProperty(user, '_sessionPersistent', { value: isPersistent, enumerable: false, configurable: true, writable: true });
+  Object.defineProperty(user, '_sessionToken', { value: token, enumerable: false, configurable: true, writable: true });
   return user;
 }
 function createSession(db, user, ttlMs, req) {
@@ -4010,6 +4017,7 @@ async function handleApi(req, res, url) {
       const arsRules = loadArsRules(db);
       const loginPerms = resolveArsPermissions(user, arsRules).effective;
       const loginIsField = String(req.headers['x-ktm-surface'] || '').toLowerCase() === 'field' || url.searchParams.get('surface') === 'field';
+      const effectiveRemember = remember || (loginIsField && body.remember === undefined);
       if (!isAdminEmail(user) && roleRank(permissionRole(user)) < roleRank('owner')) {
         if (loginIsField && loginPerms.fieldAppLogin === false) {
           return sendJson(res, 403, { error: 'Field App sign-in is disabled for your account by your administrator.', code: 'FIELD_APP_DISABLED' });
@@ -4018,11 +4026,11 @@ async function handleApi(req, res, url) {
           return sendJson(res, 403, { error: 'Portal sign-in for your account is currently paused by your administrator.', code: 'LOGIN_PAUSED' });
         }
       }
-      const ttlMs = remember ? SESSION_DAYS * 864e5 : SESSION_HOURS_SHORT * 3600 * 1000;
+      const ttlMs = effectiveRemember ? SESSION_DAYS * 864e5 : SESSION_HOURS_SHORT * 3600 * 1000;
       const sess = createSession(db, user, ttlMs, req);
-      logActivity(db, req, user, 'auth.login', 'session', '', user.name, remember ? 'Signed in (remember me)' : 'Signed in');
+      logActivity(db, req, user, 'auth.login', 'session', '', user.name, effectiveRemember ? 'Signed in (keep signed in)' : 'Signed in');
       saveDb(db);
-      return sendJson(res, 200, { user: publicUser(user, arsRules), token: sess.token, expiresAt: sess.expiresAt }, authSuccessHeaders(sess.token, req, remember));
+      return sendJson(res, 200, { user: publicUser(user, arsRules), token: sess.token, expiresAt: sess.expiresAt }, authSuccessHeaders(sess.token, req, effectiveRemember));
     }
 
     if (parts[0] === 'auth' && parts[1] === 'logout' && method === 'POST') {
@@ -4044,7 +4052,10 @@ async function handleApi(req, res, url) {
       const user = requireUser(req, db);
       if (!user) return sendJson(res, 401, { error: 'Not signed in' });
       const arsRules = loadArsRules(db);
-      return sendJson(res, 200, { user: publicUser(user, arsRules) });
+      const extraHeaders = user._sessionPersistent && user._sessionToken
+        ? authSuccessHeaders(user._sessionToken, req, true)
+        : undefined;
+      return sendJson(res, 200, { user: publicUser(user, arsRules) }, extraHeaders);
     }
 
     if (parts[0] === 'avatar' && parts[1] && parts.length === 2 && method === 'GET') {

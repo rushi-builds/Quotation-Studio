@@ -4454,7 +4454,13 @@
             return;
           }
         }
-        throw meErr;
+        const isTransient = meErr && (!meErr.status || meErr.status >= 500 || meErr.code === 'NETWORK' || meErr.code === 'TIMEOUT');
+        if (isTransient && api && typeof api.hasStoredSession === 'function' && api.hasStoredSession()) {
+          await new Promise((r) => setTimeout(r, 600));
+          user = await api.currentUser();
+        } else {
+          throw meErr;
+        }
       }
       if (user) {
         showApp();
