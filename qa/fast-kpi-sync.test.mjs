@@ -364,6 +364,18 @@ await test('Quotation See Summary modal renders real customer, location, kWp, mo
   assert.ok(modalText.includes('₹46.50'), 'Summary shows quoted ₹/Wp rate');
   assert.ok(modalText.includes('25,31,925'), 'Summary shows total Solar EPC incl. GST');
 
+  // Verify 3-dots menu structure & stacked KPI CSS contract
+  const dashCss = fs.readFileSync(path.join(ROOT, 'assets/css/dashboard.css'), 'utf8');
+  assert.match(dashCss, /\.quote-kpi-bottom\s*\{[^}]*flex-direction:\s*column/, 'All 5 quotation KPI cards stack subtitle pill underneath count');
+  const menuEl = w.document.querySelector('#propTableBody details.row-menu .row-menu-list');
+  assert.ok(menuEl, 'Quotation row renders 3-dots .row-menu-list');
+  const menuButtons = [...menuEl.querySelectorAll('button[data-act]')].map((b) => b.getAttribute('data-act'));
+  assert.equal(menuButtons[0], 'dl', 'Download quotation is at the top of 3-dots menu');
+  assert.equal(menuButtons[menuButtons.length - 1], 'del', 'Delete quotation is at the bottom of 3-dots menu');
+  assert.ok(!menuButtons.includes('pub'), 'Manage versions & links clutter is removed from 3-dots menu');
+  const statusSel = menuEl.querySelector('select.row-status-select[data-row-status-id="p_real"]');
+  assert.ok(statusSel && statusSel.value === 'sent', '3-dots menu includes inline quotation status selector synced to current status');
+
   dom.window.close();
 });
 

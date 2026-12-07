@@ -450,6 +450,35 @@ for (const [name, entry] of ENTRIES) {
     t(`[${name}] copy_link returns the customer URL as copyText`,
       copyLink.status === 201 && copyLink.json.launch.copyText === copyLink.json.launch.portalUrl &&
       copyLink.json.send.messageBody.includes(copyLink.json.launch.portalUrl), copyLink.status);
+
+    /* Direct publish endpoint returns branded customer link with zero sequential ref numbers */
+    const seqProp = await asJson(await call(entry, db, 'POST', '/api/proposals', {
+      headers: auth,
+      body: { form: { custName: 'Rajesh Sharma', capacity: '10', propRef: 'KTM/2026-27/064' }, status: 'draft' }
+    }));
+    const seqId = seqProp.json.proposal.id;
+    const pub = await asJson(await call(entry, db, 'POST', `/api/proposals/${seqId}/publish`, {
+      headers: auth,
+      body: { label: 'Customer link', expiresInDays: 30, note: 'Dashboard publish' }
+    }));
+    const pubTok = pub.json && pub.json.access && pub.json.access.token;
+    t(`[${name}] publish returns version + branded access token + portalUrl`,
+      pub.status === 201 && pub.json.version && pubTok &&
+      pubTok.startsWith('rajesh-sharma-') && !pubTok.includes('064') && !pubTok.includes('2026') &&
+      /^[a-z\d_-]{32,128}$/i.test(pubTok) &&
+      pub.json.portalUrl === 'https://studio.test/portal.html?t=' + encodeURIComponent(pubTok) &&
+      pub.json.access.portalPath === '/portal.html?t=' + encodeURIComponent(pubTok),
+      `${pub.status} ${JSON.stringify(pub.json)}`);
+    const guessedOpen = await asJson(await call(entry, db, 'GET', `/api/portal/proposal?t=rajesh-sharma-65`));
+    t(`[${name}] sequential or tweaked customer link cannot open another quotation`, guessedOpen.status === 404, guessedOpen.status);
+    const realOpen = await asJson(await call(entry, db, 'GET', `/api/portal/proposal?t=${encodeURIComponent(pubTok)}`));
+    t(`[${name}] published branded customer link opens its frozen proposal`, realOpen.status === 200 && realOpen.json.snapshot.customerName === 'Rajesh Sharma', realOpen.status);
+    const shortRes = await call(entry, db, 'GET', `/q/${encodeURIComponent(pubTok)}`);
+    t(`[${name}] /q/<token> redirects to /portal.html?t=<token> with no-referrer`,
+      shortRes.status === 302 &&
+      (shortRes.headers.get('Location') || '').endsWith('/portal.html?t=' + encodeURIComponent(pubTok)) &&
+      (shortRes.headers.get('Referrer-Policy') || '').toLowerCase() === 'no-referrer',
+      shortRes.status);
   }
 
   /* 8. Gallery: declared oversize is rejected before buffering. */

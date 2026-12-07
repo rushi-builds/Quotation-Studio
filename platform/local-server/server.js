@@ -787,8 +787,26 @@ function logActivity(db, req, actor, action, targetType, targetId, targetName, d
   touchSyncState(db, 'activity');
 }
 
-function newAccessTokenRaw() {
-  return crypto.randomBytes(32).toString('base64url');
+function proposalPortalSlug(row) {
+  let form = {};
+  if (row && typeof row.form_json === 'string' && row.form_json) {
+    try { form = JSON.parse(row.form_json); } catch (_) {}
+  } else if (row && row.form && typeof row.form === 'object') {
+    form = row.form;
+  }
+  const primary = String((row && row.customer_name) || form.custName || '').trim();
+  const fallbackTitle = String((row && row.title) || '')
+    .replace(/\bproposal\b\s*#?\s*\S*/ig, '')
+    .replace(/\bquotation\b\s*#?\s*\S*/ig, '')
+    .trim();
+  const source = primary || fallbackTitle;
+  const words = (source.toLowerCase().match(/[a-z]+/g) || []).filter((w) => w !== 'copy');
+  let slug = words.join('-').slice(0, 36).replace(/^-+|-+$/g, '');
+  if (slug.length < 3) slug = 'solar-proposal';
+  return slug;
+}
+function newAccessTokenRaw(row) {
+  return proposalPortalSlug(row) + '-' + crypto.randomBytes(20).toString('hex');
 }
 function publicVersion(v) {
   return {
@@ -3121,17 +3139,23 @@ function syncLocalProposalStatusToCrm(db, proposalRow, actor) {
   const pStatus = String(proposalRow.status || '').toLowerCase();
   let targetStage = '';
   if (pStatus === 'accepted') targetStage = 'Won';
-  else if (pStatus === 'rejected') targetStage = 'Lost';
+  else if (pStatus === 'rejected' || pStatus === 'expired') targetStage = 'Lost';
+  else if (pStatus === 'archived') targetStage = 'Lost';
   else if (pStatus === 'negotiation') targetStage = 'Negotiation';
   else if (pStatus === 'sent' || pStatus === 'viewed' || pStatus === 'ready') targetStage = 'Quoted';
+  else if (pStatus === 'draft' || pStatus === 'internal_review') targetStage = 'DraftReset';
   const quotedVal = proposalQuotedValue(proposalRow);
   const capKw = Number(proposalRow.capacity) || 0;
   const stamp = nowISO();
   let changed = false;
   for (const lead of linked) {
     let nextStage = lead.stage;
-    if (targetStage && targetStage !== lead.stage) {
-      if (!(lead.stage === 'Won' && targetStage === 'Quoted')) {
+    if (targetStage === 'DraftReset') {
+      if (lead.stage === 'Won' || lead.stage === 'Lost') nextStage = 'Quoted';
+    } else if (pStatus === 'archived' && lead.stage === 'Won') {
+      nextStage = 'Won';
+    } else if (targetStage && targetStage !== lead.stage) {
+      if (!(lead.stage === 'Won' && pStatus === 'ready')) {
         nextStage = targetStage;
       }
     }
@@ -6751,11 +6775,14 @@ async function handleApi(req, res, url) {
       }
       const prevStatus = row.status;
       const meta = metaFromBody(body, row);
+      const stampNow = nowISO();
       if (body.status) row.status = body.status;
       if (body.customerId !== undefined) row.customer_id = body.customerId;
       if (body.localId !== undefined) row.local_id = body.localId;
       if (body.sentAt !== undefined) row.sent_at = body.sentAt;
+      else if (!row.sent_at && ['sent', 'viewed', 'negotiation', 'accepted'].includes(row.status)) row.sent_at = stampNow;
       if (body.acceptedAt !== undefined) row.accepted_at = body.acceptedAt;
+      else if (!row.accepted_at && row.status === 'accepted') row.accepted_at = stampNow;
       if (body.prevId !== undefined) row.prev_id = body.prevId;
       row.ref = meta.ref;
       row.title = meta.title;
@@ -6862,7 +6889,7 @@ async function handleApi(req, res, url) {
       };
       db.versions.push(version);
 
-      const rawToken = newAccessTokenRaw();
+      const rawToken = newAccessTokenRaw(row);
       const expiresAt = parseExpiryDays(body);
       const tokenRow = {
         id: uid('tok'),
@@ -6880,10 +6907,11 @@ async function handleApi(req, res, url) {
       };
       db.tokens.push(tokenRow);
 
-      if (row.status === 'draft' || row.status === 'ready' || row.status === 'internal_review') {
-        row.status = 'sent';
-        if (!row.sent_at) row.sent_at = nowISO();
+      if (row.status === 'draft' || row.status === 'internal_review') {
+        row.status = 'ready';
+        row.revision = proposalRevision(row) + 1;
         row.updated_at = nowISO();
+        syncLocalProposalStatusToCrm(db, row, user);
       }
       recordEvent(db, {
         token_id: tokenRow.id,
@@ -6893,12 +6921,17 @@ async function handleApi(req, res, url) {
         event_type: 'version_published',
         meta: { snapshotSha256: version.snapshot_sha256 }
       });
+      const pubHost = req.headers.host || ('localhost:' + PORT);
+      const pubProto = (req.headers['x-forwarded-proto'] || 'http').split(',')[0].trim() || 'http';
+      const portalUrl = pubProto + '://' + pubHost + '/portal.html?t=' + encodeURIComponent(rawToken);
       logActivity(db, req, user, 'proposal.published', 'proposal', row.id, row.title || row.ref, 'v' + version.version_label);
       touchSyncState(db, 'proposals');
       saveDb(db);
       return sendJson(res, 201, {
         version: publicVersion(version),
         access: publicToken(tokenRow, rawToken),
+        portalUrl,
+        rawToken,
         message: 'Published an immutable customer version. Editing the draft will not change this link.'
       });
     }
@@ -6946,7 +6979,7 @@ async function handleApi(req, res, url) {
           error: 'Publish a version first, then create additional customer links.'
         });
       }
-      const rawToken = newAccessTokenRaw();
+      const rawToken = newAccessTokenRaw(row);
       const tokenRow = {
         id: uid('tok'),
         token_hash: hashToken(rawToken),
@@ -6962,12 +6995,18 @@ async function handleApi(req, res, url) {
         open_count: 0
       };
       db.tokens.push(tokenRow);
+      const linkHost = req.headers.host || ('localhost:' + PORT);
+      const linkProto = (req.headers['x-forwarded-proto'] || 'http').split(',')[0].trim() || 'http';
+      const portalUrl = linkProto + '://' + linkHost + '/portal.html?t=' + encodeURIComponent(rawToken);
       logActivity(db, req, user, 'link.created', 'proposal', row.id, row.title || row.ref, tokenRow.label || 'Customer link');
       touchSyncState(db, 'proposals');
       saveDb(db);
       return sendJson(res, 201, {
         version: publicVersion(version),
-        access: publicToken(tokenRow, rawToken)
+        access: publicToken(tokenRow, rawToken),
+        link: publicToken(tokenRow, rawToken),
+        portalUrl,
+        rawToken
       });
     }
 
@@ -7126,7 +7165,7 @@ async function handleApi(req, res, url) {
         });
       }
 
-      const rawToken = newAccessTokenRaw();
+      const rawToken = newAccessTokenRaw(row);
       const tokenRow = {
         id: uid('tok'),
         token_hash: hashToken(rawToken),
@@ -7243,6 +7282,7 @@ async function handleApi(req, res, url) {
           if (!proposal.sent_at) proposal.sent_at = nowISO();
           proposal.updated_at = nowISO();
           proposal.revision = proposalRevision(proposal) + 1;
+          syncLocalProposalStatusToCrm(db, proposal, user);
         }
       }
       if (next === 'submitted_to_provider' && !sendRow.submitted_at) sendRow.submitted_at = nowISO();
@@ -9500,6 +9540,21 @@ const server = http.createServer(async (req, res) => {
     const apiUrl = new URL(url.toString());
     apiUrl.pathname = '/api' + url.pathname;
     return handleApi(req, res, apiUrl);
+  }
+  if ((url.pathname.startsWith('/q/') || url.pathname.startsWith('/proposal/')) && (req.method === 'GET' || req.method === 'HEAD')) {
+    const prefixLen = url.pathname.startsWith('/proposal/') ? 10 : 3;
+    let rawTok = '';
+    try { rawTok = decodeURIComponent(url.pathname.slice(prefixLen)).replace(/\/+$/, ''); } catch (_) { rawTok = ''; }
+    if (/^[a-z0-9_-]{20,128}$/i.test(rawTok)) {
+      res.writeHead(302, {
+        Location: '/portal.html?t=' + encodeURIComponent(rawTok),
+        'Referrer-Policy': 'no-referrer',
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff'
+      });
+      res.end();
+      return;
+    }
   }
   /* Per-project share card - parity with the Worker's /p/<id>. Social scrapers
      read the Open Graph tags; a browser follows the meta refresh into the
