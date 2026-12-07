@@ -267,6 +267,54 @@
     renderTariff();
   }
 
+  /* Update both auto fields atomically before firing bubbling input events so
+     downstream render/briefing listeners never observe a half-updated state. */
+  function syncCapacityOrType() {
+    var rateField = $('costPerWp');
+    var tariffField = $('tariff');
+    var rateChanged = false;
+    var tariffChanged = false;
+
+    if (rateField && modeOf() === 'auto') {
+      var rate = autoRate();
+      if (rate !== null) {
+        var nextRate = (Math.round(rate * 100) / 100).toFixed(2);
+        if (rateField.value !== nextRate) {
+          rateField.value = nextRate;
+          rateChanged = true;
+        } else {
+          rateField.value = nextRate;
+          rateChanged = true;
+        }
+      }
+    }
+    if (tariffField && tariffModeOf() === 'auto') {
+      var tariff = autoTariff();
+      if (tariff !== null) {
+        var nextTariff = formatTariff(tariff);
+        if (tariffField.value !== nextTariff) {
+          tariffField.value = nextTariff;
+          tariffChanged = true;
+        }
+      }
+    }
+
+    if (rateField) render();
+    if (tariffField) renderTariff();
+    syncTotal(true);
+
+    if (rateChanged) {
+      writing = true;
+      rateField.dispatchEvent(new root.Event('input', { bubbles: true }));
+      writing = false;
+    }
+    if (tariffChanged) {
+      writingTariff = true;
+      tariffField.dispatchEvent(new root.Event('input', { bubbles: true }));
+      writingTariff = false;
+    }
+  }
+
   /** Called by StateStore.applyForm after a proposal loads or the form resets.
       Repaints only: loading or resetting a proposal must never rewrite its
       price. The band writes to the field on an explicit capacity/type edit or
@@ -278,14 +326,14 @@
     var tariffField = $('tariff');
     if (!field && !tariffField) return;
 
-    if (field) {
-      ['capacity', 'customerType'].forEach(function (id) {
-        var el = $(id);
-        if (!el) return;
-        el.addEventListener('input', sync);
-        el.addEventListener('change', sync);
-      });
+    ['capacity', 'customerType'].forEach(function (id) {
+      var el = $(id);
+      if (!el) return;
+      el.addEventListener('input', syncCapacityOrType);
+      el.addEventListener('change', syncCapacityOrType);
+    });
 
+    if (field) {
       /* Typing a rate takes the field out of auto for this proposal. */
       field.addEventListener('input', function () {
         if (writing) return;
@@ -332,13 +380,6 @@
     }
 
     if (tariffField) {
-      ['capacity', 'customerType'].forEach(function (id) {
-        var el = $(id);
-        if (!el) return;
-        el.addEventListener('input', syncTariff);
-        el.addEventListener('change', syncTariff);
-      });
-
       /* Typing a tariff takes the field out of auto for this proposal. */
       tariffField.addEventListener('input', function () {
         if (writingTariff) return;
