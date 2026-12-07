@@ -80,7 +80,10 @@
     const amcTotalSites = Number((amcSum && (amcSum.totalSites ?? amcSum.total)) || amcList.length || 0);
     const amcActiveSites = Number((amcSum && (amcSum.activeAmc ?? amcSum.active)) || amcList.filter((s) => s.amcStatus === 'Active' || s.status === 'active').length || 0);
     const amcOverdueVisits = Number((amcSum && amcSum.overdueVisits) || 0);
-    const amcOpenVisits = Math.max(Number((amcSum && amcSum.openTasks) || 0), Number((amcSum && amcSum.serviceDueThisMonth) || 0));
+    const amcOpenTasksCount = amcSum && amcSum.openTasks != null
+      ? Number(amcSum.openTasks)
+      : (Number((amcSum && amcSum.tasksScheduled) || 0) + Number((amcSum && amcSum.tasksInProgress) || 0) + Number((amcSum && amcSum.tasksHold) || 0));
+    const amcOpenVisits = Math.max(amcOpenTasksCount, Number((amcSum && amcSum.serviceDueThisMonth) || 0));
     const amcFleetKw = amcList.reduce((sum, s) => {
       const n = parseFloat(String(s.capacityKw || s.capacity || '').replace(/[^\d.]/g, ''));
       return sum + (Number.isFinite(n) ? n : 0);
@@ -167,7 +170,7 @@
     const prow = (n, t, s, act, c) => '<button type="button" class="prow" ' + act + '><b class="pn ' + c + '">' + n + '</b><span><strong>' + t + '</strong><i>' + s + '</i></span><u>›</u></button>';
     const prio =
       prow(failures.has('tasks') ? '—' : overdue.length, 'Overdue sales follow-ups', 'Customer calls & reminders past due time', go('tasks', 'overdue'), 'r') +
-      prow(amcOverdueVisits || amcOpenVisits, amcOverdueVisits > 0 ? 'Overdue AMC site visits' : 'Scheduled AMC cleaning & visits', amcOverdueVisits > 0 ? 'Plant O&M visits needing immediate dispatch' : 'Upcoming preventive cleaning & inverter checks', go('go', 'amc'), amcOverdueVisits > 0 ? 'r' : 'a') +
+      prow(amcOverdueVisits || amcOpenVisits, amcOverdueVisits > 0 ? 'Overdue AMC site visits' : 'Scheduled AMC cleaning & visits', amcOverdueVisits > 0 ? 'Plant O&M visits needing immediate dispatch' : 'Upcoming preventive cleaning & inverter checks', amcOverdueVisits > 0 ? 'data-amc-overdue="1"' : go('go', 'amc'), amcOverdueVisits > 0 ? 'r' : 'a') +
       prow(waiting.length, 'Proposals with customers', 'Sent, viewed or in active negotiation', go('status', 'waiting'), 'v') +
       prow(failures.has('notes') ? '—' : unread, 'Unread system & portal alerts', failures.has('notes') ? 'Unable to load' : 'Access requests, portal opens & team updates', go('go', 'activity'), 'b');
 
@@ -270,6 +273,7 @@
     if (done) { e.stopPropagation(); done.disabled = true; try { await api.updateTask(done.getAttribute('data-done'), { status: 'done' }); D.toast('Follow-up completed', 'ok'); await D.refresh(); } catch (err) { D.toast(err.message || 'Could not complete task', 'err'); done.disabled = false; } return; }
     const t = e.target.closest('#homeBody [data-open],#bellDrop [data-open]'); if (t) { D.open(t.getAttribute('data-open')); return; }
     const s = e.target.closest('#homeBody [data-status]'); if (s) { D.filterStatus(s.getAttribute('data-status')); return; }
+    const ao = e.target.closest('#homeBody [data-amc-overdue]'); if (ao) { if (D.showAmcOverdue) D.showAmcOverdue(); else D.show('amc'); return; }
     const g = e.target.closest('#homeBody [data-go]'); if (g) { D.show(g.getAttribute('data-go')); return; }
     const hr = e.target.closest('#homeBody [data-href]'); if (hr) { location.href = hr.getAttribute('data-href'); return; }
     const ai = e.target.closest('#homeBody [data-ai-open]'); if (ai) { if ($('assistantPanel')?.hidden) $('assistantLauncher')?.click(); $('assistantPrompt')?.focus(); return; }

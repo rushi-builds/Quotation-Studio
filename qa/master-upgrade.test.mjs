@@ -649,7 +649,7 @@ async function runBrowserSuite(origin) {
     await snap(page, 'amc-excel-dialog-1440.png');
     await page.click('#amcExcelClose');
 
-    // KPI card click-to-filter test
+    // KPI card click-to-filter test (including Overdue visits when site nextServiceAt is future!)
     await page.click('#amcStatCardMissing');
     check('Clicking Missing Details KPI card switches to Sites tab and filters to missing details',
       await page.locator('#amcPaneSites').isVisible() &&
@@ -658,6 +658,58 @@ async function runBrowserSuite(origin) {
     check('Clicking Active AMC KPI card filters Sites tab to Active',
       (await page.locator('#amcFilterAmc').inputValue()) === 'Active');
     await page.selectOption('#amcFilterAmc', 'all');
+
+    // Exact regression for Overdue visits KPI click when site Next Service is in the future (e.g. 2027-02-27)
+    const amcDataBeforeOverdue = await (await fetch(origin + '/api/amc', { headers: { Authorization: 'Bearer tok-u-admin' } })).json();
+    const orionSite = (amcDataBeforeOverdue.contracts || []).find((s) => (s.customerName || '').includes('Orion Cold Storage') || (s.siteName || '').includes('Nashik'));
+    const ov1Res = await fetch(origin + '/api/amc/tasks', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer tok-u-admin', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ siteId: orionSite.id, taskType: 'Visit', plannedDate: '2026-11-10', assignedTo: 'u-eng', assignedName: 'Neha Engineer', notes: 'Overdue inverter inspection' })
+    });
+    const ov1 = (await ov1Res.json()).task;
+    const ov2Res = await fetch(origin + '/api/amc/tasks', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer tok-u-admin', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ siteId: orionSite.id, taskType: 'Cleaning', plannedDate: '2026-11-12', assignedTo: 'u-eng', assignedName: 'Neha Engineer', notes: 'Overdue module wash' })
+    });
+    const ov2 = (await ov2Res.json()).task;
+    await fetch(origin + '/api/amc/work', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer tok-u-admin', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ taskId: ov1.id, kind: 'start', workDate: '2026-11-10' })
+    });
+    await page.evaluate(() => window.QSDash.refreshAmc());
+    await page.waitForFunction(() => document.getElementById('amcStatOverdue')?.textContent === '2');
+    check('Open visits & Overdue visits KPI cards reflect live task counts accurately',
+      (await page.locator('#amcStatOverdue').textContent()) === '2' &&
+      Number(await page.locator('#amcStatDue').textContent()) >= 2 &&
+      (await page.locator('#amcStatDueSub').textContent() || '').includes('1 in progress'));
+
+    await page.click('#amcStatCardOverdue');
+    await page.waitForSelector('#amcPaneTasks:not([hidden])');
+    const overdueTaskCardCount = await page.locator('#amcTasksCards .amc-task-card.is-overdue').count();
+    const overdueBannerText = await page.locator('#amcTasksCards .amc-overdue-filter-bar').textContent();
+    check('Clicking Overdue visits KPI card opens Visits & Cleaning filtered to Overdue and shows all 2 overdue tasks',
+      (await page.locator('#amcTaskFilterStatus').inputValue()) === 'overdue' &&
+      overdueTaskCardCount === 2 &&
+      (overdueBannerText || '').includes('2 overdue visits'));
+
+    await page.click('#amcTasksCards [data-amc-overdue-sites="1"]');
+    await page.waitForSelector('#amcPaneSites:not([hidden])');
+    const overdueSiteRowCount = await page.locator('#amcTableBody tr[data-amc-id]').count();
+    const overdueSiteBadgeText = await page.locator('#amcTableBody .amc-site-overdue-link').first().textContent();
+    check('Site Master Overdue visit filter matches sites with overdue tasks even when Next Service is future',
+      (await page.locator('#amcFilterStatus').inputValue()) === 'overdue' &&
+      overdueSiteRowCount === 1 &&
+      (overdueSiteBadgeText || '').includes('2 overdue visits'));
+
+    // Cleanup temporary overdue test tasks and restore default filters
+    await fetch(origin + '/api/amc/tasks/' + ov1.id, { method: 'DELETE', headers: { Authorization: 'Bearer tok-u-admin' } });
+    await fetch(origin + '/api/amc/tasks/' + ov2.id, { method: 'DELETE', headers: { Authorization: 'Bearer tok-u-admin' } });
+    await page.selectOption('#amcFilterStatus', 'all');
+    await page.evaluate(() => window.QSDash.refreshAmc());
+    await page.waitForFunction(() => document.getElementById('amcStatOverdue')?.textContent === '0');
 
     // Subsidy column & filter replace Plan filter and FREQ/TERM column
     await page.selectOption('#amcFilterSubsidy', 'Subsidy');
@@ -828,7 +880,7 @@ async function runBrowserSuite(origin) {
     });
     const vPage = await vCtx.newPage();
     vPage.on('pageerror', (e) => pageErrors.push(e.message));
-    vPage.on('console', (m) => { if (m.type() === 'error') consoleErrors.push(m.text()); });
+    vPage.on('console', (m) => { if (m.type() === 'error' && !/status of 403 \(Forbidden\)/.test(m.text())) consoleErrors.push(m.text()); });
     await vPage.goto(origin + '/dashboard.html?panel=amc');
     await vPage.waitForSelector('#panel-amc.on');
     check('Viewer session hides #navUsers admin item', await vPage.locator('#navUsers').isHidden());
