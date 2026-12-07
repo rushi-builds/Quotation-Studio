@@ -3208,7 +3208,7 @@
   let activePdfDownloadIframe = null;
 
   async function loadProposalsDriveConfig() {
-    if (!api || typeof api.proposalsDriveConfig !== 'function') return null;
+    if (!canEdit() || !api || typeof api.proposalsDriveConfig !== 'function') return null;
     try {
       const cfg = await api.proposalsDriveConfig();
       if (!cfg || !cfg.folderUrl) return null;
@@ -3659,6 +3659,7 @@
     openGalleryUploadDrawer,
     closeGalleryUploadDrawer,
     show: (name, id) => showPanel(name, id),
+    showAmcOverdue: (siteQ) => { showPanel('amc'); openAmcOverdueView(siteQ || ''); },
     showSettings,
     open: (id) => openInStudio(id),
     toast,
@@ -5026,14 +5027,88 @@
     }
   }
 
+  function amcTodayIso() {
+    return new Date().toISOString().slice(0, 10);
+  }
+
+  function amcTaskEffectiveDue(t) {
+    return String((t && (t.dueDate || t.scheduledDate || t.plannedDate)) || '').trim().slice(0, 10);
+  }
+
+  function amcTaskIsOverdue(t, todayIso) {
+    if (!t || t.status === 'Done') return false;
+    const due = amcTaskEffectiveDue(t);
+    return Boolean(due && due < (todayIso || amcTodayIso()));
+  }
+
+  function amcSiteNextIsOverdue(c, todayIso) {
+    if (!c) return false;
+    const lbl = c.amcStatus || '';
+    if (!(c.status === 'active' || c.status === 'pending_renewal' || lbl === 'Active' || lbl === 'Needs verification')) return false;
+    const raw = String(c.nextServiceAt || '').trim();
+    if (!raw) return false;
+    const iso = raw.slice(0, 10);
+    const refIso = todayIso || amcTodayIso();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(iso)) return iso < refIso;
+    const ms = Date.parse(raw);
+    return Number.isFinite(ms) && ms < Date.parse(refIso + 'T00:00:00Z');
+  }
+
+  function amcDaysOverdue(dateVal, todayIso) {
+    const iso = String(dateVal || '').trim().slice(0, 10);
+    const refIso = todayIso || amcTodayIso();
+    const dueMs = /^\d{4}-\d{2}-\d{2}$/.test(iso) ? Date.parse(iso + 'T00:00:00Z') : Date.parse(String(dateVal || ''));
+    const refMs = Date.parse(refIso + 'T00:00:00Z');
+    if (!Number.isFinite(dueMs) || !Number.isFinite(refMs) || dueMs >= refMs) return 0;
+    return Math.max(1, Math.round((refMs - dueMs) / 86400000));
+  }
+
+  function amcOverdueTasksForSite(site, todayIso) {
+    if (!site) return [];
+    const refIso = todayIso || amcTodayIso();
+    const codeKey = String(site.siteCode || '').trim().toUpperCase();
+    return amcTasks.filter((t) => {
+      if (!amcTaskIsOverdue(t, refIso)) return false;
+      if (site.id && t.siteId === site.id) return true;
+      return Boolean(codeKey && String(t.siteCode || '').trim().toUpperCase() === codeKey);
+    });
+  }
+
+  function syncAmcKpiActiveState() {
+    const amcVal = ($('amcFilterAmc') && $('amcFilterAmc').value) || 'all';
+    const siteStatusVal = ($('amcFilterStatus') && $('amcFilterStatus').value) || 'all';
+    const taskStatusVal = ($('amcTaskFilterStatus') && $('amcTaskFilterStatus').value) || 'all';
+    $('amcStatCardActive')?.classList.toggle('is-active-filter', amcActiveTab === 'sites' && amcVal === 'Active' && siteStatusVal === 'all');
+    $('amcStatCardDue')?.classList.toggle('is-active-filter', amcActiveTab === 'tasks' && (taskStatusVal === 'open' || taskStatusVal === 'all'));
+    $('amcStatCardOverdue')?.classList.toggle('is-active-filter',
+      (amcActiveTab === 'tasks' && taskStatusVal === 'overdue') || (amcActiveTab === 'sites' && siteStatusVal === 'overdue'));
+    $('amcStatCardMissing')?.classList.toggle('is-active-filter', amcActiveTab === 'sites' && (amcVal === 'missing' || amcVal === 'Needs verification'));
+  }
+
+  function openAmcOverdueView(siteCodeFilter) {
+    amcTabInitialized = true;
+    if ($('amcTaskSearch')) $('amcTaskSearch').value = siteCodeFilter || '';
+    if ($('amcTaskFilterType')) $('amcTaskFilterType').value = 'all';
+    if ($('amcTaskFilterStatus')) $('amcTaskFilterStatus').value = 'overdue';
+    if ($('amcTaskOnlyMine') && (canAmcSitesWrite() || canAmcTasksAssign() || isOwnerOrAdmin())) {
+      $('amcTaskOnlyMine').checked = false;
+    }
+    switchAmcTab('tasks');
+    renderAmcTasks();
+    syncAmcKpiActiveState();
+  }
+
   function updateAmcNavBadge(summary) {
     const badgeEl = $('amcNavBadge');
     if (!badgeEl) return;
-    const attention = Number(summary && (summary.overdueVisits || summary.openTasks || summary.serviceDueThisMonth)) || 0;
+    const openTasksCount = summary && summary.openTasks != null
+      ? Number(summary.openTasks)
+      : (Number(summary && summary.tasksScheduled || 0) + Number(summary && summary.tasksInProgress || 0) + Number(summary && summary.tasksHold || 0));
+    const attention = Number(summary && (summary.overdueVisits || openTasksCount || summary.serviceDueThisMonth)) || 0;
     if (attention > 0) {
       badgeEl.hidden = false;
       badgeEl.textContent = String(attention > 99 ? '99+' : attention);
-      badgeEl.title = (summary.overdueVisits ? summary.overdueVisits + ' overdue visit(s)' : (summary.openTasks || summary.serviceDueThisMonth) + ' open visit(s)');
+      badgeEl.title = (summary.overdueVisits ? summary.overdueVisits + ' overdue visit(s)' : (openTasksCount || summary.serviceDueThisMonth) + ' open visit(s)');
     } else {
       badgeEl.hidden = true;
       badgeEl.textContent = '0';
@@ -5050,14 +5125,22 @@
       const pct = totalSites > 0 ? Math.round((activeCount / totalSites) * 100) : 0;
       $('amcStatActivePill').textContent = totalSites > 0 ? (pct + '% Active') : 'Active';
     }
-    const openOrDue = Math.max(Number(s.openTasks || 0), Number(s.serviceDueThisMonth || 0));
+    const openTasksCount = s.openTasks != null
+      ? Number(s.openTasks)
+      : (Number(s.tasksScheduled || 0) + Number(s.tasksInProgress || 0) + Number(s.tasksHold || 0));
+    const inProgressCount = s.inProgressTasks != null ? Number(s.inProgressTasks) : Number(s.tasksInProgress || 0);
+    const doneCount = s.doneTasks != null ? Number(s.doneTasks) : Number(s.tasksDone || 0);
+    const openOrDue = Math.max(openTasksCount, Number(s.serviceDueThisMonth || 0));
     if ($('amcStatDue')) $('amcStatDue').textContent = String(openOrDue);
-    if ($('amcStatDueSub')) $('amcStatDueSub').textContent = (s.inProgressTasks || 0) + ' in progress · ' + (s.doneTasks || 0) + ' done';
+    if ($('amcStatDueSub')) $('amcStatDueSub').textContent = inProgressCount + ' in progress · ' + doneCount + ' done';
     if ($('amcStatDuePill')) {
       $('amcStatDuePill').textContent = openOrDue > 0 ? (openOrDue + ' Open') : 'Scheduled';
     }
     const overdueCount = Number(s.overdueVisits || 0);
     if ($('amcStatOverdue')) $('amcStatOverdue').textContent = String(overdueCount);
+    if ($('amcStatOverdueSub')) {
+      $('amcStatOverdueSub').textContent = overdueCount > 0 ? 'Past scheduled date · View list' : 'Past scheduled date';
+    }
     if ($('amcStatCardOverdue')) {
       $('amcStatCardOverdue').classList.toggle('amc-kpi-danger', overdueCount > 0);
       $('amcStatCardOverdue').classList.toggle('amc-kpi-warn', false);
@@ -5084,6 +5167,7 @@
     if ($('amcSitesCountPill')) $('amcSitesCountPill').textContent = String(amcContracts.length || totalSites || 0);
     if ($('amcTasksCountPill')) $('amcTasksCountPill').textContent = String(amcTasks.length || 0);
     updateAmcNavBadge(s);
+    syncAmcKpiActiveState();
     animateCards($('amcKpis'));
   }
 
@@ -5388,6 +5472,7 @@
   function renderAmcTable() {
     const body = $('amcTableBody');
     if (!body) return;
+    const todayIso = amcTodayIso();
     const amcQ = ($('amcFilterAmc') && $('amcFilterAmc').value) || 'all';
     const statusQ = ($('amcFilterStatus') && $('amcFilterStatus').value) || '';
     const subsidyQ = ($('amcFilterSubsidy') && $('amcFilterSubsidy').value) || 'all';
@@ -5399,8 +5484,8 @@
       }
       if (statusQ && statusQ !== 'all') {
         if (statusQ === 'overdue') {
-          const nextMs = c.nextServiceAt ? Date.parse(c.nextServiceAt) : NaN;
-          if (!((c.status === 'active' || c.status === 'pending_renewal') && Number.isFinite(nextMs) && nextMs < Date.now())) return false;
+          const hasOverdueTask = amcOverdueTasksForSite(c, todayIso).length > 0;
+          if (!amcSiteNextIsOverdue(c, todayIso) && !hasOverdueTask) return false;
         } else if (statusQ === 'expiring') {
           const endMs = c.endDate ? Date.parse(c.endDate) : NaN;
           const cutoff = Date.now() + 30 * 864e5;
@@ -5416,6 +5501,7 @@
       }
       return true;
     });
+    syncAmcKpiActiveState();
     if (!filtered.length) {
       const msg = amcContracts.length
         ? 'No AMC sites match your filters.'
@@ -5423,7 +5509,6 @@
       body.innerHTML = '<tr><td colspan="8" class="empty">' + escapeHtml(msg) + '</td></tr>';
       return;
     }
-    const todayIso = new Date().toISOString().slice(0, 10);
     const canSiteWrite = canAmcSitesWrite();
     const canAssign = canAmcTasksAssign();
     const canDel = canAmcDelete();
@@ -5433,7 +5518,9 @@
     const kebabIcon = '<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="8" cy="3" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="8" cy="13" r="1.4"/></svg>';
 
     body.innerHTML = filtered.map((c) => {
-      const isOverdue = (c.status === 'active' || c.status === 'pending_renewal') && c.nextServiceAt && c.nextServiceAt < todayIso;
+      const isOverdue = amcSiteNextIsOverdue(c, todayIso);
+      const siteOverdueTasks = amcOverdueTasksForSite(c, todayIso).slice().sort((a, b) => amcTaskEffectiveDue(a).localeCompare(amcTaskEffectiveDue(b)));
+      const earliestTaskDue = siteOverdueTasks.length ? amcTaskEffectiveDue(siteOverdueTasks[0]) : '';
       const cap = c.capacityKw ? (/kw/i.test(c.capacityKw) ? c.capacityKw : c.capacityKw + ' kWp') : '—';
       const amcLbl = c.amcStatus || (c.status === 'active' ? 'Active' : 'No AMC');
       const statusBadgeCls = amcLbl === 'Active' ? 'is-active'
@@ -5446,9 +5533,14 @@
       const subLabel = c.subsidy === 'Subsidy' ? 'Subsidy' : (c.subsidy === 'Non-subsidy' ? 'Non-subsidy' : 'Unknown');
       const subCls = subLabel === 'Subsidy' ? 'is-subsidy' : (subLabel === 'Non-subsidy' ? 'is-nonsubsidy' : 'is-unknown');
       const subsidyHtml = '<span class="amc-sub-chip ' + subCls + '">' + escapeHtml(subLabel) + '</span>';
-      const nextService = c.nextServiceAt
+      const overdueTaskBadge = siteOverdueTasks.length
+        ? ('<div><button type="button" class="amc-site-overdue-link" data-jump-overdue-site="' + escapeHtml(c.siteCode || c.siteName || '') + '" title="Open overdue visit/cleaning tasks for this site">' +
+            escapeHtml(siteOverdueTasks.length + ' overdue ' + (siteOverdueTasks.length === 1 ? 'visit' : 'visits') + (earliestTaskDue ? ' · ' + amcFormatShortDate(earliestTaskDue, false) : '') + ' →') +
+          '</button></div>')
+        : '';
+      const nextService = (c.nextServiceAt
         ? ('<span class="' + (isOverdue ? 'amc-overdue' : '') + '">' + escapeHtml(c.nextServiceAt) + (isOverdue ? ' · Overdue' : '') + '</span>')
-        : '<span class="muted">Not scheduled</span>';
+        : '<span class="muted">Not scheduled</span>') + overdueTaskBadge;
       const codeBadge = c.siteCode ? '<div><span class="amc-code-chip">' + escapeHtml(c.siteCode) + '</span></div>' : '';
       const missingTag = c.missingDetails ? ' <span class="amc-missing-pill">Missing details</span>' : '';
       const locSub = c.location || '';
@@ -5498,6 +5590,11 @@
     body.querySelectorAll('[data-amc-act]').forEach((btn) => btn.addEventListener('click', (ev) => {
       closeAmcPopovers();
       onAmcAction(ev);
+    }));
+    body.querySelectorAll('[data-jump-overdue-site]').forEach((btn) => btn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      closeAmcPopovers();
+      openAmcOverdueView(btn.getAttribute('data-jump-overdue-site') || '');
     }));
     body.querySelectorAll('.amc-history-trigger').forEach((btn) => btn.addEventListener('click', (ev) => {
       ev.stopPropagation();
@@ -5552,7 +5649,8 @@
     const statusQ = ($('amcTaskFilterStatus') && $('amcTaskFilterStatus').value) || 'all';
     const typeQ = ($('amcTaskFilterType') && $('amcTaskFilterType').value) || 'all';
     const onlyMine = !!($('amcTaskOnlyMine') && $('amcTaskOnlyMine').checked);
-    const todayIso = new Date().toISOString().slice(0, 10);
+    const todayIso = amcTodayIso();
+    syncAmcKpiActiveState();
     const entriesByTask = new Map();
     amcWorkEntries.forEach((e) => {
       if (!e.taskId) return;
@@ -5567,7 +5665,7 @@
       if (onlyMine && user && t.assignedTo !== user.id && t.assignedName !== user.name && !inVisible && t.visibilityMode !== 'everyone') return false;
       if (typeQ !== 'all' && taskType !== typeQ) return false;
       if (statusQ === 'open' && t.status === 'Done') return false;
-      else if (statusQ === 'overdue' && !(t.status !== 'Done' && dueDate && dueDate < todayIso)) return false;
+      else if (statusQ === 'overdue' && !amcTaskIsOverdue(t, todayIso)) return false;
       else if (!['all', 'open', 'overdue'].includes(statusQ) && t.status !== statusQ) return false;
       if (q) {
         const hay = [t.siteCode, t.siteName, t.customerName, t.location, t.assignedName, (t.visibleNames || []).join(' '), taskType, t.holdReason, t.notes].join(' ').toLowerCase();
@@ -5575,21 +5673,68 @@
       }
       return true;
     });
-    if (!filtered.length) {
-      wrap.innerHTML = '<div class="empty">' + escapeHtml(amcTasks.length ? 'No visits or cleanings match your filter.' : 'No scheduled visits or cleanings yet. Use + Assign Visit / Cleaning to dispatch an engineer.') + '</div>';
+    if (statusQ === 'overdue') {
+      filtered.sort((a, b) => amcTaskEffectiveDue(a).localeCompare(amcTaskEffectiveDue(b)));
+    }
+    const overdueScheduleSites = statusQ === 'overdue' && typeQ === 'all'
+      ? amcContracts.filter((c) => {
+          if (!amcSiteNextIsOverdue(c, todayIso)) return false;
+          if (amcOverdueTasksForSite(c, todayIso).length > 0) return false;
+          if (onlyMine && user && c.assignedTo !== user.id && c.assignedName !== user.name) return false;
+          if (q) {
+            const hay = [c.siteCode, c.siteName, c.customerName, c.location, c.assignedName, c.serviceScope, c.notes].join(' ').toLowerCase();
+            if (!hay.includes(q)) return false;
+          }
+          return true;
+        })
+      : [];
+    const totalShown = filtered.length + overdueScheduleSites.length;
+    if (!totalShown) {
+      const emptyMsg = statusQ === 'overdue' && !q && typeQ === 'all' && !onlyMine
+        ? 'No overdue visits or cleanings right now — all scheduled dates are on track.'
+        : (amcTasks.length ? 'No visits or cleanings match your filter.' : 'No scheduled visits or cleanings yet. Use + Assign Visit / Cleaning to dispatch an engineer.');
+      wrap.innerHTML = '<div class="empty">' + escapeHtml(emptyMsg) + '</div>';
       return;
     }
     const canAssign = canAmcTasksAssign();
     const canOwnerDelete = isOwnerOrAdmin();
+    const canSiteWrite = canAmcSitesWrite();
     const kebabIcon = '<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="8" cy="3" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="8" cy="13" r="1.4"/></svg>';
-    wrap.innerHTML = filtered.map((t) => {
+    let bannerHtml = '';
+    if (statusQ === 'overdue') {
+      const siteLabels = [];
+      const seenSite = new Set();
+      filtered.forEach((t) => {
+        const lbl = (t.siteCode ? t.siteCode + ' · ' : '') + (t.siteName || t.customerName || 'Site');
+        if (!seenSite.has(lbl)) { seenSite.add(lbl); siteLabels.push(lbl); }
+      });
+      overdueScheduleSites.forEach((c) => {
+        const lbl = (c.siteCode ? c.siteCode + ' · ' : '') + (c.siteName || c.customerName || 'Site');
+        if (!seenSite.has(lbl)) { seenSite.add(lbl); siteLabels.push(lbl); }
+      });
+      const sitePreview = siteLabels.slice(0, 3).join(', ') + (siteLabels.length > 3 ? ' +' + (siteLabels.length - 3) + ' more' : '');
+      bannerHtml = '<div class="amc-overdue-filter-bar" role="status">' +
+        '<div class="amc-overdue-filter-copy">' +
+          '<span class="amc-overdue-pill">Alert</span>' +
+          '<span><strong>' + totalShown + ' overdue ' + (totalShown === 1 ? 'visit' : 'visits') + '</strong> past scheduled date' +
+            (sitePreview ? ' — ' + escapeHtml(sitePreview) : '') + '</span>' +
+        '</div>' +
+        '<div class="amc-overdue-filter-actions">' +
+          '<button type="button" class="btn btn-secondary btn-sm" data-amc-overdue-sites="1">Affected sites (' + seenSite.size + ')</button>' +
+          '<button type="button" class="btn btn-ghost btn-sm" data-amc-reset-tasks="1">Show all visits</button>' +
+        '</div>' +
+      '</div>';
+    }
+    const taskCardsHtml = filtered.map((t) => {
       const taskType = t.type || t.taskType || 'Visit';
       const plannedDate = t.scheduledDate || t.plannedDate || '';
       const dueDate = t.dueDate || plannedDate;
       const durationDays = Math.max(1, Number(t.durationDays) || 1);
       const taskEntries = entriesByTask.get(t.id) || [];
       const photoTotal = taskEntries.reduce((n, e) => n + amcEntryPhotoCount(e), 0);
-      const isOverdue = t.status !== 'Done' && dueDate && dueDate < todayIso;
+      const isOverdue = amcTaskIsOverdue(t, todayIso);
+      const daysLate = isOverdue ? amcDaysOverdue(dueDate, todayIso) : 0;
+      const overdueLabel = daysLate > 0 ? ('Overdue · ' + daysLate + 'd late') : 'Overdue';
       const actAllowed = amcCanActOnTask(t);
       const statusCls = t.status === 'Done' ? 'accepted' : t.status === 'Hold' ? 'rejected' : t.status === 'In progress' ? 'sent' : 'ready';
       const btns = [];
@@ -5650,7 +5795,7 @@
             '<span class="badge">' + escapeHtml(taskType) + '</span>' +
             '<span class="badge ' + statusCls + '">' + escapeHtml(t.status) + '</span>' +
             amcTaskVisibilityBadgeHtml(t) +
-            (isOverdue ? '<span class="amc-overdue-pill">Overdue</span>' : '') +
+            (isOverdue ? '<span class="amc-overdue-pill">' + escapeHtml(overdueLabel) + '</span>' : '') +
             kebabHtml +
           '</div>' +
         '</div>' +
@@ -5669,9 +5814,75 @@
         '<div class="amc-task-actions">' + btns.join('') + '</div>' +
       '</article>';
     }).join('');
+    const siteCardsHtml = overdueScheduleSites.map((c) => {
+      const daysLate = amcDaysOverdue(c.nextServiceAt, todayIso);
+      const overdueLabel = daysLate > 0 ? ('Overdue · ' + daysLate + 'd late') : 'Overdue';
+      const siteBtns = [];
+      if (canAssign) {
+        siteBtns.push('<button type="button" class="btn btn-primary btn-sm" data-overdue-site-act="assign" data-site-id="' + escapeHtml(c.id) + '">Assign Visit / Cleaning</button>');
+      }
+      if (canSiteWrite) {
+        siteBtns.push('<button type="button" class="btn btn-secondary btn-sm" data-overdue-site-act="edit-site" data-site-id="' + escapeHtml(c.id) + '">Edit Schedule</button>');
+      }
+      siteBtns.push('<button type="button" class="btn btn-ghost btn-sm" data-overdue-site-act="open-site" data-site-code="' + escapeHtml(c.siteCode || c.siteName || '') + '">View in Site Master</button>');
+      return '<article class="amc-task-card is-overdue is-site-schedule" data-overdue-site-id="' + escapeHtml(c.id) + '">' +
+        '<div class="amc-task-head">' +
+          '<div>' +
+            (c.siteCode ? '<span class="amc-code-chip">' + escapeHtml(c.siteCode) + '</span> ' : '') +
+            '<strong>' + escapeHtml(c.siteName || c.customerName || 'Site') + '</strong>' +
+            (c.customerName && c.siteName && c.customerName !== c.siteName ? ' <span class="muted micro">· ' + escapeHtml(c.customerName) + '</span>' : '') +
+            (c.location ? ' <span class="muted micro">· ' + escapeHtml(c.location) + '</span>' : '') +
+          '</div>' +
+          '<div class="amc-task-badges">' +
+            '<span class="badge">Next Service Due</span>' +
+            '<span class="badge ready">' + escapeHtml(c.amcStatus || 'Active') + '</span>' +
+            '<span class="amc-overdue-pill">' + escapeHtml(overdueLabel) + '</span>' +
+          '</div>' +
+        '</div>' +
+        '<div class="amc-task-meta">' +
+          '<span>Next service date: <strong>' + escapeHtml(c.nextServiceAt || '—') + '</strong></span>' +
+          '<span>Assigned: <strong>' + escapeHtml(c.assignedName || 'Unassigned') + '</strong></span>' +
+          (c.serviceScope ? '<span>Scope: <strong>' + escapeHtml(c.serviceScope) + '</strong></span>' : '') +
+        '</div>' +
+        '<p class="micro muted" style="margin:4px 0 0;">Site service date has passed without an open field task dispatched yet.</p>' +
+        '<div class="amc-task-actions">' + siteBtns.join('') + '</div>' +
+      '</article>';
+    }).join('');
+    wrap.innerHTML = bannerHtml + taskCardsHtml + siteCardsHtml;
     wrap.querySelectorAll('[data-task-act]').forEach((b) => b.addEventListener('click', (ev) => {
       closeAmcPopovers();
       onAmcTaskAction(ev);
+    }));
+    wrap.querySelectorAll('[data-amc-reset-tasks]').forEach((b) => b.addEventListener('click', () => {
+      if ($('amcTaskSearch')) $('amcTaskSearch').value = '';
+      if ($('amcTaskFilterType')) $('amcTaskFilterType').value = 'all';
+      if ($('amcTaskFilterStatus')) $('amcTaskFilterStatus').value = 'all';
+      renderAmcTasks();
+    }));
+    wrap.querySelectorAll('[data-amc-overdue-sites]').forEach((b) => b.addEventListener('click', () => {
+      if ($('amcSearch')) $('amcSearch').value = '';
+      if ($('amcFilterAmc')) $('amcFilterAmc').value = 'all';
+      if ($('amcFilterSubsidy')) $('amcFilterSubsidy').value = 'all';
+      if ($('amcFilterStatus')) $('amcFilterStatus').value = 'overdue';
+      switchAmcTab('sites');
+      renderAmcTable();
+    }));
+    wrap.querySelectorAll('[data-overdue-site-act]').forEach((b) => b.addEventListener('click', () => {
+      const act = b.getAttribute('data-overdue-site-act');
+      const siteId = b.getAttribute('data-site-id');
+      const site = amcContracts.find((s) => s.id === siteId);
+      if (act === 'assign' && siteId) {
+        openAmcTaskDialog(null, siteId);
+      } else if (act === 'edit-site' && site) {
+        openAmcDialog(site);
+      } else if (act === 'open-site') {
+        if ($('amcSearch')) $('amcSearch').value = b.getAttribute('data-site-code') || '';
+        if ($('amcFilterAmc')) $('amcFilterAmc').value = 'all';
+        if ($('amcFilterSubsidy')) $('amcFilterSubsidy').value = 'all';
+        if ($('amcFilterStatus')) $('amcFilterStatus').value = 'overdue';
+        switchAmcTab('sites');
+        renderAmcTable();
+      }
     }));
     wrap.querySelectorAll('.amc-kebab-btn').forEach((btn) => btn.addEventListener('click', (ev) => {
       ev.stopPropagation();
@@ -5689,14 +5900,14 @@
   function renderAmcOverview() {
     const queueEl = $('amcOverviewQueue');
     const covEl = $('amcOverviewCoverage');
-    const todayIso = new Date().toISOString().slice(0, 10);
+    const todayIso = amcTodayIso();
     const open = amcTasks.filter((t) => t.status !== 'Done').slice(0, 12);
     if ($('amcQueueCount')) $('amcQueueCount').textContent = open.length + ' open';
     if (queueEl) {
       queueEl.innerHTML = open.length ? open.map((t) => {
         const taskType = t.type || t.taskType || 'Visit';
         const plannedDate = t.scheduledDate || t.plannedDate || '';
-        const overdue = plannedDate && plannedDate < todayIso;
+        const overdue = amcTaskIsOverdue(t, todayIso);
         return '<div class="amc-overview-row">' +
           '<div><strong>' + escapeHtml((t.siteCode ? t.siteCode + ' · ' : '') + (t.siteName || t.customerName)) + '</strong>' +
             '<div class="micro muted">' + escapeHtml(taskType + ' · ' + (plannedDate || 'No date') + ' · ' + (t.assignedName || 'Unassigned')) + (overdue ? ' · OVERDUE' : '') + '</div></div>' +
@@ -6558,7 +6769,10 @@
     if (wireAmcHandlers._wired) return;
     wireAmcHandlers._wired = true;
     document.querySelectorAll('#amcSubtabs [data-amc-tab]').forEach((b) => {
-      b.addEventListener('click', () => switchAmcTab(b.getAttribute('data-amc-tab')));
+      b.addEventListener('click', () => {
+        switchAmcTab(b.getAttribute('data-amc-tab'));
+        syncAmcKpiActiveState();
+      });
     });
     const resetSiteFilters = () => {
       if ($('amcSearch')) $('amcSearch').value = '';
@@ -6580,16 +6794,28 @@
       switchAmcTab('sites');
       renderAmcTable();
     });
-    bindKpiCard('amcStatCardDue', () => switchAmcTab('tasks'));
+    bindKpiCard('amcStatCardDue', () => {
+      if ($('amcTaskSearch')) $('amcTaskSearch').value = '';
+      if ($('amcTaskFilterType')) $('amcTaskFilterType').value = 'all';
+      if ($('amcTaskFilterStatus')) $('amcTaskFilterStatus').value = 'open';
+      switchAmcTab('tasks');
+      renderAmcTasks();
+    });
     bindKpiCard('amcStatCardOverdue', () => {
       resetSiteFilters();
-      if ($('amcFilterStatus')) $('amcFilterStatus').value = 'overdue';
-      switchAmcTab('sites');
-      renderAmcTable();
+      openAmcOverdueView('');
     });
     bindKpiCard('amcStatCardMissing', () => {
       resetSiteFilters();
-      if ($('amcFilterAmc')) $('amcFilterAmc').value = 'missing';
+      if (Number(amcSummary.missingDetails || 0) > 0) {
+        if ($('amcFilterAmc')) $('amcFilterAmc').value = 'missing';
+      } else if (Number(amcSummary.needsVerification || 0) > 0) {
+        if ($('amcFilterAmc')) $('amcFilterAmc').value = 'Needs verification';
+      } else if (Number(amcSummary.expiringSoon || 0) > 0) {
+        if ($('amcFilterStatus')) $('amcFilterStatus').value = 'expiring';
+      } else {
+        if ($('amcFilterAmc')) $('amcFilterAmc').value = 'missing';
+      }
       switchAmcTab('sites');
       renderAmcTable();
     });

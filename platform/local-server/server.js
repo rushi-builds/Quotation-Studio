@@ -2089,30 +2089,10 @@ function summarizeAmcList(list, tasks = [], workEntries = [], viewerUserId = '')
   const monthStart = Date.UTC(y, m, 1);
   const monthEnd = Date.UTC(y, m + 1, 1);
   const soonCutoff = now.getTime() + 30 * 864e5;
-  let active = 0, noAmc = 0, needsVerification = 0, expired = 0, paused = 0, missingDetails = 0;
-  let serviceDueThisMonth = 0, overdueVisits = 0, expiringSoon = 0;
-  for (const c of list) {
-    const lbl = c.amcStatus || amcLabelFromStatusCode(c.status);
-    if (lbl === 'Active') active += 1;
-    else if (lbl === 'Needs verification') needsVerification += 1;
-    else if (lbl === 'Expired') expired += 1;
-    else if (lbl === 'Paused') paused += 1;
-    else noAmc += 1;
-    if (amcSiteMissingDetails(c)) missingDetails += 1;
-    if (c.status === 'active' || c.status === 'pending_renewal' || lbl === 'Active' || lbl === 'Needs verification') {
-      const nextMs = c.nextServiceAt ? Date.parse(c.nextServiceAt) : NaN;
-      if (Number.isFinite(nextMs)) {
-        if (nextMs < now.getTime()) overdueVisits += 1;
-        if (nextMs >= monthStart && nextMs < monthEnd) serviceDueThisMonth += 1;
-      }
-      const endMs = c.endDate ? Date.parse(c.endDate) : NaN;
-      if (Number.isFinite(endMs) && endMs <= soonCutoff && endMs >= now.getTime() - 864e5) {
-        expiringSoon += 1;
-      }
-    }
-  }
   let tasksScheduled = 0, tasksInProgress = 0, tasksHold = 0, tasksDone = 0, tasksOverdue = 0, myTasksOpen = 0;
   let cleaningsDone = 0, visitsDone = 0;
+  const overdueTaskSiteIds = new Set();
+  const overdueTaskSiteCodes = new Set();
   for (const t of tasks) {
     if (t.status === 'Scheduled') tasksScheduled += 1;
     else if (t.status === 'In progress') tasksInProgress += 1;
@@ -2123,16 +2103,49 @@ function summarizeAmcList(list, tasks = [], workEntries = [], viewerUserId = '')
       else visitsDone += 1;
     }
     if (t.status !== 'Done') {
-      if (t.scheduledDate && t.scheduledDate < todayStr) {
+      const effectiveDue = String(t.dueDate || t.scheduledDate || t.plannedDate || '').trim().slice(0, 10);
+      if (effectiveDue && effectiveDue < todayStr) {
         tasksOverdue += 1;
-        overdueVisits += 1;
+        if (t.siteId) overdueTaskSiteIds.add(t.siteId);
+        if (t.siteCode) overdueTaskSiteCodes.add(String(t.siteCode).trim().toUpperCase());
       }
       if (viewerUserId && t.assignedTo === viewerUserId) myTasksOpen += 1;
     }
   }
+  let active = 0, noAmc = 0, needsVerification = 0, expired = 0, paused = 0, missingDetails = 0;
+  let serviceDueThisMonth = 0, overdueSites = 0, expiringSoon = 0;
+  for (const c of list) {
+    const lbl = c.amcStatus || amcLabelFromStatusCode(c.status);
+    if (lbl === 'Active') active += 1;
+    else if (lbl === 'Needs verification') needsVerification += 1;
+    else if (lbl === 'Expired') expired += 1;
+    else if (lbl === 'Paused') paused += 1;
+    else noAmc += 1;
+    if (amcSiteMissingDetails(c)) missingDetails += 1;
+    if (c.status === 'active' || c.status === 'pending_renewal' || lbl === 'Active' || lbl === 'Needs verification') {
+      const nextRaw = String(c.nextServiceAt || '').trim();
+      const nextIso = nextRaw.slice(0, 10);
+      const nextMs = nextRaw ? Date.parse(nextRaw) : NaN;
+      const isNextPast = /^\d{4}-\d{2}-\d{2}$/.test(nextIso)
+        ? nextIso < todayStr
+        : (Number.isFinite(nextMs) && nextMs < now.getTime());
+      const coveredByOverdueTask = (c.id && overdueTaskSiteIds.has(c.id)) ||
+        (c.siteCode && overdueTaskSiteCodes.has(String(c.siteCode).trim().toUpperCase()));
+      if (isNextPast && !coveredByOverdueTask) overdueSites += 1;
+      if (Number.isFinite(nextMs) && nextMs >= monthStart && nextMs < monthEnd) serviceDueThisMonth += 1;
+      const endMs = c.endDate ? Date.parse(c.endDate) : NaN;
+      if (Number.isFinite(endMs) && endMs <= soonCutoff && endMs >= now.getTime() - 864e5) {
+        expiringSoon += 1;
+      }
+    }
+  }
+  const overdueVisits = tasksOverdue + overdueSites;
+  const openTasks = tasksScheduled + tasksInProgress + tasksHold;
   return {
     total: list.length,
+    totalSites: list.length,
     active,
+    activeAmc: active,
     noAmc,
     needsVerification,
     expired,
@@ -2140,6 +2153,7 @@ function summarizeAmcList(list, tasks = [], workEntries = [], viewerUserId = '')
     missingDetails,
     serviceDueThisMonth,
     overdueVisits,
+    overdueSites,
     expiringSoon,
     tasksTotal: tasks.length,
     tasksScheduled,
@@ -2147,6 +2161,10 @@ function summarizeAmcList(list, tasks = [], workEntries = [], viewerUserId = '')
     tasksHold,
     tasksDone,
     tasksOverdue,
+    openTasks,
+    inProgressTasks: tasksInProgress,
+    holdTasks: tasksHold,
+    doneTasks: tasksDone,
     myTasksOpen,
     workEntriesTotal: workEntries.length,
     cleaningsDone,
