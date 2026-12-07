@@ -649,11 +649,14 @@ async function runBrowserSuite(origin) {
     await snap(page, 'amc-excel-dialog-1440.png');
     await page.click('#amcExcelClose');
 
-    // KPI card click-to-filter test (including Overdue visits when site nextServiceAt is future!)
+    // KPI card click-to-filter test (Needs verify shows the 4 seeded pending verification sites!)
     await page.click('#amcStatCardMissing');
-    check('Clicking Missing Details KPI card switches to Sites tab and filters to missing details',
+    const seededVerifyRows = await page.locator('#amcTableBody tr[data-amc-id]').count();
+    check('Clicking Needs verify KPI card switches to Sites tab and renders the 4 seeded Needs verification sites',
       await page.locator('#amcPaneSites').isVisible() &&
-      (await page.locator('#amcFilterAmc').inputValue()) === 'missing');
+      (await page.locator('#amcFilterAmc').inputValue()) === 'Needs verification' &&
+      seededVerifyRows === 4,
+      `rows=${seededVerifyRows}`);
     await page.click('#amcStatCardActive');
     check('Clicking Active AMC KPI card filters Sites tab to Active',
       (await page.locator('#amcFilterAmc').inputValue()) === 'Active');
@@ -710,6 +713,98 @@ async function runBrowserSuite(origin) {
     await page.selectOption('#amcFilterStatus', 'all');
     await page.evaluate(() => window.QSDash.refreshAmc());
     await page.waitForFunction(() => document.getElementById('amcStatOverdue')?.textContent === '0');
+
+    // Needs verify KPI card + pending verification & missing-details drill-down + blank-date preservation
+    const verifySiteResp = await page.evaluate(async () => {
+      const r = await fetch('/api/amc', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          siteCode: 'S-099',
+          siteName: 'Sunil Bunglow, Marketyard',
+          customerName: 'Sunil Bunglow',
+          phone: '',
+          capacityKw: '',
+          amcStatus: 'Needs verification',
+          serviceScope: 'Not confirmed',
+          visitFreq: 'Not set',
+          subsidy: 'Unknown',
+          startDate: null,
+          endDate: null,
+          nextServiceAt: null,
+          remarks: 'AMC List row 9 says Sunil Bunglow, Marketyard. Please verify match.'
+        })
+      });
+      return r.json();
+    });
+    const verifySiteId = verifySiteResp?.contract?.id;
+    check('Backend publicAmc DTO emits missingDetails & missingFields on Needs verification site',
+      Boolean(verifySiteId && verifySiteResp.contract.missingDetails === true && Array.isArray(verifySiteResp.contract.missingFields) && verifySiteResp.contract.missingFields.includes('Verify AMC')));
+
+    await page.evaluate(() => window.QSDash.refreshAmc());
+    await page.waitForFunction(() => Number(document.getElementById('amcStatExpiring')?.textContent || '0') >= 1);
+
+    // Seed a stale search/subsidy filter and switch away from Site Master, then click Needs verify KPI card
+    await page.fill('#amcSearch', 'NO_SUCH_SITE_XYZ');
+    await page.selectOption('#amcFilterSubsidy', 'Subsidy');
+    await page.click('#amcTabTasks');
+    await page.click('#amcStatCardMissing');
+    await page.waitForSelector('#amcPaneSites.active');
+    await page.waitForSelector('#amcSitesFilterBar:not([hidden])');
+
+    const verifyDrilldownOk = await page.evaluate((sid) => {
+      const cardActive = document.getElementById('amcStatCardMissing')?.classList.contains('is-active-filter');
+      const amcVal = document.getElementById('amcFilterAmc')?.value;
+      const searchCleared = document.getElementById('amcSearch')?.value === '';
+      const subCleared = document.getElementById('amcFilterSubsidy')?.value === 'all';
+      const rows = Array.from(document.querySelectorAll('#amcTableBody tr[data-amc-id]'));
+      const targetRow = rows.find((tr) => tr.getAttribute('data-amc-id') === sid);
+      const hasNote = Boolean(targetRow && (targetRow.querySelector('.amc-verify-note')?.textContent || '').includes('Sunil Bunglow'));
+      const hasMissingPill = Boolean(targetRow && (targetRow.querySelector('.amc-missing-pill')?.textContent || '').includes('Missing:'));
+      return Boolean(cardActive && amcVal === 'Needs verification' && searchCleared && subCleared && rows.length >= 1 && hasNote && hasMissingPill);
+    }, verifySiteId);
+    check('Needs verify KPI card resets stale filters and displays pending verification sites with inline remark & missing-fields pill', verifyDrilldownOk);
+
+    // Quick-switch pills in #amcSitesFilterBar switch cleanly between Pending verify, Active/Verify missing, and All missing fields
+    await page.click('#amcSitesFilterBar [data-amc-quick-filter="missing_active"]');
+    const activeMissingRows = await page.locator('#amcTableBody tr[data-amc-id]').count();
+    await page.click('#amcSitesFilterBar [data-amc-quick-filter="missing"]');
+    const allMissingRows = await page.locator('#amcTableBody tr[data-amc-id]').count();
+    await page.click('#amcSitesFilterBar [data-amc-quick-filter="Needs verification"]');
+    const backToVerifyRows = await page.locator('#amcTableBody tr[data-amc-id]').count();
+    check('Quick-switch filter pills render Active/Verify missing & All missing fields rows without empty-table mismatch',
+      activeMissingRows >= 1 && allMissingRows >= activeMissingRows && backToVerifyRows >= 1,
+      `activeMissing=${activeMissingRows}, allMissing=${allMissingRows}, verify=${backToVerifyRows}`);
+
+    // Editing a Needs verification site preserves blank dates (until switched to Active) and loads remarks into #amcNotes
+    await page.click(`#amcTableBody tr[data-amc-id="${verifySiteId}"] .amc-verify-inline-btn`);
+    await page.waitForSelector('#amcDialog[open]');
+    const blankDatesPreserved = await page.evaluate(() => ({
+      start: document.getElementById('amcStart')?.value || '',
+      end: document.getElementById('amcEnd')?.value || '',
+      next: document.getElementById('amcNextService')?.value || '',
+      notes: document.getElementById('amcNotes')?.value || ''
+    }));
+    check('Editing Needs verification site preserves blank contract dates and loads verification remarks',
+      blankDatesPreserved.start === '' && blankDatesPreserved.end === '' && blankDatesPreserved.next === '' && blankDatesPreserved.notes.includes('Sunil Bunglow'),
+      JSON.stringify(blankDatesPreserved));
+    await page.click('#amcCancel');
+
+    // Clicking Needs verify KPI card a second time toggles back to All sites
+    await page.click('#amcStatCardMissing');
+    const toggledOffOk = await page.evaluate(() => (
+      document.getElementById('amcFilterAmc')?.value === 'all' &&
+      !document.getElementById('amcStatCardMissing')?.classList.contains('is-active-filter') &&
+      Boolean(document.getElementById('amcSitesFilterBar')?.hidden)
+    ));
+    check('Clicking active Needs verify KPI card toggles off back to All sites', toggledOffOk);
+
+    // Clean up temporary S-099 verification test site so downstream subsidy counts stay exact
+    await page.evaluate(async (sid) => {
+      await fetch('/api/amc/' + encodeURIComponent(sid), { method: 'DELETE' });
+      await window.QSDash.refreshAmc();
+    }, verifySiteId);
+    await page.waitForFunction((sid) => !document.querySelector(`#amcTableBody tr[data-amc-id="${sid}"]`), verifySiteId);
 
     // Subsidy column & filter replace Plan filter and FREQ/TERM column
     await page.selectOption('#amcFilterSubsidy', 'Subsidy');

@@ -79,6 +79,7 @@
     const amcList = (D.amcContracts && D.amcContracts()) || [];
     const amcTotalSites = Number((amcSum && (amcSum.totalSites ?? amcSum.total)) || amcList.length || 0);
     const amcActiveSites = Number((amcSum && (amcSum.activeAmc ?? amcSum.active)) || amcList.filter((s) => s.amcStatus === 'Active' || s.status === 'active').length || 0);
+    const amcNeedsVerify = Number((amcSum && amcSum.needsVerification) || amcList.filter((s) => s.amcStatus === 'Needs verification').length || 0);
     const amcOverdueVisits = Number((amcSum && amcSum.overdueVisits) || 0);
     const amcOpenTasksCount = amcSum && amcSum.openTasks != null
       ? Number(amcSum.openTasks)
@@ -138,7 +139,7 @@
     const alertTotal = failures.has('tasks') ? '—' : (dueToday.length + overdue.length + amcOverdueVisits);
 
     const kpis =
-      kpi(SOLAR_ICON.fleet, 'c-emerald', 'Solar fleet & AMC sites', amcTotalSites > 0 ? amcTotalSites : active.length, amcTotalSites > 0 ? (amcActiveSites + ' active AMC' + (amcFleetKw > 0 ? ' · ' + Math.round(amcFleetKw) + ' kWp fleet' : ' · O&M tracked')) : (P.length + ' solar projects in workspace'), go('go', 'amc')) +
+      kpi(SOLAR_ICON.fleet, 'c-emerald', 'Solar fleet & AMC sites', amcTotalSites > 0 ? amcTotalSites : active.length, amcTotalSites > 0 ? (amcActiveSites + ' active AMC' + (amcNeedsVerify > 0 ? ' · ' + amcNeedsVerify + ' verify' : '') + (amcFleetKw > 0 ? ' · ' + Math.round(amcFleetKw) + ' kWp' : '')) : (P.length + ' solar projects in workspace'), go('go', 'amc')) +
       kpi(ICON.proposals, 'c-violet', 'Total quotations', failures.has('report') && !P.length ? '—' : totalQuotes, quoteHint, go('go', 'proposals')) +
       kpi(SOLAR_ICON.megaphone, 'c-blue', 'Sales & customer reach', failures.has('report') ? waiting.length : signalTotal, (eng.surveyRequests || 0) + ' surveys · ' + (eng.linkOpens || 0) + ' portal opens · ' + waiting.length + ' sent', go('go', 'sales')) +
       kpi(SOLAR_ICON.radar, 'c-amber', 'Live alerts & queue', alertTotal, failures.has('tasks') ? 'Unable to load' : (overdue.length + ' overdue tasks · ' + amcOverdueVisits + ' overdue site visits'), go('tasks', 'today'));
@@ -274,6 +275,7 @@
     const t = e.target.closest('#homeBody [data-open],#bellDrop [data-open]'); if (t) { D.open(t.getAttribute('data-open')); return; }
     const s = e.target.closest('#homeBody [data-status]'); if (s) { D.filterStatus(s.getAttribute('data-status')); return; }
     const ao = e.target.closest('#homeBody [data-amc-overdue]'); if (ao) { if (D.showAmcOverdue) D.showAmcOverdue(); else D.show('amc'); return; }
+    const av = e.target.closest('#homeBody [data-amc-verify]'); if (av) { if (D.showAmcVerify) D.showAmcVerify(av.getAttribute('data-amc-verify')); else D.show('amc'); return; }
     const g = e.target.closest('#homeBody [data-go]'); if (g) { D.show(g.getAttribute('data-go')); return; }
     const hr = e.target.closest('#homeBody [data-href]'); if (hr) { location.href = hr.getAttribute('data-href'); return; }
     const ai = e.target.closest('#homeBody [data-ai-open]'); if (ai) { if ($('assistantPanel')?.hidden) $('assistantLauncher')?.click(); $('assistantPrompt')?.focus(); return; }
@@ -311,7 +313,9 @@
       {label:'Upload photo',detail:'Project gallery',keywords:'upload image photo gallery project',run:()=>{D.show('gallery');if(D.openGalleryUploadDrawer)D.openGalleryUploadDrawer(true);else $('galleryFile')?.focus();}}
     );
     if(amcWritable) rows.unshift(
-      {label:'New AMC contract',detail:'AMC & Maintenance',keywords:'new amc maintenance service contract add create',run:()=>{D.show('amc');setTimeout(()=>$('btnAmcAdd')?.click(),40);}}
+      {label:'New AMC contract',detail:'AMC & Maintenance',keywords:'new amc maintenance service contract add create',run:()=>{D.show('amc');setTimeout(()=>$('btnAmcAdd')?.click(),40);}},
+      {label:'Verify pending AMC sites',detail:'AMC & Maintenance · Needs verification',keywords:'amc verify pending verification missing details incomplete sites',run:()=>{if(D.showAmcVerify)D.showAmcVerify('Needs verification');else D.show('amc');}},
+      {label:'Overdue AMC visits',detail:'AMC & Maintenance · Past scheduled date',keywords:'amc overdue visits cleaning late schedule',run:()=>{if(D.showAmcOverdue)D.showAmcOverdue('');else D.show('amc');}}
     );
     if(D.canManage && D.canManage()){
       rows.push(
@@ -330,6 +334,7 @@
     const actionRows=commands();
     const recordRows=[
       ...D.proposals().map(p=>({label:p.customer||p.title||'Untitled quotation',detail:'Quotation · '+(p.ref||'No reference')+' · '+(p.capacity?p.capacity+' kWp':'No size'),keywords:[p.title,p.ref,p.capacity,p.status,'quotation proposal customer'].join(' '),run:()=>D.open(p.id)})),
+      ...((D.amcContracts&&D.amcContracts())||[]).map(c=>({label:(c.siteCode?c.siteCode+' · ':'')+(c.siteName||c.customerName||'AMC site'),detail:'AMC · '+(c.amcStatus||'Site')+(c.location?' · '+c.location:''),keywords:[c.siteCode,c.siteName,c.customerName,c.location,c.amcStatus,'amc site plant'].join(' '),run:()=>{if(D.showAmcSite)D.showAmcSite(c.siteCode||c.siteName||c.customerName||'');else D.show('amc');}})),
       ...X.tasks.map(t=>({label:t.title,detail:'Follow-up · '+(t.status||'open'),keywords:[t.notes,t.status,'task followup reminder'].join(' '),run:()=>D.showTasks(t.status==='done'?'done':'all', t.id)})),
       ...X.notes.map(n=>({label:n.title,detail:'Notification',keywords:[n.body,'notification activity'].join(' '),run:()=>D.show('activity')}))
     ];

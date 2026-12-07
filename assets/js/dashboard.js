@@ -3660,6 +3660,16 @@
     closeGalleryUploadDrawer,
     show: (name, id) => showPanel(name, id),
     showAmcOverdue: (siteQ) => { showPanel('amc'); openAmcOverdueView(siteQ || ''); },
+    showAmcVerify: (filterKey) => { showPanel('amc'); openAmcVerifyView(filterKey || ''); },
+    showAmcSite: (siteQuery) => {
+      showPanel('amc');
+      if ($('amcFilterAmc')) $('amcFilterAmc').value = 'all';
+      if ($('amcFilterStatus')) $('amcFilterStatus').value = 'all';
+      if ($('amcFilterSubsidy')) $('amcFilterSubsidy').value = 'all';
+      if ($('amcSearch')) $('amcSearch').value = siteQuery || '';
+      switchAmcTab('sites');
+      renderAmcTable();
+    },
     showSettings,
     open: (id) => openInStudio(id),
     toast,
@@ -5063,6 +5073,55 @@
     return Math.max(1, Math.round((refMs - dueMs) / 86400000));
   }
 
+  function amcSiteMissingFieldsList(c) {
+    if (!c) return [];
+    if (Array.isArray(c.missingFields)) return c.missingFields;
+    const missing = [];
+    const lbl = c.amcStatus || amcLabelFromLifecycle(c.status);
+    if (lbl === 'Needs verification') missing.push('Verify AMC');
+    if (!String(c.customerName || '').trim()) missing.push('Customer');
+    if (!String(c.phone || '').trim()) missing.push('Phone');
+    if (!String(c.capacityKw || '').trim()) missing.push('Capacity');
+    if (c.serviceScope === 'Not confirmed') missing.push('Scope');
+    if (c.visitFreq === 'Not set') missing.push('Visit freq');
+    return missing;
+  }
+
+  function amcSiteHasMissingDetails(c) {
+    if (!c) return false;
+    if (typeof c.missingDetails === 'boolean') return c.missingDetails;
+    return amcSiteMissingFieldsList(c).length > 0;
+  }
+
+  function amcSiteIsActiveOrVerify(c) {
+    if (!c) return false;
+    const lbl = c.amcStatus || amcLabelFromLifecycle(c.status);
+    return lbl === 'Active' || lbl === 'Needs verification' || c.status === 'active' || c.status === 'pending_renewal';
+  }
+
+  function amcOpenTasksForSite(site) {
+    if (!site) return [];
+    const codeKey = String(site.siteCode || '').trim().toUpperCase();
+    return amcTasks.filter((t) => {
+      if (!t || t.status === 'Done') return false;
+      if (site.id && t.siteId === site.id) return true;
+      return Boolean(codeKey && String(t.siteCode || '').trim().toUpperCase() === codeKey);
+    });
+  }
+
+  function amcSiteDueThisMonth(c, todayIso) {
+    if (!amcSiteIsActiveOrVerify(c)) return false;
+    const raw = String(c.nextServiceAt || '').trim();
+    if (!raw) return false;
+    const refIso = todayIso || amcTodayIso();
+    const ym = refIso.slice(0, 7);
+    const iso = raw.slice(0, 10);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(iso)) return iso.slice(0, 7) === ym;
+    const ms = Date.parse(raw);
+    if (!Number.isFinite(ms)) return false;
+    return new Date(ms).toISOString().slice(0, 7) === ym;
+  }
+
   function amcOverdueTasksForSite(site, todayIso) {
     if (!site) return [];
     const refIso = todayIso || amcTodayIso();
@@ -5078,11 +5137,20 @@
     const amcVal = ($('amcFilterAmc') && $('amcFilterAmc').value) || 'all';
     const siteStatusVal = ($('amcFilterStatus') && $('amcFilterStatus').value) || 'all';
     const taskStatusVal = ($('amcTaskFilterStatus') && $('amcTaskFilterStatus').value) || 'all';
-    $('amcStatCardActive')?.classList.toggle('is-active-filter', amcActiveTab === 'sites' && amcVal === 'Active' && siteStatusVal === 'all');
-    $('amcStatCardDue')?.classList.toggle('is-active-filter', amcActiveTab === 'tasks' && (taskStatusVal === 'open' || taskStatusVal === 'all'));
+    $('amcStatCardActive')?.classList.toggle('is-active-filter',
+      amcActiveTab === 'sites' && ((amcVal === 'Active' && siteStatusVal === 'all') || (siteStatusVal === 'active' && amcVal === 'all')));
+    $('amcStatCardDue')?.classList.toggle('is-active-filter',
+      amcActiveTab === 'tasks' && taskStatusVal === 'open');
     $('amcStatCardOverdue')?.classList.toggle('is-active-filter',
       (amcActiveTab === 'tasks' && taskStatusVal === 'overdue') || (amcActiveTab === 'sites' && siteStatusVal === 'overdue'));
-    $('amcStatCardMissing')?.classList.toggle('is-active-filter', amcActiveTab === 'sites' && (amcVal === 'missing' || amcVal === 'Needs verification'));
+    $('amcStatCardMissing')?.classList.toggle('is-active-filter',
+      amcActiveTab === 'sites' && (
+        amcVal === 'Needs verification' ||
+        amcVal === 'missing' ||
+        amcVal === 'missing_active' ||
+        siteStatusVal === 'pending_renewal' ||
+        siteStatusVal === 'expiring'
+      ));
   }
 
   function openAmcOverdueView(siteCodeFilter) {
@@ -5095,6 +5163,36 @@
     }
     switchAmcTab('tasks');
     renderAmcTasks();
+    syncAmcKpiActiveState();
+  }
+
+  function openAmcVerifyView(preferredFilter) {
+    amcTabInitialized = true;
+    if ($('amcSearch')) $('amcSearch').value = '';
+    if ($('amcFilterSubsidy')) $('amcFilterSubsidy').value = 'all';
+    if ($('amcFilterStatus')) $('amcFilterStatus').value = 'all';
+    const verifyCount = Number(amcSummary.needsVerification || 0) ||
+      amcContracts.filter((c) => (c.amcStatus || amcLabelFromLifecycle(c.status)) === 'Needs verification').length;
+    const expiringCount = Number(amcSummary.expiringSoon || 0);
+    const activeMissingCount = Number(amcSummary.missingActiveDetails || 0) ||
+      amcContracts.filter((c) => amcSiteIsActiveOrVerify(c) && amcSiteHasMissingDetails(c)).length;
+    if (preferredFilter === 'expiring') {
+      if ($('amcFilterAmc')) $('amcFilterAmc').value = 'all';
+      if ($('amcFilterStatus')) $('amcFilterStatus').value = 'expiring';
+    } else if (preferredFilter) {
+      if ($('amcFilterAmc')) $('amcFilterAmc').value = preferredFilter;
+    } else if (verifyCount > 0) {
+      if ($('amcFilterAmc')) $('amcFilterAmc').value = 'Needs verification';
+    } else if (expiringCount > 0) {
+      if ($('amcFilterAmc')) $('amcFilterAmc').value = 'all';
+      if ($('amcFilterStatus')) $('amcFilterStatus').value = 'expiring';
+    } else if (activeMissingCount > 0) {
+      if ($('amcFilterAmc')) $('amcFilterAmc').value = 'missing_active';
+    } else {
+      if ($('amcFilterAmc')) $('amcFilterAmc').value = 'missing';
+    }
+    switchAmcTab('sites');
+    renderAmcTable();
     syncAmcKpiActiveState();
   }
 
@@ -5117,7 +5215,7 @@
 
   function renderAmcSummary(summary) {
     const s = summary || amcSummary || {};
-    const totalSites = Number(s.totalSites != null ? s.totalSites : (s.total || 0));
+    const totalSites = Number(s.totalSites != null ? s.totalSites : (s.total || amcContracts.length || 0));
     const activeCount = Number(s.activeAmc != null ? s.activeAmc : (s.active || 0));
     if ($('amcStatActive')) $('amcStatActive').textContent = String(activeCount);
     if ($('amcStatActiveSub')) $('amcStatActiveSub').textContent = 'Of ' + String(totalSites) + ' master sites';
@@ -5130,11 +5228,15 @@
       : (Number(s.tasksScheduled || 0) + Number(s.tasksInProgress || 0) + Number(s.tasksHold || 0));
     const inProgressCount = s.inProgressTasks != null ? Number(s.inProgressTasks) : Number(s.tasksInProgress || 0);
     const doneCount = s.doneTasks != null ? Number(s.doneTasks) : Number(s.tasksDone || 0);
-    const openOrDue = Math.max(openTasksCount, Number(s.serviceDueThisMonth || 0));
+    const dueThisMonth = Number(s.serviceDueThisMonth || 0);
+    const openOrDue = openTasksCount > 0 ? openTasksCount : dueThisMonth;
     if ($('amcStatDue')) $('amcStatDue').textContent = String(openOrDue);
-    if ($('amcStatDueSub')) $('amcStatDueSub').textContent = inProgressCount + ' in progress · ' + doneCount + ' done';
+    if ($('amcStatDueSub')) {
+      $('amcStatDueSub').textContent = inProgressCount + ' in progress · ' + doneCount + ' done' +
+        (openTasksCount === 0 && dueThisMonth > 0 ? ' · ' + dueThisMonth + ' due this month' : '');
+    }
     if ($('amcStatDuePill')) {
-      $('amcStatDuePill').textContent = openOrDue > 0 ? (openOrDue + ' Open') : 'Scheduled';
+      $('amcStatDuePill').textContent = openTasksCount > 0 ? (openTasksCount + ' Open') : (dueThisMonth > 0 ? (dueThisMonth + ' Due') : 'Scheduled');
     }
     const overdueCount = Number(s.overdueVisits || 0);
     if ($('amcStatOverdue')) $('amcStatOverdue').textContent = String(overdueCount);
@@ -5155,14 +5257,33 @@
       pill.classList.add(overdueCount > 0 ? 'is-red' : 'is-green');
       pill.textContent = overdueCount > 0 ? 'Alert' : 'On track';
     }
-    const missingOrVerify = Number(s.missingDetails || 0) || Number(s.needsVerification || 0) || Number(s.expiringSoon || 0);
-    if ($('amcStatExpiring')) $('amcStatExpiring').textContent = String(missingOrVerify);
-    if ($('amcStatExpiringSub')) $('amcStatExpiringSub').textContent = (s.needsVerification || 0) + ' verify · ' + (s.missingDetails || 0) + ' missing fields';
+    const verifyCount = s.needsVerification != null
+      ? Number(s.needsVerification)
+      : amcContracts.filter((c) => (c.amcStatus || amcLabelFromLifecycle(c.status)) === 'Needs verification').length;
+    const missingCount = s.missingDetails != null
+      ? Number(s.missingDetails)
+      : amcContracts.filter((c) => amcSiteHasMissingDetails(c)).length;
+    const expiringCount = Number(s.expiringSoon || 0);
+    const verifyHeadline = verifyCount > 0 ? verifyCount : (expiringCount > 0 ? expiringCount : missingCount);
+    if ($('amcStatExpiring')) $('amcStatExpiring').textContent = String(verifyHeadline);
+    if ($('amcStatExpiringSub')) {
+      if (verifyCount > 0) {
+        $('amcStatExpiringSub').textContent = verifyCount + ' pending verify · ' + missingCount + ' missing fields';
+      } else if (expiringCount > 0) {
+        $('amcStatExpiringSub').textContent = expiringCount + ' expiring soon · ' + missingCount + ' missing fields';
+      } else {
+        $('amcStatExpiringSub').textContent = missingCount > 0 ? (missingCount + ' incomplete site details') : 'All site details complete';
+      }
+    }
     if ($('amcStatExpiringPill')) {
       const pill = $('amcStatExpiringPill');
       pill.classList.remove('is-amber', 'is-green');
-      pill.classList.add(missingOrVerify > 0 ? 'is-amber' : 'is-green');
-      pill.textContent = missingOrVerify > 0 ? 'Verify' : 'Complete';
+      const needsAttn = verifyCount > 0 || expiringCount > 0 || missingCount > 0;
+      pill.classList.add(needsAttn ? 'is-amber' : 'is-green');
+      pill.textContent = verifyCount > 0 ? (verifyCount + ' Verify')
+        : expiringCount > 0 ? 'Expiring'
+        : missingCount > 0 ? 'Incomplete'
+        : 'Complete';
     }
     if ($('amcSitesCountPill')) $('amcSitesCountPill').textContent = String(amcContracts.length || totalSites || 0);
     if ($('amcTasksCountPill')) $('amcTasksCountPill').textContent = String(amcTasks.length || 0);
@@ -5469,18 +5590,95 @@
     }
   }
 
+  function resetAmcSiteFilters() {
+    if ($('amcFilterAmc')) $('amcFilterAmc').value = 'all';
+    if ($('amcFilterStatus')) $('amcFilterStatus').value = 'all';
+    if ($('amcFilterSubsidy')) $('amcFilterSubsidy').value = 'all';
+    if ($('amcSearch')) $('amcSearch').value = '';
+    renderAmcTable();
+    syncAmcKpiActiveState();
+  }
+
+  function renderAmcSitesFilterBar(filteredCount, totalCount, opts) {
+    const bar = $('amcSitesFilterBar');
+    if (!bar) return;
+    const amcQ = opts.amcQ || 'all';
+    const statusQ = opts.statusQ || 'all';
+    const subsidyQ = opts.subsidyQ || 'all';
+    const q = opts.q || '';
+    const hasFilter = (amcQ && amcQ !== 'all') || (statusQ && statusQ !== 'all') || (subsidyQ && subsidyQ !== 'all') || Boolean(q);
+    if (!hasFilter) {
+      bar.hidden = true;
+      bar.innerHTML = '';
+      bar.classList.remove('is-verify', 'is-overdue');
+      return;
+    }
+    const verifyMode = amcQ === 'Needs verification' || amcQ === 'missing' || amcQ === 'missing_active' || statusQ === 'pending_renewal';
+    const overdueMode = statusQ === 'overdue';
+    bar.hidden = false;
+    bar.classList.toggle('is-verify', verifyMode);
+    bar.classList.toggle('is-overdue', overdueMode && !verifyMode);
+
+    const verifyCount = amcContracts.filter((c) => (c.amcStatus || amcLabelFromLifecycle(c.status)) === 'Needs verification').length;
+    const activeMissingCount = amcContracts.filter((c) => amcSiteIsActiveOrVerify(c) && amcSiteHasMissingDetails(c)).length;
+    const allMissingCount = amcContracts.filter((c) => amcSiteHasMissingDetails(c)).length;
+
+    const filterLabels = [];
+    if (amcQ === 'Needs verification') filterLabels.push('Needs verification');
+    else if (amcQ === 'missing_active') filterLabels.push('Active/Verify missing fields');
+    else if (amcQ === 'missing') filterLabels.push('All missing fields');
+    else if (amcQ && amcQ !== 'all') filterLabels.push('AMC: ' + amcQ);
+    if (statusQ && statusQ !== 'all') filterLabels.push('Status: ' + statusQ.replace(/_/g, ' '));
+    if (subsidyQ && subsidyQ !== 'all') filterLabels.push('Subsidy: ' + subsidyQ);
+    if (q) filterLabels.push('Search: "' + q + '"');
+
+    const quickPills = verifyMode
+      ? ('<div class="amc-sites-filter-pills">' +
+          '<button type="button" class="amc-filter-pill-btn' + ((amcQ === 'Needs verification' || statusQ === 'pending_renewal') ? ' is-active' : '') + '" data-amc-quick-filter="Needs verification">Pending verify (' + verifyCount + ')</button>' +
+          '<button type="button" class="amc-filter-pill-btn' + (amcQ === 'missing_active' ? ' is-active' : '') + '" data-amc-quick-filter="missing_active">Active/Verify missing (' + activeMissingCount + ')</button>' +
+          '<button type="button" class="amc-filter-pill-btn' + (amcQ === 'missing' ? ' is-active' : '') + '" data-amc-quick-filter="missing">All missing fields (' + allMissingCount + ')</button>' +
+        '</div>')
+      : '';
+
+    bar.innerHTML =
+      '<div class="amc-sites-filter-copy">' +
+        '<strong>Showing ' + filteredCount + ' of ' + totalCount + ' ' + (totalCount === 1 ? 'site' : 'sites') + '</strong>' +
+        '<span class="muted">· ' + escapeHtml(filterLabels.join(' · ')) + '</span>' +
+      '</div>' +
+      '<div class="amc-sites-filter-pills">' +
+        quickPills +
+        '<button type="button" class="btn btn-secondary btn-sm" data-amc-clear-sites="1">Show all ' + totalCount + ' sites</button>' +
+      '</div>';
+
+    bar.querySelectorAll('[data-amc-quick-filter]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextVal = btn.getAttribute('data-amc-quick-filter') || 'Needs verification';
+        openAmcVerifyView(nextVal);
+      });
+    });
+    bar.querySelectorAll('[data-amc-clear-sites]').forEach((btn) => {
+      btn.addEventListener('click', () => resetAmcSiteFilters());
+    });
+  }
+
   function renderAmcTable() {
     const body = $('amcTableBody');
     if (!body) return;
     const todayIso = amcTodayIso();
     const amcQ = ($('amcFilterAmc') && $('amcFilterAmc').value) || 'all';
-    const statusQ = ($('amcFilterStatus') && $('amcFilterStatus').value) || '';
+    const statusQ = ($('amcFilterStatus') && $('amcFilterStatus').value) || 'all';
     const subsidyQ = ($('amcFilterSubsidy') && $('amcFilterSubsidy').value) || 'all';
     const q = (($('amcSearch') && $('amcSearch').value) || '').trim().toLowerCase();
     const filtered = amcContracts.filter((c) => {
+      const amcLbl = c.amcStatus || amcLabelFromLifecycle(c.status);
       if (amcQ && amcQ !== 'all') {
-        if (amcQ === 'missing') { if (!c.missingDetails) return false; }
-        else if (String(c.amcStatus || '') !== amcQ) return false;
+        if (amcQ === 'missing') {
+          if (!amcSiteHasMissingDetails(c)) return false;
+        } else if (amcQ === 'missing_active') {
+          if (!(amcSiteIsActiveOrVerify(c) && amcSiteHasMissingDetails(c))) return false;
+        } else if (amcLbl !== amcQ) {
+          return false;
+        }
       }
       if (statusQ && statusQ !== 'all') {
         if (statusQ === 'overdue') {
@@ -5489,29 +5687,43 @@
         } else if (statusQ === 'expiring') {
           const endMs = c.endDate ? Date.parse(c.endDate) : NaN;
           const cutoff = Date.now() + 30 * 864e5;
-          if (!((c.status === 'active' || c.status === 'pending_renewal') && Number.isFinite(endMs) && endMs <= cutoff && endMs >= Date.now() - 864e5)) return false;
+          if (!((c.status === 'active' || c.status === 'pending_renewal' || amcLbl === 'Active' || amcLbl === 'Needs verification') && Number.isFinite(endMs) && endMs <= cutoff && endMs >= Date.now() - 864e5)) return false;
+        } else if (statusQ === 'pending_renewal') {
+          if (!(c.status === 'pending_renewal' || amcLbl === 'Needs verification')) return false;
+        } else if (statusQ === 'active') {
+          if (!(c.status === 'active' || amcLbl === 'Active')) return false;
+        } else if (statusQ === 'paused') {
+          if (!(c.status === 'paused' || amcLbl === 'No AMC' || amcLbl === 'Paused')) return false;
+        } else if (statusQ === 'expired') {
+          if (!(c.status === 'expired' || amcLbl === 'Expired')) return false;
         } else if (c.status !== statusQ) {
           return false;
         }
       }
       if (subsidyQ && subsidyQ !== 'all' && String(c.subsidy || 'Unknown') !== subsidyQ) return false;
       if (q) {
-        const hay = [c.siteCode, c.customerName, c.siteName, c.location, c.phone, c.capacityKw, c.subsidy, c.assignedName, c.amcStatus, c.serviceScope, c.notes].join(' ').toLowerCase();
+        const missingStr = amcSiteMissingFieldsList(c).join(' ');
+        const hay = [c.siteCode, c.customerName, c.siteName, c.location, c.phone, c.capacityKw, c.subsidy, c.assignedName, amcLbl, c.serviceScope, c.notes, c.remarks, missingStr].join(' ').toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
+    renderAmcSitesFilterBar(filtered.length, amcContracts.length, { amcQ, statusQ, subsidyQ, q });
     syncAmcKpiActiveState();
     if (!filtered.length) {
-      const msg = amcContracts.length
-        ? 'No AMC sites match your filters.'
-        : 'No AMC sites yet.' + (canAmcSitesWrite() ? ' Click + Add AMC contract to add a site.' : '');
-      body.innerHTML = '<tr><td colspan="8" class="empty">' + escapeHtml(msg) + '</td></tr>';
+      if (amcContracts.length) {
+        body.innerHTML = '<tr><td colspan="8" class="empty">No AMC sites match your current filters. <button type="button" class="btn btn-secondary btn-sm" data-amc-clear-sites-empty="1" style="margin-left:8px;">Reset filters</button></td></tr>';
+        body.querySelector('[data-amc-clear-sites-empty]')?.addEventListener('click', () => resetAmcSiteFilters());
+      } else {
+        const msg = 'No AMC sites yet.' + (canAmcSitesWrite() ? ' Click + Add AMC contract to add a site.' : '');
+        body.innerHTML = '<tr><td colspan="8" class="empty">' + escapeHtml(msg) + '</td></tr>';
+      }
       return;
     }
     const canSiteWrite = canAmcSitesWrite();
     const canAssign = canAmcTasksAssign();
     const canDel = canAmcDelete();
+    const showMissingForAll = amcQ === 'missing' || amcQ === 'missing_active';
     const docIcon = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>';
     const histIcon = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#2563eb" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.9 4.2L18 9l-4.1 1.8L12 15l-1.9-4.2L6 9l4.1-1.8L12 3z"/><path d="M5 17l.9 2 .1.1 2 .9-2 .9-.1.1L5 23l-.9-2-.1-.1L2 20l2-.9.1-.1L5 17z"/></svg>';
     const chevronIcon = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>';
@@ -5522,9 +5734,10 @@
       const siteOverdueTasks = amcOverdueTasksForSite(c, todayIso).slice().sort((a, b) => amcTaskEffectiveDue(a).localeCompare(amcTaskEffectiveDue(b)));
       const earliestTaskDue = siteOverdueTasks.length ? amcTaskEffectiveDue(siteOverdueTasks[0]) : '';
       const cap = c.capacityKw ? (/kw/i.test(c.capacityKw) ? c.capacityKw : c.capacityKw + ' kWp') : '—';
-      const amcLbl = c.amcStatus || (c.status === 'active' ? 'Active' : 'No AMC');
+      const amcLbl = c.amcStatus || amcLabelFromLifecycle(c.status);
       const statusBadgeCls = amcLbl === 'Active' ? 'is-active'
         : amcLbl === 'Needs verification' ? 'is-verify'
+        : amcLbl === 'Paused' ? 'is-paused'
         : amcLbl === 'Expired' ? 'is-expired'
         : 'is-none';
       const scopeHtml = amcSiteIsOnlyVisit(c)
@@ -5542,7 +5755,26 @@
         ? ('<span class="' + (isOverdue ? 'amc-overdue' : '') + '">' + escapeHtml(c.nextServiceAt) + (isOverdue ? ' · Overdue' : '') + '</span>')
         : '<span class="muted">Not scheduled</span>') + overdueTaskBadge;
       const codeBadge = c.siteCode ? '<div><span class="amc-code-chip">' + escapeHtml(c.siteCode) + '</span></div>' : '';
-      const missingTag = c.missingDetails ? ' <span class="amc-missing-pill">Missing details</span>' : '';
+
+      const missingList = amcSiteMissingFieldsList(c).filter((f) => f !== 'Verify AMC');
+      const showMissingPill = missingList.length > 0 && (amcSiteIsActiveOrVerify(c) || showMissingForAll);
+      let missingTag = '';
+      if (showMissingPill) {
+        const shortFields = missingList.slice(0, 2).join(', ') + (missingList.length > 2 ? ' +' + (missingList.length - 2) : '');
+        const fullTitle = 'Missing fields: ' + missingList.join(', ');
+        missingTag = canSiteWrite
+          ? (' <button type="button" class="amc-missing-pill" data-amc-quick-edit="' + escapeHtml(c.id) + '" title="' + escapeHtml(fullTitle + ' — click to complete') + '">Missing: ' + escapeHtml(shortFields) + '</button>')
+          : (' <span class="amc-missing-pill" title="' + escapeHtml(fullTitle) + '">Missing: ' + escapeHtml(shortFields) + '</span>');
+      }
+
+      const remarkText = String(c.remarks || c.notes || '').trim();
+      const verifyNoteHtml = amcLbl === 'Needs verification'
+        ? ('<div class="amc-verify-note">' +
+            '<strong>Verify:</strong> ' +
+            escapeHtml(remarkText || 'Pending AMC status, scope & schedule confirmation.') +
+            (canSiteWrite ? (' <button type="button" class="amc-verify-inline-btn" data-amc-quick-edit="' + escapeHtml(c.id) + '">Verify &amp; update →</button>') : '') +
+          '</div>')
+        : '';
       const locSub = c.location || '';
 
       const histList = amcSiteHistoryEntries(c);
@@ -5564,7 +5796,9 @@
       actBtns.push('<button type="button" class="btn btn-secondary btn-sm amc-report-btn" data-amc-act="report" data-id="' + escapeHtml(c.id) + '">' + docIcon + '<span>Report</span></button>');
       if (canSiteWrite || canDel) {
         const menuItems = [];
-        if (canSiteWrite) menuItems.push('<button type="button" class="amc-kebab-item" data-amc-act="edit" data-id="' + escapeHtml(c.id) + '">Edit</button>');
+        if (canSiteWrite) {
+          menuItems.push('<button type="button" class="amc-kebab-item" data-amc-act="edit" data-id="' + escapeHtml(c.id) + '">' + (amcLbl === 'Needs verification' ? 'Verify / Edit' : 'Edit') + '</button>');
+        }
         if (canDel) menuItems.push('<button type="button" class="amc-kebab-item is-danger" data-amc-act="delete" data-id="' + escapeHtml(c.id) + '">Delete</button>');
         actBtns.push(
           '<div class="amc-kebab-wrap">' +
@@ -5577,6 +5811,7 @@
         '<td>' + codeBadge + '<div><strong>' + escapeHtml(c.siteName || c.customerName) + '</strong>' + missingTag + '</div>' +
           (c.customerName && c.siteName && c.customerName !== c.siteName ? '<div class="muted micro">' + escapeHtml(c.customerName) + '</div>' : '') +
           (c.phone ? '<div class="muted micro"><a href="tel:' + escapeHtml(c.phone) + '">' + escapeHtml(c.phone) + '</a></div>' : '') +
+          verifyNoteHtml +
         '</td>' +
         '<td><div><strong>' + escapeHtml(cap) + '</strong></div>' + (locSub ? '<div class="muted micro">' + escapeHtml(locSub) + '</div>' : '') + '</td>' +
         '<td><div class="amc-scope-cell"><span class="amc-status-badge ' + statusBadgeCls + '"><i class="amc-badge-dot" aria-hidden="true"></i>' + escapeHtml(amcLbl) + '</span>' + scopeHtml + '</div></td>' +
@@ -5590,6 +5825,13 @@
     body.querySelectorAll('[data-amc-act]').forEach((btn) => btn.addEventListener('click', (ev) => {
       closeAmcPopovers();
       onAmcAction(ev);
+    }));
+    body.querySelectorAll('[data-amc-quick-edit]').forEach((btn) => btn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      closeAmcPopovers();
+      const id = btn.getAttribute('data-amc-quick-edit');
+      const target = amcContracts.find((c) => c.id === id);
+      if (target) openAmcDialog(target);
     }));
     body.querySelectorAll('[data-jump-overdue-site]').forEach((btn) => btn.addEventListener('click', (ev) => {
       ev.stopPropagation();
@@ -5682,18 +5924,42 @@
           if (amcOverdueTasksForSite(c, todayIso).length > 0) return false;
           if (onlyMine && user && c.assignedTo !== user.id && c.assignedName !== user.name) return false;
           if (q) {
-            const hay = [c.siteCode, c.siteName, c.customerName, c.location, c.assignedName, c.serviceScope, c.notes].join(' ').toLowerCase();
+            const hay = [c.siteCode, c.siteName, c.customerName, c.location, c.assignedName, c.serviceScope, c.notes, c.remarks].join(' ').toLowerCase();
             if (!hay.includes(q)) return false;
           }
           return true;
         })
       : [];
-    const totalShown = filtered.length + overdueScheduleSites.length;
+    const dueMonthSites = statusQ === 'open' && typeQ === 'all'
+      ? amcContracts.filter((c) => {
+          if (!amcSiteDueThisMonth(c, todayIso)) return false;
+          if (amcOpenTasksForSite(c).length > 0) return false;
+          if (onlyMine && user && c.assignedTo !== user.id && c.assignedName !== user.name) return false;
+          if (q) {
+            const hay = [c.siteCode, c.siteName, c.customerName, c.location, c.assignedName, c.serviceScope, c.notes, c.remarks].join(' ').toLowerCase();
+            if (!hay.includes(q)) return false;
+          }
+          return true;
+        })
+      : [];
+    const totalShown = filtered.length + overdueScheduleSites.length + dueMonthSites.length;
+    const hasTaskFilter = statusQ !== 'all' || typeQ !== 'all' || onlyMine || Boolean(q);
     if (!totalShown) {
       const emptyMsg = statusQ === 'overdue' && !q && typeQ === 'all' && !onlyMine
         ? 'No overdue visits or cleanings right now — all scheduled dates are on track.'
-        : (amcTasks.length ? 'No visits or cleanings match your filter.' : 'No scheduled visits or cleanings yet. Use + Assign Visit / Cleaning to dispatch an engineer.');
-      wrap.innerHTML = '<div class="empty">' + escapeHtml(emptyMsg) + '</div>';
+        : (amcTasks.length ? 'No visits or cleanings match your current filter.' : 'No scheduled visits or cleanings yet. Use + Assign Visit / Cleaning to dispatch an engineer.');
+      wrap.innerHTML = '<div class="empty">' + escapeHtml(emptyMsg) +
+        (hasTaskFilter && amcTasks.length ? ' <button type="button" class="btn btn-secondary btn-sm" data-amc-reset-tasks="1" style="margin-left:8px;">Show all visits</button>' : '') +
+      '</div>';
+      wrap.querySelector('[data-amc-reset-tasks]')?.addEventListener('click', () => {
+        if ($('amcTaskSearch')) $('amcTaskSearch').value = '';
+        if ($('amcTaskFilterType')) $('amcTaskFilterType').value = 'all';
+        if ($('amcTaskFilterStatus')) $('amcTaskFilterStatus').value = 'all';
+        if ($('amcTaskOnlyMine') && (canAmcSitesWrite() || canAmcTasksAssign() || isOwnerOrAdmin())) {
+          $('amcTaskOnlyMine').checked = false;
+        }
+        renderAmcTasks();
+      });
       return;
     }
     const canAssign = canAmcTasksAssign();
@@ -5722,6 +5988,22 @@
         '<div class="amc-overdue-filter-actions">' +
           '<button type="button" class="btn btn-secondary btn-sm" data-amc-overdue-sites="1">Affected sites (' + seenSite.size + ')</button>' +
           '<button type="button" class="btn btn-ghost btn-sm" data-amc-reset-tasks="1">Show all visits</button>' +
+        '</div>' +
+      '</div>';
+    } else if (hasTaskFilter) {
+      const parts = [];
+      if (statusQ === 'open') parts.push('Open visits');
+      else if (statusQ !== 'all') parts.push('Status: ' + statusQ);
+      if (typeQ !== 'all') parts.push('Type: ' + typeQ);
+      if (onlyMine) parts.push('My tasks');
+      if (q) parts.push('Search: "' + q + '"');
+      bannerHtml = '<div class="amc-info-filter-bar" role="status">' +
+        '<div class="amc-overdue-filter-copy">' +
+          '<strong>Showing ' + totalShown + ' of ' + amcTasks.length + ' ' + (amcTasks.length === 1 ? 'visit' : 'visits') + '</strong>' +
+          '<span class="muted">· ' + escapeHtml(parts.join(' · ')) + '</span>' +
+        '</div>' +
+        '<div class="amc-overdue-filter-actions">' +
+          '<button type="button" class="btn btn-secondary btn-sm" data-amc-reset-tasks="1">Show all visits</button>' +
         '</div>' +
       '</div>';
     }
@@ -5848,7 +6130,38 @@
         '<div class="amc-task-actions">' + siteBtns.join('') + '</div>' +
       '</article>';
     }).join('');
-    wrap.innerHTML = bannerHtml + taskCardsHtml + siteCardsHtml;
+    const dueMonthCardsHtml = dueMonthSites.map((c) => {
+      const siteBtns = [];
+      if (canAssign) {
+        siteBtns.push('<button type="button" class="btn btn-primary btn-sm" data-overdue-site-act="assign" data-site-id="' + escapeHtml(c.id) + '">Assign Visit / Cleaning</button>');
+      }
+      if (canSiteWrite) {
+        siteBtns.push('<button type="button" class="btn btn-secondary btn-sm" data-overdue-site-act="edit-site" data-site-id="' + escapeHtml(c.id) + '">Edit Schedule</button>');
+      }
+      siteBtns.push('<button type="button" class="btn btn-ghost btn-sm" data-overdue-site-act="open-site-due" data-site-code="' + escapeHtml(c.siteCode || c.siteName || '') + '">View in Site Master</button>');
+      return '<article class="amc-task-card is-site-schedule" data-due-site-id="' + escapeHtml(c.id) + '">' +
+        '<div class="amc-task-head">' +
+          '<div>' +
+            (c.siteCode ? '<span class="amc-code-chip">' + escapeHtml(c.siteCode) + '</span> ' : '') +
+            '<strong>' + escapeHtml(c.siteName || c.customerName || 'Site') + '</strong>' +
+            (c.customerName && c.siteName && c.customerName !== c.siteName ? ' <span class="muted micro">· ' + escapeHtml(c.customerName) + '</span>' : '') +
+            (c.location ? ' <span class="muted micro">· ' + escapeHtml(c.location) + '</span>' : '') +
+          '</div>' +
+          '<div class="amc-task-badges">' +
+            '<span class="badge">Due This Month</span>' +
+            '<span class="badge ready">' + escapeHtml(c.amcStatus || 'Active') + '</span>' +
+          '</div>' +
+        '</div>' +
+        '<div class="amc-task-meta">' +
+          '<span>Next service date: <strong>' + escapeHtml(c.nextServiceAt || '—') + '</strong></span>' +
+          '<span>Assigned: <strong>' + escapeHtml(c.assignedName || 'Unassigned') + '</strong></span>' +
+          (c.serviceScope ? '<span>Scope: <strong>' + escapeHtml(c.serviceScope) + '</strong></span>' : '') +
+        '</div>' +
+        '<p class="micro muted" style="margin:4px 0 0;">Service is due this month — assign an engineer to schedule field work.</p>' +
+        '<div class="amc-task-actions">' + siteBtns.join('') + '</div>' +
+      '</article>';
+    }).join('');
+    wrap.innerHTML = bannerHtml + taskCardsHtml + siteCardsHtml + dueMonthCardsHtml;
     wrap.querySelectorAll('[data-task-act]').forEach((b) => b.addEventListener('click', (ev) => {
       closeAmcPopovers();
       onAmcTaskAction(ev);
@@ -5857,6 +6170,9 @@
       if ($('amcTaskSearch')) $('amcTaskSearch').value = '';
       if ($('amcTaskFilterType')) $('amcTaskFilterType').value = 'all';
       if ($('amcTaskFilterStatus')) $('amcTaskFilterStatus').value = 'all';
+      if ($('amcTaskOnlyMine') && (canAmcSitesWrite() || canAmcTasksAssign() || isOwnerOrAdmin())) {
+        $('amcTaskOnlyMine').checked = false;
+      }
       renderAmcTasks();
     }));
     wrap.querySelectorAll('[data-amc-overdue-sites]').forEach((b) => b.addEventListener('click', () => {
@@ -5880,6 +6196,13 @@
         if ($('amcFilterAmc')) $('amcFilterAmc').value = 'all';
         if ($('amcFilterSubsidy')) $('amcFilterSubsidy').value = 'all';
         if ($('amcFilterStatus')) $('amcFilterStatus').value = 'overdue';
+        switchAmcTab('sites');
+        renderAmcTable();
+      } else if (act === 'open-site-due') {
+        if ($('amcSearch')) $('amcSearch').value = b.getAttribute('data-site-code') || '';
+        if ($('amcFilterAmc')) $('amcFilterAmc').value = 'all';
+        if ($('amcFilterSubsidy')) $('amcFilterSubsidy').value = 'all';
+        if ($('amcFilterStatus')) $('amcFilterStatus').value = 'all';
         switchAmcTab('sites');
         renderAmcTable();
       }
@@ -5911,34 +6234,66 @@
         return '<div class="amc-overview-row">' +
           '<div><strong>' + escapeHtml((t.siteCode ? t.siteCode + ' · ' : '') + (t.siteName || t.customerName)) + '</strong>' +
             '<div class="micro muted">' + escapeHtml(taskType + ' · ' + (plannedDate || 'No date') + ' · ' + (t.assignedName || 'Unassigned')) + (overdue ? ' · OVERDUE' : '') + '</div></div>' +
-          '<button type="button" class="btn btn-secondary btn-sm" data-jump-task="' + escapeHtml(t.id) + '">' + escapeHtml(t.status) + '</button>' +
+          '<button type="button" class="btn btn-secondary btn-sm" data-jump-task="' + escapeHtml(t.id) + '">' + escapeHtml(overdue ? 'Overdue' : t.status) + '</button>' +
         '</div>';
       }).join('') : '<p class="muted micro">All scheduled tasks are complete! Assign a new visit or cleaning anytime.</p>';
       queueEl.querySelectorAll('[data-jump-task]').forEach((b) => b.addEventListener('click', () => {
-        switchAmcTab('tasks');
         const tid = b.getAttribute('data-jump-task');
-        const card = document.querySelector('[data-task-id="' + CSS.escape(tid) + '"]');
-        if (card) card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        if ($('amcTaskSearch')) $('amcTaskSearch').value = '';
+        if ($('amcTaskFilterType')) $('amcTaskFilterType').value = 'all';
+        if ($('amcTaskFilterStatus')) $('amcTaskFilterStatus').value = 'open';
+        if ($('amcTaskOnlyMine') && (canAmcSitesWrite() || canAmcTasksAssign() || isOwnerOrAdmin())) {
+          $('amcTaskOnlyMine').checked = false;
+        }
+        switchAmcTab('tasks');
+        renderAmcTasks();
+        const card = tid ? document.querySelector('[data-task-id="' + CSS.escape(tid) + '"]') : null;
+        if (card) {
+          card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          card.classList.add('amc-card-flash');
+          setTimeout(() => card.classList.remove('amc-card-flash'), 1600);
+        }
       }));
     }
     const s = amcSummary || {};
     if ($('amcCoveragePill')) $('amcCoveragePill').textContent = String(amcContracts.length) + ' sites';
     if (covEl) {
+      const verifyCnt = s.needsVerification != null
+        ? Number(s.needsVerification)
+        : amcContracts.filter((c) => (c.amcStatus || amcLabelFromLifecycle(c.status)) === 'Needs verification').length;
+      const activeMissingCnt = s.missingActiveDetails != null
+        ? Number(s.missingActiveDetails)
+        : amcContracts.filter((c) => amcSiteIsActiveOrVerify(c) && amcSiteHasMissingDetails(c)).length;
+      const allMissingCnt = s.missingDetails != null
+        ? Number(s.missingDetails)
+        : amcContracts.filter((c) => amcSiteHasMissingDetails(c)).length;
       const rows = [
-        { label: 'Active AMC Sites', count: s.active != null ? s.active : (s.activeAmc || 0), filter: 'Active' },
-        { label: 'Needs Verification', count: s.needsVerification || 0, filter: 'Needs verification' },
-        { label: 'No AMC Yet (Upsell Pipeline)', count: s.noAmc || 0, filter: 'No AMC' },
-        { label: 'Missing Customer / Phone / kW Details', count: s.missingDetails || 0, filter: 'missing' }
+        { label: 'Active AMC Sites', count: s.active != null ? s.active : (s.activeAmc || 0), filter: 'Active', unit: 'sites' },
+        { label: 'Needs Verification (Pending AMC)', count: verifyCnt, filter: 'Needs verification', unit: 'sites' },
+        ...(Number(s.overdueVisits || 0) > 0
+          ? [{ label: 'Overdue Visits & Cleanings', count: Number(s.overdueVisits), action: 'overdue', unit: 'overdue' }]
+          : []),
+        { label: 'Active / Pending Missing Details', count: activeMissingCnt, filter: 'missing_active', unit: 'sites' },
+        { label: 'No AMC Yet (Upsell Pipeline)', count: s.noAmc || 0, filter: 'No AMC', unit: 'sites' },
+        { label: 'All Sites Missing Phone / kW / Scope', count: allMissingCnt, filter: 'missing', unit: 'sites' }
       ];
       covEl.innerHTML = rows.map((r) => (
         '<div class="amc-overview-row">' +
           '<span>' + escapeHtml(r.label) + '</span>' +
-          '<button type="button" class="btn btn-secondary btn-sm" data-jump-amc-filter="' + escapeHtml(r.filter) + '">' + escapeHtml(String(r.count)) + ' sites →</button>' +
+          (r.action === 'overdue'
+            ? '<button type="button" class="btn btn-secondary btn-sm" data-jump-amc-overdue="1">' + escapeHtml(String(r.count) + ' ' + r.unit + ' →') + '</button>'
+            : '<button type="button" class="btn btn-secondary btn-sm" data-jump-amc-filter="' + escapeHtml(r.filter) + '">' + escapeHtml(String(r.count) + ' ' + r.unit + ' →') + '</button>') +
         '</div>'
       )).join('');
+      covEl.querySelectorAll('[data-jump-amc-overdue]').forEach((b) => b.addEventListener('click', () => {
+        openAmcOverdueView('');
+      }));
       covEl.querySelectorAll('[data-jump-amc-filter]').forEach((b) => b.addEventListener('click', () => {
         const f = b.getAttribute('data-jump-amc-filter');
-        if ($('amcFilterAmc')) $('amcFilterAmc').value = f;
+        if ($('amcSearch')) $('amcSearch').value = '';
+        if ($('amcFilterSubsidy')) $('amcFilterSubsidy').value = 'all';
+        if ($('amcFilterStatus')) $('amcFilterStatus').value = 'all';
+        if ($('amcFilterAmc')) $('amcFilterAmc').value = f || 'all';
         switchAmcTab('sites');
         renderAmcTable();
       }));
@@ -6164,23 +6519,24 @@
     if ($('amcLocation')) $('amcLocation').value = contract ? (contract.location || '') : '';
     if ($('amcCapacity')) $('amcCapacity').value = contract ? (contract.capacityKw || '') : '';
     if ($('amcSubsidy')) $('amcSubsidy').value = (contract && contract.subsidy) || 'Non-subsidy';
-    const initialAmcStatus = (contract && contract.amcStatus) || 'Active';
+    const initialAmcStatus = contract ? (contract.amcStatus || amcLabelFromLifecycle(contract.status)) : 'Active';
     if ($('amcAmcStatus')) $('amcAmcStatus').value = initialAmcStatus;
-    const initialScope = (contract && contract.serviceScope) || 'Cleaning + Visit';
+    const initialScope = contract ? (contract.serviceScope || 'Cleaning + Visit') : 'Cleaning + Visit';
     if ($('amcServiceScope')) $('amcServiceScope').value = initialScope;
-    const initialFreq = (contract && contract.visitFreq) || 'Quarterly';
+    const initialFreq = contract ? (contract.visitFreq || 'Quarterly') : 'Quarterly';
     if ($('amcVisitFreq')) $('amcVisitFreq').value = initialFreq;
     if ($('amcPlan')) $('amcPlan').value = (contract && contract.planType) || (initialScope.includes('Only visit') ? 'Preventive' : 'Comprehensive');
     if ($('amcStatus')) $('amcStatus').value = (contract && contract.status) || amcLifecycleFromLabel(initialAmcStatus);
-    const today = new Date().toISOString().slice(0, 10);
-    const startVal = (contract && contract.startDate) || today;
-    const nextYear = amcAddDaysIso(startVal, 365);
-    const suggestedNext = amcSuggestNextDate(startVal, initialFreq);
+    const today = amcTodayIso();
+    const shouldPrefillDates = !contract || initialAmcStatus === 'Active';
+    const startVal = contract ? (contract.startDate || (shouldPrefillDates ? today : '')) : today;
+    const endVal = contract ? (contract.endDate || (shouldPrefillDates && startVal ? amcAddDaysIso(startVal, 365) : '')) : amcAddDaysIso(startVal, 365);
+    const nextVal = contract ? (contract.nextServiceAt || (shouldPrefillDates && startVal ? amcSuggestNextDate(startVal, initialFreq) : '')) : amcSuggestNextDate(startVal, initialFreq);
     if ($('amcStart')) $('amcStart').value = startVal;
-    if ($('amcEnd')) $('amcEnd').value = (contract && contract.endDate) || nextYear;
-    if ($('amcNextService')) $('amcNextService').value = (contract && contract.nextServiceAt) || suggestedNext;
+    if ($('amcEnd')) $('amcEnd').value = endVal;
+    if ($('amcNextService')) $('amcNextService').value = nextVal;
     await fillMemberDropdown($('amcAssigned'), contract ? contract.assignedTo : '', contract ? contract.assignedName : '');
-    if ($('amcNotes')) $('amcNotes').value = contract ? (contract.notes || '') : '';
+    if ($('amcNotes')) $('amcNotes').value = contract ? (contract.remarks || contract.notes || '') : '';
     if ($('amcMsg')) $('amcMsg').textContent = '';
     if (typeof dlg.showModal === 'function') dlg.showModal();
     else dlg.setAttribute('open', '');
@@ -6202,6 +6558,7 @@
       ? (assignedOpt.getAttribute('data-name') || assignedOpt.textContent || '').trim()
       : '';
     const amcStatusVal = ($('amcAmcStatus') && $('amcAmcStatus').value) || 'Active';
+    const notesVal = ($('amcNotes') && $('amcNotes').value || '').trim();
     const payload = {
       siteCode: ($('amcSiteCode') && $('amcSiteCode').value || '').trim(),
       proposalId: ($('amcProposal') && $('amcProposal').value) || null,
@@ -6221,7 +6578,8 @@
       nextServiceAt: ($('amcNextService') && $('amcNextService').value) || null,
       assignedTo,
       assignedName,
-      notes: ($('amcNotes') && $('amcNotes').value || '').trim()
+      notes: notesVal,
+      remarks: notesVal
     };
     const btn = $('amcSave');
     if (btn) btn.disabled = true;
@@ -6789,35 +7147,45 @@
       });
     };
     bindKpiCard('amcStatCardActive', () => {
+      const alreadyActive = amcActiveTab === 'sites' && $('amcFilterAmc')?.value === 'Active' && ($('amcFilterStatus')?.value || 'all') === 'all';
       resetSiteFilters();
-      if ($('amcFilterAmc')) $('amcFilterAmc').value = 'Active';
+      if (!alreadyActive && $('amcFilterAmc')) $('amcFilterAmc').value = 'Active';
       switchAmcTab('sites');
       renderAmcTable();
     });
     bindKpiCard('amcStatCardDue', () => {
+      const alreadyOpen = amcActiveTab === 'tasks' && $('amcTaskFilterStatus')?.value === 'open' && !($('amcTaskSearch')?.value || '').trim() && ($('amcTaskFilterType')?.value || 'all') === 'all';
       if ($('amcTaskSearch')) $('amcTaskSearch').value = '';
       if ($('amcTaskFilterType')) $('amcTaskFilterType').value = 'all';
-      if ($('amcTaskFilterStatus')) $('amcTaskFilterStatus').value = 'open';
+      if ($('amcTaskOnlyMine') && (canAmcSitesWrite() || canAmcTasksAssign() || isOwnerOrAdmin())) {
+        $('amcTaskOnlyMine').checked = false;
+      }
+      if ($('amcTaskFilterStatus')) $('amcTaskFilterStatus').value = alreadyOpen ? 'all' : 'open';
       switchAmcTab('tasks');
       renderAmcTasks();
     });
     bindKpiCard('amcStatCardOverdue', () => {
+      const alreadyOverdue = amcActiveTab === 'tasks' && $('amcTaskFilterStatus')?.value === 'overdue' && !($('amcTaskSearch')?.value || '').trim();
       resetSiteFilters();
-      openAmcOverdueView('');
+      if (alreadyOverdue) {
+        if ($('amcTaskFilterStatus')) $('amcTaskFilterStatus').value = 'all';
+        renderAmcTasks();
+        syncAmcKpiActiveState();
+      } else {
+        openAmcOverdueView('');
+      }
     });
     bindKpiCard('amcStatCardMissing', () => {
-      resetSiteFilters();
-      if (Number(amcSummary.missingDetails || 0) > 0) {
-        if ($('amcFilterAmc')) $('amcFilterAmc').value = 'missing';
-      } else if (Number(amcSummary.needsVerification || 0) > 0) {
-        if ($('amcFilterAmc')) $('amcFilterAmc').value = 'Needs verification';
-      } else if (Number(amcSummary.expiringSoon || 0) > 0) {
-        if ($('amcFilterStatus')) $('amcFilterStatus').value = 'expiring';
+      const curAmc = ($('amcFilterAmc') && $('amcFilterAmc').value) || 'all';
+      const curStatus = ($('amcFilterStatus') && $('amcFilterStatus').value) || 'all';
+      const alreadyVerify = amcActiveTab === 'sites' && (
+        curAmc === 'Needs verification' || curAmc === 'missing' || curAmc === 'missing_active' || curStatus === 'pending_renewal' || curStatus === 'expiring'
+      );
+      if (alreadyVerify) {
+        resetAmcSiteFilters();
       } else {
-        if ($('amcFilterAmc')) $('amcFilterAmc').value = 'missing';
+        openAmcVerifyView('');
       }
-      switchAmcTab('sites');
-      renderAmcTable();
     });
     $('btnAmcAdd')?.addEventListener('click', () => openAmcDialog(null));
     $('btnAmcAssignTask')?.addEventListener('click', () => openAmcTaskDialog(null, ''));
@@ -6828,9 +7196,27 @@
     $('amcCancel')?.addEventListener('click', () => closeDialog('amcDialog'));
     $('amcSave')?.addEventListener('click', saveAmcDialog);
     $('amcSearch')?.addEventListener('input', renderAmcTable);
-    $('amcFilterAmc')?.addEventListener('change', renderAmcTable);
+    $('amcFilterAmc')?.addEventListener('change', () => {
+      const amcVal = ($('amcFilterAmc') && $('amcFilterAmc').value) || 'all';
+      const stEl = $('amcFilterStatus');
+      if (stEl && amcVal !== 'all') {
+        const stVal = stEl.value;
+        const lifecycleOnly = ['active', 'pending_renewal', 'paused', 'expired', 'completed'];
+        if (lifecycleOnly.includes(stVal)) stEl.value = 'all';
+      }
+      renderAmcTable();
+    });
     $('amcFilterSubsidy')?.addEventListener('change', renderAmcTable);
-    $('amcFilterStatus')?.addEventListener('change', renderAmcTable);
+    $('amcFilterStatus')?.addEventListener('change', () => {
+      const stVal = ($('amcFilterStatus') && $('amcFilterStatus').value) || 'all';
+      const amcEl = $('amcFilterAmc');
+      if (amcEl && stVal !== 'all' && ['active', 'pending_renewal', 'paused', 'expired', 'completed'].includes(stVal)) {
+        if (['Active', 'Needs verification', 'No AMC', 'Paused', 'Expired'].includes(amcEl.value)) {
+          amcEl.value = 'all';
+        }
+      }
+      renderAmcTable();
+    });
     $('amcTaskSearch')?.addEventListener('input', renderAmcTasks);
     $('amcTaskFilterType')?.addEventListener('change', renderAmcTasks);
     $('amcTaskFilterStatus')?.addEventListener('change', renderAmcTasks);
@@ -7055,6 +7441,14 @@
       if ($('amcStatus') && $('amcAmcStatus')) {
         $('amcStatus').value = amcLifecycleFromLabel($('amcAmcStatus').value);
       }
+      if ($('amcAmcStatus')?.value === 'Active') {
+        const today = amcTodayIso();
+        const freq = ($('amcVisitFreq') && $('amcVisitFreq').value) || 'Quarterly';
+        if ($('amcStart') && !$('amcStart').value) $('amcStart').value = today;
+        const startIso = ($('amcStart') && $('amcStart').value) || today;
+        if ($('amcEnd') && !$('amcEnd').value) $('amcEnd').value = amcAddDaysIso(startIso, 365);
+        if ($('amcNextService') && !$('amcNextService').value) $('amcNextService').value = amcSuggestNextDate(startIso, freq);
+      }
     });
     $('amcStatus')?.addEventListener('change', () => {
       if ($('amcAmcStatus') && $('amcStatus')) {
@@ -7081,11 +7475,13 @@
       const freqEl = $('amcVisitFreq');
       const endEl = $('amcEnd');
       const nextEl = $('amcNextService');
-      const startVal = (startEl && startEl.value) || new Date().toISOString().slice(0, 10);
-      if (!editingAmcId && endEl && startEl && startEl.value) {
+      const amcActive = ($('amcAmcStatus') && $('amcAmcStatus').value) === 'Active';
+      if (!startEl || (!startEl.value && editingAmcId && !amcActive)) return;
+      const startVal = startEl.value || amcTodayIso();
+      if (!editingAmcId && endEl && startEl.value) {
         endEl.value = amcAddDaysIso(startVal, 365);
       }
-      if (!amcNextManual && nextEl && freqEl) {
+      if (!amcNextManual && nextEl && freqEl && (startEl.value || amcActive)) {
         nextEl.value = amcSuggestNextDate(startVal, freqEl.value);
       }
     };
