@@ -302,11 +302,26 @@ await test('Quotation See Summary modal renders real customer, location, kWp, mo
   w.PlatformAPI = {
     getStoredToken: () => 'tok',
     setToken: () => {},
+    currentUser: async () => ({ id: 'u1', email: 'owner@example.com', name: 'Owner', role: 'owner', canWrite: true }),
+    isAvailable: async () => true,
     me: async () => ({ authenticated: true, user: { id: 'u1', email: 'owner@example.com', name: 'Owner', role: 'owner' } }),
     listProposals: async () => ({ proposals: [] }),
     listNotifications: async () => ({ unread: 0, notifications: [] }),
     listTasks: async () => ({ tasks: [] }),
     listActivity: async () => ({ activity: [] }),
+    listFeedback: async () => ({ feedback: [] }),
+    listAmc: async () => ({ contracts: [] }),
+    amcSummary: async () => ({}),
+    listAmcTasks: async () => ({ tasks: [] }),
+    amcExcelSyncStatus: async () => ({ configured: false }),
+    financeSummary: async () => ({}),
+    listInvoices: async () => ({ invoices: [] }),
+    listPayments: async () => ({ payments: [] }),
+    listExpenses: async () => ({ expenses: [] }),
+    crmSummary: async () => ({}),
+    listLeads: async () => ({ leads: [] }),
+    listCampaigns: async () => ({ campaigns: [] }),
+    listAutomations: async () => ({ automations: [] }),
     reportSummary: async () => ({ value: { quotedSum: 0, proposalsWithValue: 0 }, engagement: {} }),
     health: async () => ({ ok: true }),
     syncState: async () => ({ serverTime: 1, scopes: {} }),
@@ -375,6 +390,63 @@ await test('Quotation See Summary modal renders real customer, location, kWp, mo
   assert.ok(!menuButtons.includes('pub'), 'Manage versions & links clutter is removed from 3-dots menu');
   const statusSel = menuEl.querySelector('select.row-status-select[data-row-status-id="p_real"]');
   assert.ok(statusSel && statusSel.value === 'sent', '3-dots menu includes inline quotation status selector synced to current status');
+
+  dom.window.close();
+});
+
+await test('Sidebar runtime build label starts on v2 and auto-updates from /api/health release metadata', async () => {
+  const html = fs.readFileSync(path.join(ROOT, 'dashboard.html'), 'utf8');
+  assert.ok(!html.includes('v1.0.0') && !html.includes('0c388be'), 'Hardcoded v1.0.0 · 0c388be removed from dashboard.html');
+  assert.match(html, /id="sidebarBuildLabel"[^>]*>NODE · 0x01 · v2\./, 'Sidebar build label starts on v2');
+
+  const dom = new JSDOM(html, { url: 'http://localhost:8788/dashboard.html?panel=home', pretendToBeVisual: true, runScripts: 'outside-only' });
+  const w = dom.window;
+  w.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
+  w.scrollTo = () => {};
+  w.fetch = async () => ({ status: 200, ok: true, headers: { get: () => 'application/json' }, text: async () => '{}' });
+  w.PlatformAPI = {
+    getStoredToken: () => 'tok',
+    setToken: () => {},
+    currentUser: async () => ({ id: 'u1', email: 'owner@example.com', name: 'Owner', role: 'owner' }),
+    isAvailable: async () => true,
+    health: async () => ({
+      ok: true,
+      phase: 'E',
+      codeVersion: 'master-upgrade-r7',
+      release: {
+        node: '0x01',
+        version: 'v2.0.4',
+        hash: 'a91f3c2',
+        seq: 4,
+        label: 'NODE · 0x01 · v2.0.4 · a91f3c2'
+      }
+    }),
+    listProposals: async () => ({ proposals: [] }),
+    listNotifications: async () => ({ unread: 0, notifications: [] }),
+    listTasks: async () => ({ tasks: [] }),
+    listActivity: async () => ({ activity: [] }),
+    listFeedback: async () => ({ feedback: [] }),
+    listAmc: async () => ({ contracts: [] }),
+    amcSummary: async () => ({}),
+    listAmcTasks: async () => ({ tasks: [] }),
+    amcExcelSyncStatus: async () => ({ configured: false }),
+    financeSummary: async () => ({}),
+    listInvoices: async () => ({ invoices: [] }),
+    listPayments: async () => ({ payments: [] }),
+    listExpenses: async () => ({ expenses: [] }),
+    crmSummary: async () => ({}),
+    listLeads: async () => ({ leads: [] }),
+    listCampaigns: async () => ({ campaigns: [] }),
+    listAutomations: async () => ({ automations: [] }),
+    syncState: async () => ({ version: 1 })
+  };
+
+  w.eval(fs.readFileSync(path.join(ROOT, 'assets/js/dashboard.js'), 'utf8'));
+  await new Promise((r) => setTimeout(r, 50));
+
+  const buildEl = w.document.getElementById('sidebarBuildLabel');
+  assert.equal(buildEl.textContent, 'NODE · 0x01 · v2.0.4 · a91f3c2', 'Sidebar build label hydrates live v2 version + hash from /api/health');
+  assert.equal(w.localStorage.getItem('qs.sidebarBuildLabel'), 'NODE · 0x01 · v2.0.4 · a91f3c2', 'Sidebar build label caches v2 label in localStorage');
 
   dom.window.close();
 });

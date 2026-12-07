@@ -521,6 +521,7 @@
     if ($('navSales')) $('navSales').hidden = !canAnalytics();
     if ($('quoteSubtabReports')) $('quoteSubtabReports').hidden = !canAnalytics();
     if ($('quoteSubtabShare')) $('quoteSubtabShare').hidden = !canExportShare();
+    void syncSidebarBuildVersion();
   }
 
   function showAuth() {
@@ -3711,18 +3712,60 @@
     } finally { creatingDraft = false; buttons.forEach(b => b.disabled = false); }
   }
 
+  const SIDEBAR_BUILD_LS_KEY = 'qs.sidebarBuildLabel';
+
+  function paintSidebarBuildLabel(releaseObj) {
+    const el = $('sidebarBuildLabel') || document.querySelector('.sidebar-build-foot .build-label');
+    if (!el || !releaseObj || typeof releaseObj !== 'object') return;
+    const label = typeof releaseObj.label === 'string' && releaseObj.label
+      ? releaseObj.label
+      : (releaseObj.version && releaseObj.hash
+        ? ('NODE · ' + (releaseObj.node || '0x01') + ' · ' + releaseObj.version + ' · ' + releaseObj.hash)
+        : '');
+    if (!label) return;
+    el.textContent = label;
+    if (releaseObj.version && releaseObj.hash) {
+      el.title = 'Live build ' + releaseObj.version + ' (' + releaseObj.hash + ')';
+    }
+    try { localStorage.setItem(SIDEBAR_BUILD_LS_KEY, label); } catch (_) {}
+  }
+
+  function hydrateCachedSidebarBuildLabel() {
+    const el = $('sidebarBuildLabel') || document.querySelector('.sidebar-build-foot .build-label');
+    if (!el) return;
+    try {
+      const cached = localStorage.getItem(SIDEBAR_BUILD_LS_KEY) || '';
+      if (/^NODE\s*·\s*0x01\s*·\s*v2\.\d+\.\d+\s*·\s*[0-9a-f]{7}$/i.test(cached)) {
+        el.textContent = cached;
+      }
+    } catch (_) {}
+  }
+
+  async function syncSidebarBuildVersion(prefetchedHealth) {
+    try {
+      const h = prefetchedHealth || (api && typeof api.health === 'function' ? await api.health() : null);
+      if (h && h.release) paintSidebarBuildLabel(h.release);
+      return h;
+    } catch (_) {
+      return null;
+    }
+  }
+
   async function refreshHealth() {
     const el = $('settingsHealth');
+    const h = await syncSidebarBuildVersion();
     if (!el) return;
-    const h = await api.health();
     if (!h) {
       el.textContent = 'Platform API not reachable from this page.';
       return;
     }
+    const relTag = h.release && h.release.version
+      ? (h.release.version + (h.release.hash ? ' · ' + h.release.hash : ''))
+      : (h.codeVersion || '?');
     el.innerHTML =
       'API <strong>ok</strong> · phase <strong>' + escapeHtml(h.phase || '?') + '</strong> · storage <strong>' +
-      escapeHtml(h.storage || '?') + '</strong> · code <strong>' + escapeHtml(h.codeVersion || '?') +
-      '</strong> · ' + escapeHtml(h.time || '');
+      escapeHtml(h.storage || '?') + '</strong> · release <strong>' + escapeHtml(relTag) + '</strong> · code <strong>' +
+      escapeHtml(h.codeVersion || '?') + '</strong> · ' + escapeHtml(h.time || '');
     /* Health warnings are configuration state only - they never name an email
        or admit that a designated admin exists. */
     const warns = (h.warnings || []).filter(Boolean);
@@ -4396,6 +4439,8 @@
         applySyncScope(ev.scope);
       });
     }
+    hydrateCachedSidebarBuildLabel();
+    void syncSidebarBuildVersion();
     setInterval(resync, 4000);
     /* session restore */
     try {

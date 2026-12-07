@@ -512,6 +512,43 @@ for (const [name, entry] of ENTRIES) {
     t(`[${name}] API sends Referrer-Policy: no-referrer`,
       (res.headers.get('Referrer-Policy') || '').toLowerCase() === 'no-referrer');
   }
+
+  /* 9. /api/health exposes v2 auto-incrementing release label & build hash. */
+  {
+    const db = freshDb();
+    const req1 = await entry.default.fetch(
+      new Request('https://studio.test/api/health', { method: 'GET' }),
+      { DB: db, APP_URL: 'https://studio.test', BUILD_FINGERPRINT_OVERRIDE: 'deploy-a' },
+      {}
+    );
+    const h1 = await req1.json();
+    t(`[${name}] /api/health returns v2.0.1 on initial build`,
+      h1.release && h1.release.version === 'v2.0.1' &&
+      /^NODE · 0x01 · v2\.0\.1 · [0-9a-f]{7}$/.test(h1.release.label),
+      JSON.stringify(h1.release));
+
+    // Repeat call on same build fingerprint keeps v2.0.1 & same hash
+    const req1b = await entry.default.fetch(
+      new Request('https://studio.test/api/health', { method: 'GET' }),
+      { DB: db, APP_URL: 'https://studio.test', BUILD_FINGERPRINT_OVERRIDE: 'deploy-a' },
+      {}
+    );
+    const h1b = await req1b.json();
+    t(`[${name}] same deployment fingerprint stays at v2.0.1`,
+      h1b.release.version === 'v2.0.1' && h1b.release.hash === h1.release.hash);
+
+    // New deployment fingerprint automatically increments version & updates hash
+    const req2 = await entry.default.fetch(
+      new Request('https://studio.test/api/health', { method: 'GET' }),
+      { DB: db, APP_URL: 'https://studio.test', BUILD_FINGERPRINT_OVERRIDE: 'deploy-b' },
+      {}
+    );
+    const h2 = await req2.json();
+    t(`[${name}] next deployment auto-increments to v2.0.2 with new hash`,
+      h2.release.version === 'v2.0.2' && h2.release.hash !== h1.release.hash &&
+      /^NODE · 0x01 · v2\.0\.2 · [0-9a-f]{7}$/.test(h2.release.label),
+      JSON.stringify(h2.release));
+  }
 }
 
 console.log(`\n${pass} passed, 0 failed`);
