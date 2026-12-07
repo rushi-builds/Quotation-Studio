@@ -512,7 +512,7 @@
     const greet = hour < 5 ? 'Good night' : hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : hour < 21 ? 'Good evening' : 'Good night';
     $('homeGreeting').textContent = greet + ', ' + (user.name || 'there').split(' ')[0] + '.';
     ['btnNewFromHome','btnNewProposal','btnNewFollowup','btnTaskAdd','btnSaveDriveProposalsFolder'].forEach(id => { if ($(id)) { $(id).disabled = !canEdit(); $(id).title = canEdit() ? '' : 'Your role is read-only'; } });
-    ['btnPublish','btnSendPrepare'].forEach(id => { if ($(id)) { $(id).disabled = !canExportShare(); $(id).title = canExportShare() ? '' : 'Export & Share is restricted'; } });
+    ['btnPublish','btnCreateExtraLink','btnSendPrepare'].forEach(id => { if ($(id)) { $(id).disabled = !canExportShare(); $(id).title = canExportShare() ? '' : 'Export & Share is restricted'; } });
     if ($('btnGalleryUpload')) { $('btnGalleryUpload').disabled = !canGalleryWrite(); $('btnGalleryUpload').title = canGalleryWrite() ? '' : 'Gallery upload is restricted'; }
     if ($('btnToggleGalleryUpload')) { $('btnToggleGalleryUpload').hidden = !canGalleryWrite(); }
     if ($('btnAmcAdd')) { $('btnAmcAdd').hidden = !canAmcSitesWrite(); }
@@ -2328,6 +2328,9 @@
       lastLaunch = r.launch || null;
       lastSendId = r.send && r.send.id || null;
       lastSendChannel = draft.channel;
+      if (r.launch && r.launch.portalUrl) {
+        rememberCustomerPortalUrl(id, r.access && r.access.id, r.launch.portalUrl);
+      }
       if ($('sendMessage') && r.send && r.send.messageBody) {
         $('sendMessage').value = r.send.messageBody;
       } else if ($('sendMessage') && r.launch && r.launch.copyText) {
@@ -2463,11 +2466,105 @@
     if (cur && allProposals.some((p) => p.id === cur)) sel.value = cur;
   }
 
+  const PORTAL_MAP_LS_KEY = 'qstudio.portalMap';
+  const LINK_URLS_LS_KEY = 'qstudio.linkUrls';
+
+  function readJsonStorageMap(key) {
+    try { return JSON.parse(localStorage.getItem(key) || '{}') || {}; }
+    catch (_) { return {}; }
+  }
+  function writeJsonStorageMap(key, map) {
+    try { localStorage.setItem(key, JSON.stringify(map || {})); } catch (_) {}
+  }
+  function resolveCustomerPortalUrl(resp) {
+    if (!resp || typeof resp !== 'object') return { path: '', absolute: '' };
+    const acc = resp.access || resp.link || null;
+    let path = (acc && acc.portalPath && acc.portalPath !== '/portal.html?t=') ? String(acc.portalPath) : '';
+    if (!path && typeof resp.rawToken === 'string' && resp.rawToken) {
+      path = '/portal.html?t=' + encodeURIComponent(resp.rawToken);
+    }
+    if (!path && acc && typeof acc.token === 'string' && acc.token) {
+      path = '/portal.html?t=' + encodeURIComponent(acc.token);
+    }
+    if (!path && typeof resp.portalUrl === 'string' && resp.portalUrl) {
+      try {
+        const u = new URL(resp.portalUrl, location.origin);
+        path = u.pathname + u.search + u.hash;
+      } catch (_) {}
+    }
+    const absolute = path
+      ? (location.origin + path)
+      : (typeof resp.portalUrl === 'string' ? resp.portalUrl : '');
+    return { path: path || absolute, absolute: absolute || path };
+  }
+  function rememberCustomerPortalUrl(proposalId, tokenId, absoluteUrl) {
+    if (!absoluteUrl) return;
+    if (proposalId) {
+      const portals = readJsonStorageMap(PORTAL_MAP_LS_KEY);
+      portals[proposalId] = absoluteUrl;
+      writeJsonStorageMap(PORTAL_MAP_LS_KEY, portals);
+    }
+    if (tokenId) {
+      const links = readJsonStorageMap(LINK_URLS_LS_KEY);
+      links[tokenId] = absoluteUrl;
+      writeJsonStorageMap(LINK_URLS_LS_KEY, links);
+    }
+  }
+  function forgetCustomerPortalUrl(proposalId, tokenId) {
+    const links = readJsonStorageMap(LINK_URLS_LS_KEY);
+    const revokedUrl = tokenId ? links[tokenId] : '';
+    if (tokenId && links[tokenId]) {
+      delete links[tokenId];
+      writeJsonStorageMap(LINK_URLS_LS_KEY, links);
+    }
+    if (proposalId && revokedUrl) {
+      const portals = readJsonStorageMap(PORTAL_MAP_LS_KEY);
+      if (portals[proposalId] === revokedUrl) {
+        delete portals[proposalId];
+        writeJsonStorageMap(PORTAL_MAP_LS_KEY, portals);
+      }
+    }
+  }
+  function showPublishedLinkBanner(resolved) {
+    const box = $('publishResult');
+    if (!box) return;
+    const urlText = resolved.absolute || resolved.path || '';
+    const openHref = resolved.path || resolved.absolute || '#';
+    box.style.display = 'block';
+    box.className = 'banner on ok';
+    box.innerHTML =
+      '<strong>Published.</strong> Customer proposal link ready to share:<br />' +
+      '<code style="display:block;margin-top:6px;padding:7px 10px;border-radius:7px;background:var(--surface);border:1px solid #2c806b35;color:var(--text);word-break:break-all;font-size:12px">' + escapeHtml(urlText) + '</code>' +
+      '<div class="publish-url-box">' +
+        '<input type="text" readonly class="publish-url-input" id="publishUrlInput" value="' + escapeHtml(urlText) + '" aria-label="Customer proposal link" />' +
+        '<button type="button" class="btn btn-primary btn-sm" id="btnCopyLink">Copy link</button>' +
+        '<a class="btn btn-secondary btn-sm" id="btnOpenPortal" href="' + escapeHtml(openHref) + '" target="_blank" rel="noopener">Open portal ↗</a>' +
+      '</div>';
+    const urlInput = $('publishUrlInput');
+    if (urlInput) {
+      urlInput.addEventListener('focus', () => urlInput.select());
+      urlInput.addEventListener('click', () => urlInput.select());
+    }
+    const copyBtn = $('btnCopyLink');
+    if (copyBtn) {
+      copyBtn.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(urlText);
+          toast('Link copied', 'ok');
+        } catch (_) {
+          if (urlInput) { urlInput.focus(); urlInput.select(); }
+          toast('Copy failed — select the link text manually', 'err');
+        }
+      });
+    }
+  }
+
   let publishLoad = 0;
   async function refreshPublishPanel() {
     const requestId = ++publishLoad;
     fillPublishSelect();
     const id = $('publishSelect') && $('publishSelect').value;
+    if ($('btnCreateExtraLink')) $('btnCreateExtraLink').hidden = !id || !canExportShare();
     if (!id) {
       if ($('versionsBody')) $('versionsBody').innerHTML = '<tr><td colspan="3" class="empty">Select a proposal to view published versions.</td></tr>';
       if ($('linksBody')) $('linksBody').innerHTML = '<tr><td colspan="6" class="empty">Select a proposal to view links.</td></tr>';
@@ -2475,14 +2572,26 @@
       return;
     }
     try {
-      const [vers, links, events] = await Promise.all([
+      const [vers, links, events, sends] = await Promise.all([
         api.listVersions(id),
         api.listLinks(id),
-        api.listEvents(id)
+        api.listEvents(id),
+        api.listSends(id).catch(() => ({ sends: [] }))
       ]);
       if (requestId !== publishLoad || $('publishSelect').value !== id) return;
+      const sendsByToken = {};
+      ((sends && sends.sends) || []).forEach((s) => {
+        if (s && s.tokenId && s.portalUrl && !sendsByToken[s.tokenId]) {
+          try {
+            const u = new URL(s.portalUrl, location.origin);
+            sendsByToken[s.tokenId] = location.origin + u.pathname + u.search + u.hash;
+          } catch (_) {
+            sendsByToken[s.tokenId] = s.portalUrl;
+          }
+        }
+      });
       renderVersions((vers && vers.versions) || []);
-      renderLinks((links && links.links) || []);
+      renderLinks((links && links.links) || [], sendsByToken, id);
       renderEvents((events && events.events) || []);
     } catch (err) {
       banner('err', err.message || 'Could not load publish data');
@@ -2505,35 +2614,55 @@
     )).join('');
   }
 
-  function renderLinks(rows) {
+  function renderLinks(rows, sendsByToken, proposalId) {
     const body = $('linksBody');
     if (!body) return;
     if (!rows.length) {
-      body.innerHTML = '<tr><td colspan="6" class="empty">No customer links yet.</td></tr>';
+      body.innerHTML = '<tr><td colspan="6" class="empty">No customer links yet. Click "Publish & create link" above to generate one.</td></tr>';
       return;
     }
+    const localLinks = readJsonStorageMap(LINK_URLS_LS_KEY);
     body.innerHTML = rows.map((t) => {
       let status = 'Active';
-      let badgeCls = 'ready';
+      let badgeCls = 'accepted';
+      const isInactive = !!(t.revokedAt || (t.expiresAt && Date.parse(t.expiresAt) <= Date.now()));
       if (t.revokedAt) { status = 'Revoked'; badgeCls = 'rejected'; }
       else if (t.expiresAt && Date.parse(t.expiresAt) <= Date.now()) { status = 'Expired'; badgeCls = 'expired'; }
+      const knownUrl = !isInactive ? (localLinks[t.id] || (sendsByToken && sendsByToken[t.id]) || '') : '';
       return '<tr>' +
-        '<td>' + escapeHtml(t.label || 'Customer link') + '</td>' +
+        '<td>' + escapeHtml(t.label || 'Customer link') +
+          (knownUrl ? '<span class="link-slug-hint" title="' + escapeHtml(knownUrl) + '">' + escapeHtml(knownUrl) + '</span>' : '') +
+        '</td>' +
         '<td class="muted">' + escapeHtml(fmtDate(t.createdAt)) + '</td>' +
         '<td class="muted">' + escapeHtml(t.expiresAt ? fmtDate(t.expiresAt) : '—') + '</td>' +
         '<td class="mono">' + escapeHtml(String(t.openCount || 0)) + '</td>' +
         '<td><span class="badge ' + badgeCls + '">' + escapeHtml(status) + '</span></td>' +
-        '<td class="row-actions">' +
+        '<td><div class="row-actions">' +
+          (knownUrl ? '<button type="button" class="btn btn-secondary btn-sm" data-act="copy-known-link" data-url="' + escapeHtml(knownUrl) + '">Copy</button>' : '') +
           (t.revokedAt || !canEdit() ? '' :
             '<button type="button" class="btn btn-danger-soft btn-sm" data-act="revoke" data-id="' + escapeHtml(t.id) + '">Revoke</button>') +
-        '</td></tr>';
+        '</div></td></tr>';
     }).join('');
+    body.querySelectorAll('[data-act="copy-known-link"]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const u = btn.getAttribute('data-url') || '';
+        if (!u) return;
+        try {
+          await navigator.clipboard.writeText(u);
+          toast('Link copied', 'ok');
+        } catch (_) {
+          toast('Copy failed — use Publish & create link above', 'err');
+        }
+      });
+    });
     body.querySelectorAll('[data-act="revoke"]').forEach((btn) => {
       btn.addEventListener('click', async () => {
         if (!confirm('Revoke this customer link? The recipient will no longer be able to open it.')) return;
         btn.disabled = true;
         try {
-          await api.revokeLink(btn.getAttribute('data-id'));
+          const linkId = btn.getAttribute('data-id');
+          await api.revokeLink(linkId);
+          forgetCustomerPortalUrl(proposalId, linkId);
           toast('Link revoked', 'ok');
           await refreshPublishPanel();
         } catch (err) {
@@ -2554,6 +2683,7 @@
     }
     const labels = {
       version_published: 'Version published',
+      published: 'Version published',
       link_opened: 'Link opened',
       suspected_prefetch: 'Suspected link preview / bot',
       pdf_download_requested: 'PDF download requested',
@@ -2586,37 +2716,55 @@
         expiresInDays: 30,
         note: 'Published from dashboard'
       });
-      const path = (r.access && r.access.portalPath) || '';
-      const absolute = path ? (location.origin + path) : '';
-      const box = $('publishResult');
-      if (box) {
-        box.style.display = 'block';
-        box.className = 'banner on ok';
-        box.innerHTML =
-          '<strong>Published.</strong> Secure link (copy now — shown once):<br />' +
-          '<code style="word-break:break-all;font-size:12px">' + escapeHtml(absolute || path) + '</code>' +
-          '<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">' +
-            '<button type="button" class="btn btn-secondary btn-sm" id="btnCopyLink">Copy link</button>' +
-            '<a class="btn btn-secondary btn-sm" id="btnOpenPortal" href="' + escapeHtml(path) + '" target="_blank" rel="noopener">Open portal</a>' +
-          '</div>';
-        const copyBtn = $('btnCopyLink');
-        if (copyBtn) {
-          copyBtn.addEventListener('click', async () => {
-            try {
-              await navigator.clipboard.writeText(absolute || path);
-              toast('Link copied', 'ok');
-            } catch (_) {
-              toast('Copy failed — select the link text manually', 'err');
-            }
-          });
-        }
+      const resolved = resolveCustomerPortalUrl(r);
+      const tokenObj = (r && (r.access || r.link)) || null;
+      if (resolved.absolute) {
+        rememberCustomerPortalUrl(id, tokenObj && tokenObj.id, resolved.absolute);
       }
-      toast('Version published', 'ok');
+      showPublishedLinkBanner(resolved);
+      toast('Version published & customer link created', 'ok');
       await refreshAll();
       fillPublishSelect(id);
       await refreshPublishPanel();
     } catch (err) {
       toast(err.message || 'Publish failed', 'err');
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  async function createExtraCustomerLink() {
+    const id = $('publishSelect') && $('publishSelect').value;
+    if (!id) {
+      toast('Select a proposal first', 'err');
+      return;
+    }
+    const btn = $('btnCreateExtraLink');
+    if (btn) btn.disabled = true;
+    try {
+      let r = null;
+      try {
+        r = await api.createLink(id, { label: 'Customer link', expiresInDays: 30 });
+      } catch (err) {
+        if (err && err.status === 400) {
+          r = await api.publishProposal(id, { label: 'Customer link', expiresInDays: 30, note: 'Published for customer link' });
+        } else {
+          throw err;
+        }
+      }
+      const resolved = resolveCustomerPortalUrl(r);
+      const tokenObj = (r && (r.access || r.link)) || null;
+      if (resolved.absolute) {
+        rememberCustomerPortalUrl(id, tokenObj && tokenObj.id, resolved.absolute);
+        try { await navigator.clipboard.writeText(resolved.absolute); } catch (_) {}
+      }
+      showPublishedLinkBanner(resolved);
+      toast('New customer link created & copied', 'ok');
+      await refreshAll();
+      fillPublishSelect(id);
+      await refreshPublishPanel();
+    } catch (err) {
+      toast(err.message || 'Could not create link', 'err');
     } finally {
       if (btn) btn.disabled = false;
     }
@@ -2637,6 +2785,10 @@
       allProposals = (list && list.proposals) || [];
       renderPropTable();
       renderPropStats();
+      fillSendSelect();
+      fillPublishSelect();
+      if ($('panel-sales')?.classList.contains('on') && typeof refreshCrmPanel === 'function') refreshCrmPanel();
+      if ($('panel-reports')?.classList.contains('on') && typeof refreshReportsPanel === 'function') refreshReportsPanel();
       if (window.QSDashHome && typeof window.QSDashHome.paint === 'function') window.QSDashHome.paint();
       await homePromise;
       if (window.QSDashHome && typeof window.QSDashHome.paint === 'function') window.QSDashHome.paint();
@@ -3189,11 +3341,45 @@
     syncQuoteListPrices();
   }
 
+  const ROW_STATUS_GROUPS = [
+    ['In progress', [
+      ['draft', 'Draft'],
+      ['internal_review', 'Internal review'],
+      ['ready', 'Ready']
+    ]],
+    ['With customer', [
+      ['sent', 'Sent · With customer'],
+      ['viewed', 'Viewed'],
+      ['negotiation', 'Negotiation']
+    ]],
+    ['Closed / Outcome', [
+      ['accepted', 'Accepted'],
+      ['rejected', 'Rejected / Lost'],
+      ['expired', 'Expired'],
+      ['archived', 'Closed / Archived']
+    ]]
+  ];
+
   function rowHtml(p) {
     const customer = p.customer || 'Untitled customer', id = escapeHtml(p.id);
+    const curStatus = p.status || 'draft';
     const action = (act,label,cls='') => '<button type="button" class="' + cls + '" data-act="' + act + '" data-id="' + id + '">' + label + '</button>';
-    const next = NEXT_STATUS[p.status || 'draft'];
-    const menu = canEdit() ? '<details class="row-menu"><summary aria-label="Actions for ' + escapeHtml(customer) + '">⋯</summary><div class="row-menu-list">' + action('dl','Download quotation') + action('send','Share quotation') + action('pub','Manage versions & links') + action('dup','Duplicate quotation') + (next ? action('adv','Mark ' + escapeHtml(STATUS_LABEL[next])) : '') + action('del','Delete quotation','danger') + '</div></details>' : '';
+    const statusOpts = ROW_STATUS_GROUPS.map(([grp, items]) => (
+      '<optgroup label="' + escapeHtml(grp) + '">' +
+        items.map(([val, lbl]) => '<option value="' + val + '"' + (curStatus === val ? ' selected' : '') + '>' + escapeHtml(lbl) + '</option>').join('') +
+      '</optgroup>'
+    )).join('');
+    const menu = canEdit()
+      ? '<details class="row-menu"><summary aria-label="Actions for ' + escapeHtml(customer) + '">⋯</summary><div class="row-menu-list">' +
+          action('dl','Download quotation') +
+          (canExportShare() ? action('send','Share quotation') + action('copy-link','Copy customer link') : '') +
+          action('dup','Duplicate quotation') +
+          '<div class="row-menu-divider" role="separator"></div>' +
+          '<label class="row-menu-field"><span>Status</span><select class="row-status-select" data-row-status-id="' + id + '" aria-label="Status for ' + escapeHtml(customer) + '">' + statusOpts + '</select></label>' +
+          '<div class="row-menu-divider" role="separator"></div>' +
+          action('del','Delete quotation','danger') +
+        '</div></details>'
+      : '';
     const capacity = Number(p.capacity) > 0 && Number.isFinite(Number(p.capacity)) ? Number(p.capacity).toLocaleString('en-IN', { maximumFractionDigits: 3 }) + ' kWp' : '—';
     const title = p.title && p.title !== p.ref && p.title !== p.customer ? '<span class="quote-title">' + escapeHtml(p.title) + '</span>' : '';
     return '<tr class="quotation-row"><td><div class="quote-client"><span class="client-icon" aria-hidden="true">' + escapeHtml(customer.trim().slice(0,2).toUpperCase()) + '</span><div>' + action('open',escapeHtml(customer),'record-link') + '<small class="quote-reference">' + escapeHtml(p.ref || 'No reference') + '</small>' + title + (window.QSFeedback ? window.QSFeedback.chipFor(p.id) : '') + '</div></div></td><td class="capacity-cell" data-label="System">' + escapeHtml(capacity) + '<small>' + (p.version ? 'Version ' + escapeHtml(p.version) : 'Version not supplied') + '</small></td><td data-label="Stage">' + badge(p.status) + '</td><td class="muted quote-updated" data-label="Last updated">' + escapeHtml(fmtDate(p.updatedAt)) + '</td><td><div class="row-actions">' + action('open',canEdit() ? 'Edit in Studio ↗' : 'Open ↗','btn btn-secondary btn-sm') + menu + '</div></td></tr>';
@@ -3203,6 +3389,45 @@
     root.querySelectorAll('[data-act]').forEach((btn) => {
       btn.addEventListener('click', onRowAction);
     });
+    root.querySelectorAll('[data-row-status-id]').forEach((sel) => {
+      sel.addEventListener('click', (e) => e.stopPropagation());
+      sel.addEventListener('change', (e) => {
+        const id = sel.getAttribute('data-row-status-id');
+        const nextStatus = e.target.value;
+        const openMenu = sel.closest('details.row-menu');
+        if (openMenu) openMenu.open = false;
+        void updateProposalStatusInline(id, nextStatus, sel);
+      });
+    });
+  }
+
+  async function updateProposalStatusInline(id, nextStatus, controlEl) {
+    if (!id || !nextStatus) return;
+    const found = allProposals.find((x) => x.id === id);
+    if (!found) return;
+    const prevStatus = found.status || 'draft';
+    if (prevStatus === nextStatus) return;
+    found.status = nextStatus;
+    renderPropTable();
+    renderPropStats();
+    if (controlEl) controlEl.disabled = true;
+    try {
+      const res = await api.updateProposal(id, { status: nextStatus });
+      if (res && res.proposal) {
+        Object.assign(found, res.proposal);
+      }
+      toast('Status updated → ' + (STATUS_LABEL[nextStatus] || nextStatus), 'ok');
+      await refreshAll();
+      renderPropStats();
+      if (canManage()) loadAdminStats();
+    } catch (err) {
+      found.status = prevStatus;
+      renderPropTable();
+      renderPropStats();
+      toast(err.message || 'Status update failed', 'err');
+    } finally {
+      if (controlEl) controlEl.disabled = false;
+    }
   }
 
   let activePdfDownloadIframe = null;
@@ -3337,6 +3562,37 @@
     }
     if (act === 'send') {
       showPanel('send',id);
+      return;
+    }
+    if (act === 'copy-link') {
+      btn.disabled = true;
+      try {
+        const found = allProposals.find((x) => x.id === id) || {};
+        const r = await api.publishProposal(id, {
+          label: 'Customer link',
+          expiresInDays: 30,
+          note: 'Published from quotations list'
+        });
+        const resolved = resolveCustomerPortalUrl(r);
+        const tokenObj = (r && (r.access || r.link)) || null;
+        if (resolved.absolute) {
+          rememberCustomerPortalUrl(id, tokenObj && tokenObj.id, resolved.absolute);
+          try {
+            await navigator.clipboard.writeText(resolved.absolute);
+            toast('Copied customer link for ' + (found.customer || found.ref || 'quotation'), 'ok');
+          } catch (_) {
+            showPanel('publish', id);
+            showPublishedLinkBanner(resolved);
+            toast('Link ready — copy it from the box above', 'ok');
+          }
+        }
+        await refreshAll();
+        renderPropStats();
+      } catch (err) {
+        toast(err.message || 'Could not create customer link', 'err');
+      } finally {
+        btn.disabled = false;
+      }
       return;
     }
     if (act === 'adv') {
@@ -4057,6 +4313,7 @@
     $('quotePrev')?.addEventListener('click', () => turnQuotePage(-1));
     $('quoteNext')?.addEventListener('click', () => turnQuotePage(1));
     if ($('btnPublish')) $('btnPublish').addEventListener('click', publishSelected);
+    if ($('btnCreateExtraLink')) $('btnCreateExtraLink').addEventListener('click', createExtraCustomerLink);
     if ($('publishSelect')) {
       $('publishSelect').addEventListener('change', () => { refreshPublishPanel(); });
     }

@@ -1228,6 +1228,27 @@ function sha256Hex(text) {
   return createHash('sha256').update(String(text), 'utf8').digest('hex');
 }
 function hashToken(raw) { return sha256Hex(String(raw).toLowerCase()); }
+function proposalPortalSlug(row) {
+  let form = {};
+  if (row && typeof row.form_json === 'string' && row.form_json) {
+    try { form = JSON.parse(row.form_json); } catch (_) {}
+  } else if (row && row.form && typeof row.form === 'object') {
+    form = row.form;
+  }
+  const primary = String((row && row.customer_name) || form.custName || '').trim();
+  const fallbackTitle = String((row && row.title) || '')
+    .replace(/\bproposal\b\s*#?\s*\S*/ig, '')
+    .replace(/\bquotation\b\s*#?\s*\S*/ig, '')
+    .trim();
+  const source = primary || fallbackTitle;
+  const words = (source.toLowerCase().match(/[a-z]+/g) || []).filter((w) => w !== 'copy');
+  let slug = words.join('-').slice(0, 36).replace(/^-+|-+$/g, '');
+  if (slug.length < 3) slug = 'solar-proposal';
+  return slug;
+}
+function newAccessTokenRaw(row) {
+  return proposalPortalSlug(row) + '-' + randomBytes(20).toString('hex');
+}
 
 /* ---------- Activity Logging ---------- */
 const ACTIVITY_LOG_TABLE_DDL = `CREATE TABLE IF NOT EXISTS activity_logs (
@@ -2341,9 +2362,12 @@ async function syncProposalStatusToCrm(db, propRow, actorUser) {
     const pStatus = String(propRow.status || '').toLowerCase();
     let targetStage = linked.stage;
     if (pStatus === 'accepted') targetStage = 'Won';
-    else if (pStatus === 'rejected') targetStage = 'Lost';
+    else if (pStatus === 'rejected' || pStatus === 'expired') targetStage = 'Lost';
+    else if (pStatus === 'archived' && linked.stage !== 'Won') targetStage = 'Lost';
     else if (pStatus === 'negotiation') targetStage = 'Negotiation';
-    else if ((pStatus === 'sent' || pStatus === 'viewed' || pStatus === 'ready') && ['New', 'Contacted', 'Site Survey'].includes(linked.stage)) targetStage = 'Quoted';
+    else if ((pStatus === 'sent' || pStatus === 'viewed') && ['New', 'Contacted', 'Site Survey', 'Won', 'Lost'].includes(linked.stage)) targetStage = 'Quoted';
+    else if (pStatus === 'ready' && ['New', 'Contacted', 'Site Survey'].includes(linked.stage)) targetStage = 'Quoted';
+    else if ((pStatus === 'draft' || pStatus === 'internal_review') && ['Won', 'Lost'].includes(linked.stage)) targetStage = 'Quoted';
 
     const quotedVal = Number(proposalQuotedValue(propRow)) || 0;
     const nextVal = quotedVal > 0 ? quotedVal : (Number(linked.estimated_value) || 0);
@@ -3957,8 +3981,20 @@ function digitsForWhatsApp(value) {
   return /^[1-9]\d{10,14}$/.test(digits) ? digits : '';
 }
 function publicAppOrigin(env, requestUrl) {
-  try { return new URL((env && env.APP_URL) || requestUrl.origin).origin; }
-  catch (_) { return requestUrl.origin; }
+  try {
+    const reqOrigin = requestUrl && requestUrl.origin ? requestUrl.origin : '';
+    const reqHost = requestUrl && requestUrl.hostname ? requestUrl.hostname.toLowerCase() : '';
+    if (env && env.APP_URL) {
+      const cfg = new URL(env.APP_URL);
+      if (cfg.hostname.toLowerCase().endsWith('.workers.dev') && reqHost && !reqHost.endsWith('.workers.dev') && reqHost !== 'localhost' && reqHost !== '127.0.0.1') {
+        return reqOrigin;
+      }
+      return cfg.origin;
+    }
+    return reqOrigin;
+  } catch (_) {
+    return requestUrl.origin;
+  }
 }
 function parseExpiryDays(body) {
   /* Same defensive defaults as the local server: explicit future dates win,
@@ -6005,11 +6041,16 @@ async function handleApi(request, env, url, ctx) {
            'sent' moves to 'viewed' on the first real open. The WHERE clause
            keeps it one-way - a reply, an accepted or a rejected proposal is
            never dragged back, and a prefetch above never triggers it. */
-        await run(
+        const viewedRes = await run(
           db,
-          "UPDATE proposals SET status = 'viewed', updated_at = ? WHERE id = ? AND status = 'sent'",
+          "UPDATE proposals SET status = 'viewed', updated_at = ?, revision = COALESCE(revision, 1) + 1 WHERE id = ? AND status = 'sent'",
           now, tok.proposal_id
         );
+        if (viewedRes && viewedRes.meta && viewedRes.meta.changes > 0) {
+          const viewedRow = await one(db, 'SELECT * FROM proposals WHERE id = ?', tok.proposal_id);
+          if (viewedRow) await syncProposalStatusToCrm(db, viewedRow, null);
+          await touchSyncState(db, 'proposals');
+        }
       }
       return json({
         version: publicVersion(version),
@@ -8230,8 +8271,13 @@ async function handleApi(request, env, url, ctx) {
       const status = body.status != null ? body.status : row.status;
       const customerId = body.customerId !== undefined ? body.customerId : row.customer_id;
       const localId = body.localId !== undefined ? body.localId : row.local_id;
-      const sentAt = body.sentAt !== undefined ? body.sentAt : row.sent_at;
-      const acceptedAt = body.acceptedAt !== undefined ? body.acceptedAt : row.accepted_at;
+      const updated = nowISO();
+      const sentAt = body.sentAt !== undefined
+        ? body.sentAt
+        : (row.sent_at || (['sent', 'viewed', 'negotiation', 'accepted'].includes(status) ? updated : null));
+      const acceptedAt = body.acceptedAt !== undefined
+        ? body.acceptedAt
+        : (row.accepted_at || (status === 'accepted' ? updated : null));
       const prevId = body.prevId !== undefined ? body.prevId : row.prev_id;
       const formJson = body.form !== undefined ? JSON.stringify(meta.form || {}) : row.form_json;
       const contentJson = body.content !== undefined
@@ -8247,7 +8293,6 @@ async function handleApi(request, env, url, ctx) {
         ? JSON.stringify(Array.isArray(body.options) ? body.options : [])
         : row.options_json;
       const revision = proposalRevision(row) + 1;
-      const updated = nowISO();
       await run(
         db,
         `UPDATE proposals SET
@@ -8360,23 +8405,57 @@ async function handleApi(request, env, url, ctx) {
         version.snapshot_json, version.snapshot_sha256, version.pdf_sha256,
         version.pdf_path, version.note, version.created_at
       );
+      const raw = newAccessTokenRaw(row);
+      const tok = {
+        id: uid('tok'),
+        token_hash: hashToken(raw),
+        version_id: version.id,
+        proposal_id: row.id,
+        owner_id: user.id,
+        label: String(body.label || 'Customer link').slice(0, 120),
+        expires_at: parseExpiryDays(body),
+        revoked_at: null,
+        created_at: nowISO(),
+        first_opened_at: null,
+        last_opened_at: null,
+        open_count: 0
+      };
+      await run(
+        db,
+        `INSERT INTO access_tokens (
+          id, token_hash, version_id, proposal_id, owner_id, label, expires_at,
+          revoked_at, created_at, first_opened_at, last_opened_at, open_count
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, NULL, NULL, 0)`,
+        tok.id, tok.token_hash, tok.version_id, tok.proposal_id, tok.owner_id,
+        tok.label, tok.expires_at, tok.created_at
+      );
       if (row.status === 'draft' || row.status === 'internal_review') {
         await run(
           db,
-          "UPDATE proposals SET status = 'ready', updated_at = ? WHERE id = ?",
+          "UPDATE proposals SET status = 'ready', updated_at = ?, revision = COALESCE(revision, 1) + 1 WHERE id = ?",
           nowISO(), row.id
         );
+        const readyRow = await one(db, 'SELECT * FROM proposals WHERE id = ?', row.id);
+        if (readyRow) await syncProposalStatusToCrm(db, readyRow, user);
       }
       await recordEvent(db, {
+        token_id: tok.id,
         version_id: version.id,
         proposal_id: row.id,
         owner_id: user.id,
         event_type: 'published',
         meta: { version: version.version_label }
       });
+      const origin = publicAppOrigin(env, url);
+      const portalUrl = origin + '/portal.html?t=' + encodeURIComponent(raw);
       await logActivity(db, request, user, 'proposal.published', 'proposal', row.id, row.title || row.ref, 'v' + version.version_label);
       await touchSyncState(db, 'proposals');
-      return json({ version: publicVersion(version) }, 201);
+      return json({
+        version: publicVersion(version),
+        access: publicToken(tok, raw),
+        portalUrl,
+        rawToken: raw
+      }, 201);
     }
 
     if (parts[0] === 'proposals' && parts[1] && parts[2] === 'versions' && method === 'GET') {
@@ -8421,7 +8500,7 @@ async function handleApi(request, env, url, ctx) {
         );
       }
       if (!version) return json({ error: 'Publish a version before creating a customer link.' }, 400);
-      const raw = randomBytes(24).toString('hex');
+      const raw = newAccessTokenRaw(row);
       const tok = {
         id: uid('tok'),
         token_hash: hashToken(raw),
@@ -8602,7 +8681,7 @@ async function handleApi(request, env, url, ctx) {
         });
       }
 
-      const rawToken = randomBytes(24).toString('hex');
+      const rawToken = newAccessTokenRaw(row);
       const tokenRow = {
         id: uid('tok'),
         token_hash: hashToken(rawToken),
@@ -8745,6 +8824,8 @@ async function handleApi(request, env, url, ctx) {
             "UPDATE proposals SET status='sent', sent_at=COALESCE(sent_at, ?), updated_at=?, revision=COALESCE(revision, 1)+1 WHERE id=?",
             updatedAt, updatedAt, proposal.id
           );
+          const sentProp = await one(db, 'SELECT * FROM proposals WHERE id = ?', proposal.id);
+          if (sentProp) await syncProposalStatusToCrm(db, sentProp, user);
         }
       }
       await recordEvent(db, {
@@ -11167,6 +11248,26 @@ async function serve(request, env, ctx) {
       const apiUrl = new URL(url.toString());
       apiUrl.pathname = '/api' + url.pathname;
       return handleApi(new Request(apiUrl.toString(), request), env, apiUrl, ctx);
+    }
+
+    /* Branded customer quotation short-link: /q/<slug-token> or /proposal/<slug-token>.
+       Redirects to /portal.html?t=<token> with no-referrer so relative assets in
+       portal.html resolve cleanly while bearer tokens never leak via Referer. */
+    if ((url.pathname.startsWith('/q/') || url.pathname.startsWith('/proposal/')) && (request.method === 'GET' || request.method === 'HEAD')) {
+      const prefixLen = url.pathname.startsWith('/proposal/') ? 10 : 3;
+      let rawTok = '';
+      try { rawTok = decodeURIComponent(url.pathname.slice(prefixLen)).replace(/\/+$/, ''); } catch (_) { rawTok = ''; }
+      if (/^[a-z0-9_-]{20,128}$/i.test(rawTok)) {
+        const dest = new URL('/portal.html?t=' + encodeURIComponent(rawTok) + (url.hash || ''), url.origin);
+        return new Response(null, {
+          status: 302,
+          headers: {
+            Location: dest.toString(),
+            'Referrer-Policy': 'no-referrer',
+            'Cache-Control': 'no-store'
+          }
+        });
+      }
     }
 
     /* Per-project share card: /p/<project id>.
