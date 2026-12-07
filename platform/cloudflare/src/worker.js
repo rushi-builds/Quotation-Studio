@@ -4328,6 +4328,120 @@ async function ensureAppSettings(db) {
   await run(db, APP_SETTINGS_DDL);
   appSettingsReadyDbs.add(db);
 }
+
+const RELEASE_NODE_ID = '0x01';
+const RELEASE_ASSETS_PROBED = [
+  '/dashboard.html',
+  '/index.html',
+  '/quotation.html',
+  '/field.html',
+  '/gallery.html',
+  '/assets/js/dashboard.js',
+  '/assets/js/dashboard-home.js',
+  '/assets/css/dashboard.css'
+];
+let cachedWorkerBuildHash = '';
+const releaseInfoByDb = new WeakMap();
+
+function formatV2ReleaseVersion(seq) {
+  const n = Math.max(1, Math.floor(Number(seq) || 1));
+  return 'v2.' + Math.floor(n / 10) + '.' + (n % 10);
+}
+
+async function computeWorkerBuildHash(env, requestUrl) {
+  const overrideSha = env && typeof env.BUILD_FINGERPRINT_OVERRIDE === 'string'
+    ? env.BUILD_FINGERPRINT_OVERRIDE.trim()
+    : '';
+  if (!overrideSha && cachedWorkerBuildHash) return cachedWorkerBuildHash;
+  const h = createHash('sha256');
+  h.update('worker|' + CODE_VERSION + '|');
+  if (overrideSha) {
+    h.update('override:' + overrideSha + '|');
+  } else {
+    const ciSha = String(
+      (env && (env.WORKERS_CI_COMMIT_SHA || env.CF_PAGES_COMMIT_SHA)) ||
+      (env && env.CF_VERSION_METADATA && env.CF_VERSION_METADATA.id) ||
+      ''
+    ).trim();
+    if (ciSha) h.update('ci:' + ciSha + '|');
+    h.update(String(handleApi.length) + ':' + sha256Hex(String(handleApi) + '|' + String(serve)) + '|');
+    const assets = getAssets(env);
+    if (assets && typeof assets.fetch === 'function') {
+      const origin = (requestUrl && requestUrl.origin) || 'https://studio.internal';
+      for (const p of RELEASE_ASSETS_PROBED) {
+        try {
+          const res = await assets.fetch(new Request(new URL(p, origin).toString(), { method: 'GET' }));
+          if (res && res.ok) {
+            const etag = res.headers.get('ETag') || res.headers.get('etag') || '';
+            if (etag) {
+              h.update(p + ':' + etag + '|');
+              if (res.body && typeof res.body.cancel === 'function') await res.body.cancel().catch(() => {});
+            } else {
+              const txt = await res.text();
+              h.update(p + ':' + sha256Hex(txt) + '|');
+            }
+          }
+        } catch (_) {}
+      }
+    }
+  }
+  const digest = h.digest('hex').slice(0, 7);
+  if (!overrideSha) cachedWorkerBuildHash = digest;
+  return digest;
+}
+
+async function resolveWorkerReleaseInfo(db, env, requestUrl) {
+  const hash = await computeWorkerBuildHash(env, requestUrl);
+  const cached = releaseInfoByDb.get(db);
+  if (cached && cached.hash === hash) return cached;
+  let seq = 1;
+  try {
+    await ensureAppSettings(db);
+    const row = await one(db, 'SELECT value FROM app_settings WHERE key = ?', 'runtime_release_tracker');
+    let state = { seq: 0, currentHash: '', history: {} };
+    if (row && row.value) {
+      try {
+        const parsed = JSON.parse(row.value);
+        if (parsed && typeof parsed === 'object') {
+          state = {
+            seq: Math.max(0, Math.floor(Number(parsed.seq) || 0)),
+            currentHash: String(parsed.currentHash || ''),
+            history: parsed.history && typeof parsed.history === 'object' ? parsed.history : {}
+          };
+        }
+      } catch (_) {}
+    }
+    if (state.history[hash] && Number.isFinite(Number(state.history[hash]))) {
+      seq = Math.max(1, Math.floor(Number(state.history[hash])));
+    } else {
+      seq = Math.max(1, state.seq + 1);
+      const entries = Object.entries(state.history).slice(-49);
+      const nextHistory = Object.fromEntries(entries);
+      nextHistory[hash] = seq;
+      const nextState = { seq, currentHash: hash, history: nextHistory };
+      await run(
+        db,
+        `INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+        'runtime_release_tracker',
+        JSON.stringify(nextState),
+        nowISO()
+      );
+    }
+  } catch (_) {
+    seq = 1;
+  }
+  const version = formatV2ReleaseVersion(seq);
+  const info = {
+    node: RELEASE_NODE_ID,
+    version,
+    hash,
+    seq,
+    label: 'NODE · ' + RELEASE_NODE_ID + ' · ' + version + ' · ' + hash
+  };
+  releaseInfoByDb.set(db, info);
+  return info;
+}
 async function getRoleAuthExpected(db, env) {
   await ensureAppSettings(db);
   const row = await one(db, 'SELECT value FROM app_settings WHERE key = ?', 'role_elevate_pw_hash');
@@ -5939,11 +6053,13 @@ async function handleApi(request, env, url, ctx) {
           'The users.is_admin column is missing, so elevation is unavailable. Apply platform/migrations/005-is-admin.sql (back up the users table first), then verify with 005-is-admin-verify.sql.'
         );
       }
+      const release = await resolveWorkerReleaseInfo(db, env, url);
       return json({
         ok: true,
         phase: 'E',
         build: 'workspace-5',
         codeVersion: CODE_VERSION,
+        release,
         storage: 'cloudflare-d1',
         time: nowISO(),
         project: 'quotation-studio',

@@ -15,6 +15,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { execFileSync } = require('child_process');
 const { URL } = require('url');
 /* Outbound SMTP for password recovery. Same conversation as the Worker, which
    reaches Gmail through cloudflare:sockets instead. */
@@ -100,6 +101,76 @@ const RECOVERY_429 = 'Too many requests. Please try again in a few minutes.';
 /* Deployed code marker — kept identical to platform/cloudflare/src/worker.js
    so /api/health reports the same version whichever backend serves it. */
 const CODE_VERSION = 'master-upgrade-r7';
+const RELEASE_NODE_ID = '0x01';
+const RELEASE_GIT_BASE_COUNT = 927;
+let cachedLocalReleaseInfo = null;
+
+function formatV2ReleaseVersion(seq) {
+  const n = Math.max(1, Math.floor(Number(seq) || 1));
+  return 'v2.' + Math.floor(n / 10) + '.' + (n % 10);
+}
+
+function resolveLocalReleaseInfo(db) {
+  const overrideSha = typeof process.env.BUILD_FINGERPRINT_OVERRIDE === 'string'
+    ? process.env.BUILD_FINGERPRINT_OVERRIDE.trim()
+    : '';
+  if (!overrideSha && cachedLocalReleaseInfo) return cachedLocalReleaseInfo;
+  let hash = '';
+  let seq = 0;
+  if (!overrideSha) {
+    try {
+      const gitSha = execFileSync('git', ['rev-parse', '--short=7', 'HEAD'], {
+        cwd: ROOT,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore']
+      }).trim();
+      const gitCount = Number(execFileSync('git', ['rev-list', '--count', 'HEAD'], {
+        cwd: ROOT,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore']
+      }).trim());
+      if (/^[0-9a-f]{7,12}$/i.test(gitSha)) hash = gitSha.slice(0, 7).toLowerCase();
+      if (Number.isFinite(gitCount) && gitCount > 0) {
+        seq = Math.max(1, gitCount - RELEASE_GIT_BASE_COUNT);
+      }
+    } catch (_) {}
+  }
+  if (!hash) {
+    const h = crypto.createHash('sha256');
+    h.update('local|' + CODE_VERSION + '|' + overrideSha + '|');
+    for (const rel of ['dashboard.html', 'assets/js/dashboard.js', 'assets/css/dashboard.css', 'platform/local-server/server.js']) {
+      try { h.update(rel + ':' + fs.readFileSync(path.join(ROOT, rel), 'utf8').length + '|'); } catch (_) {}
+    }
+    hash = h.digest('hex').slice(0, 7);
+  }
+  if (!seq) {
+    const tracker = (db && db.runtimeReleaseTracker && typeof db.runtimeReleaseTracker === 'object')
+      ? db.runtimeReleaseTracker
+      : { seq: 0, history: {} };
+    tracker.history = tracker.history && typeof tracker.history === 'object' ? tracker.history : {};
+    if (tracker.history[hash]) {
+      seq = Math.max(1, Math.floor(Number(tracker.history[hash]) || 1));
+    } else {
+      seq = Math.max(1, (Math.floor(Number(tracker.seq)) || 0) + 1);
+      tracker.seq = seq;
+      tracker.history[hash] = seq;
+      if (db) {
+        db.runtimeReleaseTracker = tracker;
+        try { saveDb(db); } catch (_) {}
+      }
+    }
+  }
+  const version = formatV2ReleaseVersion(seq);
+  const info = {
+    node: RELEASE_NODE_ID,
+    version,
+    hash,
+    seq,
+    label: 'NODE · ' + RELEASE_NODE_ID + ' · ' + version + ' · ' + hash
+  };
+  if (!overrideSha) cachedLocalReleaseInfo = info;
+  return info;
+}
 
 /* ---------- tiny helpers ---------- */
 function nowISO() { return new Date().toISOString(); }
@@ -4374,11 +4445,13 @@ async function handleApi(req, res, url) {
          unauthenticated, so it never names an email, counts admins, or admits
          that a designated admin exists. */
       const warnings = rolesIssues();
+      const release = resolveLocalReleaseInfo(db);
       return sendJson(res, 200, {
         ok: true,
         phase: 'E',
         build: 'workspace-5',
         codeVersion: CODE_VERSION,
+        release,
         storage: 'local-json',
         time: nowISO(),
         sending: {
