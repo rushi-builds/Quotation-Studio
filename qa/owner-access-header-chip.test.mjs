@@ -505,12 +505,12 @@ test('Owner sees Team & roles, All proposals badge, Engineer dept options, and B
     assert.equal(document.getElementById('teamCard').hidden, false);
     assert.equal(document.getElementById('teamAccessPill').textContent.trim(), 'Admin access');
 
-    // "All proposals" badge renders ONLY on non-owner rows with fullAccess: true
+    // "All proposals" badge is never rendered on Team rows
     const faBadgeOwner = document.querySelector('tr[data-member="u-owner"] .badge-full-view');
     const faBadgeMember = document.querySelector('tr[data-member="m-fa"] .badge-full-view');
     const faBadgePlain = document.querySelector('tr[data-member="m-plain"] .badge-full-view');
     assert.equal(faBadgeOwner, null);
-    assert.ok(faBadgeMember && faBadgeMember.textContent.trim() === 'All proposals');
+    assert.equal(faBadgeMember, null);
     assert.equal(faBadgePlain, null);
 
     // Add Member department options include canonical 8 EPC departments
@@ -1085,7 +1085,7 @@ test('Dashboard UI renders Admin option, role+dept cells, Admin header chip with
     const salesFaCell = document.querySelector('tr[data-member="u-sales-fa"] .team-role-cell');
     assert.equal(salesFaCell.querySelector('.badge-dept').textContent.trim(), 'Editor');
     assert.equal(salesFaCell.querySelector('.team-dept-sub').textContent.trim(), 'Sales');
-    assert.ok(salesFaCell.querySelector('.badge-full-view'));
+    assert.equal(salesFaCell.querySelector('.badge-full-view'), null);
 
     // Add Member: picking 'admin' auto-checks and disables #amFullAccess and skips redundant setTeamAccess
     document.getElementById('btnAddMember').click();

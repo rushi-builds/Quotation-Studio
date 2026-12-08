@@ -83,14 +83,30 @@
     el.textContent = msg;
   }
 
+  function parseStamp(iso) {
+    if (!iso) return null;
+    if (iso instanceof Date) return Number.isNaN(iso.getTime()) ? null : iso;
+    let s = String(iso).trim();
+    if (!s) return null;
+    /* Normalize SQLite UTC strings ('YYYY-MM-DD HH:MM:SS') to strict ISO UTC
+       so Safari and Chrome never misread UTC as local time (+5h30m drift). */
+    if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(s)) {
+      s = s.replace(' ', 'T') + 'Z';
+    }
+    const d = new Date(s);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+
   function fmtDate(iso) {
-    if (!iso) return '—';
-    const d = new Date(iso);
-    if (Number.isNaN(d.getTime())) return '—';
-    return d.toLocaleString(undefined, {
-      day: '2-digit', month: 'short', year: 'numeric',
-      hour: '2-digit', minute: '2-digit'
+    const d = parseStamp(iso);
+    if (!d) return '—';
+    const datePart = d.toLocaleDateString('en-GB', {
+      day: '2-digit', month: 'short', year: 'numeric'
     });
+    const timePart = d.toLocaleTimeString('en-US', {
+      hour: '2-digit', minute: '2-digit', hour12: true
+    });
+    return datePart + ', ' + timePart;
   }
 
   function badge(status) {
@@ -1573,12 +1589,12 @@
      before that the sign-in date. It uses only lastLogin, which the team list
      already carries, so there is no new endpoint and nothing to keep fresh. */
   function statusOf(lastLogin) {
-    const t = lastLogin ? new Date(lastLogin).getTime() : 0;
-    if (!t || isNaN(t)) return { live: false, text: 'No sign-in recorded' };
-    const mins = (Date.now() - t) / 60000;
-    if (mins < 10) return { live: true, text: 'Active now' };
-    if (mins < 60) return { live: false, text: 'Last seen ' + Math.max(1, Math.round(mins)) + ' min ago' };
-    return { live: false, text: 'Last sign-in ' + fmtDate(lastLogin) };
+    const d = parseStamp(lastLogin);
+    if (!d) return { live: false, text: 'Not signed in yet' };
+    const mins = (Date.now() - d.getTime()) / 60000;
+    if (mins >= -2 && mins < 10) return { live: true, text: 'Active now' };
+    if (mins >= 10 && mins < 60) return { live: false, text: 'Last seen ' + Math.max(1, Math.round(mins)) + ' min ago' };
+    return { live: false, text: 'Last sign-in ' + fmtDate(d) };
   }
 
   /* wa.me wants the international number with no + and no spaces. A bare
@@ -1665,7 +1681,12 @@
     /* Badge word, never a label derived from elevation: the card shows the
        stored role like every other surface does. */
     const pwr = storedPowerWord(m);
-    const set = (id, val) => { const el = $(id); if (el) el.textContent = val; };
+    const set = (id, val, mutedFlag) => {
+      const el = $(id);
+      if (!el) return;
+      el.textContent = val;
+      el.classList.toggle('is-muted', !!mutedFlag);
+    };
     /* A link the member has not published is removed rather than greyed out:
        there is nothing to click, and a dead pill is worse than no pill. */
     const setLink = (id, href) => {
@@ -1678,17 +1699,23 @@
       $('miAvatar').innerHTML = avatarInnerHtml(m, '?');
       $('miAvatar').classList.toggle('has-photo', !!m.hasPhoto);
     }
+    const roleClean = powerLabel(pwr);
+    const deptClean = String(m.department || '').trim();
+    const subCore = (deptClean && deptClean.toLowerCase() !== roleClean.toLowerCase())
+      ? (deptClean + ' · ' + roleClean)
+      : roleClean;
     set('miName', m.name || '—');
-    set('miSubtitle', (m.department ? m.department + ' · ' + powerLabel(pwr) : powerLabel(pwr)) + (m.disabled ? ' · Disabled' : ''));
+    set('miSubtitle', subCore + (m.disabled ? ' · Disabled' : ''));
     /* Every member receives these fields — the eye opens the same card for
        everyone — so this is an honest reading of the row, never an unhide. */
-    set('miEmail', m.email || 'Not shared');
-    set('miPhone', m.phone || 'Not added yet');
-    set('miDepartment', m.department || '—');
-    set('miTitle', m.roleCustom || '—');
-    set('miRole', powerLabel(pwr));
-    set('miFirst', m.createdAt ? fmtDate(m.createdAt) : '—');
-    set('miLast', m.lastLogin ? fmtDate(m.lastLogin) : '—');
+    set('miEmail', m.email || 'Not shared', !m.email);
+    set('miPhone', m.phone || 'Not added yet', !m.phone);
+    set('miDepartment', deptClean || '—', !deptClean);
+    set('miRole', roleClean);
+    const firstStamp = parseStamp(m.firstSignIn) || (parseStamp(m.lastLogin) ? parseStamp(m.createdAt) : null);
+    const lastStamp = parseStamp(m.lastLogin);
+    set('miFirst', firstStamp ? fmtDate(firstStamp) : 'Not signed in yet', !firstStamp);
+    set('miLast', lastStamp ? fmtDate(lastStamp) : 'Not signed in yet', !lastStamp);
     set('miNote', '');
     /* Reach-out row and present state. The links are what this member chose to
        publish about themselves in Settings, so showing them to the team is not
@@ -1899,7 +1926,8 @@
       ).join('');
     }
     if (current && current !== 'custom' && !known) {
-      opts += '<option value="' + escapeHtml(current) + '" selected>' + escapeHtml(role || current) + '</option>';
+      const fallbackLabel = powerLabel(current) || (role || current);
+      opts += '<option value="' + escapeHtml(current) + '" selected>' + escapeHtml(fallbackLabel) + '</option>';
     }
     const isFreeCustom = current === 'custom' && !matchedCustom;
     const customLabel = isFreeCustom && roleCustom ? '+ Custom (' + roleCustom + ')' : '+ Custom — type below';
@@ -1908,12 +1936,18 @@
   }
 
   function fmtTeamDate(iso) {
-    if (!iso) return '—';
-    const d = new Date(iso);
-    if (Number.isNaN(d.getTime())) return '—';
-    const datePart = d.toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' });
+    const d = parseStamp(iso);
+    if (!d) return '<span class="team-never-signed">Not signed in yet</span>';
+    const mins = (Date.now() - d.getTime()) / 60000;
+    const isLive = mins >= -2 && mins < 10;
+    const datePart = d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
     const timePart = d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true });
-    return '<span class="team-date-line">' + escapeHtml(datePart) + ',</span><span class="team-time-line">' + escapeHtml(timePart) + '</span>';
+    return '<span class="team-date-line">' + escapeHtml(datePart) + '</span>' +
+      '<span class="team-time-line">' +
+      (isLive ? '<span class="team-live-dot" title="Active now" aria-hidden="true"></span>' : '') +
+      escapeHtml(timePart) +
+      (isLive ? ' <span class="team-live-tag">Active</span>' : '') +
+      '</span>';
   }
 
   async function refreshTeamPanel() {
@@ -1962,25 +1996,24 @@
         const isSystemAdmin = m.isSystemAdmin != null ? !!m.isSystemAdmin : !!(m.isAdmin || String(m.role || '').toLowerCase() === 'admin');
         const isRowAdmin = !!(m.isAdmin || String(m.role || '').toLowerCase() === 'admin');
         const isLockedAdmin = isSystemAdmin || (isRowAdmin && !(user && user.isAdmin));
+        const avHue = tintFrom(m.email || m.name);
+        const avStyle = m.hasPhoto ? '' : (' style="--av-hue:' + avHue + '"');
         const contact = '<div class="contact-stack">' +
-          (m.email ? '<div class="contact-row">' + emailIcon + '<span class="contact-text">' + escapeHtml(m.email) + '</span></div>' : '') +
-          (m.phone ? '<div class="contact-row">' + phoneIcon + '<span class="contact-text">' + escapeHtml(m.phone) + '</span></div>' : '') +
-          (!m.email && !m.phone ? '<span class="muted">—</span>' : '') +
+          (m.email ? '<div class="contact-row"><span class="contact-ico-slot" aria-hidden="true">' + emailIcon + '</span><span class="contact-text">' + escapeHtml(m.email) + '</span></div>' : '') +
+          (m.phone ? '<div class="contact-row"><span class="contact-ico-slot" aria-hidden="true">' + phoneIcon + '</span><span class="contact-text">' + escapeHtml(m.phone) + '</span></div>' : '') +
+          (!m.email && !m.phone ? '<div class="contact-row"><span class="contact-ico-slot" aria-hidden="true"></span><span class="muted">—</span></div>' : '') +
           '</div>';
         const checkboxCell = showCheck
           ? (isLockedAdmin
               ? '<td class="team-check-cell"><input type="checkbox" class="team-checkbox team-bulk-check-locked" disabled aria-label="' + escapeHtml(m.name) + ' cannot be selected"></td>'
               : '<td class="team-check-cell"><input type="checkbox" class="team-checkbox team-bulk-check" data-bulk-id="' + escapeHtml(m.id) + '" aria-label="Select ' + escapeHtml(m.name) + '"></td>')
           : '';
-        const nameCell = '<td class="team-name-cell"><div class="team-member-head"><span class="team-mini-av' + (m.hasPhoto ? ' has-photo' : '') + '" aria-hidden="true">' + avatarInnerHtml(m, '?') + '</span><span class="team-member-name">' + escapeHtml(m.name) + '</span>' + (m.disabled ? '<span class="badge expired">Disabled</span>' : '') + '</div>' + contact + '</td>';
+        const nameCell = '<td class="team-name-cell"><div class="team-member-block"><div class="team-member-head"><span class="team-mini-av' + (m.hasPhoto ? ' has-photo' : '') + '"' + avStyle + ' aria-hidden="true">' + avatarInnerHtml(m, '?') + '</span><div class="team-member-title"><span class="team-member-name">' + escapeHtml(m.name) + '</span>' + (m.disabled ? '<span class="badge expired">Disabled</span>' : '') + '</div></div>' + contact + '</div></td>';
         const roleText = roleLabel(m);
         const deptText = String(m.department || '').trim();
         const showDeptSub = Boolean(deptText && deptText.toLowerCase() !== String(roleText || '').toLowerCase());
-        const showFullViewBadge = manage && !isRowAdmin && String(m.role || '').toLowerCase() !== 'owner' && !!m.fullAccess;
         const roleCell = '<td class="team-role-cell"><div class="team-role-stack">' +
-          '<div class="team-role-badges">' + deptBadgeHtml(roleText) +
-          (showFullViewBadge ? ' <span class="badge-full-view" title="Can view all team proposals">All proposals</span>' : '') +
-          '</div>' +
+          '<div class="team-role-badges">' + deptBadgeHtml(roleText) + '</div>' +
           (showDeptSub ? '<span class="team-dept-sub">' + escapeHtml(deptText) + '</span>' : '') +
           '</div></td>';
         const signInCell = showSignIn ? '<td class="team-signin-cell">' + fmtTeamDate(m.lastLogin) + '</td>' : '';
@@ -2228,6 +2261,10 @@
       body.querySelectorAll('.team-info-btn').forEach((btn) => {
         btn.addEventListener('click', () => openMemberInfo(btn.getAttribute('data-info')));
       });
+      if (memberInFocus && $('memberInfo') && $('memberInfo').hasAttribute('open')) {
+        const updatedFocus = memberById(memberInFocus.id);
+        if (updatedFocus) openMemberInfo(updatedFocus.id);
+      }
     } catch (err) {
       teamMembers=[];teamCanManage=false;
       body.innerHTML = '<tr><td colspan="6" class="empty">' + escapeHtml(err.message || 'Could not load team') + (err.data?.code==='MEMBERSHIP_REQUIRED'?' <button type="button" class="text-link" data-workspace-access>Request company access</button>':'') + '</td></tr>';
@@ -5045,10 +5082,11 @@
   /* ---------- Session Management ---------- */
   let sessionsLoadReq = 0;
   function fmtSessionTime(iso) {
-    if (!iso) return '—';
-    const d = new Date(iso);
-    if (Number.isNaN(d.getTime())) return '—';
-    return d.toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+    const d = parseStamp(iso);
+    if (!d) return '—';
+    const datePart = d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+    const timePart = d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true });
+    return datePart + ', ' + timePart;
   }
   let lastAdminSessions = [];
   async function loadSessions() {

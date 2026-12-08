@@ -17,7 +17,7 @@
         document.documentElement.dataset.theme = t === "dark" ? "dark" : "light";
       })();
     </script>
-      <link rel="stylesheet" href="assets/css/dashboard.css?v=clean-fast2" />
+      <link rel="stylesheet" href="assets/css/dashboard.css?v=team-polish1" />
       <link rel="stylesheet" href="assets/css/dashboard-pearl.css?v=workspace7-ai4" />
       <link rel="stylesheet" href="assets/css/quotation-library.css?v=library1" />
         <link rel="stylesheet" href="assets/css/quote-summary.css" />
@@ -321,7 +321,7 @@
             <div id="homeBody">
               <div class="hempty">Opening your workspace…</div>
             </div>
-            <!-- Admin Stats Widget — shown only to admin/manager -->
+            <!-- Admin Stats Widget — shown only to admin/owner -->
             <div id="adminStatsWidget" class="admin-stats-widget" hidden>
               <div class="card-head">
                 <h2>Workspace Overview</h2>
@@ -2125,19 +2125,18 @@
         <div><dt>Email</dt><dd id="miEmail">—</dd></div>
         <div><dt>Contact number</dt><dd id="miPhone">—</dd></div>
         <div id="miDeptRow"><dt>Department</dt><dd id="miDepartment">—</dd></div>
-        <div><dt>Job title</dt><dd id="miTitle">—</dd></div>
         <div><dt>Role</dt><dd id="miRole">—</dd></div>
         <div id="miFirstRow"><dt>First sign-in</dt><dd id="miFirst">—</dd></div>
         <div id="miLastRow"><dt>Last sign-in</dt><dd id="miLast">—</dd></div>
       </dl>
       <div id="miManage" hidden>
-        <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:8px;">
+        <div class="mi-manage-actions">
           <button type="button" id="miResetPassword" class="btn btn-secondary">Reset Password</button>
           <button type="button" id="miToggleDisable" class="btn btn-secondary">Disable user</button>
           <button type="button" id="miDelete" class="btn btn-danger">Delete this User</button>
         </div>
         <p class="micro muted">
-          Only admin or manager can manage members. Resetting a password or disabling an account signs out
+          Only admin or owner can manage members. Resetting a password or disabling an account signs out
           all active sessions for that member.
         </p>
       </div>
@@ -3185,7 +3184,7 @@
 
     <div id="toast" role="status"></div>
       <script defer src="assets/js/platform-api.js?v=https-guard1"></script>
-      <script defer src="assets/js/dashboard.js?v=clean-fast2"></script>
+      <script defer src="assets/js/dashboard.js?v=team-polish1"></script>
       <script defer src="assets/js/dashboard-home.js?v=clean-fast2"></script>
     <script defer src="assets/js/finance.js?v=finance-fixes1"></script>
     <script defer src="assets/js/equipment.js?v=workspace7-ai4"></script>
