@@ -11,10 +11,20 @@
      STALE      source older than the allowed age; must be refreshed
      MISSING    no usable input; the value is not invented
 
-   Generation estimate (specific yield, first-year, before degradation)
+        Generation estimate (specific yield, first-year, before degradation)
      E_kWh/kWp/yr = H_annual × PR
      H_annual     = GHI (kWh/m²/day, daily mean) × 365
-     PR           performance ratio, an explicit assumption (default 0.75)
+     PR           performance ratio, an explicit assumption (default 0.828)
+
+   Why 0.828 and not a round 0.75: it is the Excel workbook's own loss stack,
+   so the quotation and the workbook answer the same number for the same site —
+     2.0  module mismatch        1.42 DC cabling
+     8.0  temperature            0.96 AC cabling
+     3.0  soiling                2.50 inverter
+     0.0  transformer            0.50 auxiliary
+     = 17.2 % lost, PR = 82.8 %
+   The components are editable in the workbook; this constant is the default
+   that keeps both surfaces identical until the dealer changes one of them.
    ========================================================================== */
 (function (root) {
   'use strict';
@@ -22,7 +32,7 @@
   const DAYS_IN_YEAR = 365;
   const PR_MIN = 0.5;
   const PR_MAX = 0.9;
-  const DEFAULT_PR = 0.75;
+  const DEFAULT_PR = 0.828;
   const DEFAULT_MAX_AGE_DAYS = 365;
 
   const num = (v) => (v === '' || v === null || v === undefined ? NaN : Number(v));
