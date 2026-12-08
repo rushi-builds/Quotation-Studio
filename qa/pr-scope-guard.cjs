@@ -81,6 +81,15 @@ const CALCULATOR_FILES = new Set([
   'assets/js/pricing-auto.js'
 ]);
 
+/* Owner-requested MSEDCL FY 2026-27 tariff + Excel-parity generation
+   (2026-12-07, PR #146): the new tariff module is one reviewed file, named
+   here exactly like the calculator family above - no assets/js wildcard.
+   The app.js, site-estimate.js, site-geo.mjs and quotation.html edits of
+   that PR are already covered by ALLOWED_SCOPE_RE. */
+const MSEDCL_TARIFF_PATHS = new Set([
+  'assets/js/tariff-model.js'
+]);
+
 /* Owner-requested feedback loop (2026-11-03): one inbox that reads both the
    quotation ratings and the gallery notes, plus the two thank-you screens
    they land on. The list is exact paths only - a new backend module, a new
@@ -449,7 +458,7 @@ function deployConfigTouches(files) {
 function newAccessMigration(file,status){return file==='platform/migrations/011-workspace-access.sql'&&status==='A';}
 
 function scopeOffenders(files) {
-  return files.filter((f) => !ALLOWED_SCOPE_RE.test(f) && !WORKSPACE_PRESENTATION_PATHS.has(f) && !WORKSPACE_ACCESS_PATHS.has(f) && !OWNER_IMAGE_PATHS.has(f) && !REENCODED_IMAGE_PATHS.has(f) && !EQUIPMENT_PHOTO_PATHS.test(f) && !EQUIPMENT_CARD_PATHS.test(f) && !BRAND_LOGO_PATHS.test(f) && !PAGE56_PATHS.has(f) && !FROZEN_EDIT_ALLOWANCE.has(f) && !GALLERY_PAGE_PATHS.has(f) && !FEEDBACK_LOOP_PATHS.has(f) && !CALCULATOR_FILES.has(f) && !FIELD_APP_PATHS.has(f));
+  return files.filter((f) => !ALLOWED_SCOPE_RE.test(f) && !WORKSPACE_PRESENTATION_PATHS.has(f) && !WORKSPACE_ACCESS_PATHS.has(f) && !OWNER_IMAGE_PATHS.has(f) && !REENCODED_IMAGE_PATHS.has(f) && !EQUIPMENT_PHOTO_PATHS.test(f) && !EQUIPMENT_CARD_PATHS.test(f) && !BRAND_LOGO_PATHS.test(f) && !PAGE56_PATHS.has(f) && !FROZEN_EDIT_ALLOWANCE.has(f) && !GALLERY_PAGE_PATHS.has(f) && !FEEDBACK_LOOP_PATHS.has(f) && !CALCULATOR_FILES.has(f) && !FIELD_APP_PATHS.has(f) && !MSEDCL_TARIFF_PATHS.has(f));
 }
 
 /* The explicit golden baseline: HEAD's blob for every frozen file must
