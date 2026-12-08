@@ -304,6 +304,105 @@ try {
   capInput.value = '8';
   capInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
   assert.equal(doc.getElementById('tariff').value, '19.29', 'applied MSEDCL tariff survives subsequent capacity edit');
+
+  /* 11. Real-world full MSEB / Maharashtra customer addresses in #custAddress never fail with false NOT_FOUND:
+     - Long 15-word society/landmark/taluka/district/PIN address extracts locality ("Narhe") cleanly
+     - Gat/Plot/MIDC/Tal-Khed/Dist-Pune extracts "Chakan" cleanly
+     - Renamed districts (Ahilyanagar -> Ahmednagar, Chhatrapati Sambhajinagar -> Aurangabad, PCMC -> Pimpri)
+     - Same-name Maharashtra town disambiguation (Karjat in Ahilyanagar vs Raigad)
+     - 6-digit Indian PIN codes (Nominatim ?postalcode= + India Post directory fallback)
+     - DMS coordinates, 220+ char Google Maps place URLs (!3d/!4d), and maps.app.goo.gl short links. */
+  stub((url) => {
+    const u = decodeURIComponent(url);
+    if (url.includes('geocoding-api.open-meteo.com') && u.includes('name=Narhe&')) {
+      return ok({ results: [{ latitude: 18.447, longitude: 73.824, name: 'Narhe', admin2: 'Pune', admin1: 'Maharashtra', country_code: 'IN', country: 'India' }] });
+    }
+    return ok({});
+  });
+  const longAddr = await resolveLocation({}, noCache,
+    'Flat No. 302, B-Wing, Sai Heritage Society, Near Navale Bridge, Narhe, Tal. Haveli, Dist. Pune - 411041');
+  assert.equal(longAddr.lat, 18.447, '15-word MSEB apartment address resolves to Narhe');
+
+  stub((url) => {
+    const u = decodeURIComponent(url);
+    if (url.includes('geocoding-api.open-meteo.com') && u.includes('name=Chakan&')) {
+      return ok({ results: [{ latitude: 18.76, longitude: 73.86, name: 'Chakan', admin3: 'Khed', admin2: 'Pune', admin1: 'Maharashtra', country_code: 'IN', country: 'India' }] });
+    }
+    return ok({});
+  });
+  const midcAddr = await resolveLocation({}, noCache,
+    'Gat No. 142/2, Plot B-14, Chakan MIDC Phase II, Tal-Khed, Dist-Pune 410501');
+  assert.equal(midcAddr.lat, 18.76, 'Gat/Plot/MIDC industrial address resolves to Chakan');
+
+  /* Disambiguate Karjat (Ahmednagar) from Karjat (Raigad) when dealer wrote Ahilyanagar! */
+  stub((url) => {
+    const u = decodeURIComponent(url);
+    if (url.includes('geocoding-api.open-meteo.com') && u.includes('name=Karjat&')) {
+      return ok({
+        results: [
+          { latitude: 18.91, longitude: 73.32, name: 'Karjat', admin2: 'Raigad', admin1: 'Maharashtra', country_code: 'IN', country: 'India', population: 35000 },
+          { latitude: 18.55, longitude: 75.01, name: 'Karjat', admin2: 'Ahmednagar', admin1: 'Maharashtra', country_code: 'IN', country: 'India', population: 18000 }
+        ]
+      });
+    }
+    return ok({});
+  });
+  const karjat = await resolveLocation({}, noCache, 'A/P Karjat, Dist. Ahilyanagar - 414402');
+  assert.equal(karjat.lat, 18.55, 'Ahilyanagar alias disambiguates Karjat (Ahmednagar) over Karjat (Raigad)');
+
+  /* Chhatrapati Sambhajinagar -> Aurangabad GeoNames alias */
+  stub((url) => {
+    const u = decodeURIComponent(url);
+    if (url.includes('geocoding-api.open-meteo.com') && u.includes('name=Aurangabad&')) {
+      return ok({ results: [{ latitude: 19.876, longitude: 75.343, name: 'Aurangabad', admin1: 'Maharashtra', country_code: 'IN', country: 'India' }] });
+    }
+    return ok({});
+  });
+  const csn = await resolveLocation({}, noCache, 'Plot G-12, MIDC Area, Chhatrapati Sambhajinagar 431136');
+  assert.equal(csn.lat, 19.876, 'Chhatrapati Sambhajinagar resolves via Aurangabad alias');
+
+  /* 6-digit PIN code via Nominatim structured ?postalcode= and via India Post directory fallback */
+  stub((url) => {
+    if (url.includes('nominatim.openstreetmap.org') && url.includes('postalcode=411038')) {
+      return ok([{ lat: '18.5074', lon: '73.8077', display_name: '411038, Kothrud, Pune, Maharashtra, India', address: { country_code: 'in' } }]);
+    }
+    return ok({});
+  });
+  const pinOnly = await resolveLocation({}, noCache, '411038');
+  assert.equal(pinOnly.lat, 18.5074, 'bare 6-digit Indian PIN code resolves via Nominatim postalcode');
+
+  stub((url) => {
+    if (url.includes('api.postalpincode.in/pincode/413120')) {
+      return ok([{ Status: 'Success', PostOffice: [{ Name: 'Nimgaon Ketki', Block: 'Indapur', District: 'Pune', State: 'Maharashtra' }] }]);
+    }
+    const u = decodeURIComponent(url);
+    if (url.includes('geocoding-api.open-meteo.com') && u.includes('name=Indapur&')) {
+      return ok({ results: [{ latitude: 18.11, longitude: 75.02, name: 'Indapur', admin2: 'Pune', admin1: 'Maharashtra', country_code: 'IN', country: 'India' }] });
+    }
+    return ok([]);
+  });
+  const ruralPin = await resolveLocation({}, noCache, 'Mouje Smallvasti, Post Unmappedgaon, Pin - 413120');
+  assert.equal(ruralPin.lat, 18.11, 'rural unmapped village with PIN resolves via India Post -> Taluka');
+
+  /* DMS WhatsApp pin, >200-char Google Maps URL (!3d/!4d), and maps.app.goo.gl short link */
+  const dmsPin = await resolveLocation({}, noCache, '18°31\'13.4"N 73°51\'24.1"E');
+  assert.ok(Math.abs(dmsPin.lat - 18.520389) < 1e-4 && Math.abs(dmsPin.lng - 73.856694) < 1e-4, 'WhatsApp DMS pin parsed');
+
+  const longGmapsUrl = 'https://www.google.com/maps/place/Kothrud,+Pune,+Maharashtra+411038/@18.5000000,73.8000000,14z/data=!3m1!4b1!4m6!3m5!1s0x3bc2bfb9e53a05f9:0x2be5e8da02be693e!8m2!3d18.5073514!4d73.807655!16zL20vMDZrN3pf?entry=ttu_long_padding_over_200_chars';
+  const gmapsHit = await resolveLocation({}, noCache, longGmapsUrl);
+  assert.equal(gmapsHit.lat, 18.5073514, '!3d/!4d exact pin extracted from >200-char Google Maps URL');
+
+  stub((url) => {
+    if (url.startsWith('https://maps.app.goo.gl/')) {
+      return new Response('', {
+        status: 302,
+        headers: { location: 'https://www.google.com/maps/place/Baramati/@18.1516,74.5777,15z' }
+      });
+    }
+    return ok([]);
+  });
+  const shortLinkHit = await resolveLocation({}, noCache, 'https://maps.app.goo.gl/KtM9xSolarPin');
+  assert.equal(shortLinkHit.lat, 18.1516, 'maps.app.goo.gl short link expanded and resolved');
 } finally {
   globalThis.fetch = realFetch;
 }
