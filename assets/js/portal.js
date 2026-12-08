@@ -7,6 +7,17 @@
 'use strict';
 
 (function () {
+  try {
+    if (typeof location !== 'undefined' && location.protocol === 'http:') {
+      const _h = String(location.hostname || '').toLowerCase();
+      if (_h && _h !== 'localhost' && _h !== '127.0.0.1' && _h !== '[::1]' && _h !== '::1' &&
+          !/\.(localhost|local|test|internal)$/.test(_h)) {
+        location.replace('https://' + location.host + location.pathname + location.search + location.hash);
+        return;
+      }
+    }
+  } catch (_) {}
+
   const $ = (id) => document.getElementById(id);
   /* Keep identical to the copy in platform-api.js - see the note there about
      why the production Vercel aliases are listed by hand. */

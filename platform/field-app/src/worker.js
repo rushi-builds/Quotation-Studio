@@ -22,6 +22,8 @@ const HOP_HEADERS = [
   'transfer-encoding', 'upgrade', 'content-length'
 ];
 
+const HSTS_HEADER_VALUE = 'max-age=31536000; includeSubDomains; preload';
+
 const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
   'X-Frame-Options': 'DENY',
@@ -42,8 +44,34 @@ const CSP = [
   "font-src 'self'",
   "base-uri 'none'",
   "form-action 'self'",
-  "frame-ancestors 'none'"
+  "frame-ancestors 'none'",
+  'upgrade-insecure-requests'
 ].join('; ');
+
+function isLocalDevHost(hostname) {
+  const h = String(hostname || '').toLowerCase();
+  return (
+    h === 'localhost' ||
+    h === '127.0.0.1' ||
+    h === '[::1]' ||
+    h === '::1' ||
+    h.endsWith('.localhost') ||
+    h.endsWith('.local') ||
+    h.endsWith('.test') ||
+    h.endsWith('.internal')
+  );
+}
+
+function isPlainHttpRequest(request, url) {
+  if (url.protocol === 'http:') return true;
+  const headers = request && request.headers;
+  if (!headers || typeof headers.get !== 'function') return false;
+  const xfp = String(headers.get('x-forwarded-proto') || '').split(',')[0].trim().toLowerCase();
+  if (xfp === 'http') return true;
+  const cfv = String(headers.get('cf-visitor') || '');
+  if (/"scheme"\s*:\s*"http"/i.test(cfv)) return true;
+  return false;
+}
 
 function json(body, status, extra) {
   return new Response(JSON.stringify(body), {
@@ -119,23 +147,51 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
 
+    if (!isLocalDevHost(url.hostname) && isPlainHttpRequest(request, url)) {
+      const method = String(request.method || 'GET').toUpperCase();
+      const httpsUrl = new URL(url.toString());
+      httpsUrl.protocol = 'https:';
+      httpsUrl.port = '';
+      const isReadMethod = method === 'GET' || method === 'HEAD';
+      return new Response(null, {
+        status: isReadMethod ? 301 : 308,
+        headers: {
+          Location: httpsUrl.toString(),
+          'Cache-Control': isReadMethod ? 'public, max-age=86400' : 'no-store',
+          'X-Content-Type-Options': 'nosniff'
+        }
+      });
+    }
+
     if (url.pathname === '/api/field-config') {
+      const extra = (!isLocalDevHost(url.hostname) && url.protocol === 'https:')
+        ? { 'Strict-Transport-Security': HSTS_HEADER_VALUE }
+        : {};
       return json({
         app: 'KTM Field',
         coreOrigin: coreOrigin(env),
         photo: { maxPerEntry: 6, maxCharsEach: 480000, maxCharsTotal: 1500000 }
-      });
+      }, 200, extra);
     }
 
     if (url.pathname === '/api' || url.pathname.startsWith('/api/')) {
-      return proxy(request, env, url);
+      const res = await proxy(request, env, url);
+      if (!isLocalDevHost(url.hostname) && url.protocol === 'https:') {
+        const headers = new Headers(res.headers);
+        headers.set('Strict-Transport-Security', HSTS_HEADER_VALUE);
+        return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
+      }
+      return res;
     }
 
     const res = await env.ASSETS.fetch(request);
     const headers = new Headers(res.headers);
     for (const [k, v] of Object.entries(SECURITY_HEADERS)) headers.set(k, v);
+    if (!isLocalDevHost(url.hostname) && url.protocol === 'https:') {
+      headers.set('Strict-Transport-Security', HSTS_HEADER_VALUE);
+    }
     if ((headers.get('Content-Type') || '').includes('text/html')) {
-      headers.set('Content-Security-Policy', CSP);
+      headers.set('Content-Security-Policy', (!isLocalDevHost(url.hostname) && url.protocol === 'https:') ? CSP : CSP.replace(/;\s*upgrade-insecure-requests$/, ''));
       headers.set('Cache-Control', 'no-cache');
     }
     return new Response(res.body, { status: res.status, statusText: res.statusText, headers });

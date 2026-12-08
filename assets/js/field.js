@@ -5,6 +5,17 @@
 (function () {
   'use strict';
 
+  try {
+    if (typeof location !== 'undefined' && location.protocol === 'http:') {
+      var _h = String(location.hostname || '').toLowerCase();
+      if (_h && _h !== 'localhost' && _h !== '127.0.0.1' && _h !== '[::1]' && _h !== '::1' &&
+          !/\.(localhost|local|test|internal)$/.test(_h)) {
+        location.replace('https://' + location.host + location.pathname + location.search + location.hash);
+        return;
+      }
+    }
+  } catch (_) {}
+
   var $ = function (sel, root) { return (root || document).querySelector(sel); };
   var CACHE_KEY = 'ktmFieldCache.v1';
   var QUEUE_KEY = 'ktmFieldQueue.v1';

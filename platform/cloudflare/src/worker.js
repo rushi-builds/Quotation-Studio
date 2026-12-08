@@ -2787,7 +2787,7 @@ function sessionTokenFrom(request) {
 }
 function sessionCookie(token, maxAgeSec, request) {
   const url = new URL(request.url);
-  const isHttps = url.protocol === 'https:';
+  const isHttps = url.protocol === 'https:' && !isPlainHttpRequest(request, url);
   const parts = [
     COOKIE + '=' + encodeURIComponent(token || ''),
     'Path=/',
@@ -12449,9 +12449,87 @@ async function handleApi(request, env, url, ctx) {
   }
 }
 
+/* ---------- HTTPS enforcement + HSTS / CSP security headers ---------- */
+const HSTS_HEADER_VALUE = 'max-age=31536000; includeSubDomains; preload';
+
+function isLocalDevHost(hostname) {
+  const h = String(hostname || '').toLowerCase();
+  return (
+    h === 'localhost' ||
+    h === '127.0.0.1' ||
+    h === '[::1]' ||
+    h === '::1' ||
+    h.endsWith('.localhost') ||
+    h.endsWith('.local') ||
+    h.endsWith('.test') ||
+    h.endsWith('.internal')
+  );
+}
+
+function isPlainHttpRequest(request, url) {
+  if (url.protocol === 'http:') return true;
+  const headers = request && request.headers;
+  if (!headers || typeof headers.get !== 'function') return false;
+  const xfp = String(headers.get('x-forwarded-proto') || '').split(',')[0].trim().toLowerCase();
+  if (xfp === 'http') return true;
+  const cfv = String(headers.get('cf-visitor') || '');
+  if (/"scheme"\s*:\s*"http"/i.test(cfv)) return true;
+  return false;
+}
+
+function withHttpsSecurityHeaders(res, url) {
+  if (!res || isLocalDevHost(url.hostname) || url.protocol !== 'https:') return res;
+  if (res.status === 101 || res.webSocket) return res;
+  const headers = new Headers(res.headers);
+  if (!headers.has('Strict-Transport-Security')) {
+    headers.set('Strict-Transport-Security', HSTS_HEADER_VALUE);
+  }
+  if (!headers.has('X-Content-Type-Options')) {
+    headers.set('X-Content-Type-Options', 'nosniff');
+  }
+  const ct = String(headers.get('Content-Type') || '').toLowerCase();
+  if (ct.includes('text/html')) {
+    const existingCsp = headers.get('Content-Security-Policy');
+    if (!existingCsp) {
+      headers.set('Content-Security-Policy', 'upgrade-insecure-requests');
+    } else if (!/\bupgrade-insecure-requests\b/i.test(existingCsp)) {
+      headers.set('Content-Security-Policy', existingCsp.replace(/;\s*$/, '') + '; upgrade-insecure-requests');
+    }
+    if (!headers.has('Cache-Control')) {
+      headers.set('Cache-Control', 'no-cache');
+    }
+  }
+  const nullBodyStatus = res.status === 204 || res.status === 205 || res.status === 304;
+  return new Response(nullBodyStatus ? null : res.body, {
+    status: res.status,
+    statusText: res.statusText,
+    headers
+  });
+}
+
 /* ---------- fetch handler ---------- */
 async function serve(request, env, ctx) {
     const url = new URL(request.url);
+    if (!isLocalDevHost(url.hostname) && isPlainHttpRequest(request, url)) {
+      const method = String(request.method || 'GET').toUpperCase();
+      const httpsUrl = new URL(url.toString());
+      httpsUrl.protocol = 'https:';
+      httpsUrl.port = '';
+      const isReadMethod = method === 'GET' || method === 'HEAD';
+      return new Response(null, {
+        status: isReadMethod ? 301 : 308,
+        headers: {
+          Location: httpsUrl.toString(),
+          'Cache-Control': isReadMethod ? 'public, max-age=86400' : 'no-store',
+          'X-Content-Type-Options': 'nosniff'
+        }
+      });
+    }
+    const res = await serveCore(request, env, ctx, url);
+    return withHttpsSecurityHeaders(res, url);
+}
+
+async function serveCore(request, env, ctx, url) {
 
     if (request.method === 'OPTIONS') {
       const origin = request.headers.get('Origin') || '';

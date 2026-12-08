@@ -7,7 +7,7 @@
    next time they open the app (or come back to it), and the cache is only the
    offline fallback. A new worker activates immediately and the page reloads
    itself once, so nobody is ever left on an old build. */
-var CACHE = 'ktm-field-v4';
+var CACHE = 'ktm-field-v5';
 var SHELL = [
   '/field.html',
   '/assets/css/field.css',

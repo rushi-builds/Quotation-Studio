@@ -6,6 +6,17 @@
  * GalleryLikes. */
 'use strict';
 (function () {
+  try {
+    if (typeof location !== 'undefined' && location.protocol === 'http:') {
+      var _h = String(location.hostname || '').toLowerCase();
+      if (_h && _h !== 'localhost' && _h !== '127.0.0.1' && _h !== '[::1]' && _h !== '::1' &&
+          !/\.(localhost|local|test|internal)$/.test(_h)) {
+        location.replace('https://' + location.host + location.pathname + location.search + location.hash);
+        return;
+      }
+    }
+  } catch (_) {}
+
   var D = window.GalleryDetails;
   var L = window.GalleryLikes;
   var grid = document.getElementById('galleryProjects');
