@@ -25,7 +25,9 @@
      Every unit the array produces displaces a unit bought at the customer's
      MARGINAL slab — the highest slab the household already reaches. That is
      why `presets()` lists the slabs from the top down instead of publishing
-     one "average" number that fits nobody.
+     one "average" number that fits nobody, while `suggestFor(type, ctx)`
+     matches the customer's actual monthly bill / system capacity to the right
+     LT-I(B) slab or LT-II(A/B/C) commercial load tier.
 
    ToD (time-of-day), FY 2026-27:
      09:00–17:00 solar hours : −15 % (Apr–Sep), −25 % (Oct–Mar) on energy
@@ -52,9 +54,16 @@
 
   /* Electricity duty is a percentage of consumption charges (fixed + energy +
      wheeling + FAC). Only the variable part matters for a solar saving. */
-  const DUTY_PCT = { residential: 16, commercial: 21, industrial: 0, rwa: 16, society: 16 };
-  const DUTY_LABEL = { residential: 'Electricity duty 16%', commercial: 'Electricity duty 21% + ToSE ₹0.29/unit',
-    industrial: 'Energy + wheeling only — duty and ToD are taken from the bill', rwa: 'Electricity duty 16%', society: 'Electricity duty 16%' };
+  const DUTY_PCT = { residential: 16, commercial: 21, 'commercial-b': 21, 'commercial-c': 21, industrial: 0, rwa: 16, society: 16 };
+  const DUTY_LABEL = {
+    residential: 'Electricity duty 16%',
+    commercial: 'Electricity duty 21% + ToSE ₹0.29/unit',
+    'commercial-b': 'Electricity duty 21% + ToSE ₹0.29/unit',
+    'commercial-c': 'Electricity duty 21% + ToSE ₹0.29/unit',
+    industrial: 'Energy + wheeling only — duty and ToD are taken from the bill',
+    rwa: 'Electricity duty 16%',
+    society: 'Electricity duty 16%'
+  };
 
   /* LT-I(B) Residential — telescopic. `upTo` is the upper bound of the slab in
      units per month; the last slab is open-ended. */
@@ -92,15 +101,23 @@
 
   function num(v, d) {
     const n = parseFloat(v);
-    return Number.isFinite(n) ? n : (d || 0);
+    return Number.isFinite(n) ? n : (d !== undefined ? d : 0);
   }
 
-  function categoryFor(type) {
-    const key = String(type || 'residential');
-    if (CATEGORIES[key]) return { key: key, ...CATEGORIES[key] };
-    /* A dealer who typed a custom category still gets the residential ladder:
-       it is the widest band and the safest assumption, never a made-up rate. */
-    return { key: 'residential', ...CATEGORIES.residential };
+  function resolveCategoryKey(type, capacityKw) {
+    const raw = String(type || 'residential').trim().toLowerCase();
+    const cap = num(capacityKw, NaN);
+    if (raw === 'commercial' && Number.isFinite(cap) && cap > 0) {
+      if (cap > 50) return 'commercial-c';
+      if (cap > 20) return 'commercial-b';
+      return 'commercial';
+    }
+    return CATEGORIES[raw] ? raw : 'residential';
+  }
+
+  function categoryFor(type, capacityKw) {
+    const key = resolveCategoryKey(type, capacityKw);
+    return { key, ...CATEGORIES[key] };
   }
 
   /** Variable charge (₹/unit, before duty) for a flat category or a slab. */
@@ -121,7 +138,7 @@
     return s.energy + s.wheeling;
   }
 
-  /** Dust of duty + ToSE on a variable charge, so the saving is a real rupee. */
+  /** Duty + ToSE on a variable charge, so the saving is a real rupee. */
   function withDuty(rate, type) {
     const c = categoryFor(type);
     const pct = (c.dutyPct != null ? c.dutyPct : (DUTY_PCT[c.key] != null ? DUTY_PCT[c.key] : 16));
@@ -145,47 +162,128 @@
     return billed > 0 ? cost / billed : variableRate(type);
   }
 
+  /** Exact piecewise-linear inversion of monthlyBill (net of fixed charge) -> monthly kWh. */
+  function unitsFromBill(type, monthlyBillRupees, capacityKw) {
+    const bill = num(monthlyBillRupees, NaN);
+    if (!Number.isFinite(bill) || bill <= 0) return 0;
+    const c = categoryFor(type, capacityKw);
+    const cap = num(capacityKw, 0);
+    let fixedWithDuty = 0;
+    if (c.kind === 'slab') {
+      const baseFixed = cap > 5 ? (c.fixedThree || 435) : (c.fixedSingle || 130);
+      fixedWithDuty = baseFixed * (1 + (c.dutyPct || 16) / 100);
+    } else if (c.fixed) {
+      fixedWithDuty = c.fixed * (1 + (c.dutyPct || 0) / 100);
+    }
+    const varBill = Math.max(0, bill - fixedWithDuty);
+    if (varBill <= 0) return 0;
+    if (c.kind === 'flat') {
+      const unitRate = withDuty(variableRate(c.key), c.key);
+      return unitRate > 0 ? varBill / unitRate : 0;
+    }
+    let remMoney = varBill, prev = 0, totalUnits = 0;
+    for (const s of c.slabs) {
+      if (remMoney <= 0) break;
+      const unitCost = withDuty(s.energy + s.wheeling, c.key);
+      const maxSpan = s.upTo === Infinity ? Infinity : (s.upTo - prev);
+      const maxCost = maxSpan === Infinity ? Infinity : maxSpan * unitCost;
+      if (remMoney >= maxCost) {
+        totalUnits += maxSpan;
+        remMoney -= maxCost;
+        prev = s.upTo;
+      } else {
+        totalUnits += remMoney / unitCost;
+        remMoney = 0;
+        break;
+      }
+    }
+    return totalUnits;
+  }
+
   /**
    * The rates a quotation may use for this customer, best first.
    * Each preset is the tariff a unit is ACTUALLY worth there, duty included,
    * with its derivation spelled out so the sheet can show its work.
    */
-  function presets(type) {
-    const c = categoryFor(type);
+  function presets(type, capacityKw) {
+    const c = categoryFor(type, capacityKw);
     if (c.kind === 'flat') {
       const rate = c.energy + c.wheeling;
       return [{
+        key: c.key,
         label: c.code + ' — ₹' + c.energy.toFixed(2) + ' energy' + (c.wheeling ? ' + ₹' + c.wheeling.toFixed(2) + ' wheeling' : '') +
           (c.tose ? ' + ₹' + c.tose.toFixed(2) + ' ToSE' : '') + (c.dutyPct ? ' + ' + c.dutyPct + '% duty' : ' (duty from the bill)'),
-        value: Math.round(withDuty(rate, type) * 100) / 100,
+        value: Math.round(withDuty(rate, c.key) * 100) / 100,
         source: ORDER
       }];
     }
-    /* Highest slab first: it is the marginal unit, and the honest default for
-       a household buying a rooftop system (it already bills in that slab). */
+    /* Highest slab first: it is the marginal unit, and the honest default when
+       no bill or system size is supplied yet. */
     return c.slabs.slice().reverse().map((s) => ({
+      key: c.key,
+      upTo: s.upTo,
+      slabLabel: s.label,
       label: c.code + ' ' + s.label + ' — ₹' + s.energy.toFixed(2) + ' + ₹' + s.wheeling.toFixed(2) +
         ' wheeling + ' + (c.dutyPct != null ? c.dutyPct : 16) + '% duty',
-      value: Math.round(withDuty(s.energy + s.wheeling, type) * 100) / 100,
+      value: Math.round(withDuty(s.energy + s.wheeling, c.key) * 100) / 100,
       source: ORDER
     }));
   }
 
-  /** One rate to put in the tariff field, best first. */
-  function suggestFor(type) {
-    return presets(type)[0] || null;
+  /**
+   * Context-aware MSEDCL tariff suggestion:
+   * - `suggestFor('residential')` (no context) returns the top marginal slab (₹22.19)
+   * - `suggestFor(type, { capacityKw, monthlyUnits, monthlyBill, genFactor })` (or a numeric capacityKw)
+   *   picks LT-II(A/B/C) for commercial >20/>50 kW and matches residential/RWA monthly
+   *   consumption to the exact MERC LT-I(B) marginal slab.
+   */
+  function suggestFor(type, context) {
+    if (context === undefined || context === null) {
+      return presets(type)[0] || null;
+    }
+    const opts = typeof context === 'number' || typeof context === 'string'
+      ? { capacityKw: num(context, NaN) }
+      : context;
+    const capKw = num(opts.capacityKw, NaN);
+    const c = categoryFor(type, capKw);
+    const list = presets(type, capKw);
+    if (!list.length) return null;
+
+    let chosen = list[0];
+    if (c.kind === 'slab') {
+      let monthlyUnits = num(opts.monthlyUnits, 0);
+      if (!(monthlyUnits > 0) && num(opts.monthlyBill, 0) > 0) {
+        monthlyUnits = unitsFromBill(c.key, opts.monthlyBill, capKw);
+      }
+      if (!(monthlyUnits > 0) && Number.isFinite(capKw) && capKw > 0) {
+        const gf = num(opts.genFactor, 1500);
+        const plantMonthly = (capKw * (gf > 0 ? gf : 1500)) / 12;
+        monthlyUnits = (c.key === 'rwa' || c.key === 'society') ? Math.max(320, plantMonthly) : plantMonthly;
+      }
+      if (monthlyUnits > 0) {
+        /* `list` is ordered top-down (Infinity, 500, 300, 100); find the lowest slab whose upTo covers monthlyUnits. */
+        const asc = list.slice().reverse();
+        const match = asc.find((p) => monthlyUnits <= p.upTo);
+        if (match) chosen = match;
+      }
+    }
+
+    const gridSupportNote = Number.isFinite(capKw) && capKw > GRID_SUPPORT_CHARGE.appliesAboveSanctionedKw
+      ? ('MSEDCL Grid Support Charge ₹' + (c.perKVAh ? GRID_SUPPORT_CHARGE.ht : GRID_SUPPORT_CHARGE.lt).toFixed(2) + '/unit applies above 10 kW sanctioned load')
+      : '';
+    return gridSupportNote ? { ...chosen, gridSupportNote } : chosen;
   }
 
   /** What a month of units costs under this tariff, duty included. */
   function monthlyBill(type, monthlyUnits) {
-    if (categoryFor(type).kind === 'flat') return monthlyUnits * withDuty(variableRate(type), type);
     const c = categoryFor(type);
+    if (c.kind === 'flat') return monthlyUnits * withDuty(variableRate(c.key), c.key);
     const units = Math.max(0, num(monthlyUnits, 0));
     let remaining = units, prev = 0, cost = 0;
     for (const s of c.slabs) {
       if (remaining <= 0) break;
       const span = Math.min(remaining, s.upTo - prev);
-      if (span > 0) { cost += span * withDuty(s.energy + s.wheeling, type); remaining -= span; }
+      if (span > 0) { cost += span * withDuty(s.energy + s.wheeling, c.key); remaining -= span; }
       prev = s.upTo;
     }
     return cost;
@@ -193,7 +291,7 @@
 
   const api = {
     FY, ORDER, CATEGORIES, LT1B_SLABS, TOD, GRID_SUPPORT_CHARGE, DUTY_PCT, DUTY_LABEL,
-    categoryFor, variableRate, slabRate, withDuty, blendedRate, presets, suggestFor, monthlyBill
+    resolveCategoryKey, categoryFor, variableRate, slabRate, withDuty, blendedRate, unitsFromBill, presets, suggestFor, monthlyBill
   };
   return api;
 }));

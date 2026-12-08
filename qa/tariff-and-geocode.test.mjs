@@ -136,8 +136,176 @@ try {
   /* 5. Genuinely unknown text is NOT_FOUND. */
   stub(() => ok([]));
   await assert.rejects(() => resolveLocation({}, noCache, 'Qzxvville'), (e) => e.code === 'NOT_FOUND');
+
+  /* 6. Capacity & monthly-bill aware tariff selection (commercial LT-II A/B/C + residential slabs). */
+  assert.equal(T.suggestFor('commercial', 10).value, 12.52, 'commercial <=20 kW -> LT-II(A) ₹12.52');
+  assert.equal(T.suggestFor('commercial', 30).value, 17.13, 'commercial 20–50 kW -> LT-II(B) ₹17.13');
+  assert.equal(T.suggestFor('commercial', 75).value, 20.15, 'commercial >50 kW -> LT-II(C) ₹20.15');
+  assert.match(T.suggestFor('commercial', 30).gridSupportNote || '', /1\.96/);
+
+  assert.equal(T.suggestFor('residential', { capacityKw: 2, genFactor: 1500 }).value, 14.38, '2 kW home (~250 u/mo) -> 101–300 slab ₹14.38');
+  assert.equal(T.suggestFor('residential', { capacityKw: 3, genFactor: 1500 }).value, 19.29, '3 kW home (~375 u/mo) -> 301–500 slab ₹19.29');
+  assert.equal(T.suggestFor('residential', { capacityKw: 5, genFactor: 1500 }).value, 22.19, '5 kW home (~625 u/mo) -> >500 slab ₹22.19');
+
+  const exactBill260 = T.monthlyBill('residential', 260) + 130 * 1.16;
+  assert.ok(Math.abs(T.unitsFromBill('residential', exactBill260, 2) - 260) < 1e-6, 'unitsFromBill inverts monthlyBill + fixed charge');
+  assert.equal(T.suggestFor('residential', { capacityKw: 5, monthlyBill: exactBill260 }).value, 14.38, 'actual monthly bill overrides plant-size slab');
+
+  /* 7. Google Geocoding API also enforces India-guard (never caches California on bare MIDC). */
+  stub((url) => {
+    if (url.includes('maps.googleapis.com')) {
+      return ok({
+        status: 'OK',
+        results: [{
+          formatted_address: 'Midco, CA, USA',
+          address_components: [{ short_name: 'US', types: ['country'] }],
+          geometry: { location: { lat: 34.93, lng: -120.46 } }
+        }]
+      });
+    }
+    return ok([]);
+  });
+  await assert.rejects(
+    () => resolveLocation({ GOOGLE_GEOCODING_API_KEY: 'live-key' }, noCache, 'Baramati MIDC'),
+    (e) => e.code === 'NOT_FOUND',
+    'Google foreign hit rejected when dealer did not specify a foreign country'
+  );
+
+  /* 8. Stale foreign D1 cache entry self-heals instead of returning California for 180 days. */
+  const poisonedDb = {
+    saved: null,
+    prepare(sql) {
+      return {
+        bind(...args) {
+          return {
+            async first() {
+              if (sql.includes('site_geo_cache')) {
+                return {
+                  lat: 34.93, lng: -120.46,
+                  display_name: 'Midco, California, United States',
+                  source: 'Open-Meteo Geocoding',
+                  created_at: new Date().toISOString()
+                };
+              }
+              return null;
+            },
+            async run() { poisonedDb.saved = args; return { success: true }; }
+          };
+        }
+      };
+    }
+  };
+  stub((url) => {
+    if (url.includes('geocoding-api.open-meteo.com') && decodeURIComponent(url).includes('Baramati')) {
+      return ok({ results: [{ latitude: 18.15, longitude: 74.58, name: 'Baramati', country_code: 'IN', admin1: 'Maharashtra', country: 'India' }] });
+    }
+    return ok([]);
+  });
+  const healed = await resolveLocation({}, poisonedDb, 'Baramati MIDC');
+  assert.equal(healed.lat, 18.15, 'poisoned foreign cache bypassed and healed with Indian coordinates');
+  assert.equal(healed.cached, false);
+
+  /* 9. Partial provider failure (Open-Meteo 503 while Nominatim responds 200 []) is NOT_FOUND, not false 502. */
+  stub((url) => (url.includes('open-meteo') ? new Response('down', { status: 503 }) : ok([])));
+  await assert.rejects(() => resolveLocation({}, noCache, 'Unknown Colony Xyz'), (e) => e.code === 'NOT_FOUND');
+
+  /* 10. quotation.html wires site-estimate.js, tariff-model.js, and app.js in order,
+     and clicking Lookup renders NASA POWER generation + inline slab selector + Apply button
+     that locks tariffMode to manual so subsequent capacity changes do not overwrite it. */
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+  const qHtml = fs.readFileSync(path.join(root, 'quotation.html'), 'utf8');
+  const idxSiteEst = qHtml.indexOf('assets/js/site-estimate.js');
+  const idxTariff = qHtml.indexOf('assets/js/tariff-model.js');
+  const idxApp = qHtml.indexOf('assets/js/app.js');
+  assert.ok(idxSiteEst > 0 && idxTariff > 0 && idxSiteEst < idxApp && idxTariff < idxApp,
+    'quotation.html loads site-estimate.js and tariff-model.js before app.js');
+
+  const localSrv = fs.readFileSync(path.join(root, 'platform/local-server/server.js'), 'utf8');
+  assert.ok(
+    localSrv.includes("parts[0] === 'site'") && localSrv.includes("parts[1] === 'resolve'") && localSrv.includes("parts[1] === 'resource'"),
+    'local-server/server.js exposes /api/site/resolve and /api/site/resource parity'
+  );
+
+  const { JSDOM } = require('jsdom');
+  const dom = new JSDOM(qHtml.replace(/<script[^>]*src=[^>]*><\/script>/g, ''), {
+    url: 'http://localhost/quotation.html',
+    runScripts: 'dangerously',
+    pretendToBeVisual: true,
+    beforeParse(window) {
+      const gradient = { addColorStop() {} };
+      window.HTMLCanvasElement.prototype.getContext = () => new Proxy({}, {
+        get(target, prop) {
+          if (prop === 'measureText') return () => ({ width: 42 });
+          if (prop === 'createLinearGradient' || prop === 'createRadialGradient') return () => gradient;
+          if (prop === 'getImageData') return () => ({ data: new Uint8ClampedArray(4) });
+          if (typeof prop === 'string') return target[prop] || (target[prop] = () => {});
+          return undefined;
+        },
+        set() { return true; }
+      });
+      window.Element.prototype.scrollIntoView = () => {};
+      Object.defineProperty(window.HTMLImageElement.prototype, 'complete', { get: () => true });
+      Object.defineProperty(window.HTMLImageElement.prototype, 'naturalWidth', { get: () => 100 });
+      Object.defineProperty(window.HTMLImageElement.prototype, 'naturalHeight', { get: () => 100 });
+      window.fetch = async (url) => {
+        const u = String(url);
+        if (u.startsWith('/api/site/resolve')) {
+          return ok({ ok: true, lat: 18.5074, lng: 73.8077, displayName: 'Kothrud, Pune, Maharashtra, India', source: 'Open-Meteo Geocoding', cached: false });
+        }
+        if (u.startsWith('/api/site/resource')) {
+          return ok({
+            ok: true, lat: 18.5, lng: 73.8, ghiAnnualKwhM2: 2007.5, windMeanMs: 3.1,
+            days: 365, windowStart: '2025-11-01', windowEnd: '2026-10-31', elevationM: 560,
+            source: 'NASA POWER Daily Point API (community=RE)', cached: false
+          });
+        }
+        return new Response('{}', { status: 404 });
+      };
+    }
+  });
+  const scripts = [
+    'content.js', 'engineering.js', 'finance.js', 'storage-catalog.js', 'bess.js', 'rainwater.js',
+    'additional-systems.js', 'supplement-design.js', 'icons.js', 'proposal-marks.js', 'charts.js',
+    'model.js', 'rate-model.js', 'tariff-model.js', 'site-estimate.js', 'state.js', 'catalogue-data.js',
+    'equipment.js', 'render.js', 'editor.js', 'experience.js', 'export.js', 'app.js', 'pricing-auto.js'
+  ].map((f) => fs.readFileSync(path.join(root, 'assets/js', f), 'utf8')).join('\n;\n');
+  dom.window.eval(scripts);
+  dom.window.document.dispatchEvent(new dom.window.Event('DOMContentLoaded', { bubbles: true }));
+
+  const doc = dom.window.document;
+  const addrInput = doc.getElementById('custAddress');
+  const capInput = doc.getElementById('capacity');
+  capInput.value = '2';
+  capInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+  addrInput.value = 'Kothrud, Pune';
+  doc.getElementById('siteFetchBtn').click();
+  await new Promise((r) => setTimeout(r, 80));
+
+  const meta = doc.getElementById('siteFetchStatus');
+  assert.match(meta.textContent, /2007\.5 kWh\/m²\/yr GHI × PR 0\.828 = 1662 kWh\/kWp\/yr \(applied\)/,
+    'NASA POWER GHI × SiteEstimate.DEFAULT_PR (0.828) = 1662 applied automatically');
+  assert.equal(doc.getElementById('genFactor').value, '1662', 'genFactor auto-applied to 1662');
+
+  const slabSel = meta.querySelector('select[aria-label="MSEDCL tariff slab"]');
+  const applyTariffBtn = meta.querySelector('button.link-btn');
+  assert.ok(slabSel && applyTariffBtn, 'inline slab selector and Apply button rendered');
+  assert.equal(applyTariffBtn.textContent, 'Apply ₹14.38/unit', '2 kW residential suggests 101–300 slab ₹14.38');
+
+  /* Dealer switches slab dropdown to 301–500 units (index 1, ₹19.29) and clicks Apply. */
+  slabSel.value = '1';
+  slabSel.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+  assert.equal(applyTariffBtn.textContent, 'Apply ₹19.29/unit', 'dropdown updates Apply button rate');
+  applyTariffBtn.click();
+  assert.equal(doc.getElementById('tariff').value, '19.29', 'Apply writes MSEDCL rate to #tariff');
+
+  /* Subsequent capacity edit does NOT clobber the applied MSEDCL rate because applyForm locked tariffMode=manual. */
+  capInput.value = '8';
+  capInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+  assert.equal(doc.getElementById('tariff').value, '19.29', 'applied MSEDCL tariff survives subsequent capacity edit');
 } finally {
   globalThis.fetch = realFetch;
 }
 
-console.log('PASS: MSEDCL FY 2026-27 tariff per category + geocode ladder (coordinates, colony name, street, outage, not-found).');
+console.log('PASS: MSEDCL FY 2026-27 tariff per category + geocode ladder + Studio end-to-end UI.');
