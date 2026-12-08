@@ -71,7 +71,7 @@
   function fitPages() {
     const panel = document.querySelector('.share-panel');
     if (!panel) return;
-    const avail = panel.clientWidth - 28;
+    const avail = Math.min(794, panel.clientWidth - 24);
     const scale = Math.min(1, avail / 794);
     document.documentElement.style.setProperty('--page-scale', scale);
     document.querySelectorAll('.page-wrap').forEach((wrap) => {
@@ -137,12 +137,12 @@
     const company = form.companyName || 'our team';
     const cust = snapshot.customerName || form.custName || 'Customer';
     const cap = snapshot.capacity || form.capacity || '';
+    const loc = String(form.custCity || form.custAddress || '').trim();
 
     if ($('shareCustomer')) $('shareCustomer').textContent = cust;
     if ($('shareCapacity')) {
-      $('shareCapacity').textContent = cap
-        ? (cap + ' kWp rooftop solar proposal')
-        : 'Rooftop solar proposal';
+      const capLabel = cap ? (cap + ' kWp rooftop solar proposal') : 'Rooftop solar proposal';
+      $('shareCapacity').textContent = loc ? (capLabel + ' · ' + loc) : capLabel;
     }
     if ($('shareTitle')) {
       $('shareTitle').textContent = (form.companyName || 'Solar Proposal');
@@ -152,31 +152,73 @@
       const ver = snapshot.versionLabel || form.propVersion || '';
       const bits = [];
       if (ref) bits.push(ref);
-      if (ver) bits.push('Version ' + ver);
-      bits.push('Published copy — changes to the draft do not affect this page');
+      if (ver) bits.push('v' + String(ver).replace(/^v/i, ''));
+      if (!bits.length) bits.push('Official Rooftop Solar Proposal');
       $('shareSub').textContent = bits.join(' · ');
     }
     document.title = 'Solar Proposal — ' + cust + (cap ? ' (' + cap + ' kWp)' : '');
 
-    if ($('shareStatus')) {
-      $('shareStatus').textContent = 'Secure customer view';
+    const statusEl = $('shareStatus');
+    if (statusEl) {
+      statusEl.textContent = 'Verified proposal';
+      statusEl.classList.remove('is-busy', 'is-error');
     }
     if ($('portalPrivacy')) $('portalPrivacy').hidden = false;
 
+    const explorerEl = $('savingsExplorer');
+    const jumpExplorerBtn = $('portalJumpExplorer');
+    if (jumpExplorerBtn && explorerEl) {
+      jumpExplorerBtn.hidden = !!explorerEl.hidden;
+      jumpExplorerBtn.addEventListener('click', () => {
+        explorerEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+    }
+
+    const waBtn = $('portalWaBtn');
+    const waDigits = whatsappPhone(form.companyPhone || '');
+    if (waBtn && waDigits) {
+      const ref = snapshot.ref || form.propRef || '';
+      const msg = 'Hello ' + company + ', I am reviewing my ' + (cap ? cap + ' kWp ' : '') +
+        'solar proposal' + (ref ? ' (' + ref + ')' : '') + ' and would like to discuss next steps.';
+      waBtn.href = 'https://wa.me/' + waDigits + '?text=' + encodeURIComponent(msg);
+      waBtn.hidden = false;
+    }
+
     const printBtn = $('sharePrint');
+    const printLabel = $('sharePrintLabel');
     if (printBtn && window.Exporter && typeof window.Exporter.exportPdf === 'function') {
       printBtn.disabled = false;
       printBtn.addEventListener('click', async () => {
         const format = $('pdfFormat')?.value || 'full';
         printBtn.disabled = true;
+        printBtn.classList.add('is-busy');
+        if (printLabel) printLabel.textContent = 'Preparing PDF…';
+        if (statusEl) {
+          statusEl.classList.remove('is-error');
+          statusEl.classList.add('is-busy');
+        }
         postEvent(token, 'pdf_download_requested', {format});
+        let failed = false;
         try {
           await window.Exporter.exportPdf(message => {
-            if ($('shareStatus')) $('shareStatus').textContent = message;
+            if (statusEl) statusEl.textContent = message;
           }, {format});
+          if (statusEl) {
+            statusEl.classList.remove('is-busy', 'is-error');
+            statusEl.textContent = 'PDF downloaded';
+          }
         } catch (err) {
-          if ($('shareStatus')) $('shareStatus').textContent = err.message || 'PDF export failed on this device';
-        } finally { printBtn.disabled = false; }
+          failed = true;
+          if (statusEl) {
+            statusEl.classList.remove('is-busy');
+            statusEl.classList.add('is-error');
+            statusEl.textContent = err.message || 'PDF export failed on this device';
+          }
+        } finally {
+          printBtn.disabled = false;
+          printBtn.classList.remove('is-busy');
+          if (printLabel) printLabel.textContent = failed ? 'Download PDF' : 'Download PDF';
+        }
       });
     }
 

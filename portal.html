@@ -18,7 +18,7 @@
 <link rel="stylesheet" href="assets/css/proposal-values.css?v=four-icons-corner11">
 <link rel="stylesheet" href="assets/css/proposal-polish.css?v=solution-footer2">
 <link rel="stylesheet" href="assets/css/proposal-v2.css?v=pv2-7">
-  <link rel="stylesheet" href="assets/css/portal.css?v=feedback-advance1" />
+  <link rel="stylesheet" href="assets/css/portal.css?v=portal-polish2" />
 </head>
 <body class="share-mode portal-mode">
   <div id="portalGate" class="portal-gate">
@@ -33,38 +33,42 @@
     <div class="share-topbar">
       <div class="st-left">
         <img src="assets/images/ktm-logo-light.png" alt="Company logo" id="shareLogo" />
-        <div>
+        <div class="st-meta">
           <div class="st-title" id="shareTitle">Your Solar Proposal</div>
           <div class="st-sub" id="shareSub"></div>
         </div>
       </div>
       <div class="st-actions">
         <span class="st-status" id="shareStatus"></span>
-        <button type="button" id="requestJump" class="request-jump" disabled>Share proposal feedback</button>
-        <label class="pdf-format-label" for="pdfFormat">PDF format
-          <select id="pdfFormat" class="pdf-format">
-            <option value="full">Detailed Proposal — all applicable pages</option>
-            <option value="power">Power Proposal — 9-page report</option>
+        <label class="pdf-format-label" for="pdfFormat"><span class="portal-sr-only">PDF format</span>
+          <select id="pdfFormat" class="pdf-format" aria-label="PDF format">
+            <option value="full">Detailed Proposal - all applicable pages</option>
+            <option value="power">Power Proposal - 9-page report</option>
           </select>
         </label>
-        <button type="button" id="sharePrint" disabled>Download PDF</button>
+        <button type="button" id="sharePrint" disabled>
+          <svg class="portal-btn-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3v9.5m0 0 3.5-3.5M10 12.5 6.5 9"/><path d="M4 15.5h12"/></svg>
+          <span id="sharePrintLabel">Download PDF</span>
+        </button>
+        <button type="button" id="requestJump" class="request-jump" disabled>Feedback</button>
       </div>
     </div>
 
-    <div class="portal-privacy" id="portalPrivacy" hidden>
-      Opening this secure link may be recorded so your installer can follow up.
-      Your feedback is shared privately with the proposal team. No payment details are collected here.
-    </div>
-
     <div class="share-banner">
-      <div class="sb-eyebrow">PREPARED EXCLUSIVELY FOR</div>
-      <div class="sb-name" id="shareCustomer">—</div>
-      <div class="sb-cap" id="shareCapacity"></div>
+      <div class="sb-main">
+        <div class="sb-eyebrow">PREPARED EXCLUSIVELY FOR</div>
+        <div class="sb-name" id="shareCustomer">—</div>
+        <div class="sb-cap" id="shareCapacity"></div>
+      </div>
+      <div class="sb-quick screen-only">
+        <button type="button" class="sb-chip" id="portalJumpExplorer" hidden>Tariff Calculator ↓</button>
+        <a class="sb-chip sb-chip-wa" id="portalWaBtn" href="#" target="_blank" rel="noopener noreferrer" hidden>WhatsApp Team ↗</a>
+      </div>
     </div>
-
-    <section id="savingsExplorer" class="savings-explorer screen-only" hidden aria-labelledby="scenarioTitle"></section>
 
     <div id="sharePages"></div>
+
+    <section id="savingsExplorer" class="savings-explorer screen-only" hidden aria-labelledby="scenarioTitle"></section>
 
     <div class="share-accept-card" id="shareAcceptWrap" style="display:none;">
       <section class="proposal-feedback" id="proposalFeedback" aria-labelledby="feedbackHeading">
@@ -135,6 +139,10 @@
         </section>
       </section>
     </div>
+
+    <div class="portal-privacy" id="portalPrivacy" hidden>
+      Secure customer link · Opening this proposal may be noted so your KTM solar engineer can assist you. Your feedback is shared privately with our team and no payment details are collected here.
+    </div>
   </main>
 
   <!-- Customer portal loads render stack only — never control-panel, editor, or staff APIs with cookies. -->
@@ -160,10 +168,10 @@
   <script src="assets/js/salutation.js"></script>
   <script src="assets/js/briefing.js"></script>
   <script src="assets/js/export.js?v=vivid-pdf4"></script>
-  <script src="assets/js/proposal-feedback.js?v=feedback-restore1"></script>
+  <script src="assets/js/proposal-feedback.js?v=portal-polish2"></script>
 
   <script src="assets/js/proposal-values.js?v=sol16"></script>
 <script src="assets/js/proposal-v2.js?v=pv2-7"></script>
-  <script src="assets/js/portal.js?v=feedback3"></script>
+  <script src="assets/js/portal.js?v=portal-polish2"></script>
 </body>
 </html>

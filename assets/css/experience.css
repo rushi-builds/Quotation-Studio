@@ -3,8 +3,8 @@
 .pdf-format-label{display:block;font-size:10px;font-weight:700;color:#5B6B80;margin-bottom:5px;}
 .pdf-format{width:100%;border:1px solid #D9E2EA;border-radius:8px;background:#fff;color:#17354A;font:600 11px Arial,sans-serif;padding:9px 10px;margin:3px 0 9px;}
 .st-actions{flex-wrap:wrap;justify-content:flex-end;}
-.st-actions .pdf-format-label{margin:0;max-width:180px;}
-.st-actions .pdf-format{margin-bottom:0;max-width:180px;}
+.st-actions .pdf-format-label{margin:0;max-width:265px;}
+.st-actions .pdf-format{margin-bottom:0;max-width:265px;}
 .gallery-card{position:absolute;z-index:3;right:38px;top:24px;width:144px;padding:12px;background:#fff;border-radius:12px;color:#17354A;text-decoration:none;display:flex;align-items:center;flex-direction:column;gap:5px;box-shadow:0 8px 24px #071a2e24;}
 .gallery-card[hidden]{display:none;}
 .gallery-card>span{font:700 8px Arial,sans-serif;letter-spacing:.07em;}
