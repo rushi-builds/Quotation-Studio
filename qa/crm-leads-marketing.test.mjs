@@ -344,7 +344,7 @@ test('Playwright Chromium E2E: AtMyTip-style CRM, Kanban, Campaigns, Channels & 
     await page.fill('#crmLeadCompany', 'Kothrud Pride Society');
     await page.fill('#crmLeadPhone', '+91 98220 77889');
     await page.fill('#crmLeadCity', 'Kothrud, Pune');
-    await page.selectOption('#crmLeadSource', 'IndiaMART');
+    await page.selectOption('#crmLeadSource', 'Facebook Ads');
     await page.selectOption('#crmLeadCategory', 'Society / RWA');
     await page.fill('#crmLeadKw', '20');
     await page.fill('#crmLeadBill', '26000');
@@ -378,30 +378,55 @@ test('Playwright Chromium E2E: AtMyTip-style CRM, Kanban, Campaigns, Channels & 
     await page.waitForFunction(() => document.querySelector('#crmOsRoot')?.textContent.includes('Pune Housing Society Solar Meta Ads'));
     await page.screenshot({ path: path.join(shotDir, 'crm-marketing.png'), fullPage: false });
 
-    /* Switch to Channels -> jump to Settings -> Connections (where Instagram, Outlook, Gmail, WhatsApp, IndiaMART live) & save API key */
+    /* Switch to Channels -> jump to Settings -> Connections (Solar Enquiry, KTM Reports Drive, Instagram, Outlook, Gmail, Meta) */
     await page.click('[data-crm-tab="channels"]');
-    await page.locator('[data-crm-config-provider="indiamart"]').first().click();
+    await page.locator('[data-crm-config-provider="meta"]').first().click();
     await page.waitForSelector('#panel-settings.on #settingsConnections:not([hidden])');
     await page.waitForSelector('#connectionDetails[open] #scProviderForm');
+    assert.ok(await page.locator('#settingsConnections [data-service="solar-enquiry"]').count() === 1, 'Solar Enquiry (/enquiry) card present in Settings -> Connections');
+    assert.ok(await page.locator('#settingsConnections [data-service="drive-reports"]').count() === 1, 'Google Drive KTM Reports card present in Settings -> Connections');
     assert.ok(await page.locator('#settingsConnections [data-service="instagram"]').count() === 1, 'Instagram card present in Settings -> Connections');
     assert.ok(await page.locator('#settingsConnections [data-service="outlook"]').count() === 1, 'Outlook card present in Settings -> Connections');
     assert.ok(await page.locator('#settingsConnections [data-service="gmail"]').count() === 1, 'Gmail free parser card present in Settings -> Connections');
-    await page.fill('#scProviderForm input[name="crmKey"]', 'glusr_live_secret_998877');
+    await page.fill('#scProviderForm input[name="pageAccessToken"]', 'EAAG_live_meta_token_998877');
     await page.click('#scProviderForm button[type="submit"]');
-    await page.waitForFunction(() => document.querySelector('#settingsConnections [data-service="indiamart"]')?.textContent.includes('CRM Key Connected'));
+    await page.waitForFunction(() => document.querySelector('#settingsConnections [data-service="facebook"]')?.textContent.includes('Meta Graph API Connected'));
 
-    /* Return to Sales & CRM and fire live WhatsApp Intake */
+    /* Submit public /enquiry calculator lead & verify 10-digit deduplication */
+    const pubEnqRes = await fetch(origin + '/api/crm/public-enquiry', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Sneha Joshi', phone: '9890112233', city: 'Wakad, Pune', monthlyBill: 5200, category: 'Residential', utmSource: 'instagram' })
+    }).then((r) => r.json());
+    assert.equal(pubEnqRes.ok, true, 'Public /enquiry submission succeeded');
+    const pubDupRes = await fetch(origin + '/api/crm/public-enquiry', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Sneha Joshi', phone: '+91 98901 12233', city: 'Wakad, Pune', monthlyBill: 5500, category: 'Residential' })
+    }).then((r) => r.json());
+    assert.equal(pubDupRes.duplicate === true && pubDupRes.merged === true, true, '10-digit mobile deduplication merged repeat enquiry');
+
+    /* Open Branded KTM Reports Hub (#navReports) & save branded HTML report to Drive archive */
+    await page.click('#navReports');
+    await page.waitForSelector('#panel-exec-reports.on #execReportPrintSheet .ktm-rpt-logo');
+    const logoVisible = await page.evaluate(() => {
+      const img = document.querySelector('#execReportPrintSheet .ktm-rpt-logo');
+      return !!(img && img.complete && img.naturalWidth > 50);
+    });
+    assert.equal(logoVisible, true, 'Official KTM Energy Experts logo rendered in Reports Hub masthead');
+    await page.click('[data-rpt-action="save-drive"]');
+    await page.waitForFunction(() => document.querySelector('#execReportsRoot')?.textContent.includes('Open in Drive'));
+    await page.screenshot({ path: path.join(shotDir, 'ktm-reports-hub.png'), fullPage: false });
+
+    /* Return to Sales & CRM -> Customer 360° -> save Rooftop Site Survey -> Convert lead to Solar Quotation */
     await page.click('#navSales');
     await page.waitForSelector('#panel-sales.on #crmOsRoot');
-    await page.click('[data-crm-tab="channels"]');
-    await page.click('[data-crm-test-intake="WhatsApp"]');
-    await page.waitForFunction(() => document.querySelector('[data-crm-tab="leads"] .crm-nav-badge')?.textContent === '2');
-    await page.screenshot({ path: path.join(shotDir, 'crm-channels.png'), fullPage: false });
-
-    /* Convert lead -> Solar Quotation */
     await page.click('[data-crm-tab="leads"]');
     await page.locator('.crm-lead-card .crm-lead-name').first().click();
-    await page.waitForSelector('#crm360Dialog[open]', { timeout: 8000 });
+    await page.waitForSelector('#crm360Dialog[open] #crm360SurveyForm', { timeout: 8000 });
+    await page.fill('#svArea', '480');
+    await page.fill('#svSanctioned', '6');
+    await page.click('#crm360SurveyForm button[type="submit"]');
     await page.screenshot({ path: path.join(shotDir, 'crm-360.png'), fullPage: false });
 
     await page.click('#crm360Dialog [data-crm-convert]');

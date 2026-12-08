@@ -726,7 +726,7 @@
   let lastLaunch = null, lastSendId = null, lastSendChannel = null;
   let amcLoadedOnce = false;
 
-  const PAGE_LABELS = {home:'Overview',proposals:'Quotations',amc:'AMC & Maintenance',tasks:'Follow-ups',activity:'Customer activity',feedback:'Feedback',send:'Sharing',publish:'Sharing',gallery:'Project gallery',finance:'Finance & Billing',reports:'Analytics',sales:'Sales & CRM',settings:'Settings'};
+  const PAGE_LABELS = {home:'Overview',proposals:'Quotations',amc:'AMC & Maintenance',tasks:'Follow-ups',activity:'Customer activity',feedback:'Feedback',send:'Sharing',publish:'Sharing',gallery:'Project gallery',finance:'Finance & Billing','exec-reports':'Reports',reports:'Analytics',sales:'Sales & CRM',settings:'Settings'};
   const QUOTATIONS_GROUP_PANELS = new Set(['proposals', 'tasks', 'activity', 'feedback', 'send', 'publish', 'reports']);
   function syncQuotationsSubtabs(activePanel) {
     const bar = $('quotationsSubtabs');
@@ -758,7 +758,7 @@
     document.querySelector('.main')?.scrollTo?.(0, 0);
     if (preferId && name === 'send') fillSendSelect(preferId);
     if (preferId && name === 'publish') fillPublishSelect(preferId);
-    try { history.replaceState(null, '', '/' + (name === 'gallery' ? 'project-gallery' : name)); } catch (e) {}
+    try { history.replaceState(null, '', '/' + (name === 'gallery' ? 'project-gallery' : name === 'exec-reports' ? 'reports-hub' : name)); } catch (e) {}
     document.querySelectorAll('.panel').forEach((p) => p.classList.remove('on'));
     const sideActive = QUOTATIONS_GROUP_PANELS.has(name) ? 'proposals' : name;
     document.querySelectorAll('.nav-item[data-panel]').forEach((n) => {
@@ -790,6 +790,10 @@
     }
     if (name === 'finance') {
       refreshFinancePanel();
+      if (panel) animateCards(panel, { replay: true });
+    }
+    if (name === 'exec-reports') {
+      refreshExecReportsPanel();
       if (panel) animateCards(panel, { replay: true });
     }
     if (name === 'gallery') refreshGalleryPanel();
@@ -967,7 +971,15 @@
     const requestId = ++taskLoad;
     fillTaskProposalSelect();
     try {
-      const r = await api.listTasks();
+      const [r, crmBoot] = await Promise.all([
+        api.listTasks(),
+        (!crmState.loaded && hasCustomGate('panel:sales') && api.crmBootstrap ? api.crmBootstrap().catch(() => null) : Promise.resolve(null))
+      ]);
+      if (crmBoot && Array.isArray(crmBoot.leads)) {
+        crmState.leads = crmBoot.leads;
+        crmState.loaded = true;
+        updateSalesNavBadge();
+      }
       if (requestId === taskLoad) renderTasks((r && r.tasks) || []);
     } catch (err) {
       if(requestId!==taskLoad)return;
@@ -1022,8 +1034,39 @@
       if (filter === 'upcoming') return !!t.dueAt && localDateKey(t.dueAt) > todayKey && !t.overdue;
       return !!t.dueAt && localDateKey(t.dueAt) === todayKey;
     }).sort((a,b)=> (a.status === 'open' ? 0 : 1) - (b.status === 'open' ? 0 : 1) || (Date.parse(a.dueAt) || Infinity) - (Date.parse(b.dueAt) || Infinity));
-    if ($('taskCount')) $('taskCount').textContent = String(visibleRows.length);
-    if (!visibleRows.length) { body.innerHTML = emptyState('No follow-ups in this view.','','✓'); return; }
+    const crmFuLeads = (crmState.leads || []).filter((l) => {
+      if (!l || l.stage === 'Won' || l.stage === 'Lost' || !l.nextFollowupAt) return false;
+      const dKey = localDateKey(l.nextFollowupAt);
+      const isLate = Date.parse(l.nextFollowupAt) < Date.now() && dKey !== todayKey;
+      if (filter === 'done') return false;
+      if (filter === 'overdue') return isLate;
+      if (filter === 'upcoming') return !!dKey && dKey > todayKey && !isLate;
+      if (filter === 'today') return dKey === todayKey;
+      return true;
+    });
+    const totalVisibleCount = visibleRows.length + crmFuLeads.length;
+    if ($('taskCount')) $('taskCount').textContent = String(totalVisibleCount);
+    if (!totalVisibleCount) { body.innerHTML = emptyState('No follow-ups in this view.','','✓'); return; }
+    const crmRowsHtml = crmFuLeads.map((l) => {
+      const dKey = localDateKey(l.nextFollowupAt);
+      const isLate = Date.parse(l.nextFollowupAt) < Date.now() && dKey !== todayKey;
+      const dueState = isLate ? 'Overdue' : dKey === todayKey ? 'Today' : 'Upcoming';
+      const wa = crmWhatsAppHref(l);
+      return '<article class="task-item open" data-crm-task-lead="' + escapeHtml(l.id) + '">' +
+        '<span class="task-check" aria-hidden="true" style="border-color:#f97316;color:#ea580c;font-size:11px;font-weight:800;">CRM</span>' +
+        '<div class="task-copy">' +
+          '<h3>' + escapeHtml(l.name + (l.capacityKw ? ' · ' + l.capacityKw + ' kWp' : '')) + '</h3>' +
+          '<div class="task-meta">' +
+            '<span class="badge" style="background:rgba(249,115,22,0.12);color:#c2410c;">CRM · ' + escapeHtml(l.stage || 'Lead') + '</span>' +
+            '<span class="' + (isLate ? 'late' : '') + '">' + escapeHtml(dueState + ' · ' + fmtDate(l.nextFollowupAt)) + '</span>' +
+            '<span>' + escapeHtml([l.source, l.city].filter(Boolean).join(' · ')) + '</span>' +
+            '<button type="button" class="text-link" data-open-crm-fu="' + escapeHtml(l.id) + '">Open Customer 360° →</button>' +
+            (wa ? '<a class="text-link" href="' + escapeHtml(wa) + '" target="_blank" rel="noopener">WhatsApp ↗</a>' : '') +
+          '</div>' +
+          (l.nextAction ? '<p>' + escapeHtml(l.nextAction) + '</p>' : '') +
+        '</div>' +
+      '</article>';
+    }).join('');
     body.innerHTML = visibleRows.map(t => {
       const prop = allProposals.find(p=>p.id===t.proposalId);
       const action = (act,label,cls='') => '<button type="button" class="' + cls + '" data-act="' + act + '" data-id="' + escapeHtml(t.id) + '">' + label + '</button>';
@@ -1031,7 +1074,7 @@
       const check = canEdit() ? action(t.status === 'open' ? 'task-done' : 'task-reopen', '<span class="sr-only">' + checkLabel + '</span>', 'task-check') : '<span class="task-check" aria-label="' + escapeHtml(t.status) + '">' + (t.status === 'done' ? '✓' : '') + '</span>';
       const dueState = t.status !== 'open' ? '' : t.overdue ? 'Overdue' : !localDateKey(t.dueAt || '') ? 'No due date' : localDateKey(t.dueAt) === todayKey ? 'Today' : localDateKey(t.dueAt) > todayKey ? 'Upcoming' : '';
       return '<article tabindex="-1" data-task-id="' + escapeHtml(t.id) + '" class="task-item ' + escapeHtml(t.status) + '">' + check + '<div class="task-copy"><h3>' + escapeHtml(t.title) + '</h3><div class="task-meta">' + (dueState ? '<span class="badge">' + dueState + '</span>' : '') + '<span class="' + (t.overdue ? 'late' : '') + '">' + escapeHtml(t.dueAt ? fmtDate(t.dueAt) : 'No due date') + '</span>' + (prop ? '<button type="button" class="text-link" data-task-quote="' + escapeHtml(prop.id) + '">' + escapeHtml(prop.customer || prop.ref || 'Quotation') + '</button>' : (t.proposalId ? '<span>Linked quotation unavailable</span>' : '')) + (t.status === 'cancelled' ? '<span>Cancelled</span>' : '') + '</div>' + (t.notes ? '<p>' + escapeHtml(t.notes) + '</p>' : '') + '</div>' + (canEdit() ? '<details class="row-menu"><summary aria-label="Task actions">⋯</summary><div class="row-menu-list">' + action('task-edit','Edit details') + (t.status === 'open' ? action('task-cancel','Cancel task') : action('task-reopen','Reopen task')) + action('task-del','Delete task','danger') + '</div></details>' : '') + '</article>';
-    }).join('');
+    }).join('') + crmRowsHtml;
     if (focusedTaskId && $('panel-tasks').classList.contains('on')) {
       const row = [...body.querySelectorAll('[data-task-id]')].find(el => el.dataset.taskId === focusedTaskId);
       if (row) { row.focus({preventScroll:true}); row.scrollIntoView({block:'center',behavior:'instant'}); }
@@ -1039,6 +1082,12 @@
     }
     body.querySelectorAll('[data-act]').forEach(btn=>btn.addEventListener('click',onTaskAction));
     body.querySelectorAll('[data-task-quote]').forEach(btn=>btn.addEventListener('click',()=>openInStudio(btn.dataset.taskQuote)));
+    body.querySelectorAll('[data-open-crm-fu]').forEach(btn=>btn.addEventListener('click',async()=>{
+      const lid = btn.getAttribute('data-open-crm-fu');
+      showPanel('sales');
+      await refreshCrmPanel();
+      if (lid) renderCrm360Modal(lid);
+    }));
   }
 
   async function onTaskAction(ev) {
@@ -4469,7 +4518,7 @@
         const handoff = new URLSearchParams(location.search), panel = handoff.get('panel'), id = handoff.get('proposal');
         if (panel === 'settings') {
           showSettings(handoff.get('section') || 'profile');
-        } else if (['home','proposals','amc','tasks','activity','feedback','reports','send','publish','gallery','finance','sales'].includes(panel)) {
+        } else if (['home','proposals','amc','tasks','activity','feedback','reports','exec-reports','send','publish','gallery','finance','sales'].includes(panel)) {
           if (!id) {
             showPanel(panel);
           } else {
@@ -4490,6 +4539,7 @@
             publish: 'publish',
             'project-gallery': 'gallery',
             finance: 'finance', billing: 'finance', invoices: 'finance',
+            'reports-hub': 'exec-reports',
             sales: 'sales', growth: 'sales', pulse: 'sales'
           };
           const PATH_SETTINGS_MAP = {
@@ -4505,7 +4555,7 @@
             showSettings(needsManage && !canManage() ? 'profile' : targetSection);
           } else if (Object.prototype.hasOwnProperty.call(PATH_PANEL_MAP, slug)) {
             const targetPanel = PATH_PANEL_MAP[slug];
-            if ((targetPanel === 'sales' || targetPanel === 'finance' || targetPanel === 'reports') && !canAnalytics()) {
+            if ((targetPanel === 'sales' || targetPanel === 'finance' || targetPanel === 'reports' || targetPanel === 'exec-reports') && !canAnalytics()) {
               showPanel('home');
             } else if ((targetPanel === 'send' || targetPanel === 'publish') && !canExportShare()) {
               showPanel('proposals');
@@ -5154,7 +5204,7 @@
       ['panel:proposals', '[data-panel="proposals"]'],
       ['panel:amc', '[data-panel="amc"]'],
       ['panel:sales', '[data-panel="sales"]'],
-      ['panel:reports', '[data-panel="reports"]'],
+      ['panel:reports', '[data-panel="reports"], [data-panel="exec-reports"]'],
       ['panel:gallery', '[data-panel="gallery"]'],
       ['panel:finance', '[data-panel="finance"]']
     ];
@@ -5167,7 +5217,12 @@
     }
     window.QSDash = Object.assign(window.QSDash || {}, {
       hasPerm: (key) => Boolean(user && (isOwnerOrAdmin() || (user.permissions && user.permissions[key]))),
-      hasGate: hasCustomGate
+      hasGate: hasCustomGate,
+      openCrmLead360: async (leadId) => {
+        showPanel('sales');
+        await refreshCrmPanel();
+        if (leadId) renderCrm360Modal(leadId);
+      }
     });
   }
 
@@ -9167,15 +9222,15 @@
   const CRM_STAGE_LIST = ['New', 'Contacted', 'Site Survey', 'Quoted', 'Negotiation', 'Won', 'Lost'];
   const CRM_KANBAN_STAGES = ['New', 'Contacted', 'Site Survey', 'Quoted', 'Negotiation', 'Won', 'Lost'];
   const CRM_CHANNELS_CATALOG = [
-    { key: 'WhatsApp', provider: 'whatsapp', name: 'WhatsApp Business Cloud (WaBa)', tag: 'Official Cloud API & Webhook', desc: 'Inbound WhatsApp Cloud webhook + outbound Graph API messaging & 1-click solar follow-ups.', color: '#16a34a' },
-    { key: 'IndiaMART', provider: 'indiamart', name: 'IndiaMART CRM Pull API v2', tag: 'Official glusr_crm_key Sync', desc: 'Live server-to-server pull from IndiaMART mapi.indiamart.com v2 with query ID deduplication.', color: '#dc2626' },
+    { key: 'Solar Enquiry Page', provider: 'solar-enquiry', name: 'Solar Enquiry & Subsidy Page (/enquiry)', tag: 'Live Instant Calculator & QR', desc: 'Public PM Surya Ghar ₹78,000 subsidy & TOPCon calculator page with 10-digit phone deduplication.', color: '#ea580c' },
+    { key: 'WhatsApp', provider: 'whatsapp', name: 'WhatsApp Business & Stage Templates', tag: 'Click-to-Chat + WaBa Cloud API', desc: '1-click stage-smart Solar EPC WhatsApp messages + Meta WaBa Cloud inbound/outbound sync.', color: '#16a34a' },
     { key: 'Facebook Ads', provider: 'meta', name: 'Facebook Lead Ads (Meta)', tag: 'Official Meta Leadgen Webhook', desc: 'Verified Meta hub.challenge webhook + Graph API v20.0 leadgen_id field pull.', color: '#2563eb' },
-    { key: 'Instagram', provider: 'meta', name: 'Instagram Lead & Reel Ads', tag: 'Meta Graph API Connector', desc: 'Automatic capture from Instagram Lead Forms & solar reel ad campaigns via Meta webhook.', color: '#db2777' },
+    { key: 'Instagram', provider: 'meta', name: 'Instagram Reels & DM Lead Ads', tag: 'Meta Graph API + Bio Link', desc: 'Automatic capture from Instagram Lead Forms, solar reel ad campaigns & bio /enquiry link.', color: '#db2777' },
     { key: 'Google Ads', provider: 'googleAds', name: 'Google Ads Lead Form Webhook', tag: 'Official google_key Webhook', desc: 'Direct Google Ads Lead Form Extension webhook mapping FULL_NAME, PHONE_NUMBER & CITY.', color: '#d97706' },
-    { key: 'JustDial', provider: 'justdial', name: 'JustDial Lead Push API', tag: 'GET / POST Push Webhook', desc: 'Authenticated city-wise JustDial solar EPC push endpoint with 2-hour follow-up automation.', color: '#ea580c' },
-    { key: 'TradeIndia', provider: 'justdial', name: 'TradeIndia Industrial Push', tag: 'B2B C&I Webhook', desc: 'B2B factory, warehouse & cold-storage solar enquiries routed directly to C&I engineers.', color: '#0891b2' },
-    { key: 'Website', provider: 'website', name: 'Website & Solar Calculator', tag: 'CORS Form API & Embed', desc: 'Cross-origin POST endpoint + ready-to-embed HTML solar enquiry form for external websites.', color: '#4f46e5' },
-    { key: 'Referral', provider: '', name: 'Customer Referrals & RWA', tag: 'Direct & Partner Pipeline', desc: 'High-conversion referrals from existing commissioned solar homeowners & societies.', color: '#059669' }
+    { key: 'Website', provider: 'website', name: 'Website & Portfolio Form', tag: 'CORS Public Enquiry API', desc: 'Ready-to-embed HTML solar enquiry form & public portfolio conversion capture.', color: '#4f46e5' },
+    { key: 'Google Forms', provider: 'googleForms', name: 'Google Forms & Sheets Bridge', tag: '1-Second Apps Script Sync', desc: 'Streams housing society survey forms & field spreadsheet rows directly into CRM.', color: '#7c3aed' },
+    { key: 'Society Camp', provider: '', name: 'Housing Society / RWA Camps', tag: 'Common-Meter Solar Pipeline', desc: 'Dedicated society AGM sessions, ₹18,000/kW RWA subsidy proposals & committee follow-ups.', color: '#0891b2' },
+    { key: 'Referral', provider: '', name: 'Customer Referrals & Partners', tag: 'High-Trust EPC Network', desc: 'High-conversion referrals from commissioned KTM solar homeowners, architects & dealers.', color: '#059669' }
   ];
   const CRM_SOURCE_COLORS = ['#f97316', '#2563eb', '#10b981', '#8b5cf6', '#ec4899', '#eab308', '#06b6d4', '#64748b'];
   const CRM_ICO = {
@@ -9206,8 +9261,8 @@
     ownerFilter: 'All',
     search: '',
     activeLeadId: '',
-    utmUrl: 'https://ktmenergyexperts.com/',
-    utmSource: 'facebook',
+    utmUrl: (typeof window !== 'undefined' && window.location ? window.location.origin + '/enquiry' : 'https://cloud.ktmenergyexperts.co.in/enquiry'),
+    utmSource: 'instagram',
     utmMedium: 'paid_social',
     utmCampaign: 'pune_rooftop_solar',
     utmResult: '',
@@ -9345,7 +9400,7 @@
         }
         if (!crmState.automations.length) {
           crmState.automations = [
-            { id: 'cauto_1', name: 'IndiaMART & JustDial 2-Hour Fast Follow-up', triggerEvent: 'lead.created', conditionSource: 'IndiaMART,JustDial', conditionCategory: 'All', minBill: 0, actionType: 'set_followup_hours', actionValue: '2', enabled: true, runsCount: 0 },
+            { id: 'cauto_1', name: 'Solar Enquiry & Meta Ads 2-Hour Fast Follow-up', triggerEvent: 'lead.created', conditionSource: 'Solar Enquiry Page,Facebook Ads,Instagram,Google Ads', conditionCategory: 'All', minBill: 0, actionType: 'set_followup_hours', actionValue: '2', enabled: true, runsCount: 0 },
             { id: 'cauto_2', name: 'High Electricity Bill (₹8,000+) Escalate to Hot Priority', triggerEvent: 'lead.created', conditionSource: 'All', conditionCategory: 'All', minBill: 8000, actionType: 'set_priority_hot', actionValue: 'Hot', enabled: true, runsCount: 0 }
           ];
         }
@@ -9811,8 +9866,8 @@
       '<div class="crm-quick-grid">' +
         '<button type="button" class="crm-quick-tile" data-crm-action="new-lead"><div><strong>+ Add New Lead</strong><small>Capture enquiry &amp; assign rep</small></div><span class="crm-quick-arrow">+</span></button>' +
         '<button type="button" class="crm-quick-tile" data-crm-go-tab="automations"><div><strong>Automation</strong><small>Set follow-up &amp; routing rules</small></div><span class="crm-quick-arrow">' + CRM_ICO.bolt + '</span></button>' +
-        '<button type="button" class="crm-quick-tile" data-crm-go-tab="marketing"><div><strong>Digital Campaigns</strong><small>Meta, Google &amp; IndiaMART ROI</small></div><span class="crm-quick-arrow">' + CRM_ICO.megaphone + '</span></button>' +
-        '<button type="button" class="crm-quick-tile" data-crm-go-tab="channels"><div><strong>Lead Channels</strong><small>WhatsApp, Webhooks &amp; UTM</small></div><span class="crm-quick-arrow">' + CRM_ICO.link + '</span></button>' +
+        '<button type="button" class="crm-quick-tile" data-crm-go-tab="marketing"><div><strong>Digital Campaigns</strong><small>Meta, Google &amp; Solar Enquiry ROI</small></div><span class="crm-quick-arrow">' + CRM_ICO.megaphone + '</span></button>' +
+        '<button type="button" class="crm-quick-tile" data-crm-action="share-enquiry"><div><strong>Share /enquiry Link</strong><small>PM Surya Ghar calculator &amp; QR</small></div><span class="crm-quick-arrow">' + CRM_ICO.link + '</span></button>' +
       '</div>' +
 
       /* Row 4: Leads Performance Bar Chart + Lead Sources Donut */
@@ -9872,7 +9927,7 @@
       '</button>'
     )).join('');
 
-    const sourceOptions = ['All', 'WhatsApp', 'IndiaMART', 'Facebook Ads', 'Instagram', 'Google Ads', 'JustDial', 'TradeIndia', 'Website', 'Referral']
+    const sourceOptions = ['All', 'Solar Enquiry Page', 'WhatsApp', 'Facebook Ads', 'Instagram', 'Google Ads', 'Website', 'Google Forms', 'Society Camp', 'Referral']
       .map((s) => '<option value="' + escapeHtml(s) + '"' + (crmState.sourceFilter === s ? ' selected' : '') + '>' + (s === 'All' ? 'All Channels' : escapeHtml(s)) + '</option>')
       .join('');
     const catOptions = ['All', 'Residential', 'Society / RWA', 'Commercial', 'Industrial']
@@ -10073,13 +10128,13 @@
       return { camp: c, leadsCount: attributed.length, wonCount: won.length, rev, pipe, cpl, ctr };
     });
 
-    const mktLeadsCount = crmState.leads.filter((l) => l.campaignId || ['Facebook Ads', 'Instagram', 'Google Ads', 'IndiaMART', 'JustDial', 'TradeIndia', 'WhatsApp'].includes(l.source)).length;
+    const mktLeadsCount = crmState.leads.filter((l) => l.campaignId || ['Solar Enquiry Page', 'Facebook Ads', 'Instagram', 'Google Ads', 'Website', 'Google Forms', 'WhatsApp'].includes(l.source)).length;
     const avgCpl = mktLeadsCount > 0 && totalSpend > 0 ? Math.round(totalSpend / mktLeadsCount) : 0;
     const totalMktPipe = campStats.reduce((s, x) => s + x.pipe, 0);
 
     const builtUtm = crmState.utmResult || (
-      crmState.utmUrl.replace(/\/?$/, '/') +
-      '?utm_source=' + encodeURIComponent(crmState.utmSource || 'facebook') +
+      crmState.utmUrl.replace(/\/$/, '') +
+      '?utm_source=' + encodeURIComponent(crmState.utmSource || 'instagram') +
       '&utm_medium=' + encodeURIComponent(crmState.utmMedium || 'paid_social') +
       '&utm_campaign=' + encodeURIComponent(crmState.utmCampaign || 'solar_rooftop')
     );
@@ -10087,14 +10142,14 @@
     return (
       '<div class="crm-solid-kpis">' +
         '<div class="crm-solid-kpi is-slate" style="cursor:default;"><div class="crm-solid-kpi-top"><span class="crm-solid-kpi-label">Total Ad Spend</span><span class="crm-solid-kpi-icon">₹</span></div><div class="crm-solid-kpi-val">' + formatInrCompact(totalSpend) + '</div><div class="crm-solid-kpi-sub">Planned budget: ' + formatInrCompact(totalBudget) + '</div></div>' +
-        '<div class="crm-solid-kpi is-orange" style="cursor:default;"><div class="crm-solid-kpi-top"><span class="crm-solid-kpi-label">Marketing Leads</span><span class="crm-solid-kpi-icon">' + CRM_ICO.megaphone + '</span></div><div class="crm-solid-kpi-val">' + mktLeadsCount + '</div><div class="crm-solid-kpi-sub">Across Paid Ads, Marketplaces &amp; WaBa</div></div>' +
+        '<div class="crm-solid-kpi is-orange" style="cursor:default;"><div class="crm-solid-kpi-top"><span class="crm-solid-kpi-label">Marketing Leads</span><span class="crm-solid-kpi-icon">' + CRM_ICO.megaphone + '</span></div><div class="crm-solid-kpi-val">' + mktLeadsCount + '</div><div class="crm-solid-kpi-sub">Across Meta, Google, /enquiry &amp; WaBa</div></div>' +
         '<div class="crm-solid-kpi is-blue" style="cursor:default;"><div class="crm-solid-kpi-top"><span class="crm-solid-kpi-label">Avg Cost / Lead (CPL)</span><span class="crm-solid-kpi-icon">' + CRM_ICO.target + '</span></div><div class="crm-solid-kpi-val">' + (avgCpl ? ('₹' + avgCpl.toLocaleString('en-IN')) : '—') + '</div><div class="crm-solid-kpi-sub">Real spend ÷ captured leads</div></div>' +
         '<div class="crm-solid-kpi is-green" style="cursor:default;"><div class="crm-solid-kpi-top"><span class="crm-solid-kpi-label">Campaign Pipeline</span><span class="crm-solid-kpi-icon">' + CRM_ICO.trend + '</span></div><div class="crm-solid-kpi-val">' + formatInrCompact(totalMktPipe) + '</div><div class="crm-solid-kpi-sub">' + camps.filter((c) => c.status === 'Active').length + ' active campaigns</div></div>' +
       '</div>' +
 
       '<div class="crm-panel-card">' +
         '<div class="crm-card-head">' +
-          '<div><h3>Digital Marketing &amp; Lead Generation Campaigns</h3><p>Track Meta/Facebook Lead Ads, Instagram Reels, Google Search, IndiaMART, JustDial &amp; WhatsApp broadcasts.</p></div>' +
+          '<div><h3>Digital Marketing &amp; Lead Generation Campaigns</h3><p>Track Meta/Facebook Lead Ads, Instagram Reels, Google Search, Solar Enquiry Page (/enquiry) &amp; WhatsApp broadcasts.</p></div>' +
           '<button type="button" class="crm-btn-orange" data-crm-action="new-campaign">+ Launch Campaign</button>' +
         '</div>' +
         (campStats.length
@@ -10117,14 +10172,14 @@
               '</tr>'
             )).join('') +
             '</tbody></table></div>'
-          : '<div style="padding:24px;text-align:center;color:var(--muted);font-size:13px;">No marketing campaigns added yet. Click <strong>+ Launch Campaign</strong> to track Meta Ads, Google Ads, IndiaMART or WhatsApp ROI.</div>') +
+          : '<div style="padding:24px;text-align:center;color:var(--muted);font-size:13px;">No marketing campaigns added yet. Click <strong>+ Launch Campaign</strong> to track Meta Ads, Google Ads, Solar Enquiry Page or WhatsApp ROI.</div>') +
       '</div>' +
 
       '<div class="crm-panel-card">' +
-        '<div class="crm-card-head"><div><h3>UTM Campaign &amp; Ad Tracking URL Builder</h3><p>Generate tagged landing links for Meta Lead Ads, Instagram bio, Google Ads &amp; WhatsApp broadcasts.</p></div></div>' +
+        '<div class="crm-card-head"><div><h3>UTM Campaign &amp; Ad Tracking URL Builder</h3><p>Generate tagged landing links pointing directly to your live KTM Solar Enquiry &amp; Subsidy Calculator (/enquiry).</p></div></div>' +
         '<div class="crm-form-grid" style="margin-top:4px;">' +
           '<label>Landing Page URL<input type="url" id="crmUtmUrl" class="input" value="' + escapeHtml(crmState.utmUrl) + '" /></label>' +
-          '<label>UTM Source<input type="text" id="crmUtmSource" class="input" value="' + escapeHtml(crmState.utmSource) + '" placeholder="facebook, google, indiamart, whatsapp" /></label>' +
+          '<label>UTM Source<input type="text" id="crmUtmSource" class="input" value="' + escapeHtml(crmState.utmSource) + '" placeholder="instagram, facebook, google, whatsapp" /></label>' +
           '<label>UTM Medium<input type="text" id="crmUtmMedium" class="input" value="' + escapeHtml(crmState.utmMedium) + '" placeholder="paid_social, cpc, broadcast" /></label>' +
           '<label>UTM Campaign<input type="text" id="crmUtmCamp" class="input" value="' + escapeHtml(crmState.utmCampaign) + '" placeholder="pune_suryaghar_subsidy" /></label>' +
         '</div>' +
@@ -10140,13 +10195,14 @@
     const origin = window.location.origin;
     const key = crmState.intakeKey || 'admin-only-key';
     const webhookUrl = origin + '/api/crm/intake?key=' + encodeURIComponent(key);
+    const publicEnquiryUrl = origin + '/enquiry';
     const cfg = crmState.channelConfigs || {};
     const examplePayload = JSON.stringify({
       name: 'Vikram Deshmukh',
       company: 'Skyline Heights CHS',
       phone: '+91 98230 55112',
       city: 'Baner, Pune',
-      source: 'IndiaMART',
+      source: 'Facebook Ads',
       category: 'Society / RWA',
       capacityKw: 25,
       monthlyBill: 32000,
@@ -10154,20 +10210,20 @@
     }, null, 2);
 
     const isProviderLive = (p) => {
-      if (p === 'indiamart') return !!(cfg.indiamart && cfg.indiamart.hasKey);
+      if (p === 'solar-enquiry') return true;
       if (p === 'meta') return !!(cfg.meta && (cfg.meta.enabled || cfg.meta.hasPageToken || cfg.meta.lastWebhookAt));
       if (p === 'googleAds') return !!(cfg.googleAds && (cfg.googleAds.enabled || cfg.googleAds.lastWebhookAt));
-      if (p === 'whatsapp') return !!(cfg.whatsapp && (cfg.whatsapp.phoneNumberId || cfg.whatsapp.hasAccessToken || cfg.whatsapp.lastWebhookAt));
-      if (p === 'justdial') return !!(cfg.justdial && cfg.justdial.enabled);
-      if (p === 'website') return !!(cfg.website && cfg.website.enabled);
-      return false;
+      if (p === 'whatsapp') return !!(cfg.whatsapp && (cfg.whatsapp.enabled !== false || cfg.whatsapp.phoneNumberId || cfg.whatsapp.hasAccessToken));
+      if (p === 'googleForms') return !!(cfg.googleForms && cfg.googleForms.enabled !== false);
+      if (p === 'website') return !!(cfg.website && cfg.website.enabled !== false);
+      return true;
     };
 
     const cards = CRM_CHANNELS_CATALOG.map((ch) => {
       const count = crmState.leads.filter((l) => String(l.source || '').toLowerCase() === ch.key.toLowerCase()).length;
       const live = ch.provider ? isProviderLive(ch.provider) : true;
       const statusPill = ch.provider
-        ? '<span class="crm-conn-pill ' + (live ? 'live' : 'ready') + '">' + (live ? '● API Connected' : '○ Configure API') + '</span>'
+        ? '<span class="crm-conn-pill ' + (live ? 'live' : 'ready') + '">' + (live ? '● Active' : '○ Configure') + '</span>'
         : '<span class="crm-conn-pill live">● Active</span>';
       return '<div class="crm-channel-card">' +
         '<div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;">' +
@@ -10175,14 +10231,10 @@
           '<div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px;">' + statusPill + '<span class="crm-badge kw-pill">' + count + ' leads</span></div>' +
         '</div>' +
         '<p style="margin:0;font-size:12px;color:var(--muted);line-height:1.45;">' + escapeHtml(ch.desc) + '</p>' +
-        (ch.key === 'IndiaMART' && cfg.indiamart && cfg.indiamart.lastSyncAt
-          ? '<small style="color:#059669;font-size:11px;font-weight:600;">Last synced: ' + new Date(cfg.indiamart.lastSyncAt).toLocaleString('en-IN') + ' (' + (cfg.indiamart.lastSyncCount || 0) + ' new)</small>'
-          : '') +
         '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:auto;padding-top:6px;">' +
-          (ch.provider ? '<button type="button" class="crm-mini-btn is-quote" data-crm-config-provider="' + escapeHtml(ch.provider) + '">Settings / API Keys</button>' : '') +
-          (ch.key === 'IndiaMART' ? '<button type="button" class="crm-mini-btn" data-crm-sync-im="1">Sync Pull API</button>' : '') +
-          '<button type="button" class="crm-mini-btn" data-crm-test-intake="' + escapeHtml(ch.key) + '">Verify Intake</button>' +
-          '<button type="button" class="crm-mini-btn" data-crm-filter-source="' + escapeHtml(ch.key) + '">Leads →</button>' +
+          (ch.key === 'Solar Enquiry Page' ? '<button type="button" class="crm-mini-btn is-quote" data-crm-action="share-enquiry">Share Link / QR</button><a class="crm-mini-btn" style="text-decoration:none;" href="' + escapeHtml(publicEnquiryUrl) + '" target="_blank" rel="noopener">Open Page ↗</a>' : '') +
+          (ch.provider && ch.key !== 'Solar Enquiry Page' ? '<button type="button" class="crm-mini-btn is-quote" data-crm-config-provider="' + escapeHtml(ch.provider) + '">Settings / API Keys</button>' : '') +
+          '<button type="button" class="crm-mini-btn" data-crm-filter-source="' + escapeHtml(ch.key) + '">View Leads →</button>' +
         '</div>' +
       '</div>';
     }).join('');
@@ -10190,16 +10242,17 @@
     return (
       '<div class="crm-panel-card">' +
         '<div class="crm-card-head">' +
-          '<div><h3>Official Provider Webhooks &amp; Live Pull APIs</h3><p>All API keys (Instagram, WhatsApp, Facebook, Gmail, Outlook, Google Ads &amp; IndiaMART) are managed centrally in <strong>Settings → Connections</strong>.</p></div>' +
+          '<div><h3>Solar EPC Lead Channels &amp; Live Webhooks</h3><p>Your public <strong>Solar Enquiry &amp; PM Surya Ghar Calculator (/enquiry)</strong> is live now with automatic 10-digit mobile deduplication. Configure Meta, Google Ads, WhatsApp &amp; Google Drive keys in <strong>Settings → Connections</strong>.</p></div>' +
           '<div style="display:flex;gap:8px;flex-wrap:wrap;">' +
-            '<button type="button" class="crm-btn-orange" data-open-connections="1">Settings → Connections &amp; API Keys</button>' +
+            '<button type="button" class="crm-btn-orange" data-crm-action="share-enquiry">Share /enquiry Link &amp; QR</button>' +
+            '<button type="button" class="crm-btn-soft" data-open-connections="1">Settings → Connections</button>' +
             (crmState.intakeKey ? '<button type="button" class="crm-btn-soft" data-crm-copy-webhook="1">Copy Intake URL</button><button type="button" class="crm-btn-soft" data-crm-rotate-key="1">Rotate Key</button>' : '') +
           '</div>' +
         '</div>' +
+        '<div class="crm-code-box" style="margin-bottom:10px;">PUBLIC ENQUIRY PAGE: ' + escapeHtml(publicEnquiryUrl) + (crmState.intakeKey ? '  |  WEBHOOK: POST ' + escapeHtml(webhookUrl) : '') + '</div>' +
         (crmState.intakeKey
-          ? '<div class="crm-code-box" style="margin-bottom:10px;">POST ' + escapeHtml(webhookUrl) + '</div>' +
-            '<details><summary style="cursor:pointer;font-size:12px;font-weight:700;color:#ea580c;">View JSON Payload Schema (REST / Webhook / Website)</summary><pre class="crm-code-box" style="margin-top:8px;">' + escapeHtml(examplePayload) + '</pre></details>'
-          : '<div style="font-size:12.5px;color:var(--muted);">Sign in with Admin / Owner permissions to configure API keys or rotate webhook tokens.</div>') +
+          ? '<details><summary style="cursor:pointer;font-size:12px;font-weight:700;color:#ea580c;">View JSON Payload Schema (REST / Webhook / Website)</summary><pre class="crm-code-box" style="margin-top:8px;">' + escapeHtml(examplePayload) + '</pre></details>'
+          : '') +
       '</div>' +
       '<div class="crm-channels-grid">' + cards + '</div>'
     );
@@ -10239,7 +10292,16 @@
     );
   }
 
+  function updateSalesNavBadge() {
+    const badge = $('salesNavBadge');
+    if (!badge) return;
+    const openCount = (crmState.leads || []).filter((l) => l && l.stage !== 'Won' && l.stage !== 'Lost').length;
+    badge.textContent = openCount > 99 ? '99+' : String(openCount);
+    badge.hidden = !openCount;
+  }
+
   function renderCrmWorkspace() {
+    updateSalesNavBadge();
     const root = $('crmOsRoot');
     if (!root) return;
     bindCrmEventsOnce();
@@ -10258,15 +10320,16 @@
       '<div class="crm-hero-head">' +
         '<div class="crm-hero-title-group">' +
           '<div class="crm-eyebrow-row">' +
-            '<span class="crm-eyebrow">KTM SOLAR REVENUE &amp; GROWTH OS</span>' +
+            '<span class="crm-eyebrow">KTM SOLAR EPC REVENUE &amp; GROWTH OS</span>' +
             '<span class="crm-sync-pill' + (crmState.fallbackLocal ? ' is-local' : '') + '">' + escapeHtml(syncLabel) + '</span>' +
           '</div>' +
           '<h2 class="crm-hero-title">CRM, Sales, Leads &amp; Digital Marketing</h2>' +
-          '<p class="crm-hero-sub">Multi-channel lead capture, Kanban sales pipeline, Meta/Google/IndiaMART campaign ROI &amp; 1-click Solar Quotation conversion.</p>' +
+          '<p class="crm-hero-sub">Solar EPC lead capture (/enquiry, Meta, Google Ads &amp; WhatsApp), 10-digit phone deduplication, rooftop survey sheet &amp; 1-click Quotation conversion.</p>' +
         '</div>' +
         '<div class="crm-hero-actions">' +
+          '<button type="button" class="crm-btn-soft" data-crm-action="share-enquiry">Share /enquiry Link</button>' +
+          '<button type="button" class="crm-btn-soft" data-go-panel="exec-reports">KTM Reports ↗</button>' +
           '<button type="button" class="crm-btn-soft" data-crm-action="new-campaign">+ Campaign</button>' +
-          '<button type="button" class="crm-btn-soft" data-crm-action="new-automation">+ Automation</button>' +
           '<button type="button" class="crm-btn-orange" data-crm-action="new-lead">+ Add New Lead</button>' +
         '</div>' +
       '</div>' +
@@ -10303,6 +10366,7 @@
     const dlg = $('crmLeadDialog');
     if (!dlg) return;
     populateCrmDialogSelects(editLead ? editLead.campaignId : '', editLead ? editLead.assignedTo : '');
+    if ($('crmLeadDupAlert')) { $('crmLeadDupAlert').hidden = true; $('crmLeadDupAlert').innerHTML = ''; }
     $('crmLeadDlgTitle').textContent = editLead ? ('Edit Lead · ' + (editLead.leadCode || editLead.name)) : 'Add New Solar Lead';
     $('crmLeadId').value = editLead ? editLead.id : '';
     $('crmLeadName').value = editLead ? (editLead.name || '') : '';
@@ -10318,9 +10382,44 @@
     $('crmLeadKw').value = editLead && editLead.capacityKw ? String(editLead.capacityKw) : '';
     $('crmLeadBill').value = editLead && editLead.monthlyBill ? String(editLead.monthlyBill) : '';
     $('crmLeadValue').value = editLead && editLead.estimatedValue ? String(editLead.estimatedValue) : '';
-    $('crmLeadStage').value = editLead ? (editLead.stage || 'New') : 'New';
+    const stVal = editLead ? (editLead.stage || 'New') : 'New';
+    $('crmLeadStage').value = stVal;
+    if ($('crmLeadLostWrap')) $('crmLeadLostWrap').hidden = stVal !== 'Lost';
+    if ($('crmLeadLostReason')) $('crmLeadLostReason').value = (editLead && editLead.lostReason) || '';
     $('crmLeadFollowup').value = editLead && editLead.nextFollowupAt ? String(editLead.nextFollowupAt).slice(0, 16) : '';
     $('crmLeadNote').value = editLead ? (editLead.nextAction || '') : '';
+    if (typeof dlg.showModal === 'function') dlg.showModal();
+    else dlg.setAttribute('open', 'open');
+  }
+
+  function openCrmShareEnquiryModal() {
+    const dlg = $('crmShareEnquiryDialog');
+    const body = $('crmShareEnqBody');
+    if (!dlg || !body) return;
+    const base = window.location.origin + '/enquiry';
+    const links = [
+      { label: 'Direct Solar Enquiry & ₹78k Subsidy Calculator', url: base },
+      { label: 'Instagram Bio / Reels Link', url: base + '?utm_source=instagram&utm_medium=bio&utm_campaign=solar_reels' },
+      { label: 'Facebook PM Surya Ghar Ad Link', url: base + '?utm_source=facebook&utm_medium=cpc&utm_campaign=pm_surya_ghar' },
+      { label: 'WhatsApp Society / RWA Broadcast Link', url: base + '?utm_source=whatsapp&utm_medium=broadcast&utm_campaign=society_solar' }
+    ];
+    const waShareMsg = 'Calculate your Rooftop Solar system size, PM Surya Ghar ₹78,000 Government Subsidy & monthly electricity savings in 10 seconds with KTM Energy Experts: ' + base;
+    body.innerHTML =
+      '<div style="display:flex;flex-direction:column;gap:10px;margin-top:8px;">' +
+        links.map((lk) => (
+          '<div style="padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface-2,rgba(148,163,184,0.06));">' +
+            '<div style="font-size:12px;font-weight:700;margin-bottom:4px;">' + escapeHtml(lk.label) + '</div>' +
+            '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">' +
+              '<code class="crm-code-box" style="flex:1;min-width:200px;font-size:11.5px;">' + escapeHtml(lk.url) + '</code>' +
+              '<button type="button" class="crm-mini-btn is-quote" data-crm-copy-text="' + escapeHtml(lk.url) + '">Copy</button>' +
+            '</div>' +
+          '</div>'
+        )).join('') +
+        '<div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;margin-top:6px;">' +
+          '<a class="crm-btn-soft" style="text-decoration:none;border-color:#16a34a;color:#15803d;" href="https://wa.me/?text=' + encodeURIComponent(waShareMsg) + '" target="_blank" rel="noopener">Share on WhatsApp ↗</a>' +
+          '<a class="crm-btn-orange" style="text-decoration:none;" href="' + escapeHtml(base) + '" target="_blank" rel="noopener">Open Live /enquiry Page ↗</a>' +
+        '</div>' +
+      '</div>';
     if (typeof dlg.showModal === 'function') dlg.showModal();
     else dlg.setAttribute('open', 'open');
   }
@@ -10429,6 +10528,31 @@
     else dlg.setAttribute('open', 'open');
   }
 
+  function buildCrmStageWhatsAppTemplates(lead) {
+    const first = String(lead.name || 'Sir/Madam').trim().split(/\s+/)[0];
+    const kw = lead.capacityKw ? (lead.capacityKw + ' kWp') : 'rooftop solar';
+    const city = lead.city ? (' in ' + lead.city) : '';
+    const subNote = lead.category === 'Residential' ? ' (eligible for up to ₹78,000 PM Surya Ghar Central Subsidy)' : '';
+    return [
+      {
+        label: '1. Intro & Subsidy',
+        text: 'Namaste ' + first + ' ji, greetings from KTM Energy Experts! Thank you for your ' + kw + ' solar enquiry' + city + subNote + '. Please share a photo of your latest electricity bill so our engineer can prepare your exact solar sizing & savings sheet.'
+      },
+      {
+        label: '2. Site Survey Confirm',
+        text: 'Hello ' + first + ' ji, our KTM Solar Engineer is scheduling your shadow-free rooftop site survey' + city + ' for your ' + kw + ' plant. Please let us know your preferred time slot tomorrow (Morning 10:30 AM or Evening 4:30 PM).'
+      },
+      {
+        label: '3. Quote & ROI Nudge',
+        text: 'Hello ' + first + ' ji, hope you reviewed the ' + kw + ' N-Type TOPCon Solar Proposal shared by KTM Energy Experts. Let us know if you have any questions on structure height, inverter warranty, or bank solar EMI / subsidy paperwork!'
+      },
+      {
+        label: '4. Net-Metering Docs',
+        text: 'Congratulations ' + first + ' ji! To initiate your MSEDCL net-metering & PM Surya Ghar portal registration with KTM Energy Experts, please share: 1) Electricity Bill, 2) Aadhaar + PAN copy, 3) Cancelled Cheque / Passbook.'
+      }
+    ];
+  }
+
   function renderCrm360Modal(leadId) {
     const lead = crmState.leads.find((l) => l.id === leadId);
     const dlg = $('crm360Dialog');
@@ -10436,10 +10560,36 @@
     if (!lead || !dlg || !body) return;
     crmState.activeLeadId = leadId;
     const wa = crmWhatsAppHref(lead);
+    const rawDigits = String(lead.whatsapp || lead.phone || '').replace(/\D+/g, '');
+    const waPhone = rawDigits.length >= 10 ? (rawDigits.length === 10 ? '91' + rawDigits : rawDigits) : '';
     const val = Number(lead.estimatedValue) || crmEstimateValue(lead.capacityKw, lead.monthlyBill);
+    const sv = (lead.survey && typeof lead.survey === 'object') ? lead.survey : {};
     const stageSteps = CRM_STAGE_LIST.map((st) => (
       '<button type="button" class="crm-stage-pill' + (lead.stage === st ? ' is-active' : '') + '" data-crm-move-id="' + escapeHtml(lead.id) + '" data-crm-move-stage="' + escapeHtml(st) + '">' + escapeHtml(st) + '</button>'
     )).join('');
+
+    const waTemplatesHtml = waPhone
+      ? '<div style="margin-top:12px;padding-top:10px;border-top:1px dashed var(--line);">' +
+          '<div style="font-size:11.5px;font-weight:700;color:#15803d;margin-bottom:6px;">1-Click Solar EPC WhatsApp Templates</div>' +
+          '<div style="display:flex;gap:6px;flex-wrap:wrap;">' +
+            buildCrmStageWhatsAppTemplates(lead).map((tpl) => (
+              '<a class="crm-mini-btn" style="text-decoration:none;border-color:#bbf7d0;color:#166534;background:rgba(22,163,74,0.06);" href="https://wa.me/' + escapeHtml(waPhone) + '?text=' + encodeURIComponent(tpl.text) + '" target="_blank" rel="noopener" data-crm-wa-tpl="' + escapeHtml(tpl.label) + '" data-crm-stop="1">' + escapeHtml(tpl.label) + ' ↗</a>'
+            )).join('') +
+          '</div>' +
+        '</div>'
+      : '';
+
+    const lostBannerHtml = lead.stage === 'Lost'
+      ? '<div style="margin-top:12px;padding:10px 12px;border-radius:10px;background:rgba(239,68,68,0.08);border:1px solid rgba(239,68,68,0.28);display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">' +
+          '<span style="font-size:12.5px;font-weight:700;color:#b91c1c;">Lost Reason: ' + escapeHtml(lead.lostReason || 'Not specified — select to improve funnel analytics') + '</span>' +
+          '<select id="crm360LostReasonSelect" class="crm-filter-select" data-crm-lost-lead="' + escapeHtml(lead.id) + '">' +
+            '<option value="">Select Lost Reason...</option>' +
+            ['Chose Lower-Price Local EPC', 'Budget / Waiting for Bank Solar Loan', 'Roof Shadow / Insufficient Terrace Area', 'Rented Property / Society NOC Pending', 'Project Postponed (3-6 Months)', 'Unreachable / Invalid Number'].map((r) => (
+              '<option value="' + escapeHtml(r) + '"' + (lead.lostReason === r ? ' selected' : '') + '>' + escapeHtml(r) + '</option>'
+            )).join('') +
+          '</select>' +
+        '</div>'
+      : '';
 
     const tlItems = Array.isArray(lead.timeline) && lead.timeline.length
       ? lead.timeline.map((t) => (
@@ -10468,24 +10618,50 @@
         '</div>' +
       '</div>' +
       '<div class="crm-stage-pills" style="margin-top:14px;">' + stageSteps + '</div>' +
+      lostBannerHtml +
       '<div class="crm-360-layout">' +
-        '<div class="crm-panel-card" style="padding:14px 16px;">' +
-          '<h3 style="margin:0 0 10px;font-size:14px;">Solar Sizing &amp; Deal Snapshot</h3>' +
-          '<div style="display:grid;grid-template-columns:repeat(2,1fr);gap:10px;font-size:12.5px;">' +
-            '<div><span style="color:var(--muted)">Segment:</span><br><strong>' + escapeHtml(lead.category) + '</strong></div>' +
-            '<div><span style="color:var(--muted)">Est. Capacity:</span><br><strong>' + (lead.capacityKw ? (escapeHtml(String(lead.capacityKw)) + ' kWp') : 'Not sized yet') + '</strong></div>' +
-            '<div><span style="color:var(--muted)">Monthly Bill:</span><br><strong>' + (lead.monthlyBill ? ('₹' + Number(lead.monthlyBill).toLocaleString('en-IN')) : '—') + '</strong></div>' +
-            '<div><span style="color:var(--muted)">Est. Deal Value:</span><br><strong>' + (val ? formatInrCompact(val) : '—') + '</strong></div>' +
-            '<div><span style="color:var(--muted)">Assigned Owner:</span><br><strong>' + escapeHtml(lead.assignedName || 'Unassigned') + '</strong></div>' +
-            '<div><span style="color:var(--muted)">Next Follow-up:</span><br><strong>' + (lead.nextFollowupAt ? new Date(lead.nextFollowupAt).toLocaleString('en-IN') : 'None scheduled') + '</strong></div>' +
+        '<div style="display:flex;flex-direction:column;gap:12px;">' +
+          '<div class="crm-panel-card" style="padding:14px 16px;">' +
+            '<h3 style="margin:0 0 10px;font-size:14px;">Solar Sizing &amp; Deal Snapshot</h3>' +
+            '<div style="display:grid;grid-template-columns:repeat(2,1fr);gap:10px;font-size:12.5px;">' +
+              '<div><span style="color:var(--muted)">Segment:</span><br><strong>' + escapeHtml(lead.category) + '</strong></div>' +
+              '<div><span style="color:var(--muted)">Est. Capacity:</span><br><strong>' + (lead.capacityKw ? (escapeHtml(String(lead.capacityKw)) + ' kWp') : 'Not sized yet') + '</strong></div>' +
+              '<div><span style="color:var(--muted)">Monthly Bill:</span><br><strong>' + (lead.monthlyBill ? ('₹' + Number(lead.monthlyBill).toLocaleString('en-IN')) : '—') + '</strong></div>' +
+              '<div><span style="color:var(--muted)">Est. Deal Value:</span><br><strong>' + (val ? formatInrCompact(val) : '—') + '</strong></div>' +
+              '<div><span style="color:var(--muted)">Assigned Owner:</span><br><strong>' + escapeHtml(lead.assignedName || 'Unassigned') + '</strong></div>' +
+              '<div><span style="color:var(--muted)">Next Follow-up:</span><br><strong>' + (lead.nextFollowupAt ? new Date(lead.nextFollowupAt).toLocaleString('en-IN') : 'None scheduled') + '</strong></div>' +
+            '</div>' +
+            waTemplatesHtml +
+            '<form id="crm360NoteForm" style="margin-top:14px;padding-top:12px;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:8px;">' +
+              '<strong style="font-size:12.5px;">Log Call, WhatsApp, Site Survey or Decision Note</strong>' +
+              '<div style="display:flex;gap:8px;flex-wrap:wrap;">' +
+                '<select id="crm360NoteType" class="crm-filter-select"><option value="call">Call</option><option value="whatsapp">WhatsApp</option><option value="survey">Site Survey</option><option value="meeting">Meeting</option><option value="note">Note</option></select>' +
+                '<input type="text" id="crm360NoteText" class="input" style="flex:1;min-width:180px;" required placeholder="Type summary or WhatsApp message..." />' +
+                '<button type="submit" class="crm-btn-orange">Log</button>' +
+                '<button type="button" class="crm-btn-soft" data-crm-send-waba="' + escapeHtml(lead.id) + '" title="Send live message via WhatsApp Business Cloud API">Send via WaBa API</button>' +
+              '</div>' +
+            '</form>' +
           '</div>' +
-          '<form id="crm360NoteForm" style="margin-top:16px;padding-top:12px;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:8px;">' +
-            '<strong style="font-size:12.5px;">Log Call, WhatsApp, Site Survey or Decision Note</strong>' +
-            '<div style="display:flex;gap:8px;flex-wrap:wrap;">' +
-              '<select id="crm360NoteType" class="crm-filter-select"><option value="call">Call</option><option value="whatsapp">WhatsApp</option><option value="survey">Site Survey</option><option value="meeting">Meeting</option><option value="note">Note</option></select>' +
-              '<input type="text" id="crm360NoteText" class="input" style="flex:1;min-width:180px;" required placeholder="Type summary or WhatsApp message..." />' +
-              '<button type="submit" class="crm-btn-orange">Log</button>' +
-              '<button type="button" class="crm-btn-soft" data-crm-send-waba="' + escapeHtml(lead.id) + '" title="Send live message via WhatsApp Business Cloud API">Send via WaBa API</button>' +
+
+          '<form id="crm360SurveyForm" class="crm-panel-card" style="padding:14px 16px;">' +
+            '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:8px;">' +
+              '<h3 style="margin:0;font-size:14px;">Rooftop Technical Site Survey Sheet</h3>' +
+              '<button type="submit" class="crm-mini-btn is-quote">Save Survey Specs</button>' +
+            '</div>' +
+            '<div style="display:grid;grid-template-columns:repeat(2,1fr);gap:8px;font-size:12px;">' +
+              '<label>Rooftop Type<select id="svRoofType" class="input" style="padding:6px 8px;font-size:12px;">' +
+                ['RCC Flat', 'Elevated Pergola (8–10 ft)', 'Industrial Metal Shed', 'Tile / Sloped Roof'].map((o) => '<option value="' + escapeHtml(o) + '"' + (sv.roofType === o ? ' selected' : '') + '>' + escapeHtml(o) + '</option>').join('') +
+              '</select></label>' +
+              '<label>DISCOM &amp; Phase<select id="svDiscom" class="input" style="padding:6px 8px;font-size:12px;">' +
+                ['MSEDCL · Three Phase', 'MSEDCL · Single Phase', 'Torrent / Adani / Tata', 'Other State DISCOM'].map((o) => '<option value="' + escapeHtml(o) + '"' + (sv.discom === o ? ' selected' : '') + '>' + escapeHtml(o) + '</option>').join('') +
+              '</select></label>' +
+              '<label>Shadow-Free Area (sq.ft)<input type="number" id="svArea" class="input" style="padding:6px 8px;font-size:12px;" value="' + escapeHtml(sv.shadowFreeSqft || '') + '" placeholder="e.g. 450" /></label>' +
+              '<label>Sanctioned Load (kW)<input type="number" id="svSanctioned" step="0.5" class="input" style="padding:6px 8px;font-size:12px;" value="' + escapeHtml(sv.sanctionedKw || '') + '" placeholder="e.g. 5" /></label>' +
+              '<label>Subsidy / Financing<select id="svSubsidyMode" class="input" style="padding:6px 8px;font-size:12px;">' +
+                ['PM Surya Ghar DBT (up to ₹78k)', 'Housing Society ₹18k/kW', '40% AD Tax Shield (C&I)', 'Bank Solar Loan / EMI', 'Self-Funded Direct'].map((o) => '<option value="' + escapeHtml(o) + '"' + (sv.subsidyMode === o ? ' selected' : '') + '>' + escapeHtml(o) + '</option>').join('') +
+              '</select></label>' +
+              '<label>Consumer / Meter No.<input type="text" id="svConsumerNo" class="input" style="padding:6px 8px;font-size:12px;" value="' + escapeHtml(sv.consumerNo || '') + '" placeholder="12-digit MSEDCL Consumer No." /></label>' +
+              '<label style="grid-column:1 / -1;">Structure, Earthing &amp; Cable Route Notes<input type="text" id="svTechNotes" class="input" style="padding:6px 8px;font-size:12px;" value="' + escapeHtml(sv.techNotes || '') + '" placeholder="e.g. Zero shadow south-facing, 35m DC cable run, HDGI elevated structure" /></label>' +
             '</div>' +
           '</form>' +
         '</div>' +
@@ -10539,14 +10715,19 @@
       const kwp = Number(lead.capacityKw) || (lead.monthlyBill ? Math.max(2, Math.round((lead.monthlyBill / 1100) * 2) / 2) : 5);
       const custTitle = lead.company ? (lead.company + ' (' + lead.name + ')') : lead.name;
       const addr = [lead.address, lead.city].filter(Boolean).join(', ');
+      const sv = (lead.survey && typeof lead.survey === 'object') ? lead.survey : {};
       const res = await api.createProposal({
         status: 'draft',
         title: custTitle + ' — ' + kwp + ' kWp',
         form: {
           custName: custTitle,
           custAddress: addr,
+          custPhone: lead.phone || lead.whatsapp || '',
+          custEmail: lead.email || '',
           capacity: String(kwp),
           customerType: custType,
+          sanctionedLoad: sv.sanctionedKw ? String(sv.sanctionedKw) : '',
+          structureNotes: [sv.roofType, sv.discom, sv.techNotes].filter(Boolean).join(' · '),
           prepName: lead.assignedName || (user && user.name) || ''
         }
       });
@@ -10630,6 +10811,47 @@
     $('crmAutoCancel')?.addEventListener('click', () => closeDlg('crmAutoDialog'));
     $('crmChannelDlgClose')?.addEventListener('click', () => closeDlg('crmChannelDialog'));
     $('crmChannelCancel')?.addEventListener('click', () => closeDlg('crmChannelDialog'));
+    $('crmShareEnqClose')?.addEventListener('click', () => closeDlg('crmShareEnquiryDialog'));
+    $('crmShareEnquiryDialog')?.addEventListener('click', async (e) => {
+      const cp = e.target.closest('[data-crm-copy-text]');
+      if (cp) {
+        const txt = cp.getAttribute('data-crm-copy-text') || '';
+        try { await navigator.clipboard.writeText(txt); } catch (_) {}
+        toast('Link copied to clipboard!', 'ok');
+      }
+    });
+
+    /* Live 10-digit duplicate phone check & Lost Reason toggle in #crmLeadDialog */
+    $('crmLeadPhone')?.addEventListener('input', (e) => {
+      const alertBox = $('crmLeadDupAlert');
+      if (!alertBox) return;
+      const digits = String(e.target.value || '').replace(/\D+/g, '');
+      const key10 = digits.length >= 10 ? digits.slice(-10) : '';
+      const editingId = $('crmLeadId')?.value || '';
+      if (!key10) { alertBox.hidden = true; alertBox.innerHTML = ''; return; }
+      const hit = (crmState.leads || []).find((l) => {
+        if (!l || l.id === editingId) return false;
+        const d = String(l.phone || l.whatsapp || '').replace(/\D+/g, '');
+        return d.length >= 10 && d.slice(-10) === key10;
+      });
+      if (hit) {
+        alertBox.hidden = false;
+        alertBox.innerHTML = '<span>Existing Solar Lead found: <strong>' + escapeHtml((hit.leadCode ? hit.leadCode + ' · ' : '') + hit.name) + '</strong> (' + escapeHtml(hit.stage || 'New') + ')</span> <button type="button" class="crm-mini-btn is-quote" data-crm-dup-open="' + escapeHtml(hit.id) + '">Open 360° →</button>';
+      } else {
+        alertBox.hidden = true;
+        alertBox.innerHTML = '';
+      }
+    });
+    $('crmLeadDupAlert')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-crm-dup-open]');
+      if (!btn) return;
+      const id = btn.getAttribute('data-crm-dup-open');
+      closeDlg('crmLeadDialog');
+      if (id) renderCrm360Modal(id);
+    });
+    $('crmLeadStage')?.addEventListener('change', (e) => {
+      if ($('crmLeadLostWrap')) $('crmLeadLostWrap').hidden = e.target.value !== 'Lost';
+    });
 
     /* Delegated clicks inside #crmOsRoot and #crm360Dialog */
     const handleCrmClick = async (e) => {
@@ -10701,8 +10923,18 @@
         if (act === 'new-lead') openCrmLeadModal(null);
         else if (act === 'new-campaign') openCrmCampaignModal(null);
         else if (act === 'new-automation') openCrmAutoModal();
+        else if (act === 'share-enquiry') openCrmShareEnquiryModal();
         else if (act === 'export-csv') exportCrmLeadsCsv();
         else if (act === 'import-csv') $('crmCsvFileInput')?.click();
+        return;
+      }
+
+      const waTplBtn = e.target.closest('[data-crm-wa-tpl]');
+      if (waTplBtn && crmState.activeLeadId) {
+        const label = waTplBtn.getAttribute('data-crm-wa-tpl') || 'WhatsApp template';
+        saveCrmLeadUpdate(crmState.activeLeadId, {
+          timelineEntry: { type: 'whatsapp', text: 'Opened solar WhatsApp template: ' + label }
+        }).catch(() => {});
         return;
       }
 
@@ -11019,6 +11251,20 @@
       }
     });
 
+    $('crm360Dialog')?.addEventListener('change', async (e) => {
+      if (e.target && e.target.id === 'crm360LostReasonSelect') {
+        const lid = e.target.getAttribute('data-crm-lost-lead') || crmState.activeLeadId;
+        const reason = e.target.value || '';
+        if (lid && reason) {
+          await saveCrmLeadUpdate(lid, {
+            lostReason: reason,
+            timelineEntry: { type: 'lost', text: 'Recorded lost reason: ' + reason }
+          });
+          toast('Lost reason saved for funnel analytics', 'ok');
+        }
+      }
+    });
+
     $('crm360Dialog')?.addEventListener('submit', async (e) => {
       if (e.target.id === 'crm360NoteForm') {
         e.preventDefault();
@@ -11027,6 +11273,23 @@
         if (!txt || !crmState.activeLeadId) return;
         await saveCrmLeadUpdate(crmState.activeLeadId, { timelineEntry: { type: tp, text: txt } });
         toast('Activity logged on customer timeline', 'ok');
+      } else if (e.target.id === 'crm360SurveyForm') {
+        e.preventDefault();
+        if (!crmState.activeLeadId) return;
+        const survey = {
+          roofType: $('svRoofType')?.value || 'RCC Flat',
+          discom: $('svDiscom')?.value || 'MSEDCL · Three Phase',
+          shadowFreeSqft: $('svArea')?.value || '',
+          sanctionedKw: $('svSanctioned')?.value || '',
+          subsidyMode: $('svSubsidyMode')?.value || '',
+          consumerNo: $('svConsumerNo')?.value || '',
+          techNotes: $('svTechNotes')?.value || ''
+        };
+        await saveCrmLeadUpdate(crmState.activeLeadId, {
+          survey,
+          timelineEntry: { type: 'survey', text: 'Saved rooftop survey specs (' + survey.roofType + ', ' + survey.discom + (survey.shadowFreeSqft ? ', ' + survey.shadowFreeSqft + ' sq.ft' : '') + ')' }
+        });
+        toast('Rooftop site survey specs saved!', 'ok');
       }
     });
 
@@ -11053,6 +11316,7 @@
         monthlyBill: Number($('crmLeadBill').value) || 0,
         estimatedValue: Number($('crmLeadValue').value) || 0,
         stage: $('crmLeadStage').value,
+        lostReason: $('crmLeadStage').value === 'Lost' ? ($('crmLeadLostReason')?.value || '') : '',
         assignedTo,
         assignedName,
         nextFollowupAt: $('crmLeadFollowup').value ? new Date($('crmLeadFollowup').value).toISOString() : '',
@@ -11077,9 +11341,9 @@
           renderCrmWorkspace();
           toast('New lead added to CRM', 'ok');
         } else {
-          await api.createCrmLead(payload);
+          const r = await api.createCrmLead(payload);
           await refreshCrmPanel(true);
-          toast('New lead saved & automation rules checked', 'ok');
+          toast(r && r.mergedDuplicate ? 'Existing mobile matched — merged into Customer 360°!' : 'New lead saved & automation rules checked', 'ok');
         }
         closeDlg('crmLeadDialog');
       } catch (err) {
@@ -13315,6 +13579,623 @@
       window.addEventListener('afterprint', cleanup);
       window.print();
       setTimeout(cleanup, 1500);
+    });
+  }
+
+  /* =========================================================================
+   * KTM ENERGY EXPERTS — BRANDED EXECUTIVE REPORTS HUB + GOOGLE DRIVE ARCHIVE
+   * Stores generated HTML & CSV reports directly in Google Drive ("KTM Reports")
+   * with zero heavy file storage inside Cloudflare D1.
+   * ========================================================================= */
+  const execReportsState = {
+    loaded: false,
+    loading: false,
+    savingDrive: false,
+    suite: 'executive',
+    period: 'all',
+    logoDataUri: '',
+    driveInfo: {
+      configured: true,
+      folderName: 'KTM Reports',
+      folderId: '1eU4cuu7_itvUZU-drevsKYTQ7-t_3xpe',
+      folderUrl: 'https://drive.google.com/drive/folders/1eU4cuu7_itvUZU-drevsKYTQ7-t_3xpe',
+      files: []
+    },
+    amcRows: [],
+    finInvoices: [],
+    finExpenses: [],
+    portalRollup: null
+  };
+  let execReportsBound = false;
+
+  const EXEC_REPORT_SUITES = [
+    { key: 'executive', label: 'Executive Summary', title: 'KTM Solar EPC — Executive Master Report', sub: 'Unified boardroom summary across CRM Funnel, Solar Quotations (kWp), AMC Fleet & GST Cashflow.' },
+    { key: 'crm', label: 'CRM & Lead Funnel', title: 'CRM, Lead Channels, Marketing ROI & Lost-Deal Report', sub: 'Channel-wise solar enquiries, conversion rates, campaign CPL, sales owner leaderboard & lost reasons.' },
+    { key: 'proposals', label: 'Quotations & kWp', title: 'Solar Quotations, Segment Mix & EPC Capacity Pipeline', sub: 'Quoted vs accepted solar capacity (kWp), Residential / RWA / C&I mix & live customer portal opens.' },
+    { key: 'amc', label: 'AMC & Plant O&M', title: 'AMC Fleet, Preventive Cleaning & Plant O&M Report', sub: 'Active solar O&M contracts, commissioned fleet kWp, cleaning schedules & renewal pipeline.' },
+    { key: 'finance', label: 'Finance & GST', title: 'GST Billing, Collections, Receivables & Input ITC Report', sub: 'Tax vs Proforma billing, collected cashflow, outstanding receivables & net GST liability.' }
+  ];
+
+  const EXEC_REPORT_PERIODS = [
+    { key: 'month', label: 'This Month' },
+    { key: '30d', label: 'Last 30 Days' },
+    { key: 'quarter', label: 'This Quarter' },
+    { key: 'fy', label: 'Current FY' },
+    { key: 'all', label: 'All Time' }
+  ];
+
+  async function ensureKtmReportLogoDataUri() {
+    if (execReportsState.logoDataUri) return execReportsState.logoDataUri;
+    try {
+      const r = await fetch('/assets/images/ktm-report-logo.png', { credentials: 'same-origin' });
+      if (!r.ok) return '';
+      const blob = await r.blob();
+      const uri = await new Promise((resolve) => {
+        const reader = new FileReader();
+        reader.onloadend = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+        reader.onerror = () => resolve('');
+        reader.readAsDataURL(blob);
+      });
+      if (uri) execReportsState.logoDataUri = uri;
+      return uri;
+    } catch (_) {
+      return '';
+    }
+  }
+
+  function execReportPeriodStartMs(periodKey) {
+    const now = new Date();
+    if (periodKey === 'month') return new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+    if (periodKey === '30d') return Date.now() - 30 * 86400000;
+    if (periodKey === 'quarter') return Date.now() - 90 * 86400000;
+    if (periodKey === 'fy') {
+      const fyYear = now.getMonth() >= 3 ? now.getFullYear() : now.getFullYear() - 1;
+      return new Date(fyYear, 3, 1).getTime();
+    }
+    return 0;
+  }
+
+  function execInPeriod(dateVal, periodKey) {
+    const minMs = execReportPeriodStartMs(periodKey);
+    if (!minMs) return true;
+    if (!dateVal) return true;
+    const t = Date.parse(String(dateVal));
+    return !Number.isFinite(t) || t >= minMs;
+  }
+
+  async function refreshExecReportsPanel(force = false) {
+    const root = $('execReportsRoot');
+    if (!root) return;
+    bindExecReportsEventsOnce();
+    if (!execReportsState.loaded && !root.innerHTML.trim()) {
+      root.innerHTML = '<div class="crm-panel-card" style="padding:28px;text-align:center;color:var(--muted);">Compiling live KTM Energy Experts report data &amp; Google Drive archive…</div>';
+    }
+    try {
+      const [crmRes, amcRes, finRes, driveRes, portalRes] = await Promise.all([
+        (!crmState.loaded || force) && api.crmBootstrap ? api.crmBootstrap().catch(() => null) : Promise.resolve(null),
+        api.listAmc ? api.listAmc().catch(() => null) : Promise.resolve(null),
+        api.financeBootstrap ? api.financeBootstrap().catch(() => null) : Promise.resolve(null),
+        api.getReportsDrive ? api.getReportsDrive().catch(() => null) : Promise.resolve(null),
+        api.getWorkspacePortalAnalytics ? api.getWorkspacePortalAnalytics(30).catch(() => null) : Promise.resolve(null)
+      ]);
+      if (crmRes && Array.isArray(crmRes.leads)) {
+        crmState.leads = crmRes.leads;
+        crmState.campaigns = Array.isArray(crmRes.campaigns) ? crmRes.campaigns : crmState.campaigns;
+        crmState.loaded = true;
+        updateSalesNavBadge();
+      }
+      if (amcRes && Array.isArray(amcRes.contracts)) execReportsState.amcRows = amcRes.contracts;
+      if (finRes) {
+        if (Array.isArray(finRes.invoices)) execReportsState.finInvoices = finRes.invoices;
+        if (Array.isArray(finRes.expenses)) execReportsState.finExpenses = finRes.expenses;
+      }
+      if (driveRes) {
+        const list = Array.isArray(driveRes.reports) ? driveRes.reports : (Array.isArray(driveRes.files) ? driveRes.files : []);
+        execReportsState.driveInfo = Object.assign({}, execReportsState.driveInfo, driveRes, {
+          files: list
+        });
+      }
+      if (portalRes) execReportsState.portalRollup = portalRes;
+      execReportsState.loaded = true;
+      ensureKtmReportLogoDataUri().catch(() => {});
+    } catch (_) {}
+    renderExecReportsWorkspace();
+  }
+
+  function buildExecReportDataset() {
+    const pKey = execReportsState.period || 'all';
+    const periodMeta = EXEC_REPORT_PERIODS.find((p) => p.key === pKey) || EXEC_REPORT_PERIODS[4];
+    const suiteMeta = EXEC_REPORT_SUITES.find((s) => s.key === execReportsState.suite) || EXEC_REPORT_SUITES[0];
+
+    const leads = (crmState.leads || []).filter((l) => execInPeriod(l.createdAt || l.updatedAt, pKey));
+    const props = (allProposals || []).filter((p) => !p.deletedAt && execInPeriod(p.createdAt || p.updatedAt, pKey));
+    const amcs = (execReportsState.amcRows || []).filter((a) => !a.deletedAt && execInPeriod(a.createdAt || a.updatedAt, pKey));
+    const invs = (execReportsState.finInvoices || []).filter((i) => execInPeriod(i.issueDate || i.createdAt, pKey));
+    const exps = (execReportsState.finExpenses || []).filter((x) => execInPeriod(x.expenseDate || x.createdAt, pKey));
+
+    const parseKw = (v) => {
+      const n = parseFloat(String(v || '').replace(/[^0-9.]/g, ''));
+      return Number.isFinite(n) ? n : 0;
+    };
+
+    const wonLeads = leads.filter((l) => l.stage === 'Won');
+    const lostLeads = leads.filter((l) => l.stage === 'Lost');
+    const hotLeads = leads.filter((l) => l.priority === 'Hot' && l.stage !== 'Won' && l.stage !== 'Lost');
+    const leadKw = leads.reduce((s, l) => s + (Number(l.capacityKw) || 0), 0);
+    const leadPipeVal = leads.filter((l) => l.stage !== 'Lost').reduce((s, l) => s + (Number(l.estimatedValue) || crmEstimateValue(l.capacityKw, l.monthlyBill)), 0);
+
+    const acceptedProps = props.filter((p) => String(p.status || '').toLowerCase() === 'accepted');
+    const quotedKw = props.reduce((s, p) => s + parseKw(p.capacity || (p.form && p.form.capacity)), 0);
+    const acceptedKw = acceptedProps.reduce((s, p) => s + parseKw(p.capacity || (p.form && p.form.capacity)), 0);
+    const quotedInr = props.reduce((s, p) => s + (Number(p.totalInr || p.amount) || (parseKw(p.capacity || (p.form && p.form.capacity)) * 58000)), 0);
+
+    const activeAmc = amcs.filter((a) => String(a.amcStatus || a.status || 'Active').toLowerCase() !== 'expired');
+    const amcKw = amcs.reduce((s, a) => s + parseKw(a.capacityKw), 0);
+
+    const taxInvs = invs.filter((i) => i.docType !== 'Proforma' && i.status !== 'Cancelled');
+    const billedInr = taxInvs.reduce((s, i) => s + (Number(i.grandTotal) || 0), 0);
+    const collectedInr = invs.filter((i) => i.status !== 'Cancelled').reduce((s, i) => s + (Number(i.amountPaid) || 0), 0);
+    const dueInr = Math.max(0, billedInr - taxInvs.reduce((s, i) => s + (Number(i.amountPaid) || 0), 0));
+    const outGst = taxInvs.reduce((s, i) => s + (Number(i.taxTotal) || 0), 0);
+    const inItc = exps.reduce((s, x) => s + (Number(x.gstAmount) || 0), 0);
+
+    let kpis = [];
+    let barsTitle = '';
+    let bars = [];
+    let tableTitle = '';
+    let headers = [];
+    let rows = [];
+
+    if (suiteMeta.key === 'crm') {
+      const convPct = leads.length ? Math.round((wonLeads.length / leads.length) * 100) : 0;
+      kpis = [
+        { label: 'Total Solar Enquiries', val: String(leads.length), sub: hotLeads.length + ' Hot priority active', tone: 'orange' },
+        { label: 'Active Lead Demand', val: leadKw.toFixed(1).replace(/\.0$/, '') + ' kWp', sub: formatInrCompact(leadPipeVal) + ' est. pipeline', tone: 'blue' },
+        { label: 'Converted Deals', val: wonLeads.length + ' (' + convPct + '%)', sub: lostLeads.length + ' marked Lost', tone: 'emerald' },
+        { label: 'Marketing Spend', val: formatInrCompact((crmState.campaigns || []).reduce((s, c) => s + (Number(c.spend) || 0), 0)), sub: (crmState.campaigns || []).length + ' tracked campaigns', tone: 'slate' }
+      ];
+      const bySrc = {};
+      leads.forEach((l) => {
+        const k = l.source || 'Direct';
+        if (!bySrc[k]) bySrc[k] = { count: 0, won: 0, kw: 0, val: 0 };
+        bySrc[k].count += 1;
+        if (l.stage === 'Won') bySrc[k].won += 1;
+        bySrc[k].kw += Number(l.capacityKw) || 0;
+        bySrc[k].val += Number(l.estimatedValue) || crmEstimateValue(l.capacityKw, l.monthlyBill);
+      });
+      const srcEntries = Object.entries(bySrc).sort((a, b) => b[1].count - a[1].count);
+      const maxSrc = Math.max(1, ...(srcEntries.map((e) => e[1].count)));
+      barsTitle = 'Channel-Wise Enquiry Volume & Conversion Mix';
+      bars = srcEntries.length
+        ? srcEntries.map(([src, st]) => ({ label: src, valText: st.count + ' leads · ' + st.won + ' won (' + st.kw.toFixed(1).replace(/\.0$/, '') + ' kWp)', pct: Math.round((st.count / maxSrc) * 100) }))
+        : [{ label: 'No enquiries in selected period', valText: '0 leads', pct: 4 }];
+      tableTitle = 'CRM Pipeline Register & Lost-Reason Audit';
+      headers = ['Lead Code', 'Customer / Site', 'Channel', 'Segment', 'kWp', 'Stage', 'Owner', 'Est. Value / Lost Reason'];
+      rows = leads.slice(0, 60).map((l) => [
+        l.leadCode || '—',
+        l.name + (l.city ? ' (' + l.city + ')' : ''),
+        l.source || 'Direct',
+        l.category || 'Residential',
+        (Number(l.capacityKw) || 0) ? (l.capacityKw + ' kWp') : '—',
+        l.stage || 'New',
+        l.assignedName || 'Unassigned',
+        l.stage === 'Lost' && l.lostReason ? ('Lost: ' + l.lostReason) : formatInrCompact(Number(l.estimatedValue) || crmEstimateValue(l.capacityKw, l.monthlyBill))
+      ]);
+    } else if (suiteMeta.key === 'proposals') {
+      const winPct = props.length ? Math.round((acceptedProps.length / props.length) * 100) : 0;
+      const views30 = (execReportsState.portalRollup && execReportsState.portalRollup.totals && execReportsState.portalRollup.totals.views) || 0;
+      kpis = [
+        { label: 'Quotations Issued', val: String(props.length), sub: acceptedProps.length + ' Accepted (' + winPct + '% win)', tone: 'orange' },
+        { label: 'Total Quoted Capacity', val: quotedKw.toFixed(1).replace(/\.0$/, '') + ' kWp', sub: acceptedKw.toFixed(1).replace(/\.0$/, '') + ' kWp accepted', tone: 'blue' },
+        { label: 'Proposal Book Value', val: formatInrCompact(quotedInr), sub: '15-page Solar Engineering Studio', tone: 'emerald' },
+        { label: 'Portal Opens (30d)', val: String(views30), sub: 'Live customer proposal views', tone: 'slate' }
+      ];
+      const bySeg = { Residential: 0, 'Society / RWA': 0, Commercial: 0, Industrial: 0 };
+      props.forEach((p) => {
+        const ct = String((p.form && p.form.customerType) || p.customerType || 'residential').toLowerCase();
+        const kw = parseKw(p.capacity || (p.form && p.form.capacity)) || 1;
+        if (ct.includes('rwa') || ct.includes('society')) bySeg['Society / RWA'] += kw;
+        else if (ct.includes('ind')) bySeg.Industrial += kw;
+        else if (ct.includes('com')) bySeg.Commercial += kw;
+        else bySeg.Residential += kw;
+      });
+      const maxSeg = Math.max(1, ...Object.values(bySeg));
+      barsTitle = 'Quoted Solar Capacity (kWp) by EPC Segment';
+      bars = Object.entries(bySeg).map(([seg, kw]) => ({ label: seg, valText: kw.toFixed(1).replace(/\.0$/, '') + ' kWp', pct: Math.round((kw / maxSeg) * 100) }));
+      tableTitle = 'Solar Quotations & Engineering Proposals Register';
+      headers = ['Ref No.', 'Customer / Project', 'Capacity', 'Status', 'Prepared By', 'Updated'];
+      rows = props.slice(0, 60).map((p) => [
+        p.ref || p.id.slice(0, 8).toUpperCase(),
+        p.customer || p.title || 'Untitled Project',
+        (p.capacity || (p.form && p.form.capacity) || '—') + (String(p.capacity || '').includes('kW') ? '' : ' kWp'),
+        String(p.status || 'draft').toUpperCase(),
+        (p.form && p.form.prepName) || p.ownerName || 'KTM Team',
+        p.updatedAt ? new Date(p.updatedAt).toLocaleDateString('en-IN') : '—'
+      ]);
+    } else if (suiteMeta.key === 'amc') {
+      const compCount = amcs.filter((a) => String(a.planType || '').toLowerCase().includes('comp')).length;
+      kpis = [
+        { label: 'Total O&M Contracts', val: String(amcs.length), sub: activeAmc.length + ' Active plants under care', tone: 'emerald' },
+        { label: 'Managed Fleet Size', val: amcKw.toFixed(1).replace(/\.0$/, '') + ' kWp', sub: 'Commissioned rooftop & C&I fleet', tone: 'orange' },
+        { label: 'Comprehensive Plans', val: String(compCount), sub: (amcs.length - compCount) + ' Standard / Preventive', tone: 'blue' },
+        { label: 'Quarterly Visit Scope', val: String(amcs.filter((a) => String(a.visitFreq || '').toLowerCase().includes('quarter')).length), sub: 'Scheduled cleaning & health checks', tone: 'slate' }
+      ];
+      const byScope = {};
+      amcs.forEach((a) => { const k = a.serviceScope || 'Cleaning + Visit'; byScope[k] = (byScope[k] || 0) + 1; });
+      const maxSc = Math.max(1, ...Object.values(byScope), 1);
+      barsTitle = 'AMC Fleet Distribution by Service Scope';
+      bars = Object.keys(byScope).length
+        ? Object.entries(byScope).map(([k, n]) => ({ label: k, valText: n + ' plants', pct: Math.round((n / maxSc) * 100) }))
+        : [{ label: 'Active Solar O&M Fleet', valText: '0 plants', pct: 4 }];
+      tableTitle = 'Commissioned Solar AMC & Preventive Maintenance Register';
+      headers = ['Customer / Plant', 'Location', 'Capacity', 'Plan Type', 'Visit Freq.', 'Status'];
+      rows = amcs.slice(0, 60).map((a) => [
+        a.customerName || a.siteName || 'Solar Site',
+        a.location || '—',
+        a.capacityKw ? (a.capacityKw + ' kWp') : '—',
+        a.planType || 'Comprehensive',
+        a.visitFreq || 'Quarterly',
+        a.amcStatus || a.status || 'Active'
+      ]);
+    } else if (suiteMeta.key === 'finance') {
+      const netGst = Math.max(0, outGst - inItc);
+      kpis = [
+        { label: 'GST Tax Billed', val: formatInrCompact(billedInr), sub: taxInvs.length + ' Tax Invoices issued', tone: 'orange' },
+        { label: 'Payments Collected', val: formatInrCompact(collectedInr), sub: 'Verified bank / UPI receipts', tone: 'emerald' },
+        { label: 'Outstanding Receivables', val: formatInrCompact(dueInr), sub: 'Pending milestone collections', tone: 'blue' },
+        { label: 'Net GST Payable', val: formatInrCompact(netGst), sub: 'Output ' + formatInrCompact(outGst) + ' − ITC ' + formatInrCompact(inItc), tone: 'slate' }
+      ];
+      const maxFin = Math.max(1, billedInr, collectedInr, dueInr);
+      barsTitle = 'Cashflow Realization & GST Tax Position';
+      bars = [
+        { label: 'Total GST Tax Invoiced', valText: formatInrCompact(billedInr), pct: Math.round((billedInr / maxFin) * 100) },
+        { label: 'Realized Customer Collections', valText: formatInrCompact(collectedInr), pct: Math.round((collectedInr / maxFin) * 100) },
+        { label: 'Pending Milestone Receivables', valText: formatInrCompact(dueInr), pct: Math.round((dueInr / maxFin) * 100) }
+      ];
+      tableTitle = 'GST Invoices, Proforma & Milestone Collection Ledger';
+      headers = ['Invoice No.', 'Customer', 'Type', 'Grand Total', 'Paid', 'Balance Due', 'Status'];
+      rows = invs.slice(0, 60).map((inv) => {
+        const bal = Math.max(0, (Number(inv.grandTotal) || 0) - (Number(inv.amountPaid) || 0));
+        return [
+          inv.invoiceNumber || '—',
+          inv.customerName || '—',
+          inv.docType || 'Tax Invoice',
+          formatInrCompact(Number(inv.grandTotal) || 0),
+          formatInrCompact(Number(inv.amountPaid) || 0),
+          formatInrCompact(bal),
+          inv.status || 'Issued'
+        ];
+      });
+    } else {
+      /* Executive Master Summary */
+      kpis = [
+        { label: 'CRM Leads & Demand', val: leads.length + ' Leads', sub: leadKw.toFixed(1).replace(/\.0$/, '') + ' kWp · ' + wonLeads.length + ' Won', tone: 'orange' },
+        { label: 'Solar Quotations', val: props.length + ' Quotes', sub: quotedKw.toFixed(1).replace(/\.0$/, '') + ' kWp (' + acceptedProps.length + ' accepted)', tone: 'blue' },
+        { label: 'AMC Managed Fleet', val: activeAmc.length + ' Plants', sub: amcKw.toFixed(1).replace(/\.0$/, '') + ' kWp under O&M', tone: 'emerald' },
+        { label: 'Billed vs Collected', val: formatInrCompact(collectedInr), sub: 'of ' + formatInrCompact(billedInr) + ' GST billed', tone: 'slate' }
+      ];
+      const maxExec = Math.max(1, leadPipeVal, quotedInr, billedInr, collectedInr);
+      barsTitle = 'End-to-End Solar EPC Commercial Funnel (INR Value)';
+      bars = [
+        { label: '1. Active CRM Lead Pipeline', valText: formatInrCompact(leadPipeVal) + ' (' + leads.length + ' enquiries)', pct: Math.round((leadPipeVal / maxExec) * 100) },
+        { label: '2. Engineering Quotations Issued', valText: formatInrCompact(quotedInr) + ' (' + props.length + ' proposals)', pct: Math.round((quotedInr / maxExec) * 100) },
+        { label: '3. GST Tax Invoices Billed', valText: formatInrCompact(billedInr) + ' (' + taxInvs.length + ' invoices)', pct: Math.round((billedInr / maxExec) * 100) },
+        { label: '4. Realized Bank / UPI Collections', valText: formatInrCompact(collectedInr), pct: Math.round((collectedInr / maxExec) * 100) }
+      ];
+      tableTitle = 'Executive Cross-Module Performance Matrix';
+      headers = ['Business Pillar', 'Primary Volume', 'Solar Capacity', 'Commercial Value', 'Key Operational Status'];
+      rows = [
+        ['Sales & Lead CRM', leads.length + ' Enquiries', leadKw.toFixed(1).replace(/\.0$/, '') + ' kWp', formatInrCompact(leadPipeVal), hotLeads.length + ' Hot · ' + wonLeads.length + ' Won · ' + lostLeads.length + ' Lost'],
+        ['Proposal Studio', props.length + ' Quotations', quotedKw.toFixed(1).replace(/\.0$/, '') + ' kWp', formatInrCompact(quotedInr), acceptedProps.length + ' Customer-Accepted Proposals'],
+        ['AMC & Plant O&M', amcs.length + ' Contracts', amcKw.toFixed(1).replace(/\.0$/, '') + ' kWp', 'Recurring O&M', activeAmc.length + ' Active Commissioned Rooftops'],
+        ['Finance & GST Billing', taxInvs.length + ' Tax Invoices', '—', formatInrCompact(billedInr), formatInrCompact(collectedInr) + ' Collected · ' + formatInrCompact(dueInr) + ' Due'],
+        ['Input GST / Vendor ITC', exps.length + ' Vendor Bills', '—', formatInrCompact(inItc) + ' ITC', 'Net GST Liability: ' + formatInrCompact(Math.max(0, outGst - inItc))]
+      ];
+    }
+
+    const genStamp = new Date().toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' });
+    const refCode = 'KTM-RPT-' + suiteMeta.key.toUpperCase().slice(0, 4) + '-' + new Date().toISOString().slice(0, 10).replace(/-/g, '');
+    return { suiteMeta, periodMeta, kpis, barsTitle, bars, tableTitle, headers, rows, genStamp, refCode };
+  }
+
+  function renderExecReportSheetInnerHtml(d, logoSrc) {
+    const kpiHtml = d.kpis.map((k) => (
+      '<div class="ktm-rpt-kpi tone-' + escapeHtml(k.tone) + '">' +
+        '<span class="ktm-rpt-kpi-lbl">' + escapeHtml(k.label) + '</span>' +
+        '<strong class="ktm-rpt-kpi-val">' + escapeHtml(k.val) + '</strong>' +
+        '<small class="ktm-rpt-kpi-sub">' + escapeHtml(k.sub) + '</small>' +
+      '</div>'
+    )).join('');
+
+    const barsHtml = d.bars.map((b) => (
+      '<div class="ktm-rpt-bar-row">' +
+        '<div class="ktm-rpt-bar-meta"><strong>' + escapeHtml(b.label) + '</strong><span>' + escapeHtml(b.valText) + '</span></div>' +
+        '<div class="ktm-rpt-bar-track"><div class="ktm-rpt-bar-fill" style="width:' + Math.max(3, Math.min(100, b.pct || 0)) + '%"></div></div>' +
+      '</div>'
+    )).join('');
+
+    const tableRowsHtml = d.rows.length
+      ? d.rows.map((r) => '<tr>' + r.map((cell) => '<td>' + escapeHtml(String(cell == null ? '—' : cell)) + '</td>').join('') + '</tr>').join('')
+      : '<tr><td colspan="' + d.headers.length + '" style="text-align:center;color:#64748b;padding:18px;">No records found in selected period.</td></tr>';
+
+    return (
+      '<div class="ktm-rpt-accent-bar"></div>' +
+      '<header class="ktm-rpt-masthead">' +
+        '<div class="ktm-rpt-brand">' +
+          '<img src="' + escapeHtml(logoSrc || '/assets/images/ktm-report-logo.png') + '" alt="KTM Energy Experts" class="ktm-rpt-logo" />' +
+          '<div class="ktm-rpt-brand-copy">' +
+            '<span class="ktm-rpt-org">KTM ENERGY EXPERTS · ROOFTOP &amp; C&amp;I SOLAR EPC</span>' +
+            '<h2>' + escapeHtml(d.suiteMeta.title) + '</h2>' +
+            '<p>' + escapeHtml(d.suiteMeta.sub) + '</p>' +
+          '</div>' +
+        '</div>' +
+        '<div class="ktm-rpt-docmeta">' +
+          '<div><span>Report Ref</span><strong>' + escapeHtml(d.refCode) + '</strong></div>' +
+          '<div><span>Reporting Window</span><strong>' + escapeHtml(d.periodMeta.label) + '</strong></div>' +
+          '<div><span>Generated On</span><strong>' + escapeHtml(d.genStamp) + '</strong></div>' +
+          '<div><span>Prepared By</span><strong>' + escapeHtml((user && user.name) || 'KTM Management') + '</strong></div>' +
+        '</div>' +
+      '</header>' +
+      '<section class="ktm-rpt-kpi-grid">' + kpiHtml + '</section>' +
+      '<section class="ktm-rpt-section">' +
+        '<h3>' + escapeHtml(d.barsTitle) + '</h3>' +
+        '<div class="ktm-rpt-bars">' + barsHtml + '</div>' +
+      '</section>' +
+      '<section class="ktm-rpt-section">' +
+        '<h3>' + escapeHtml(d.tableTitle) + ' (' + d.rows.length + ' rows)</h3>' +
+        '<div class="ktm-rpt-table-wrap">' +
+          '<table class="ktm-rpt-table">' +
+            '<thead><tr>' + d.headers.map((h) => '<th>' + escapeHtml(h) + '</th>').join('') + '</tr></thead>' +
+            '<tbody>' + tableRowsHtml + '</tbody>' +
+          '</table>' +
+        '</div>' +
+      '</section>' +
+      '<footer class="ktm-rpt-footer">' +
+        '<span><strong>KTM Energy Experts</strong> · Solar Engineering, Procurement &amp; Commissioning · Maharashtra, India</span>' +
+        '<span>Archived via KTM Cloud OS → Google Drive (KTM Reports)</span>' +
+      '</footer>'
+    );
+  }
+
+  function buildStandaloneDriveReportHtml(d, inlineLogoUri) {
+    const inner = renderExecReportSheetInnerHtml(d, inlineLogoUri || 'https://cloud.ktmenergyexperts.co.in/assets/images/ktm-report-logo.png');
+    return '<!doctype html><html lang="en"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/>' +
+      '<title>' + escapeHtml(d.suiteMeta.title + ' — ' + d.periodMeta.label) + '</title>' +
+      '<style>' +
+        'body{margin:0;padding:28px;font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:#f1f5f9;color:#0f172a;}' +
+        '.sheet{max-width:1020px;margin:0 auto;background:#fff;border-radius:16px;box-shadow:0 12px 36px rgba(15,23,42,.08);overflow:hidden;border:1px solid #e2e8f0;}' +
+        '.ktm-rpt-accent-bar{height:7px;background:linear-gradient(90deg,#0f172a 0%,#ea580c 55%,#f59e0b 100%);}' +
+        '.ktm-rpt-masthead{display:flex;justify-content:space-between;align-items:flex-start;gap:20px;padding:24px 28px;border-bottom:1px solid #e2e8f0;flex-wrap:wrap;}' +
+        '.ktm-rpt-brand{display:flex;align-items:center;gap:18px;max-width:650px;}' +
+        '.ktm-rpt-logo{height:62px;width:auto;object-fit:contain;flex-shrink:0;}' +
+        '.ktm-rpt-org{font-size:11px;font-weight:800;letter-spacing:.08em;color:#ea580c;display:block;margin-bottom:4px;}' +
+        '.ktm-rpt-brand-copy h2{margin:0 0 4px;font-size:20px;color:#0f172a;}' +
+        '.ktm-rpt-brand-copy p{margin:0;font-size:12.5px;color:#475569;line-height:1.45;}' +
+        '.ktm-rpt-docmeta{display:grid;grid-template-columns:repeat(2,minmax(120px,1fr));gap:8px 16px;background:#f8fafc;padding:12px 14px;border-radius:10px;border:1px solid #e2e8f0;font-size:11.5px;}' +
+        '.ktm-rpt-docmeta span{display:block;color:#64748b;font-size:10.5px;}' +
+        '.ktm-rpt-kpi-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;padding:20px 28px 8px;}' +
+        '.ktm-rpt-kpi{padding:14px 16px;border-radius:12px;border:1px solid #e2e8f0;background:#f8fafc;}' +
+        '.ktm-rpt-kpi.tone-orange{border-left:4px solid #ea580c;}.ktm-rpt-kpi.tone-blue{border-left:4px solid #2563eb;}.ktm-rpt-kpi.tone-emerald{border-left:4px solid #059669;}.ktm-rpt-kpi.tone-slate{border-left:4px solid #334155;}' +
+        '.ktm-rpt-kpi-lbl{display:block;font-size:11px;font-weight:700;color:#64748b;text-transform:uppercase;letter-spacing:.04em;}' +
+        '.ktm-rpt-kpi-val{display:block;font-size:21px;font-weight:800;color:#0f172a;margin:5px 0 3px;}' +
+        '.ktm-rpt-kpi-sub{font-size:11.5px;color:#475569;}' +
+        '.ktm-rpt-section{padding:16px 28px;}' +
+        '.ktm-rpt-section h3{margin:0 0 12px;font-size:14px;font-weight:800;color:#0f172a;text-transform:uppercase;letter-spacing:.03em;}' +
+        '.ktm-rpt-bars{display:flex;flex-direction:column;gap:10px;}' +
+        '.ktm-rpt-bar-meta{display:flex;justify-content:space-between;font-size:12.5px;margin-bottom:4px;}' +
+        '.ktm-rpt-bar-track{height:9px;background:#e2e8f0;border-radius:999px;overflow:hidden;}' +
+        '.ktm-rpt-bar-fill{height:100%;background:linear-gradient(90deg,#ea580c,#f59e0b);border-radius:999px;}' +
+        '.ktm-rpt-table{width:100%;border-collapse:collapse;font-size:12px;}' +
+        '.ktm-rpt-table th{background:#0f172a;color:#fff;text-align:left;padding:9px 10px;font-size:11px;text-transform:uppercase;letter-spacing:.04em;}' +
+        '.ktm-rpt-table td{padding:8px 10px;border-bottom:1px solid #e2e8f0;color:#1e293b;}' +
+        '.ktm-rpt-table tr:nth-child(even) td{background:#f8fafc;}' +
+        '.ktm-rpt-footer{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:16px 28px;background:#f8fafc;border-top:1px solid #e2e8f0;font-size:11.5px;color:#475569;}' +
+        '@media print{body{background:#fff;padding:0;}.sheet{box-shadow:none;border:none;max-width:none;}}' +
+      '</style></head><body><div class="sheet">' + inner + '</div></body></html>';
+  }
+
+  function buildExecReportCsvContent(d) {
+    const escCsv = (v) => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+    const metaRows = [
+      ['KTM Energy Experts — Official Solar EPC Report'],
+      ['Report Suite', d.suiteMeta.title],
+      ['Reporting Window', d.periodMeta.label],
+      ['Reference', d.refCode],
+      ['Generated On', d.genStamp],
+      [],
+      ['KPI Summary', 'Value', 'Detail'],
+      ...d.kpis.map((k) => [k.label, k.val, k.sub]),
+      [],
+      d.headers
+    ];
+    const lines = metaRows.concat(d.rows).map((row) => row.map(escCsv).join(','));
+    return '\uFEFF' + lines.join('\r\n');
+  }
+
+  function renderExecReportsWorkspace() {
+    const root = $('execReportsRoot');
+    if (!root) return;
+    bindExecReportsEventsOnce();
+    const d = buildExecReportDataset();
+    const drv = execReportsState.driveInfo || {};
+    const folderUrl = drv.folderUrl || 'https://drive.google.com/drive/folders/1eU4cuu7_itvUZU-drevsKYTQ7-t_3xpe';
+    const files = Array.isArray(drv.files) ? drv.files : [];
+
+    const suiteTabs = EXEC_REPORT_SUITES.map((s) => (
+      '<button type="button" class="crm-nav-tab' + (execReportsState.suite === s.key ? ' is-active' : '') + '" data-rpt-suite="' + escapeHtml(s.key) + '">' + escapeHtml(s.label) + '</button>'
+    )).join('');
+
+    const periodPills = EXEC_REPORT_PERIODS.map((p) => (
+      '<button type="button" class="crm-stage-pill' + (execReportsState.period === p.key ? ' is-active' : '') + '" data-rpt-period="' + escapeHtml(p.key) + '">' + escapeHtml(p.label) + '</button>'
+    )).join('');
+
+    const archiveRowsHtml = files.length
+      ? '<div class="crm-table-wrap"><table class="crm-table"><thead><tr><th>Branded Report Title</th><th>Suite</th><th>Period</th><th>Format</th><th>Saved By</th><th>Updated</th><th>Google Drive Action</th></tr></thead><tbody>' +
+          files.map((f) => (
+            '<tr>' +
+              '<td><strong>' + escapeHtml(f.title || f.fileName || 'KTM Report') + '</strong><br><small style="color:var(--muted);">' + escapeHtml(f.fileName || '') + '</small></td>' +
+              '<td><span class="crm-badge src-pill">' + escapeHtml(String(f.reportType || 'executive').toUpperCase()) + '</span></td>' +
+              '<td>' + escapeHtml(f.periodLabel || 'All Time') + '</td>' +
+              '<td><span class="crm-badge kw-pill">' + escapeHtml(String(f.format || 'html').toUpperCase()) + '</span></td>' +
+              '<td>' + escapeHtml(f.createdByName || 'Team') + '</td>' +
+              '<td>' + (f.updatedAt ? new Date(f.updatedAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }) : '—') + '</td>' +
+              '<td style="display:flex;gap:6px;flex-wrap:wrap;">' +
+                (f.webViewLink ? '<a class="crm-mini-btn is-quote" style="text-decoration:none;" href="' + escapeHtml(f.webViewLink) + '" target="_blank" rel="noopener">Open in Drive ↗</a>' : '') +
+                '<button type="button" class="crm-mini-btn" style="color:#dc2626;" data-rpt-del-file="' + escapeHtml(f.id) + '">Remove</button>' +
+              '</td>' +
+            '</tr>'
+          )).join('') +
+        '</tbody></table></div>'
+      : '<div style="padding:20px;text-align:center;color:var(--muted);font-size:13px;">No reports archived yet. Click <strong>Save Branded Report to Google Drive</strong> above to publish directly into your <strong>KTM Reports</strong> Google Drive folder.</div>';
+
+    root.innerHTML =
+      '<div class="crm-hero-head exec-rpt-no-print">' +
+        '<div class="crm-hero-title-group">' +
+          '<div class="crm-eyebrow-row">' +
+            '<span class="crm-eyebrow">KTM ENERGY EXPERTS · CORPORATE REPORTING SUITE</span>' +
+            '<a class="crm-sync-pill" style="text-decoration:none;" href="' + escapeHtml(folderUrl) + '" target="_blank" rel="noopener">Google Drive · ' + escapeHtml(drv.folderName || 'KTM Reports') + ' ↗</a>' +
+          '</div>' +
+          '<h2 class="crm-hero-title">Branded Executive Reports &amp; Google Drive Archive</h2>' +
+          '<p class="crm-hero-sub">Official KTM Energy Experts logo-branded reports across CRM, Quotations, AMC &amp; GST Finance — saved directly to your Google Drive <strong>KTM Reports</strong> folder with zero server bloat.</p>' +
+        '</div>' +
+        '<div class="crm-hero-actions">' +
+          '<button type="button" class="crm-btn-orange" data-rpt-action="save-drive"' + (execReportsState.savingDrive ? ' disabled' : '') + '>' + (execReportsState.savingDrive ? 'Uploading to Google Drive…' : '☁ Save Branded Report to Google Drive') + '</button>' +
+          '<button type="button" class="crm-btn-soft" data-rpt-action="save-snapshot"' + (execReportsState.savingDrive ? ' disabled' : '') + '>+ Dated Drive Snapshot</button>' +
+          '<button type="button" class="crm-btn-soft" data-rpt-action="print-pdf">🖨 Print / Branded PDF</button>' +
+          '<button type="button" class="crm-btn-soft" data-rpt-action="export-csv">⬇ CSV</button>' +
+        '</div>' +
+      '</div>' +
+
+      '<div class="exec-rpt-toolbar exec-rpt-no-print">' +
+        '<nav class="crm-nav-tabs" aria-label="Report suites" style="margin-bottom:0;">' + suiteTabs + '</nav>' +
+        '<div class="crm-stage-pills" style="margin:0;">' + periodPills + '</div>' +
+      '</div>' +
+
+      '<article id="execReportPrintSheet" class="ktm-rpt-sheet">' +
+        renderExecReportSheetInnerHtml(d, execReportsState.logoDataUri || '/assets/images/ktm-report-logo.png') +
+      '</article>' +
+
+      '<section class="crm-panel-card exec-rpt-no-print" style="margin-top:18px;">' +
+        '<div class="crm-card-head">' +
+          '<div>' +
+            '<h3>Google Drive Archive — KTM Software / ' + escapeHtml(drv.folderName || 'KTM Reports') + ' (' + files.length + ')</h3>' +
+            '<p>Every report below is stored directly inside your Google Drive folder — Cloudflare stores only lightweight index links.</p>' +
+          '</div>' +
+          '<div style="display:flex;gap:8px;flex-wrap:wrap;">' +
+            '<button type="button" class="crm-btn-soft" data-rpt-action="save-csv-drive"' + (execReportsState.savingDrive ? ' disabled' : '') + '>☁ Upload CSV to Drive</button>' +
+            '<a class="crm-btn-soft" style="text-decoration:none;" href="' + escapeHtml(folderUrl) + '" target="_blank" rel="noopener">Open "KTM Reports" Folder in Drive ↗</a>' +
+          '</div>' +
+        '</div>' +
+        archiveRowsHtml +
+      '</section>';
+  }
+
+  async function saveCurrentExecReportToDrive(format = 'html', mode = 'latest') {
+    if (execReportsState.savingDrive) return;
+    execReportsState.savingDrive = true;
+    renderExecReportsWorkspace();
+    try {
+      const d = buildExecReportDataset();
+      const logoUri = format === 'html' ? await ensureKtmReportLogoDataUri() : '';
+      const content = format === 'csv'
+        ? buildExecReportCsvContent(d)
+        : buildStandaloneDriveReportHtml(d, logoUri);
+      const stampSlug = new Date().toISOString().slice(0, 10);
+      const ext = format === 'csv' ? 'csv' : 'html';
+      const fileName = mode === 'snapshot'
+        ? ('KTM_' + d.suiteMeta.key.toUpperCase() + '_' + d.periodMeta.label.replace(/\s+/g, '_') + '_' + stampSlug + '.' + ext)
+        : ('KTM_' + d.suiteMeta.key.toUpperCase() + '_Live_Report.' + ext);
+      const res = await api.saveReportToDrive({
+        reportKey: d.suiteMeta.key + '_' + d.periodMeta.key + '_' + ext,
+        reportType: d.suiteMeta.key,
+        periodLabel: d.periodMeta.label,
+        title: d.suiteMeta.title + ' (' + d.periodMeta.label + ')',
+        fileName,
+        format: ext,
+        mode,
+        content,
+        summary: { kpis: d.kpis, refCode: d.refCode }
+      });
+      const freshDrive = await api.getReportsDrive().catch(() => null);
+      if (freshDrive) {
+        const list = Array.isArray(freshDrive.reports) ? freshDrive.reports : (Array.isArray(freshDrive.files) ? freshDrive.files : []);
+        execReportsState.driveInfo = Object.assign({}, execReportsState.driveInfo, freshDrive, {
+          files: list
+        });
+      } else if (res && (res.report || res.file)) {
+        const savedRec = res.report || res.file;
+        execReportsState.driveInfo.files = [savedRec, ...(execReportsState.driveInfo.files || []).filter((x) => x.id !== savedRec.id)];
+      }
+      toast('Saved branded ' + ext.toUpperCase() + ' report to Google Drive (KTM Reports)!', 'ok');
+    } catch (err) {
+      toast((err && err.message) || 'Could not upload report to Google Drive', 'err');
+    } finally {
+      execReportsState.savingDrive = false;
+      renderExecReportsWorkspace();
+    }
+  }
+
+  function bindExecReportsEventsOnce() {
+    if (execReportsBound) return;
+    execReportsBound = true;
+    $('execReportsRoot')?.addEventListener('click', async (e) => {
+      const suiteBtn = e.target.closest('[data-rpt-suite]');
+      if (suiteBtn) {
+        execReportsState.suite = suiteBtn.getAttribute('data-rpt-suite') || 'executive';
+        renderExecReportsWorkspace();
+        return;
+      }
+      const periodBtn = e.target.closest('[data-rpt-period]');
+      if (periodBtn) {
+        execReportsState.period = periodBtn.getAttribute('data-rpt-period') || 'all';
+        renderExecReportsWorkspace();
+        return;
+      }
+      const actBtn = e.target.closest('[data-rpt-action]');
+      if (actBtn) {
+        const act = actBtn.getAttribute('data-rpt-action');
+        if (act === 'save-drive') {
+          await saveCurrentExecReportToDrive('html', 'latest');
+        } else if (act === 'save-snapshot') {
+          await saveCurrentExecReportToDrive('html', 'snapshot');
+        } else if (act === 'save-csv-drive') {
+          await saveCurrentExecReportToDrive('csv', 'snapshot');
+        } else if (act === 'print-pdf') {
+          document.body.classList.add('printing-exec-report');
+          const cleanup = () => {
+            document.body.classList.remove('printing-exec-report');
+            window.removeEventListener('afterprint', cleanup);
+          };
+          window.addEventListener('afterprint', cleanup);
+          window.print();
+          setTimeout(cleanup, 1500);
+        } else if (act === 'export-csv') {
+          const d = buildExecReportDataset();
+          const csv = buildExecReportCsvContent(d);
+          const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+          const a = document.createElement('a');
+          a.href = URL.createObjectURL(blob);
+          a.download = d.refCode.toLowerCase() + '.csv';
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          toast('Downloaded ' + d.suiteMeta.label + ' CSV', 'ok');
+        }
+        return;
+      }
+      const delBtn = e.target.closest('[data-rpt-del-file]');
+      if (delBtn) {
+        const fid = delBtn.getAttribute('data-rpt-del-file');
+        if (!fid) return;
+        try {
+          await api.deleteArchivedReport(fid);
+          execReportsState.driveInfo.files = (execReportsState.driveInfo.files || []).filter((x) => x.id !== fid);
+          renderExecReportsWorkspace();
+          toast('Removed report entry from archive list', 'ok');
+        } catch (err) {
+          toast((err && err.message) || 'Could not remove archived report', 'err');
+        }
+      }
     });
   }
 

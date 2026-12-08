@@ -13,7 +13,7 @@
      `Sales`, `Super Admin`, etc.) under their name; never show "Editor". */
   const CHIP_ROLE = { Editor: 'Sales', Sales: 'Sales', Production: 'Production', 'Site Engineer': 'Site Engineer', Viewer: 'Engineer' };
   const EVT = { link_opened: 'Opened the quotation', pdf_download_requested: 'Requested a PDF', survey_requested: 'Requested a survey', interest_recorded: 'Showed interest', version_published: 'Version published', published: 'Version published', share_clicked: 'Share started', link_revoked: 'Link revoked', section_view: 'Viewed a section' };
-  const ICON = { home: 'M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z M9 22V12h6v10', proposals: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z M14 2v6h6 M8 13h8 M8 17h8', amc: 'M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z', sales: 'M3 17l6-6 4 4 8-8 M17 7h4v4 M3 21h18', gallery: 'M3 3h18v18H3z M8.5 10a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3 M21 15l-5-5L5 21', finance: 'M6 3h12 M6 8h12 M6 13l8.5 8 M6 13h3c6.67 0 6.67-10 0-10', publish: 'M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7 M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7', send: 'M22 2L11 13 M22 2l-7 20-4-9-9-4z', activity: 'M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9 M13.7 21a2 2 0 0 1-3.4 0', 'activity-log': 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z M14 2v6h6 M9 15h6 M9 11h6', sessions: 'M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2z M12 6v6l4 2', tasks: 'M9 11l3 3L22 4 M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11', reports: 'M18 20V10 M12 20V4 M6 20v-6', settings: 'M4 21v-7 M4 10V3 M12 21v-9 M12 8V3 M20 21v-5 M20 12V3 M1 14h6 M9 8h6 M17 16h6', users: 'M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2 M9 7a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M23 21v-2a4 4 0 0 0-3-3.87 M16 3.13a4 4 0 0 1 0 7.75' };
+  const ICON = { home: 'M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z M9 22V12h6v10', proposals: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z M14 2v6h6 M8 13h8 M8 17h8', amc: 'M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z', sales: 'M3 17l6-6 4 4 8-8 M17 7h4v4 M3 21h18', gallery: 'M3 3h18v18H3z M8.5 10a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3 M21 15l-5-5L5 21', finance: 'M6 3h12 M6 8h12 M6 13l8.5 8 M6 13h3c6.67 0 6.67-10 0-10', 'exec-reports': 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z M14 2v6h6 M8 17v-3 M12 17v-6 M16 17v-4', publish: 'M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7 M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7', send: 'M22 2L11 13 M22 2l-7 20-4-9-9-4z', activity: 'M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9 M13.7 21a2 2 0 0 1-3.4 0', 'activity-log': 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z M14 2v6h6 M9 15h6 M9 11h6', sessions: 'M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2z M12 6v6l4 2', tasks: 'M9 11l3 3L22 4 M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11', reports: 'M18 20V10 M12 20V4 M6 20v-6', settings: 'M4 21v-7 M4 10V3 M12 21v-9 M12 8V3 M20 21v-5 M20 12V3 M1 14h6 M9 8h6 M17 16h6', users: 'M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2 M9 7a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M23 21v-2a4 4 0 0 0-3-3.87 M16 3.13a4 4 0 0 1 0 7.75' };
   const svg = (d) => '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' + d + '"/></svg>';
   document.querySelectorAll('.nav-item[data-panel] .ico').forEach((el) => { const k = el.parentElement.getAttribute('data-panel'); if (ICON[k]) el.innerHTML = svg(ICON[k]); });
   document.querySelectorAll('.nav-item[data-settings-nav] .ico').forEach((el) => { const s = el.parentElement.getAttribute('data-settings-nav'); const k = s === 'activity' ? 'activity-log' : s === 'team' ? 'users' : s; if (ICON[k]) el.innerHTML = svg(ICON[k]); });
@@ -24,10 +24,10 @@
   function dueLabel(iso) { if (!iso) return '—'; const d = new Date(iso), now = new Date(), tm = new Date(now.getTime() + 864e5); const day = sameDay(d, now) ? 'Today' : sameDay(d, tm) ? 'Tomorrow' : d.toLocaleDateString(undefined, { day: '2-digit', month: 'short' }); return day + ', ' + d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }); }
   // No per-quotation downloads or persistent financial cache on Home.
   // Reported quoted total is not opportunity pipeline value or collected revenue.
-  let X = { tasks: [], activity: [], notes: [], unread: 0, report: null };
+  let X = { tasks: [], activity: [], notes: [], unread: 0, report: null, crmLeads: [] };
   let failures = new Set(), pending = null, again = false, homeGeneration = 0;
   const homeIdentity = () => D.user()?.id;
-  const resetHomeData = () => { X = { tasks: [], activity: [], notes: [], unread: 0, report: null }; failures.clear(); };
+  const resetHomeData = () => { X = { tasks: [], activity: [], notes: [], unread: 0, report: null, crmLeads: [] }; failures.clear(); };
   function load() {
     again = true;
     if (pending) return pending;
@@ -36,13 +36,21 @@
       while (again) {
         again = false;
         const generation=homeGeneration, uid=homeIdentity();
-        const keys = ['tasks', 'activity', 'notes', 'report'];
+        const keys = ['tasks', 'activity', 'notes', 'report', 'crm'];
         const results = await Promise.allSettled([
-          api.listTasks(), api.listActivity(), api.listNotifications(), api.reportSummary()
+          api.listTasks(),
+          api.listActivity(),
+          api.listNotifications(),
+          api.reportSummary(),
+          ((!D.hasGate || D.hasGate('panel:sales')) && api.crmBootstrap) ? api.crmBootstrap().catch(() => ({ leads: [] })) : Promise.resolve({ leads: [] })
         ]);
         if(generation!==homeGeneration||uid!==homeIdentity())continue;
         results.forEach((r, i) => {
           const key = keys[i];
+          if (key === 'crm') {
+            X.crmLeads = (r.status === 'fulfilled' && Array.isArray(r.value?.leads)) ? r.value.leads : [];
+            return;
+          }
           if (r.status === 'rejected') { failures.add(key); if(key==='report')X.report=null;else if(key==='notes'){X.notes=[];X.unread=0;}else X[key]=[]; return; }
           failures.delete(key);
           if (key === 'notes') { X.notes = r.value.notifications || []; X.unread = r.value.unread || 0; }
@@ -99,9 +107,20 @@
     } catch (_) {}
     const projCount = Array.isArray(window.PROJECTS) && window.PROJECTS.length ? window.PROJECTS.length : 10;
 
+    const crmLeads = Array.isArray(X.crmLeads) ? X.crmLeads : [];
+    const openCrmLeads = crmLeads.filter((l) => l && l.stage !== 'Won' && l.stage !== 'Lost');
+    const hotCrmLeads = openCrmLeads.filter((l) => l.priority === 'Hot');
+    const overdueCrmLeads = openCrmLeads.filter((l) => l.nextFollowupAt && Date.parse(l.nextFollowupAt) < now.getTime());
+    const dueTodayCrmLeads = openCrmLeads.filter((l) => l.nextFollowupAt && sameDay(new Date(l.nextFollowupAt), now));
+
     if ($('quotationsNavBadge')) {
       $('quotationsNavBadge').textContent = active.length > 99 ? '99+' : String(active.length);
       $('quotationsNavBadge').hidden = !active.length;
+    }
+    if ($('salesNavBadge')) {
+      const crmBadgeNum = openCrmLeads.length;
+      $('salesNavBadge').textContent = crmBadgeNum > 99 ? '99+' : String(crmBadgeNum);
+      $('salesNavBadge').hidden = !crmBadgeNum;
     }
     if ($('bellCount')) { $('bellCount').textContent = failures.has('notes') ? '!' : unread > 9 ? '9+' : unread; $('bellCount').hidden = !failures.has('notes') && !unread; }
     if ($('chipName')) {
@@ -135,14 +154,15 @@
         : (priced && Number.isFinite(Number(quoted))
           ? (active.length + ' active · ' + inr(Number(quoted)) + ' quoted')
           : (active.length + ' active · ' + acceptedCount + ' accepted'));
-    const signalTotal = Number(eng.linkOpens || 0) + Number(eng.pdfDownloadRequests || 0) + Number(eng.surveyRequests || 0) + waiting.length;
-    const alertTotal = failures.has('tasks') ? '—' : (dueToday.length + overdue.length + amcOverdueVisits);
+    const signalTotal = openCrmLeads.length + Number(eng.linkOpens || 0) + Number(eng.pdfDownloadRequests || 0) + Number(eng.surveyRequests || 0) + waiting.length;
+    const totalOverdueFollowups = overdue.length + overdueCrmLeads.length;
+    const alertTotal = failures.has('tasks') ? '—' : (dueToday.length + dueTodayCrmLeads.length + totalOverdueFollowups + amcOverdueVisits);
 
     const kpis =
       kpi(SOLAR_ICON.fleet, 'c-emerald', 'Solar fleet & AMC sites', amcTotalSites > 0 ? amcTotalSites : active.length, amcTotalSites > 0 ? (amcActiveSites + ' active AMC' + (amcNeedsVerify > 0 ? ' · ' + amcNeedsVerify + ' verify' : '') + (amcFleetKw > 0 ? ' · ' + Math.round(amcFleetKw) + ' kWp' : '')) : (P.length + ' solar projects in workspace'), go('go', 'amc')) +
       kpi(ICON.proposals, 'c-violet', 'Total quotations', failures.has('report') && !P.length ? '—' : totalQuotes, quoteHint, go('go', 'proposals')) +
-      kpi(SOLAR_ICON.megaphone, 'c-blue', 'Sales & customer reach', failures.has('report') ? waiting.length : signalTotal, (eng.surveyRequests || 0) + ' surveys · ' + (eng.linkOpens || 0) + ' portal opens · ' + waiting.length + ' sent', go('go', 'sales')) +
-      kpi(SOLAR_ICON.radar, 'c-amber', 'Live alerts & queue', alertTotal, failures.has('tasks') ? 'Unable to load' : (overdue.length + ' overdue tasks · ' + amcOverdueVisits + ' overdue site visits'), go('tasks', 'today'));
+      kpi(SOLAR_ICON.megaphone, 'c-blue', 'Sales & customer reach', failures.has('report') ? (openCrmLeads.length + waiting.length) : signalTotal, openCrmLeads.length ? (openCrmLeads.length + ' open leads · ' + hotCrmLeads.length + ' hot · ' + (eng.surveyRequests || 0) + ' surveys') : ((eng.surveyRequests || 0) + ' surveys · ' + (eng.linkOpens || 0) + ' portal opens · ' + waiting.length + ' sent'), go('go', 'sales')) +
+      kpi(SOLAR_ICON.radar, 'c-amber', 'Live alerts & queue', alertTotal, failures.has('tasks') ? 'Unable to load' : (totalOverdueFollowups + ' overdue follow-ups · ' + amcOverdueVisits + ' overdue site visits'), go('tasks', 'today'));
 
     const hubTile = (tone, tag, title, desc, pill, ic, act) =>
       '<button type="button" class="cmd-tile is-' + tone + '" ' + act + '>' +
@@ -158,19 +178,19 @@
       '</button>';
 
     const launchpad =
-      '<div class="cmd-section-head"><span>SOLAR EPC COMMAND MODULES</span><em>Jump straight into operations, growth, hardware engineering or field alerts</em></div>' +
+      '<div class="cmd-section-head"><span>SOLAR EPC COMMAND MODULES</span><em>Jump straight into operations, growth, hardware engineering or executive reports</em></div>' +
       '<div class="cmd-launchpad">' +
         hubTile('emerald', 'Plant O&M · Sites', 'Solar Sites & AMC Fleet', 'Master solar plants, module cleaning schedules & field engineer visits', amcTotalSites ? (amcActiveSites + '/' + amcTotalSites + ' Active') : 'Site Master', SOLAR_ICON.fleet, go('go', 'amc')) +
-        hubTile('blue', 'CRM · Marketing', 'Sales, Leads & Channels', 'Action desk, Instagram, LinkedIn & website conversion analytics', waiting.length ? (waiting.length + ' In Review') : 'Live Pulse', SOLAR_ICON.growth, go('go', 'sales')) +
+        hubTile('blue', 'CRM · Solar EPC', 'Sales, Leads & Channels', 'Kanban pipeline, /enquiry calculator, Meta, Google Ads & WhatsApp sync', openCrmLeads.length ? (openCrmLeads.length + ' Open Leads') : (waiting.length ? (waiting.length + ' In Review') : 'Live CRM'), SOLAR_ICON.growth, go('go', 'sales')) +
         hubTile('amber', 'Hardware · Clean Tech', 'Inverters, PV & BESS Tech', 'TOPCon bifacial modules, string/hybrid inverters, LFP storage & structures', modCount + ' PV · ' + invCount + ' Inv', SOLAR_ICON.inverter, 'data-href="quotation.html"') +
         hubTile('violet', 'Engineering · ROI', 'Proposal & Pricing Studio', 'kWp system sizing, PM Surya Ghar subsidy, EMI cashflow & branded PDFs', active.length + ' Active', ICON.proposals, go('go', 'proposals')) +
-        hubTile('teal', 'Brand · Installations', 'Project Gallery & Reviews', 'Commissioned rooftop, carport & industrial solar portfolio + customer ratings', projCount + '+ Sites', ICON.gallery, go('go', 'gallery')) +
+        hubTile('teal', 'Executive · Drive Sync', 'KTM Branded Reports', 'Logo-branded CRM, Quotation, AMC & GST reports saved to Google Drive', 'Google Drive', ICON['exec-reports'], go('go', 'exec-reports')) +
         hubTile('rose', 'AI · Telemetry Alerts', 'Studio AI & Live Alerts', 'Instant solar costing assistant, portal link opens & customer survey alerts', unread ? (unread + ' Unread') : 'AI Ready', SOLAR_ICON.sparkles, 'data-ai-open="1"') +
       '</div>';
 
     const prow = (n, t, s, act, c) => '<button type="button" class="prow" ' + act + '><b class="pn ' + c + '">' + n + '</b><span><strong>' + t + '</strong><i>' + s + '</i></span><u>›</u></button>';
     const prio =
-      prow(failures.has('tasks') ? '—' : overdue.length, 'Overdue sales follow-ups', 'Customer calls & reminders past due time', go('tasks', 'overdue'), 'r') +
+      prow(failures.has('tasks') ? '—' : totalOverdueFollowups, 'Overdue sales & CRM follow-ups', overdueCrmLeads.length ? (overdueCrmLeads.length + ' CRM leads + ' + overdue.length + ' tasks past due') : 'Customer calls & reminders past due time', overdueCrmLeads.length && !overdue.length ? go('go', 'sales') : go('tasks', 'overdue'), 'r') +
       prow(amcOverdueVisits || amcOpenVisits, amcOverdueVisits > 0 ? 'Overdue AMC site visits' : 'Scheduled AMC cleaning & visits', amcOverdueVisits > 0 ? 'Plant O&M visits needing immediate dispatch' : 'Upcoming preventive cleaning & inverter checks', amcOverdueVisits > 0 ? 'data-amc-overdue="1"' : go('go', 'amc'), amcOverdueVisits > 0 ? 'r' : 'a') +
       prow(waiting.length, 'Proposals with customers', 'Sent, viewed or in active negotiation', go('status', 'waiting'), 'v') +
       prow(failures.has('notes') ? '—' : unread, 'Unread system & portal alerts', failures.has('notes') ? 'Unable to load' : 'Access requests, portal opens & team updates', go('go', 'activity'), 'b');
@@ -229,9 +249,44 @@
       '</div>';
 
     const byId = (id) => P.find((p) => p.id === id);
-    const fu = open.slice().sort((a,b) => (Date.parse(a.dueAt) || Infinity) - (Date.parse(b.dueAt) || Infinity)).slice(0, 4);
+    const crmQueueItems = openCrmLeads
+      .filter((l) => l.nextFollowupAt)
+      .map((l) => ({
+        kind: 'crm',
+        id: l.id,
+        title: (l.nextAction || ('Follow up with ' + (l.name || 'Solar Lead'))),
+        dueAt: l.nextFollowupAt,
+        overdue: Date.parse(l.nextFollowupAt) < now.getTime(),
+        lead: l
+      }));
+    const taskQueueItems = open.map((t) => ({
+      kind: 'task',
+      id: t.id,
+      title: t.title,
+      dueAt: t.dueAt,
+      overdue: !!t.overdue,
+      proposalId: t.proposalId
+    }));
+    const fu = taskQueueItems.concat(crmQueueItems)
+      .sort((a,b) => (Date.parse(a.dueAt) || Infinity) - (Date.parse(b.dueAt) || Infinity))
+      .slice(0, 5);
     const fuHtml = fu.length
       ? '<div class="cmd-task-grid">' + fu.map((t) => {
+          if (t.kind === 'crm') {
+            const l = t.lead;
+            return (
+              '<div class="cmd-task-card' + (t.overdue ? ' is-overdue' : '') + '">' +
+                '<div class="cmd-task-main">' +
+                  '<button type="button" class="record-link cmd-task-title" data-crm-lead-open="' + esc(l.id) + '">' + esc(t.title) + '</button>' +
+                  '<div class="cmd-task-sub">' +
+                    '<span class="cmd-due-pill' + (t.overdue ? ' late' : '') + '">' + esc(dueLabel(t.dueAt)) + '</span>' +
+                    '<button type="button" class="cmd-cust-link" data-crm-lead-open="' + esc(l.id) + '">' + esc((l.leadCode ? l.leadCode + ' · ' : '') + l.name + (l.capacityKw ? ' · ' + l.capacityKw + ' kWp' : '')) + '</button>' +
+                  '</div>' +
+                '</div>' +
+                '<button type="button" class="btn btn-secondary btn-sm" data-crm-lead-open="' + esc(l.id) + '">360°</button>' +
+              '</div>'
+            );
+          }
           const p = byId(t.proposalId);
           return (
             '<div class="cmd-task-card' + (t.overdue ? ' is-overdue' : '') + '">' +
@@ -276,14 +331,21 @@
     const s = e.target.closest('#homeBody [data-status]'); if (s) { D.filterStatus(s.getAttribute('data-status')); return; }
     const ao = e.target.closest('#homeBody [data-amc-overdue]'); if (ao) { if (D.showAmcOverdue) D.showAmcOverdue(); else D.show('amc'); return; }
     const av = e.target.closest('#homeBody [data-amc-verify]'); if (av) { if (D.showAmcVerify) D.showAmcVerify(av.getAttribute('data-amc-verify')); else D.show('amc'); return; }
-    const g = e.target.closest('#homeBody [data-go]'); if (g) { D.show(g.getAttribute('data-go')); return; }
+    const crmOpen = e.target.closest('#homeBody [data-crm-lead-open]');
+    if (crmOpen) {
+      const lid = crmOpen.getAttribute('data-crm-lead-open');
+      if (D.openCrmLead360) D.openCrmLead360(lid);
+      else D.show('sales');
+      return;
+    }
+    const g = e.target.closest('#homeBody [data-go],#bellDrop [data-go]'); if (g) { closeBell(); D.show(g.getAttribute('data-go')); return; }
     const hr = e.target.closest('#homeBody [data-href]'); if (hr) { location.href = hr.getAttribute('data-href'); return; }
     const ai = e.target.closest('#homeBody [data-ai-open]'); if (ai) { if ($('assistantPanel')?.hidden) $('assistantLauncher')?.click(); $('assistantPrompt')?.focus(); return; }
   });
   $('btnNewFollowup').addEventListener('click', () => { D.showTasks('all'); setTimeout(() => $('taskTitle') && $('taskTitle').focus(), 50); });
   const gs = $('gSearch'), searchBox = $('gResults');
   let results = [], activeResult = -1;
-  const pages = [['home','Overview'],['proposals','Quotations'],['amc','AMC & Maintenance'],['sales','Sales & CRM'],['tasks','Follow-ups'],['activity','Customer activity'],['feedback','Feedback'],['send','Sharing'],['gallery','Project gallery'],['finance','Finance & Billing'],['reports','Analytics'],['settings','Settings']];
+  const pages = [['home','Overview'],['proposals','Quotations'],['amc','AMC & Maintenance'],['sales','Sales & CRM'],['tasks','Follow-ups'],['activity','Customer activity'],['feedback','Feedback'],['send','Sharing'],['gallery','Project gallery'],['finance','Finance & Billing'],['exec-reports','Reports'],['reports','Analytics'],['settings','Settings']];
   function settings(tab) {
     if (D.showSettings) { D.showSettings(tab); return; }
     D.show('settings');
@@ -294,7 +356,7 @@
     const writable = !!(D.user() && D.canEdit && D.canEdit());
     const galleryWritable = !!(D.user() && (D.canGalleryWrite ? D.canGalleryWrite() : writable));
     const amcWritable = !!(D.user() && (D.canAmcWrite ? D.canAmcWrite() : writable));
-    const rows = pages.map(([id,label])=>({label,detail:'Page',keywords:id+' '+({home:'dashboard workspace',proposals:'quotes proposals customers customer',amc:'amc maintenance annual service contract solar plant visit',sales:'sales crm leads pipeline action desk pulse business workspace',tasks:'tasks reminders pending calls',activity:'notifications timeline events',feedback:'feedback comments ratings inbox',send:'send whatsapp email share customer',gallery:'photos images portfolio projects',finance:'finance billing gst invoice proforma receipt payment milestone gstr itc tax',reports:'reports business summary analytics',settings:'account profile preferences'}[id]||''),run:()=>D.show(id)}));
+    const rows = pages.map(([id,label])=>({label,detail:'Page',keywords:id+' '+({home:'dashboard workspace',proposals:'quotes proposals customers customer',amc:'amc maintenance annual service contract solar plant visit',sales:'sales crm leads pipeline action desk pulse business workspace enquiry',tasks:'tasks reminders pending calls',activity:'notifications timeline events',feedback:'feedback comments ratings inbox',send:'send whatsapp email share customer',gallery:'photos images portfolio projects',finance:'finance billing gst invoice proforma receipt payment milestone gstr itc tax','exec-reports':'reports branded ktm logo google drive pdf executive summary crm amc finance export',reports:'reports business summary analytics',settings:'account profile preferences'}[id]||''),run:()=>D.show(id)}));
     rows.push(
       {label:'Log out',detail:'Sign out of your account',keywords:'logout log out signout sign out exit account session',run:()=>$('btnLogout').click()},
       {label:'Forgot password',detail:'Open sign-in password recovery',keywords:'forgot fogot forget reset recover password login bhool',run:()=>{location.href='index.html#forgotPassword';}},
@@ -334,6 +396,7 @@
     const actionRows=commands();
     const recordRows=[
       ...D.proposals().map(p=>({label:p.customer||p.title||'Untitled quotation',detail:'Quotation · '+(p.ref||'No reference')+' · '+(p.capacity?p.capacity+' kWp':'No size'),keywords:[p.title,p.ref,p.capacity,p.status,'quotation proposal customer'].join(' '),run:()=>D.open(p.id)})),
+      ...(Array.isArray(X.crmLeads)?X.crmLeads:[]).map(l=>({label:(l.leadCode?l.leadCode+' · ':'')+(l.name||l.company||'Solar Lead'),detail:'CRM Lead · '+(l.stage||'New')+(l.city?' · '+l.city:'')+(l.capacityKw?' · '+l.capacityKw+' kWp':''),keywords:[l.leadCode,l.name,l.company,l.phone,l.city,l.source,l.stage,'crm lead enquiry'].join(' '),run:()=>{if(D.openCrmLead360)D.openCrmLead360(l.id);else D.show('sales');}})),
       ...((D.amcContracts&&D.amcContracts())||[]).map(c=>({label:(c.siteCode?c.siteCode+' · ':'')+(c.siteName||c.customerName||'AMC site'),detail:'AMC · '+(c.amcStatus||'Site')+(c.location?' · '+c.location:''),keywords:[c.siteCode,c.siteName,c.customerName,c.location,c.amcStatus,'amc site plant'].join(' '),run:()=>{if(D.showAmcSite)D.showAmcSite(c.siteCode||c.siteName||c.customerName||'');else D.show('amc');}})),
       ...X.tasks.map(t=>({label:t.title,detail:'Follow-up · '+(t.status||'open'),keywords:[t.notes,t.status,'task followup reminder'].join(' '),run:()=>D.showTasks(t.status==='done'?'done':'all', t.id)})),
       ...X.notes.map(n=>({label:n.title,detail:'Notification',keywords:[n.body,'notification activity'].join(' '),run:()=>D.show('activity')}))
@@ -378,7 +441,7 @@
     try{
       const r=await api.listNotifications();if(ticket!==bellVersion||uid!==homeIdentity())return;
       const rows=(r?.notifications||[]).slice(0,6);
-      box.innerHTML='<div class="dhead"><strong>Notifications</strong><button type="button" id="bellAll" '+(!r?.unread?'disabled':'')+'>Mark all read</button></div>'+(rows.length?rows.map(n=>'<button type="button" class="nrow'+(n.unread?' un':'')+'" '+(n.kind==='access_request'?'data-workspace-access':n.proposalId?go('open',n.proposalId):'')+'><strong>'+esc(n.title)+'</strong><i>'+esc(n.body||'')+'</i><em>'+ago(n.createdAt)+'</em></button>').join(''):'<div class="hempty">You’re all caught up.</div>')+'<button type="button" class="dfoot" id="bellView">View all activity →</button>';
+      box.innerHTML='<div class="dhead"><strong>Notifications</strong><button type="button" id="bellAll" '+(!r?.unread?'disabled':'')+'>Mark all read</button></div>'+(rows.length?rows.map(n=>'<button type="button" class="nrow'+(n.unread?' un':'')+'" '+(n.kind==='access_request'?'data-workspace-access':n.kind==='lead_alert'?'data-go="sales"':n.proposalId?go('open',n.proposalId):'')+'><strong>'+esc(n.title)+'</strong><i>'+esc(n.body||'')+'</i><em>'+ago(n.createdAt)+'</em></button>').join(''):'<div class="hempty">You’re all caught up.</div>')+'<button type="button" class="dfoot" id="bellView">View all activity →</button>';
       $('bellAll').onclick=async event=>{event.currentTarget.disabled=true;try{await api.markAllNotificationsRead();if(uid!==homeIdentity())return;D.toast('Notifications marked read', 'ok');closeBell();D.refresh();}catch(err){if(uid!==homeIdentity())return;D.toast(err.message||'Could not mark notifications read', 'err');if($('bellAll'))$('bellAll').disabled=false;}};
       $('bellView').onclick=()=>{closeBell();D.show('activity');};
     }catch(err){if(ticket!==bellVersion||uid!==homeIdentity())return;box.innerHTML='<div class="hempty" role="status">Notifications unavailable. <button type="button" class="text-link" data-bell-retry>Retry</button></div>';box.querySelector('[data-bell-retry]').onclick=loadBell;}

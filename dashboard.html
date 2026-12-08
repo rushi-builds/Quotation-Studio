@@ -82,6 +82,7 @@
           <button type="button" class="nav-item" data-panel="sales" id="navSales">
             <span class="ico" aria-hidden="true">◇</span>
             <span class="label">Sales &amp; CRM</span>
+            <span class="nav-badge" id="salesNavBadge" hidden>0</span>
           </button>
           <button type="button" class="nav-item" data-panel="gallery" id="navGallery">
             <span class="ico" aria-hidden="true">◇</span>
@@ -91,6 +92,10 @@
             <span class="ico" aria-hidden="true">◇</span>
             <span class="label">Finance &amp; Billing</span>
             <span class="nav-badge" id="financeNavBadge" hidden>0</span>
+          </button>
+          <button type="button" class="nav-item" data-panel="exec-reports" id="navReports">
+            <span class="ico" aria-hidden="true">◇</span>
+            <span class="label">Reports</span>
           </button>
 
           <span class="nav-caption nav-admin-caption" id="navAdminCaption">ADMINISTRATION</span>
@@ -892,6 +897,9 @@
           </section>
           <section id="panel-finance" class="panel" aria-labelledby="finOsHeading">
             <div id="finOsRoot" class="crm-os-shell fin-os-shell"></div>
+          </section>
+          <section id="panel-exec-reports" class="panel" aria-labelledby="execRepHeading">
+            <div id="execReportsRoot" class="crm-os-shell exec-rep-shell"></div>
           </section>
           <section id="panel-amc" class="panel" aria-labelledby="amcHeading">
             <div class="amc-hero-header">
@@ -1940,7 +1948,7 @@
 
                 <section id="settingsConnections" class="settings-section sc-hub" data-settings-section="connections" aria-labelledby="connectionsTitle" hidden>
                   <header class="sc-heading">
-                    <div><span class="eyebrow">YOUR CONNECTED WORKSPACE</span><h2 id="connectionsTitle" tabindex="-1">Connections &amp; API Keys</h2><p>Free webhooks &amp; scripts are active today. Paste Meta, WhatsApp, Google Ads or IndiaMART API keys anytime below.</p></div>
+                    <div><span class="eyebrow">YOUR CONNECTED WORKSPACE</span><h2 id="connectionsTitle" tabindex="-1">Connections &amp; API Keys</h2><p>Free webhooks &amp; scripts are active today. Connect Meta (Instagram &amp; Facebook), Google Ads, WhatsApp Cloud, Google Forms &amp; Solar Enquiry Page anytime below.</p></div>
                     <span class="sc-phase is-live" id="connectionsPhaseBadge"><span aria-hidden="true"></span>Free Connections Active</span>
                   </header>
                   <div id="connectionsContent"></div>
@@ -2678,6 +2686,7 @@
       <p class="sub">Capture enquiry details, channel attribution, solar sizing &amp; follow-up owner.</p>
       <form id="crmLeadForm" class="crm-form-grid">
         <input type="hidden" id="crmLeadId" value="" />
+        <div id="crmLeadDupAlert" class="crm-dup-alert crm-span-2" hidden></div>
         <label>Contact person *
           <input type="text" id="crmLeadName" class="input" required placeholder="e.g. Rajesh Kulkarni" />
         </label>
@@ -2702,15 +2711,16 @@
         <label>Lead source / Channel
           <select id="crmLeadSource" class="input">
             <option value="WhatsApp">WhatsApp Business</option>
-            <option value="IndiaMART">IndiaMART</option>
-            <option value="Facebook Ads">Facebook Lead Ads</option>
-            <option value="Instagram">Instagram DM / Ads</option>
-            <option value="Google Ads">Google Ads</option>
-            <option value="JustDial">JustDial</option>
-            <option value="TradeIndia">TradeIndia</option>
-            <option value="Website">Website / Calculator</option>
+            <option value="Solar Enquiry Page">Solar Enquiry Page (/enquiry)</option>
+            <option value="Facebook Ads">Facebook Lead Ads (Meta)</option>
+            <option value="Instagram">Instagram DM / Reels Ads</option>
+            <option value="Google Ads">Google Search &amp; Local Ads</option>
+            <option value="Website">Website / Quick Calculator</option>
+            <option value="Google Forms">Google Forms / Sheets</option>
+            <option value="Society Camp">Housing Society / RWA Camp</option>
+            <option value="Channel Partner">Dealer / Architect / Partner</option>
             <option value="Referral">Customer Referral</option>
-            <option value="Cold Call">Outbound / Field Visit</option>
+            <option value="Cold Call">Field Visit / Walk-in</option>
           </select>
         </label>
         <label>Marketing campaign
@@ -2753,6 +2763,17 @@
             <option value="Lost">Lost</option>
           </select>
         </label>
+        <label id="crmLeadLostWrap" class="crm-span-2" hidden>Lost / Drop Reason (for Funnel Analytics)
+          <select id="crmLeadLostReason" class="input">
+            <option value="">Select primary reason...</option>
+            <option value="Chose Lower-Price Local EPC">Chose Lower-Price Local EPC</option>
+            <option value="Budget / Waiting for Bank Solar Loan">Budget / Waiting for Bank Solar Loan</option>
+            <option value="Roof Shadow / Insufficient Terrace Area">Roof Shadow / Insufficient Terrace Area</option>
+            <option value="Rented Property / Society NOC Pending">Rented Property / Society NOC Pending</option>
+            <option value="Project Postponed (3-6 Months)">Project Postponed (3–6 Months)</option>
+            <option value="Unreachable / Invalid Number">Unreachable / Invalid Number</option>
+          </select>
+        </label>
         <label>Assign sales owner
           <select id="crmLeadOwner" class="input"></select>
         </label>
@@ -2775,6 +2796,14 @@
       <div id="crm360Body"></div>
     </dialog>
 
+    <!-- CRM: Share Public Solar Enquiry Link & UTM Builder Modal -->
+    <dialog id="crmShareEnquiryDialog" class="member-dialog crm-dialog" aria-labelledby="crmShareEnqTitle">
+      <button type="button" class="dlg-close" id="crmShareEnqClose" aria-label="Close share enquiry modal">&times;</button>
+      <h2 id="crmShareEnqTitle">Share Solar Enquiry &amp; Subsidy Calculator</h2>
+      <p class="sub">Share your live KTM Solar Enquiry link on Instagram Bio, Facebook Ads, WhatsApp Status or Society Groups — every enquiry lands directly in CRM with zero duplicates.</p>
+      <div id="crmShareEnqBody"></div>
+    </dialog>
+
     <!-- CRM: Digital Marketing Campaign Dialog -->
     <dialog id="crmCampaignDialog" class="member-dialog crm-dialog" aria-labelledby="crmCampDlgTitle">
       <button type="button" class="dlg-close" id="crmCampDlgClose" aria-label="Close campaign form">&times;</button>
@@ -2790,11 +2819,11 @@
             <option value="Facebook Ads">Facebook Lead Ads (Meta)</option>
             <option value="Instagram">Instagram Reels / Lead Ads</option>
             <option value="Google Ads">Google Search &amp; Local Ads</option>
-            <option value="IndiaMART">IndiaMART Verified Leads</option>
-            <option value="JustDial">JustDial Paid Listing</option>
-            <option value="TradeIndia">TradeIndia B2B</option>
             <option value="WhatsApp">WhatsApp Broadcast (WaBa)</option>
-            <option value="Website">Website SEO &amp; Solar Calculator</option>
+            <option value="Solar Enquiry Page">Solar Enquiry Page (/enquiry)</option>
+            <option value="Society Camp">Housing Society / RWA Activation</option>
+            <option value="Channel Partner">Dealer / Partner Network</option>
+            <option value="Website">Website SEO &amp; Portfolio</option>
           </select>
         </label>
         <label>Status
@@ -2856,11 +2885,11 @@
         <label>If Lead Source matches
           <select id="crmAutoSource" class="input">
             <option value="All">All Channels</option>
+            <option value="Solar Enquiry Page,Website">Solar Enquiry Page &amp; Website</option>
+            <option value="Facebook Ads,Instagram">Meta (Facebook &amp; Instagram Ads)</option>
+            <option value="Google Ads">Google Search &amp; Local Ads</option>
             <option value="WhatsApp">WhatsApp Business</option>
-            <option value="IndiaMART,JustDial">IndiaMART or JustDial</option>
-            <option value="Facebook Ads,Instagram">Meta (Facebook / Instagram)</option>
-            <option value="Google Ads">Google Ads</option>
-            <option value="Website">Website / Calculator</option>
+            <option value="Society Camp,Channel Partner">Society Camp &amp; Channel Partners</option>
           </select>
         </label>
         <label>If Segment matches
