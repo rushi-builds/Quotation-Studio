@@ -1128,8 +1128,16 @@
     }
     if ($('saveNowBtn')) $('saveNowBtn').addEventListener('click', saveNowFromMenu);
 
-    /* ----- Site location resolve: geocode + NASA resource (Excel-style flow) ----- */
-    const GEO_PR = 0.78; /* system performance ratio used only for the suggestion; shown openly */
+    /* ----- Site location resolve: geocode + NASA resource (Excel-style flow) -----
+       Generation is the Excel workbook's own formula, so the quotation and the
+       workbook answer the same number for the same site:
+
+         E (kWh/kWp/yr) = GHI (kWh/m²/yr) × PR,  PR = 0.828
+
+       0.828 is the workbook's loss stack, not a round guess — 100 − 17.2 %:
+       2 mismatch, 8 temperature, 3 soiling, 1.42 DC, 0.96 AC, 2.5 inverter,
+       0 transformer, 0.5 auxiliary. Defined here and in site-estimate.js. */
+    const GEO_PR = (window.SiteEstimate && window.SiteEstimate.DEFAULT_PR) || 0.828;
     let lastGeoQuery = '';
     async function resolveSiteLocation(explicit) {
       const btn = $('siteFetchBtn'), status = $('siteFetchStatus'), qEl = $('custAddress');
@@ -1168,24 +1176,40 @@
           nasaSource: String(rdata.source || '')
         });
         scheduleSave();
+        /* APPLIED, not suggested. The address is the only input a dealer gives;
+           a factor left one click short silently mis-states generation, and so
+           every saving, payback and CO₂ figure downstream of it. */
         const suggest = Math.round(rdata.ghiAnnualKwhM2 * GEO_PR);
+        window.StateStore.applyForm({ genFactor: String(suggest) });
+        window.Render.renderAll();
+        scheduleSave();
         status.textContent = '';
-        status.append('NASA POWER: ' + rdata.ghiAnnualKwhM2 + ' kWh/m²/yr GHI · mean wind ' +
-          (rdata.windMeanMs == null ? 'n/a' : rdata.windMeanMs + ' m/s') +
-          ' (window ' + rdata.windowStart + ' → ' + rdata.windowEnd + '). Suggested gen factor ' +
-          suggest + ' = GHI × PR ' + GEO_PR + '. ');
-        const apply = document.createElement('button');
-        apply.type = 'button';
-        apply.className = 'link-btn';
-        apply.textContent = 'Apply ' + suggest;
-        apply.addEventListener('click', () => {
-          window.StateStore.applyForm({ genFactor: String(suggest) });
-          window.Render.renderAll();
-          scheduleSave();
-          status.textContent = 'Generation factor set to ' + suggest + ' from NASA POWER data (' + rdata.source + ').';
-          studioToast('Generation factor updated to ' + suggest, 'ok');
-        });
-        status.append(apply);
+        status.append('NASA POWER ' + rdata.ghiAnnualKwhM2 + ' kWh/m²/yr GHI × PR ' + GEO_PR +
+          ' = ' + suggest + ' kWh/kWp/yr (applied)' +
+          (rdata.windMeanMs == null ? '' : ' · mean wind ' + rdata.windMeanMs + ' m/s') +
+          ' · window ' + rdata.windowStart + ' → ' + rdata.windowEnd + '. ');
+        /* Tariff is NOT applied silently: what a unit is worth depends on the
+           bill the customer actually pays, so the dealer confirms the slab.
+           The ladder comes from the published MSEDCL FY 2026-27 schedule
+           (assets/js/tariff-model.js), never from an average. */
+        const tm = window.TariffModel;
+        const cType = $('customerType') ? $('customerType').value : 'residential';
+        const preset = tm && tm.suggestFor ? tm.suggestFor(cType) : null;
+        if (preset) {
+          status.append('Tariff (' + tm.FY + '): ' + preset.label + '. ');
+          const applyTariff = document.createElement('button');
+          applyTariff.type = 'button';
+          applyTariff.className = 'link-btn';
+          applyTariff.textContent = 'Apply ₹' + preset.value + '/unit';
+          applyTariff.addEventListener('click', () => {
+            window.StateStore.applyForm({ tariff: String(preset.value) });
+            window.Render.renderAll();
+            scheduleSave();
+            status.textContent = 'Tariff set to ₹' + preset.value + '/unit — ' + preset.label + ' (' + preset.source + ').';
+            studioToast('Tariff updated to ₹' + preset.value + '/unit', 'ok');
+          });
+          status.append(applyTariff);
+        }
         if (explicit) studioToast('Site solar data fetched', 'ok');
       } catch (e) {
         const msg = e && e.message ? e.message : 'Resolve failed';
