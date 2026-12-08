@@ -52,10 +52,60 @@ function argv(name, fallback) {
 const origin = (argv('origin', process.env.LIVE_ORIGIN || DEFAULT_ORIGIN)).replace(/\/+$/, '');
 const sha = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
 
+function isLocalHost(hostname) {
+  const h = String(hostname || '').toLowerCase();
+  return (
+    h === 'localhost' ||
+    h === '127.0.0.1' ||
+    h === '[::1]' ||
+    h === '::1' ||
+    h.endsWith('.localhost') ||
+    h.endsWith('.local') ||
+    h.endsWith('.test') ||
+    h.endsWith('.internal')
+  );
+}
+
+async function verifyHttpsEnforcement(httpsOrigin) {
+  let u;
+  try { u = new URL(httpsOrigin); } catch (_) { return { skipped: true }; }
+  if (u.protocol !== 'https:' || isLocalHost(u.hostname)) return { skipped: true };
+  const httpRoot = 'http://' + u.host + '/';
+  const httpsRoot = 'https://' + u.host + '/';
+  try {
+    const httpRes = await fetch(httpRoot, { redirect: 'manual', cache: 'no-store' });
+    const loc = String(httpRes.headers.get('location') || '');
+    if ((httpRes.status !== 301 && httpRes.status !== 308) || !loc.startsWith('https://' + u.host)) {
+      return {
+        ok: false,
+        reason: 'HTTP -> HTTPS redirect missing on ' + httpRoot + ' (status ' + httpRes.status + ', location ' + (loc || '<none>') + ')'
+      };
+    }
+    const httpsRes = await fetch(httpsRoot, { redirect: 'manual', cache: 'no-store' });
+    const hsts = String(httpsRes.headers.get('strict-transport-security') || '');
+    if (!/max-age=\d+/i.test(hsts)) {
+      return {
+        ok: false,
+        reason: 'Strict-Transport-Security missing on ' + httpsRoot
+      };
+    }
+    return { ok: true, redirectStatus: httpRes.status, location: loc, hsts };
+  } catch (e) {
+    return { unreachable: true, reason: e && e.message };
+  }
+}
+
 async function main() {
   console.log('live freshness — ' + origin);
   const rows = [];
   let networkErrors = 0;
+
+  const tlsCheck = await verifyHttpsEnforcement(origin);
+  if (tlsCheck.ok) {
+    console.log('  HTTPS OK        http -> ' + tlsCheck.redirectStatus + ' ' + tlsCheck.location + ' | HSTS ' + tlsCheck.hsts);
+  } else if (!tlsCheck.skipped && !tlsCheck.unreachable) {
+    console.log('  HTTPS FAIL      ' + tlsCheck.reason);
+  }
 
   for (const file of FILES) {
     const localPath = path.join(ROOT, file);
@@ -97,16 +147,20 @@ async function main() {
 
   const stale = rows.filter((r) => r.state === 'STALE');
   const broken = rows.filter((r) => r.state !== 'FRESH' && r.state !== 'STALE');
+  const tlsFailed = !tlsCheck.skipped && !tlsCheck.unreachable && !tlsCheck.ok;
 
-  if (stale.length || broken.length) {
+  if (stale.length || broken.length || tlsFailed) {
     console.log('');
+    if (tlsFailed) {
+      console.log('HTTPS ENFORCEMENT FAILED: ' + tlsCheck.reason);
+    }
     if (stale.length) {
       console.log('STALE: production is serving ' + stale.length + ' of ' + FILES.length + ' checked files from an older build.');
       console.log('        The Worker is up, so the site looks fine — it is simply not this code.');
       console.log('        Redeploy: cd platform/cloudflare && npm run deploy');
     }
     if (broken.length) console.log('INCOMPLETE: ' + broken.length + ' file(s) could not be compared (see the state column).');
-    process.exitCode = networkErrors === rows.length ? 2 : 1;
+    process.exitCode = (networkErrors === rows.length && !tlsFailed) ? 2 : 1;
     return;
   }
 

@@ -8,6 +8,20 @@
 'use strict';
 
 (function (root) {
+  /* Safari HTTP disk-cache / bookmark defence: if an older cached HTML shell
+     opens over plain http: on a non-local domain, upgrade immediately to https:
+     (preserving pathname, query string and #hash) before any auth or API call. */
+  try {
+    if (typeof location !== 'undefined' && location.protocol === 'http:') {
+      const _h = String(location.hostname || '').toLowerCase();
+      if (_h && _h !== 'localhost' && _h !== '127.0.0.1' && _h !== '[::1]' && _h !== '::1' &&
+          !/\.(localhost|local|test|internal)$/.test(_h)) {
+        location.replace('https://' + location.host + location.pathname + location.search + location.hash);
+        return;
+      }
+    }
+  } catch (_) {}
+
   const BASE = ''; /* same-origin */
   /* Vercel mirrors this app: vercel.json rewrites /api/* to the PRODUCTION
      Cloudflare Worker, so a preview deployment built from a feature branch
