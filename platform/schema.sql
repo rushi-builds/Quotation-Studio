@@ -545,6 +545,7 @@ CREATE TABLE IF NOT EXISTS crm_leads (
   linked_amc_id      TEXT NOT NULL DEFAULT '',
   lost_reason        TEXT NOT NULL DEFAULT '',
   tags_json          TEXT NOT NULL DEFAULT '[]',
+  survey_json        TEXT NOT NULL DEFAULT '{}',
   timeline_json      TEXT NOT NULL DEFAULT '[]',
   created_by_name    TEXT NOT NULL DEFAULT '',
   created_at         TEXT NOT NULL,
@@ -697,6 +698,27 @@ CREATE TABLE IF NOT EXISTS proposal_drive_files (
   synced_at       TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_proposal_drive_folder ON proposal_drive_files(drive_folder_id);
+
+CREATE TABLE IF NOT EXISTS workspace_report_files (
+  id              TEXT PRIMARY KEY,
+  report_key      TEXT NOT NULL DEFAULT '',
+  report_type     TEXT NOT NULL DEFAULT 'executive',
+  period_label    TEXT NOT NULL DEFAULT '',
+  title           TEXT NOT NULL DEFAULT '',
+  drive_file_id   TEXT NOT NULL,
+  drive_folder_id TEXT NOT NULL,
+  file_name       TEXT NOT NULL,
+  mime_type       TEXT NOT NULL DEFAULT 'text/html',
+  format          TEXT NOT NULL DEFAULT 'html',
+  web_view_link   TEXT NOT NULL DEFAULT '',
+  size_bytes      INTEGER NOT NULL DEFAULT 0,
+  summary_json    TEXT NOT NULL DEFAULT '{}',
+  created_by_id   TEXT NOT NULL DEFAULT '',
+  created_by_name TEXT NOT NULL DEFAULT '',
+  created_at      TEXT NOT NULL,
+  updated_at      TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_workspace_report_files_updated ON workspace_report_files(updated_at DESC);
 
 
 

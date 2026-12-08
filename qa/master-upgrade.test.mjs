@@ -449,7 +449,7 @@ async function runBrowserSuite(origin) {
 
     const visiblePrimaryCount = await page.locator('.side-nav > .nav-item[data-panel]:not(#navSettings)').count();
     const visibleSecondaryCount = await page.locator('.side-nav > .nav-item[data-settings-nav], .side-nav > #navSettings').count();
-    check('Sidebar has compact 6 primary + 2 secondary items', visiblePrimaryCount === 6 && visibleSecondaryCount === 2, `${visiblePrimaryCount}+${visibleSecondaryCount}`);
+    check('Sidebar has compact 7 primary + 2 secondary items', visiblePrimaryCount === 7 && visibleSecondaryCount === 2, `${visiblePrimaryCount}+${visibleSecondaryCount}`);
 
     const salesOrderOk = await page.evaluate(() => {
       const amc = document.getElementById('navAmc');
@@ -462,6 +462,12 @@ async function runBrowserSuite(origin) {
       return gal && gal.nextElementSibling && gal.nextElementSibling.id === 'navFinance' && gal.nextElementSibling.textContent.includes('Finance & Billing');
     });
     check('Finance & Billing nav item sits directly below Project gallery', financeOrderOk);
+
+    const reportsOrderOk = await page.evaluate(() => {
+      const fin = document.getElementById('navFinance');
+      return fin && fin.nextElementSibling && fin.nextElementSibling.id === 'navReports' && fin.nextElementSibling.textContent.includes('Reports');
+    });
+    check('Reports nav item sits directly below Finance & Billing', reportsOrderOk);
 
     const logoBox = await page.locator('.sidebar .ktm-brand-logo').boundingBox();
     check('Compact brand logo ~108x64', Math.round(logoBox.width) === 108 && Math.round(logoBox.height) === 64, `${logoBox.width}x${logoBox.height}`);
@@ -850,9 +856,9 @@ async function runBrowserSuite(origin) {
     check('Laptop 1568x710 zero horizontal overflow', !(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)));
     const sidebarFitsLaptop = await page.evaluate(() => {
       const items = Array.from(document.querySelectorAll('.side-nav > .nav-item')).filter((el) => !el.hidden);
-      return items.length === 8 && items.every((el) => el.getBoundingClientRect().bottom <= window.innerHeight);
+      return items.length === 9 && items.every((el) => el.getBoundingClientRect().bottom <= window.innerHeight);
     });
-    check('Laptop 1568x710 all 8 sidebar nav items fit inside viewport height', sidebarFitsLaptop);
+    check('Laptop 1568x710 all 9 sidebar nav items fit inside viewport height', sidebarFitsLaptop);
     await snap(page, 'laptop-1568x710.png');
 
     // P3: Users & Access -> dedicated Users & roles view vs separate Settings view
@@ -942,12 +948,22 @@ async function runBrowserSuite(origin) {
     await snap(page, 'mobile-amc-390.png');
 
     // Top-right Avatar Menu -> Logout
+    check('Zero console.error logs across entire Staff Dashboard session', consoleErrors.length === 0, consoleErrors.join('; '));
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.click('.gright #btnUserChip');
     await page.waitForSelector('.gright #userAccountMenu:not([hidden])');
+    let postLogoutPhase = false;
+    postLogoutPhase = true;
     await page.click('.gright #btnLogout');
     await page.waitForURL('**/index.html');
     check('Top-right #btnLogout signs out and redirects to index.html', page.url().includes('index.html'));
+    await ctx.close();
+    // Filter out expected 401 from ctx.addInitScript re-injecting invalidated token onto index.html after logout
+    if (postLogoutPhase) {
+      for (let i = consoleErrors.length - 1; i >= 0; i -= 1) {
+        if (/status of 401 \(Unauthorized\)/.test(consoleErrors[i])) consoleErrors.splice(i, 1);
+      }
+    }
 
     // Site Engineer Field Worker UI RBAC test (mobile 390x844 context)
     const engMe = await (await fetch(origin + '/api/auth/me', { headers: { Authorization: 'Bearer tok-u-field' } })).json();

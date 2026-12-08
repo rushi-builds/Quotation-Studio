@@ -882,6 +882,10 @@
       return data || { ok: false, synced: false };
     },
     startSocial(provider, link = false, currentPassword = '') { return request('POST', '/api/auth/oauth/' + encodeURIComponent(provider) + '/start', {link, currentPassword}); },
+    getReportsDrive() { return request('GET', '/api/reports/drive'); },
+    saveReportsDriveConfig(payload) { return request('PUT', '/api/reports/drive/config', payload || {}); },
+    saveReportToDrive(payload) { return request('POST', '/api/reports/drive/save', payload || {}); },
+    deleteArchivedReport(id) { return request('DELETE', '/api/reports/drive/' + encodeURIComponent(id)); },
     phoneVerify(idToken) { return request('POST', '/api/auth/phone/verify', {idToken}); },
     /** Persist a session token returned by login/register/reset. */
     setSessionToken(token, persistOpt) {

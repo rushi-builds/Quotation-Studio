@@ -2743,9 +2743,9 @@ const CRM_CAMPAIGN_STATUSES = new Set(['Active', 'Paused', 'Completed']);
 const CRM_DEFAULT_AUTOMATIONS = [
   {
     id: 'cauto_marketplace_fast',
-    name: 'IndiaMART & JustDial 2-Hour Fast Follow-up',
+    name: 'Meta Ads, Google Ads & Solar Enquiry 2-Hour Fast SLA',
     trigger_event: 'lead.created',
-    condition_source: 'IndiaMART,JustDial',
+    condition_source: 'Instagram,Instagram Ads,Facebook Ads,Google Ads,Website,Solar Enquiry Page,WhatsApp,JustDial,IndiaMART',
     condition_category: 'All',
     min_bill: 0,
     action_type: 'set_followup_hours',
@@ -3143,6 +3143,48 @@ function publicLocalCrmChannelConfigs(cfg, canAdmin) {
     }
   };
 }
+function normalizeIndianMobile10(raw) {
+  const d = String(raw || '').replace(/\D+/g, '');
+  return d.length >= 10 ? d.slice(-10) : '';
+}
+function computeSolarInstantEstimate(input = {}) {
+  const bill = Math.max(500, Number(input.monthlyBill) || 0);
+  const category = String(input.category || 'Residential').trim();
+  const tariff = category === 'Commercial' ? 11.5 : category === 'Industrial' ? 9.5 : category === 'Society / RWA' ? 9.0 : 8.5;
+  const monthlyUnits = bill / tariff;
+  const rawKw = Number(input.capacityKw) > 0 ? Number(input.capacityKw) : Math.max(1, Math.round((monthlyUnits / 120) * 2) / 2);
+  const recommendedKw = Math.min(500, Math.max(1, +rawKw.toFixed(1)));
+  const panelsCount = Math.max(2, Math.ceil((recommendedKw * 1000) / 580));
+  const roofAreaSqft = Math.round(recommendedKw * 85);
+  const perKwRate = recommendedKw >= 20 ? 48000 : recommendedKw >= 10 ? 52000 : recommendedKw >= 5 ? 55000 : 60000;
+  const grossCost = Math.round(recommendedKw * perKwRate);
+  let subsidyInr = 0;
+  if (category === 'Residential') {
+    if (recommendedKw <= 2) subsidyInr = Math.round(recommendedKw * 30000);
+    else if (recommendedKw < 3) subsidyInr = Math.round(60000 + (recommendedKw - 2) * 18000);
+    else subsidyInr = 78000;
+  } else if (category === 'Society / RWA') {
+    subsidyInr = Math.round(Math.min(recommendedKw, 500) * 18000);
+  }
+  const netInvestment = Math.max(0, grossCost - subsidyInr);
+  const annualUnits = Math.round(recommendedKw * 1440);
+  const monthlySavings = Math.round((annualUnits / 12) * tariff);
+  const annualSavings = monthlySavings * 12;
+  const paybackYears = +(netInvestment / Math.max(1, annualSavings)).toFixed(1);
+  return {
+    recommendedKw,
+    panelsCount,
+    panelWattPeak: 580,
+    roofAreaSqft,
+    grossCost,
+    subsidyInr,
+    netInvestment,
+    monthlySavings,
+    annualSavings,
+    paybackYears,
+    taxBenefitNote: (category === 'Commercial' || category === 'Industrial') ? 'Eligible for 40% Accelerated Depreciation tax shield' : 'PM Surya Ghar Central DBT Subsidy'
+  };
+}
 function insertLocalInboundCrmLead(db, payload) {
   ensureCrmStore(db);
   const extTag = payload.extTag ? String(payload.extTag).trim().slice(0, 120) : '';
@@ -3155,13 +3197,59 @@ function insertLocalInboundCrmLead(db, payload) {
   const bill = Math.max(0, Number(payload.monthlyBill) || 0);
   const val = Math.max(0, Number(payload.estimatedValue) || estimateSolarDealValue(kw, bill));
   const source = String(payload.source || 'Webhook').trim().slice(0, 60) || 'Webhook';
+  const mobile10 = normalizeIndianMobile10(payload.phone || payload.whatsapp);
+
+  if (mobile10 && payload.dedupePhone !== false) {
+    const openMatch = db.crm_leads.find((r) => r && r.stage !== 'Lost' && (
+      normalizeIndianMobile10(r.phone) === mobile10 || normalizeIndianMobile10(r.whatsapp) === mobile10
+    ));
+    if (openMatch) {
+      openMatch.company = openMatch.company || String(payload.company || '').trim().slice(0, 140);
+      openMatch.email = openMatch.email || String(payload.email || '').trim().slice(0, 140);
+      openMatch.city = openMatch.city || String(payload.city || '').trim().slice(0, 80);
+      openMatch.address = openMatch.address || String(payload.address || '').trim().slice(0, 240);
+      openMatch.capacity_kw = Math.max(Number(openMatch.capacity_kw) || 0, kw);
+      openMatch.monthly_bill = Math.max(Number(openMatch.monthly_bill) || 0, bill);
+      openMatch.estimated_value = Math.max(Number(openMatch.estimated_value) || 0, val, estimateSolarDealValue(openMatch.capacity_kw, openMatch.monthly_bill));
+      if (openMatch.monthly_bill >= 8000 || openMatch.capacity_kw >= 10) openMatch.priority = 'Hot';
+      openMatch.tags = Array.isArray(openMatch.tags) ? openMatch.tags : [];
+      if (!openMatch.tags.includes(source)) openMatch.tags.push(source);
+      if (extTag && !openMatch.tags.includes(extTag)) openMatch.tags.push(extTag);
+      if (payload.survey && typeof payload.survey === 'object') {
+        openMatch.survey = { ...(openMatch.survey || {}), ...payload.survey };
+      }
+      openMatch.timeline = Array.isArray(openMatch.timeline) ? openMatch.timeline : [];
+      openMatch.timeline.unshift({
+        id: uid('tl'),
+        type: 'intake',
+        text: 'Repeat enquiry merged via ' + source + (payload.message ? ': ' + String(payload.message).slice(0, 220) : ''),
+        byName: source + ' Dedupe',
+        createdAt: stamp
+      });
+      openMatch.updated_at = stamp;
+      const notifyOwner = openMatch.assigned_to || openMatch.owner_id;
+      if (notifyOwner) {
+        pushNotification(db, {
+          owner_id: notifyOwner,
+          proposal_id: openMatch.linked_proposal_id || null,
+          kind: 'lead_alert',
+          title: 'Repeat Enquiry Merged (' + openMatch.lead_code + '): ' + openMatch.name,
+          body: source + (openMatch.city ? ' · ' + openMatch.city : '')
+        });
+        touchSyncState(db, 'notifications');
+      }
+      touchSyncState(db, 'crm');
+      return { duplicate: true, merged: true, lead: publicCrmLead(openMatch) };
+    }
+  }
+
   const ownerRow = (db.users || []).find((u) => ['owner', 'admin'].includes(String(u.role || '').toLowerCase()) || Number(u.is_admin || 0) === 1);
   const leadCode = nextLocalCrmLeadCode(db);
   const tags = [source];
   if (extTag) tags.push(extTag);
   let row = {
     id: uid('ld'),
-    owner_id: ownerRow ? ownerRow.id : null,
+    owner_id: payload.ownerId || (ownerRow ? ownerRow.id : null),
     lead_code: leadCode,
     name: String(payload.name || ('Enquiry ' + leadCode)).trim().slice(0, 140),
     company: String(payload.company || '').trim().slice(0, 140),
@@ -3176,15 +3264,16 @@ function insertLocalInboundCrmLead(db, payload) {
     capacity_kw: kw,
     monthly_bill: bill,
     estimated_value: val,
-    stage: 'New',
+    stage: CRM_STAGES.has(payload.stage) ? payload.stage : 'New',
     priority: bill >= 8000 || kw >= 10 ? 'Hot' : 'Warm',
-    assigned_to: ownerRow ? ownerRow.id : '',
-    assigned_name: ownerRow ? (ownerRow.name || '') : '',
+    assigned_to: payload.assignedTo || (ownerRow ? ownerRow.id : ''),
+    assigned_name: payload.assignedName || (ownerRow ? (ownerRow.name || '') : ''),
     next_followup_at: '',
     next_action: String(payload.message || ('Respond to incoming ' + source + ' enquiry')).trim().slice(0, 200),
-    linked_proposal_id: '',
+    linked_proposal_id: String(payload.linkedProposalId || '').trim().slice(0, 80),
     linked_amc_id: '',
     lost_reason: '',
+    survey: payload.survey && typeof payload.survey === 'object' ? payload.survey : {},
     tags,
     timeline: [{
       id: uid('tl'),
@@ -3199,8 +3288,78 @@ function insertLocalInboundCrmLead(db, payload) {
   };
   row = applyLocalCrmAutomations(db, row, 'lead.created');
   db.crm_leads.unshift(row);
+  const notifyOwner = row.assigned_to || row.owner_id;
+  if (notifyOwner) {
+    pushNotification(db, {
+      owner_id: notifyOwner,
+      proposal_id: row.linked_proposal_id || null,
+      kind: 'lead_alert',
+      title: 'New Solar Lead (' + row.lead_code + '): ' + row.name,
+      body: row.source + (row.city ? ' · ' + row.city : '') + (row.capacity_kw ? ' · ' + row.capacity_kw + ' kWp' : '')
+    });
+    touchSyncState(db, 'notifications');
+  }
   touchSyncState(db, 'crm');
   return { duplicate: false, lead: publicCrmLead(row) };
+}
+function syncLocalPortalEventToCrm(db, proposalId, eventType) {
+  if (!proposalId || (eventType !== 'survey_requested' && eventType !== 'interest_recorded')) return;
+  ensureCrmStore(db);
+  const prop = (db.proposals || []).find((p) => p && p.id === proposalId);
+  if (!prop) return;
+  const form = (prop.form && typeof prop.form === 'object') ? prop.form : {};
+  const custPhone = String(form.custPhone || form.phone || '').trim();
+  const mobile10 = normalizeIndianMobile10(custPhone);
+  let lead = db.crm_leads.find((l) => l && l.linked_proposal_id === proposalId);
+  if (!lead && mobile10) {
+    lead = db.crm_leads.find((l) => l && l.stage !== 'Lost' && (
+      normalizeIndianMobile10(l.phone) === mobile10 || normalizeIndianMobile10(l.whatsapp) === mobile10
+    ));
+  }
+  const stamp = nowISO();
+  const dueSoon = new Date(Date.now() + 2 * 3600000).toISOString();
+  const labelText = eventType === 'survey_requested'
+    ? 'Customer clicked "Request Rooftop Site Survey" on shared Proposal Portal' + (prop.ref ? ' (' + prop.ref + ')' : '')
+    : 'Customer recorded strong buying interest on shared Proposal Portal' + (prop.ref ? ' (' + prop.ref + ')' : '');
+  if (lead) {
+    lead.timeline = Array.isArray(lead.timeline) ? lead.timeline : [];
+    lead.timeline.unshift({ id: uid('tl'), type: 'portal', text: labelText, byName: 'Customer Portal', createdAt: stamp });
+    if (eventType === 'survey_requested' && (lead.stage === 'New' || lead.stage === 'Contacted')) lead.stage = 'Site Survey';
+    lead.priority = 'Hot';
+    lead.linked_proposal_id = proposalId;
+    lead.next_followup_at = dueSoon;
+    lead.next_action = eventType === 'survey_requested' ? 'Schedule rooftop site survey visit (requested via Portal)' : (lead.next_action || 'Follow up on Proposal Portal interest');
+    lead.updated_at = stamp;
+    touchSyncState(db, 'crm');
+  } else {
+    insertLocalInboundCrmLead(db, {
+      ownerId: prop.owner_id,
+      assignedTo: prop.owner_id,
+      name: String(prop.customer_name || form.custName || prop.title || 'Portal Customer').trim(),
+      company: String(form.companyName || '').trim(),
+      phone: custPhone,
+      email: String(form.custEmail || '').trim(),
+      city: String(form.custAddress || form.city || '').trim(),
+      source: 'Proposal Portal',
+      stage: eventType === 'survey_requested' ? 'Site Survey' : 'Quoted',
+      capacityKw: Number(prop.capacity || form.capacity || 0) || 0,
+      estimatedValue: proposalQuotedValue(prop),
+      linkedProposalId: proposalId,
+      message: labelText,
+      dedupePhone: true
+    });
+  }
+}
+const DEFAULT_REPORTS_DRIVE_FOLDER_ID = '1eU4cuu7_itvUZU-drevsKYTQ7-t_3xpe';
+const DEFAULT_REPORTS_DRIVE_FOLDER_URL = 'https://drive.google.com/drive/folders/1eU4cuu7_itvUZU-drevsKYTQ7-t_3xpe?usp=sharing';
+function ensureReportsDriveStore(db) {
+  if (!Array.isArray(db.workspace_report_files)) db.workspace_report_files = [];
+  if (!db.reports_drive_config || typeof db.reports_drive_config !== 'object') {
+    db.reports_drive_config = {
+      folderId: DEFAULT_REPORTS_DRIVE_FOLDER_ID,
+      folderUrl: DEFAULT_REPORTS_DRIVE_FOLDER_URL
+    };
+  }
 }
 function syncLocalProposalStatusToCrm(db, proposalRow, actor) {
   if (!proposalRow || !proposalRow.id) return;
@@ -3292,6 +3451,7 @@ function publicCrmLead(r) {
     linkedProposalId: r.linked_proposal_id || '',
     linkedAmcId: r.linked_amc_id || '',
     lostReason: r.lost_reason || '',
+    survey: r.survey && typeof r.survey === 'object' ? r.survey : {},
     tags: Array.isArray(r.tags) ? r.tags : [],
     timeline: Array.isArray(r.timeline) ? r.timeline : [],
     createdByName: r.created_by_name || '',
@@ -3727,6 +3887,7 @@ const DASHBOARD_CLEAN_PATHS = new Set([
   '/amc',
   '/sales', '/growth', '/pulse',
   '/finance', '/billing', '/invoices',
+  '/reports-hub',
   '/tasks', '/followups',
   '/activity', '/feedback',
   '/send', '/publish',
@@ -3753,6 +3914,7 @@ function isPublicPath(urlPath) {
   const clean = String(urlPath || '').split('?')[0];
   const trimmed = clean.length > 1 ? clean.replace(/\/+$/, '') : clean;
   const lower = trimmed.toLowerCase();
+  if (lower === '/enquiry' || lower === '/solar-enquiry') return true;
   if (clean === '/' || DASHBOARD_CLEAN_PATHS.has(lower) || Object.prototype.hasOwnProperty.call(PAGE_CLEAN_PATHS, lower)) return true;
   if (clean.startsWith('/assets/')) return true;
   if (clean.startsWith('/platform/data/gallery/')) return false;
@@ -4620,6 +4782,7 @@ async function handleApi(req, res, url) {
         meta: sanitizePortalMeta(body.meta)
       });
       notifyFromPortalEvent(db, ev);
+      syncLocalPortalEventToCrm(db, tok.proposal_id, type);
       saveDb(db);
       return sendJson(res, 201, { ok: true });
     }
@@ -4697,6 +4860,83 @@ async function handleApi(req, res, url) {
       db.galleryFeedback.push(row);
       saveDb(db);
       return sendJson(res, 201, { ok: true, id: row.id });
+    }
+
+    /* Public Solar Enquiry & Instant PM Surya Ghar Estimate endpoint */
+    if (parts[0] === 'crm' && parts[1] === 'public-enquiry' && parts.length === 2 && method === 'OPTIONS') {
+      return send(res, 204, '', {
+        'Access-Control-Allow-Origin': '*',
+        'Access-Control-Allow-Methods': 'POST, OPTIONS',
+        'Access-Control-Allow-Headers': 'Content-Type'
+      });
+    }
+
+    if (parts[0] === 'crm' && parts[1] === 'public-enquiry' && parts.length === 2 && method === 'POST') {
+      ensureCrmStore(db);
+      const corsHeaders = { 'Access-Control-Allow-Origin': '*' };
+      const body = await readBody(req);
+      if (String(body.website_hp || body.honeypot || '').trim()) {
+        return sendJson(res, 200, { ok: true, ignored: true }, corsHeaders);
+      }
+      const name = String(body.name || '').trim().slice(0, 140);
+      const phone = String(body.phone || body.whatsapp || '').trim().slice(0, 40);
+      const mobile10 = normalizeIndianMobile10(phone);
+      if (!name || !mobile10) {
+        return sendJson(res, 400, { error: 'Please enter your name and a valid 10-digit mobile number.' }, corsHeaders);
+      }
+      const category = String(body.category || 'Residential').trim().slice(0, 50) || 'Residential';
+      const bill = Math.max(500, Number(body.monthlyBill) || 0);
+      const estimate = computeSolarInstantEstimate({ monthlyBill: bill, category, capacityKw: body.capacityKw });
+      const utmSource = String(body.utmSource || '').trim().toLowerCase();
+      let source = 'Solar Enquiry Page';
+      if (utmSource.includes('insta') || utmSource === 'ig') source = 'Instagram Ads';
+      else if (utmSource.includes('fb') || utmSource.includes('facebook') || utmSource.includes('meta')) source = 'Facebook Ads';
+      else if (utmSource.includes('google') || utmSource.includes('gads')) source = 'Google Ads';
+      else if (utmSource.includes('whatsapp') || utmSource === 'wa') source = 'WhatsApp';
+      const utmCamp = String(body.utmCampaign || '').trim().toLowerCase();
+      const matchedCamp = utmCamp ? (db.crm_campaigns || []).find((c) => String(c.utm_campaign || '').toLowerCase() === utmCamp) : null;
+      const roofType = String(body.roofType || '').trim().slice(0, 80);
+      const discom = String(body.discom || '').trim().slice(0, 80);
+      const noteParts = [estimate.recommendedKw + ' kWp est.', roofType || '', discom || '', String(body.message || '').trim().slice(0, 180)].filter(Boolean);
+      const ins = insertLocalInboundCrmLead(db, {
+        name,
+        company: String(body.company || '').trim().slice(0, 140),
+        phone,
+        whatsapp: phone,
+        email: String(body.email || '').trim().slice(0, 140),
+        city: String(body.city || '').trim().slice(0, 80),
+        address: String(body.address || '').trim().slice(0, 240),
+        source,
+        campaignId: matchedCamp ? matchedCamp.id : '',
+        category,
+        capacityKw: estimate.recommendedKw,
+        monthlyBill: bill,
+        estimatedValue: estimate.grossCost,
+        message: noteParts.join(' · '),
+        survey: {
+          roofType: roofType || 'RCC Flat',
+          discom: discom || 'MSEDCL · Three Phase',
+          recommendedKw: estimate.recommendedKw,
+          shadowFreeSqft: estimate.roofAreaSqft,
+          subsidyEligibleInr: estimate.subsidyInr,
+          utmSource: String(body.utmSource || '').slice(0, 60),
+          utmCampaign: String(body.utmCampaign || '').slice(0, 80)
+        }
+      });
+      const chCfg = db.crm_meta.channelConfigs || {};
+      chCfg.website = chCfg.website || { enabled: true, allowedOrigins: '*', totalCaptured: 0 };
+      chCfg.website.lastWebhookAt = nowISO();
+      if (!ins.duplicate) chCfg.website.totalCaptured = (Number(chCfg.website.totalCaptured) || 0) + 1;
+      saveDb(db);
+      const bizWa = String((chCfg.whatsapp && chCfg.whatsapp.businessPhone) || '').replace(/\D+/g, '');
+      return sendJson(res, ins.duplicate ? 200 : 201, {
+        ok: true,
+        duplicate: ins.duplicate,
+        merged: !!ins.merged,
+        leadCode: ins.lead && ins.lead.leadCode,
+        estimate,
+        businessWhatsapp: bizWa.length >= 10 ? (bizWa.length === 10 ? '91' + bizWa : bizWa) : ''
+      }, corsHeaders);
     }
 
     /* Multi-channel webhook intake & provider webhooks (Website CORS, JustDial, Meta Lead Ads, Google Ads, WhatsApp Cloud). */
@@ -4957,7 +5197,7 @@ async function handleApi(req, res, url) {
       if (parts[0] === 'amc' && parts[1] === 'report' && !checkArsCustomGate(arsResolved, 'action:fieldCustomerReport', true)) {
         return sendJson(res, 403, { error: 'Customer service report access is disabled for your account by Access Control.' });
       }
-      if (parts[0] === 'reports' && !checkArsCustomGate(arsResolved, 'panel:reports', true)) {
+      if (parts[0] === 'reports' && parts[1] === 'drive' && !checkArsCustomGate(arsResolved, 'panel:reports', true)) {
         return sendJson(res, 403, { error: 'Reports & Analytics access is restricted for your account by Access Control.' });
       }
       if (parts[0] === 'crm' && !(parts[1] === 'connections' && method === 'GET') && !checkArsCustomGate(arsResolved, 'panel:sales', true)) {
@@ -8586,7 +8826,8 @@ async function handleApi(req, res, url) {
           next_action: String(body.nextAction || '').trim().slice(0, 200),
           linked_proposal_id: String(body.linkedProposalId || '').trim().slice(0, 80),
           linked_amc_id: String(body.linkedAmcId || '').trim().slice(0, 80),
-          lost_reason: '',
+          lost_reason: String(body.lostReason || '').trim().slice(0, 200),
+          survey: body.survey && typeof body.survey === 'object' ? body.survey : {},
           tags: Array.isArray(body.tags) ? body.tags.slice(0, 12) : [],
           timeline: [{
             id: uid('tl'),
@@ -8613,11 +8854,22 @@ async function handleApi(req, res, url) {
         const items = Array.isArray(body.leads) ? body.leads.slice(0, 200) : [];
         if (!items.length) return sendJson(res, 400, { error: 'Provide at least one lead row to import.' });
         const created = [];
+        let skippedDuplicates = 0;
         const stamp = nowISO();
+        const seenBatchPhones = new Set();
         for (const item of items) {
           const name = String(item.name || item.customer || '').trim().slice(0, 140);
           const phone = String(item.phone || item.mobile || '').trim().slice(0, 40);
           if (!name && !phone) continue;
+          const mobile10 = normalizeIndianMobile10(phone || item.whatsapp);
+          if (mobile10) {
+            if (seenBatchPhones.has(mobile10)) { skippedDuplicates += 1; continue; }
+            const existingDup = db.crm_leads.find((r) => r && r.stage !== 'Lost' && (
+              normalizeIndianMobile10(r.phone) === mobile10 || normalizeIndianMobile10(r.whatsapp) === mobile10
+            ));
+            if (existingDup) { skippedDuplicates += 1; continue; }
+            seenBatchPhones.add(mobile10);
+          }
           const kw = Math.max(0, Number(item.capacityKw || item.kwp) || 0);
           const bill = Math.max(0, Number(item.monthlyBill || item.bill) || 0);
           const val = Math.max(0, Number(item.estimatedValue || item.value) || estimateSolarDealValue(kw, bill));
@@ -8660,7 +8912,7 @@ async function handleApi(req, res, url) {
         }
         touchSyncState(db, 'crm');
         saveDb(db);
-        return sendJson(res, 201, { ok: true, imported: created.length, leads: created });
+        return sendJson(res, 201, { ok: true, imported: created.length, skippedDuplicates, leads: created });
       }
 
       if (parts[1] === 'leads' && parts[2] && parts.length === 3 && (method === 'PUT' || method === 'DELETE')) {
@@ -8736,6 +8988,7 @@ async function handleApi(req, res, url) {
           linked_proposal_id: body.linkedProposalId !== undefined ? String(body.linkedProposalId || '').trim().slice(0, 80) : existing.linked_proposal_id,
           linked_amc_id: body.linkedAmcId !== undefined ? String(body.linkedAmcId || '').trim().slice(0, 80) : existing.linked_amc_id,
           lost_reason: body.lostReason !== undefined ? String(body.lostReason || '').trim().slice(0, 200) : existing.lost_reason,
+          survey: body.survey && typeof body.survey === 'object' ? { ...(existing.survey || {}), ...body.survey } : (existing.survey || {}),
           tags: Array.isArray(body.tags) ? body.tags.slice(0, 12) : (existing.tags || []),
           timeline: tl.slice(0, 120),
           updated_at: stamp
@@ -8902,6 +9155,105 @@ async function handleApi(req, res, url) {
         touchSyncState(db, 'crm');
         saveDb(db);
         return sendJson(res, 200, { ok: true, targets: db.crm_meta.targets });
+      }
+    }
+
+    /* ---- KTM Branded Reports Hub & Google Drive "KTM Reports" Sync ---- */
+    if (parts[0] === 'reports') {
+      ensureReportsDriveStore(db);
+      const canRepWrite = userPerms.quotationsWrite || userPerms.exportShare || requireRole(user, 'owner');
+      const canRepAdmin = requireRole(user, 'owner') || canManageTeam(user, arsRules);
+
+      if (parts[1] === 'drive' && parts.length === 2 && method === 'GET') {
+        return sendJson(res, 200, {
+          ok: true,
+          folderId: db.reports_drive_config.folderId || DEFAULT_REPORTS_DRIVE_FOLDER_ID,
+          folderUrl: db.reports_drive_config.folderUrl || DEFAULT_REPORTS_DRIVE_FOLDER_URL,
+          reports: (db.workspace_report_files || []).slice(0, 100)
+        });
+      }
+
+      if (parts[1] === 'drive' && parts[2] === 'config' && parts.length === 3 && method === 'PUT') {
+        if (!canRepAdmin) return sendJson(res, 403, { error: 'Only admins or owners can change the Google Drive Reports folder.' });
+        const body = await readBody(req);
+        const raw = String(body.folderUrl || body.folderId || '').trim();
+        const m = raw.match(/\/folders\/([A-Za-z0-9_-]{12,120})/) || raw.match(/[?&]id=([A-Za-z0-9_-]{12,120})/);
+        const fid = (m && m[1]) || (/^[A-Za-z0-9_-]{12,120}$/.test(raw) ? raw : '');
+        if (!fid) return sendJson(res, 400, { error: 'Enter a valid Google Drive folder link or folder ID.' });
+        db.reports_drive_config = {
+          folderId: fid,
+          folderUrl: 'https://drive.google.com/drive/folders/' + fid + '?usp=sharing'
+        };
+        saveDb(db);
+        return sendJson(res, 200, { ok: true, ...db.reports_drive_config });
+      }
+
+      if (parts[1] === 'drive' && parts[2] === 'save' && parts.length === 3 && method === 'POST') {
+        if (!canRepWrite && !canRepAdmin) return sendJson(res, 403, { error: 'Your role cannot save reports to Google Drive.' });
+        const body = await readBody(req);
+        const rawContent = String(body.content || '');
+        if (!rawContent) return sendJson(res, 400, { ok: false, error: 'Report content is empty.' });
+        const format = String(body.format || 'HTML').toUpperCase() === 'CSV' ? 'CSV' : 'HTML';
+        const ext = format === 'CSV' ? '.csv' : '.html';
+        const reportType = String(body.reportType || 'executive').toLowerCase().replace(/[^a-z0-9_]+/g, '_');
+        const periodLabel = String(body.periodLabel || 'Current').slice(0, 80);
+        const isSnapshot = String(body.mode || '').toLowerCase() === 'snapshot';
+        const reportKey = isSnapshot
+          ? (reportType + '_' + format.toLowerCase() + '_' + Date.now())
+          : String(body.reportKey || (reportType + '_' + periodLabel.toLowerCase().replace(/\s+/g, '-') + '_' + format.toLowerCase())).slice(0, 100);
+        const title = String(body.title || 'KTM Solar Report').slice(0, 160);
+        const safeBase = title.replace(/[^A-Za-z0-9_-]+/g, '_');
+        const fileName = String(body.fileName || ('KTM_' + safeBase + '_' + periodLabel.replace(/[^A-Za-z0-9_-]+/g, '-') + ext));
+        const repDir = path.join(DATA_DIR, 'drive-reports');
+        fs.mkdirSync(repDir, { recursive: true });
+        const existingIdx = !isSnapshot ? db.workspace_report_files.findIndex((r) => r && r.reportKey === reportKey) : -1;
+        const stamp = nowISO();
+        const id = existingIdx >= 0 ? db.workspace_report_files[existingIdx].id : uid('rep');
+        const driveFileId = existingIdx >= 0 ? db.workspace_report_files[existingIdx].driveFileId : ('local_drv_' + id);
+        fs.writeFileSync(path.join(repDir, id + ext), rawContent, 'utf8');
+        const webViewLink = 'https://drive.google.com/file/d/' + driveFileId + '/view';
+        const record = {
+          id,
+          reportKey,
+          reportType,
+          title,
+          periodLabel,
+          format,
+          fileName,
+          driveFileId,
+          driveFolderId: db.reports_drive_config.folderId || DEFAULT_REPORTS_DRIVE_FOLDER_ID,
+          webViewLink,
+          sizeBytes: Buffer.byteLength(rawContent, 'utf8'),
+          summary: body.summary && typeof body.summary === 'object' ? body.summary : {},
+          createdBy: user.id,
+          createdByName: user.name || user.email || 'Team',
+          createdAt: existingIdx >= 0 ? db.workspace_report_files[existingIdx].createdAt : stamp,
+          updatedAt: stamp
+        };
+        if (existingIdx >= 0) db.workspace_report_files[existingIdx] = record;
+        else db.workspace_report_files.unshift(record);
+        saveDb(db);
+        return sendJson(res, existingIdx >= 0 ? 200 : 201, {
+          ok: true,
+          synced: true,
+          action: existingIdx >= 0 ? 'updated' : 'created',
+          fileId: driveFileId,
+          fileName,
+          folderId: record.driveFolderId,
+          folderUrl: db.reports_drive_config.folderUrl || DEFAULT_REPORTS_DRIVE_FOLDER_URL,
+          webViewLink,
+          report: record
+        });
+      }
+
+      if (parts[1] === 'drive' && parts[2] && parts.length === 3 && method === 'DELETE') {
+        if (!canRepAdmin && !canRepWrite) return sendJson(res, 403, { error: 'Insufficient permission to remove archived report.' });
+        const repId = decodeURIComponent(parts[2]);
+        const idx = db.workspace_report_files.findIndex((r) => r && r.id === repId);
+        if (idx < 0) return sendJson(res, 404, { error: 'Archived report not found' });
+        db.workspace_report_files.splice(idx, 1);
+        saveDb(db);
+        return sendJson(res, 200, { ok: true, id: repId });
       }
     }
 
@@ -9544,6 +9896,208 @@ async function handleApi(req, res, url) {
   }
 }
 
+function renderLocalPublicSolarEnquiryHtml() {
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>KTM Energy Experts — Free Rooftop Solar & PM Surya Ghar Subsidy Estimate</title>
+  <link rel="icon" type="image/png" href="/assets/images/ktm-favicon.png" />
+  <style>
+    :root { --navy:#0b132b; --amber:#f97316; --amber-2:#ea580c; --ink:#0f172a; --muted:#475569; --line:#e2e8f0; --bg:#f8fafc; }
+    * { box-sizing:border-box; }
+    body { margin:0; font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--ink); line-height:1.5; }
+    .hero { background:linear-gradient(135deg,#070d1f 0%,#101f42 60%,#1d2d50 100%); color:#fff; padding:28px 20px 64px; border-bottom:4px solid var(--amber); }
+    .wrap { max-width:1080px; margin:0 auto; }
+    .brand-bar { display:flex; align-items:center; justify-content:space-between; gap:16px; flex-wrap:wrap; margin-bottom:24px; }
+    .brand-logo { height:68px; width:auto; object-fit:contain; display:block; }
+    .trust-pill { background:rgba(249,115,22,0.16); border:1px solid rgba(249,115,22,0.45); color:#fed7aa; padding:6px 14px; border-radius:999px; font-size:12.5px; font-weight:600; }
+    .hero h1 { margin:0 0 10px; font-size:clamp(24px,4vw,38px); line-height:1.18; font-weight:800; }
+    .hero p { margin:0; max-width:680px; color:#cbd5e1; font-size:15.5px; }
+    .grid { max-width:1080px; margin:-40px auto 48px; padding:0 16px; display:grid; grid-template-columns:1.12fr 0.88fr; gap:22px; align-items:start; }
+    @media (max-width:860px) { .grid { grid-template-columns:1fr; margin-top:-28px; } }
+    .card { background:#fff; border:1px solid var(--line); border-radius:18px; box-shadow:0 16px 38px rgba(15,23,42,0.08); padding:24px; }
+    .card h2 { margin:0 0 6px; font-size:19px; font-weight:800; color:var(--navy); }
+    .sub { margin:0 0 18px; font-size:13.5px; color:var(--muted); }
+    .form-grid { display:grid; grid-template-columns:1fr 1fr; gap:14px; }
+    @media (max-width:560px) { .form-grid { grid-template-columns:1fr; } }
+    .full { grid-column:1 / -1; }
+    label { display:block; font-size:12.5px; font-weight:700; color:#334155; margin-bottom:5px; }
+    input,select { width:100%; padding:11px 13px; border:1.5px solid #cbd5e1; border-radius:10px; font-size:14.5px; font-family:inherit; }
+    .bill-slider-wrap { background:#fff7ed; border:1px solid #fed7aa; border-radius:12px; padding:14px; }
+    .bill-head { display:flex; justify-content:space-between; align-items:baseline; margin-bottom:6px; }
+    .bill-val { font-size:22px; font-weight:800; color:var(--amber-2); }
+    .btn-submit { width:100%; margin-top:16px; padding:14px 20px; border:none; border-radius:12px; background:linear-gradient(135deg,var(--amber) 0%,var(--amber-2) 100%); color:#fff; font-size:15.5px; font-weight:800; cursor:pointer; }
+    .est-card { background:linear-gradient(160deg,#0b132b 0%,#172554 100%); color:#fff; border:none; }
+    .est-card h2 { color:#fff; }
+    .est-card .sub { color:#94a3b8; }
+    .est-hero { background:rgba(255,255,255,0.07); border:1px solid rgba(255,255,255,0.14); border-radius:14px; padding:16px; margin-bottom:14px; display:flex; justify-content:space-between; align-items:center; gap:12px; }
+    .est-kw { font-size:32px; font-weight:900; color:#fb923c; line-height:1.05; }
+    .est-kw small { display:block; font-size:12px; font-weight:600; color:#cbd5e1; margin-top:4px; }
+    .est-kpis { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+    .est-kpi { background:rgba(255,255,255,0.06); border:1px solid rgba(255,255,255,0.1); border-radius:12px; padding:12px; }
+    .est-kpi span { display:block; font-size:11.5px; color:#94a3b8; text-transform:uppercase; }
+    .est-kpi strong { display:block; font-size:18px; font-weight:800; margin-top:3px; color:#fff; }
+    .est-kpi.is-green strong { color:#34d399; }
+    .est-note { margin-top:14px; font-size:12px; color:#cbd5e1; background:rgba(16,185,129,0.14); border:1px solid rgba(52,211,153,0.35); border-radius:10px; padding:10px 12px; }
+    .ok-box { display:none; background:#ecfdf5; border:1.5px solid #34d399; border-radius:14px; padding:20px; margin-top:14px; color:#064e3b; }
+    .ok-box.on { display:block; }
+    .wa-btn { display:inline-flex; align-items:center; gap:8px; margin-top:12px; background:#16a34a; color:#fff; text-decoration:none; font-weight:700; font-size:14px; padding:10px 16px; border-radius:10px; }
+    .hp-field { position:absolute; left:-9999px; opacity:0; pointer-events:none; }
+  </style>
+</head>
+<body>
+  <header class="hero">
+    <div class="wrap">
+      <div class="brand-bar">
+        <img src="/assets/images/ktm-report-logo-dark.png" alt="KTM Energy Experts" class="brand-logo" />
+        <span class="trust-pill">MNRE &amp; PM Surya Ghar Turnkey Solar EPC</span>
+      </div>
+      <h1>Get Your Instant Rooftop Solar &amp; ₹78,000 Subsidy Estimate</h1>
+      <p>Engineered with Tier-1 N-Type TOPCon Bifacial modules, zero-leakage elevated structures &amp; complete DISCOM net-metering by KTM Energy Experts.</p>
+    </div>
+  </header>
+  <main class="grid">
+    <section class="card">
+      <h2>Book Your Free Solar Site Survey &amp; Custom Proposal</h2>
+      <p class="sub">Enter your monthly electricity bill and site details — our engineering team will prepare your exact 3D layout &amp; ROI sheet.</p>
+      <form id="solarEnqForm" novalidate>
+        <input type="text" name="website_hp" class="hp-field" tabindex="-1" autocomplete="off" />
+        <div class="form-grid">
+          <div class="full bill-slider-wrap">
+            <div class="bill-head">
+              <label for="enqBill" style="margin:0">Average Monthly Electricity Bill (₹)</label>
+              <span class="bill-val" id="enqBillLabel">₹4,500 / mo</span>
+            </div>
+            <input type="range" id="enqBillRange" min="1200" max="150000" step="300" value="4500" />
+            <input type="number" id="enqBill" name="monthlyBill" min="500" max="5000000" value="4500" style="margin-top:8px" required />
+          </div>
+          <div><label for="enqName">Full Name *</label><input type="text" id="enqName" name="name" placeholder="e.g. Rajesh Deshmukh" required /></div>
+          <div><label for="enqPhone">WhatsApp / Mobile Number *</label><input type="tel" id="enqPhone" name="phone" placeholder="10-digit mobile number" required /></div>
+          <div><label for="enqCategory">Property Type</label><select id="enqCategory" name="category"><option value="Residential">Residential Home / Bungalow</option><option value="Society / RWA">Housing Society / RWA Common Meter</option><option value="Commercial">Commercial / Office / Hospital / School</option><option value="Industrial">Industrial / Factory / Cold Storage</option></select></div>
+          <div><label for="enqCity">City / Locality *</label><input type="text" id="enqCity" name="city" placeholder="e.g. Baner, Pune" required /></div>
+          <div><label for="enqRoof">Rooftop Type</label><select id="enqRoof" name="roofType"><option value="RCC Flat">RCC Concrete Terrace</option><option value="Elevated Pergola">Elevated High-Rise Terrace Pergola</option><option value="Industrial Metal Shed">Industrial Tin / Metal Shed</option><option value="Tile / Sloped Roof">Mangalore Tile / Sloped Roof</option></select></div>
+          <div><label for="enqDiscom">Electricity DISCOM &amp; Phase</label><select id="enqDiscom" name="discom"><option value="MSEDCL · Three Phase">MSEDCL (Mahavitaran) · 3-Phase</option><option value="MSEDCL · Single Phase">MSEDCL (Mahavitaran) · 1-Phase</option><option value="Torrent / Adani / Tata">Torrent / Adani / Tata Power</option><option value="Other State DISCOM">Other State DISCOM</option></select></div>
+          <div class="full" id="enqCompanyWrap" style="display:none"><label for="enqCompany">Society / Company Name</label><input type="text" id="enqCompany" name="company" /></div>
+          <div class="full"><label for="enqNotes">Specific Requirement (Optional)</label><input type="text" id="enqNotes" name="message" /></div>
+        </div>
+        <button type="submit" class="btn-submit" id="enqSubmitBtn">Get Official Quote &amp; Book Free Rooftop Survey →</button>
+        <div id="enqErr" style="color:#dc2626;font-size:13px;font-weight:600;margin-top:10px;display:none"></div>
+      </form>
+      <div class="ok-box" id="enqSuccessBox">
+        <strong style="font-size:16px;display:block;margin-bottom:4px" id="enqSuccessTitle">Enquiry Registered!</strong>
+        <div id="enqSuccessText" style="font-size:13.5px"></div>
+        <a id="enqWaLink" class="wa-btn" href="#" target="_blank" rel="noopener">Share Estimate on WhatsApp</a>
+      </div>
+    </section>
+    <aside class="card est-card">
+      <h2>Instant Solar Sizing Preview</h2>
+      <p class="sub">Live engineering calculation (~4.8–5.2 peak sun hours/day)</p>
+      <div class="est-hero">
+        <div><div class="est-kw"><span id="estKw">4.5</span> kWp<small id="estPanels">8 × 580Wp N-Type TOPCon Bifacial</small></div></div>
+        <div style="text-align:right"><div style="font-size:11.5px;color:#94a3b8;text-transform:uppercase">Shadow-Free Area</div><div style="font-size:20px;font-weight:800" id="estArea">383 sq.ft</div></div>
+      </div>
+      <div class="est-kpis">
+        <div class="est-kpi"><span>Est. EPC Turnkey Cost</span><strong id="estGross">₹2,70,000</strong></div>
+        <div class="est-kpi is-green"><span id="estSubLabel">PM Surya Ghar Subsidy</span><strong id="estSubsidy">- ₹78,000</strong></div>
+        <div class="est-kpi"><span>Net Effective Cost</span><strong id="estNet">₹1,92,000</strong></div>
+        <div class="est-kpi is-green"><span>Annual Bill Savings</span><strong id="estSave">₹55,080 / yr</strong></div>
+      </div>
+      <div class="est-note" id="estPaybackNote">Estimated Payback: <strong>3.5 Years</strong></div>
+    </aside>
+  </main>
+  <script>
+    (function () {
+      var fmt = function (n) { return '₹' + Math.round(Number(n) || 0).toLocaleString('en-IN'); };
+      var billRange = document.getElementById('enqBillRange');
+      var billInput = document.getElementById('enqBill');
+      var billLabel = document.getElementById('enqBillLabel');
+      var catSel = document.getElementById('enqCategory');
+      var compWrap = document.getElementById('enqCompanyWrap');
+      function calc() {
+        var bill = Math.max(500, Number(billInput.value) || 4500);
+        var cat = catSel.value;
+        compWrap.style.display = cat === 'Residential' ? 'none' : 'block';
+        billLabel.textContent = fmt(bill) + ' / mo';
+        var tariff = cat === 'Commercial' ? 11.5 : cat === 'Industrial' ? 9.5 : cat === 'Society / RWA' ? 9.0 : 8.5;
+        var kw = Math.min(500, Math.max(1, Math.round(((bill / tariff) / 120) * 2) / 2));
+        var panels = Math.max(2, Math.ceil((kw * 1000) / 580));
+        var area = Math.round(kw * 85);
+        var rate = kw >= 20 ? 48000 : kw >= 10 ? 52000 : kw >= 5 ? 55000 : 60000;
+        var gross = Math.round(kw * rate);
+        var sub = 0;
+        if (cat === 'Residential') sub = kw <= 2 ? Math.round(kw * 30000) : kw < 3 ? Math.round(60000 + (kw - 2) * 18000) : 78000;
+        else if (cat === 'Society / RWA') sub = Math.round(Math.min(kw, 500) * 18000);
+        var net = Math.max(0, gross - sub);
+        var annualSave = Math.round(kw * 120 * tariff) * 12;
+        var payback = (net / Math.max(1, annualSave)).toFixed(1);
+        document.getElementById('estKw').textContent = kw;
+        document.getElementById('estPanels').textContent = panels + ' × 580Wp N-Type TOPCon Bifacial';
+        document.getElementById('estArea').textContent = area.toLocaleString('en-IN') + ' sq.ft';
+        document.getElementById('estGross').textContent = fmt(gross);
+        document.getElementById('estSubLabel').textContent = (cat === 'Commercial' || cat === 'Industrial') ? 'Tax Depreciation' : 'PM Surya Ghar Subsidy';
+        document.getElementById('estSubsidy').textContent = sub > 0 ? ('- ' + fmt(sub)) : '40% AD Shield';
+        document.getElementById('estNet').textContent = fmt(net);
+        document.getElementById('estSave').textContent = fmt(annualSave) + ' / yr';
+        document.getElementById('estPaybackNote').innerHTML = 'Estimated Payback: <strong>' + payback + ' Years</strong> · 25+ Years Clean Solar Power.';
+      }
+      billRange.addEventListener('input', function () { billInput.value = billRange.value; calc(); });
+      billInput.addEventListener('input', function () { billRange.value = Math.min(150000, Math.max(1200, Number(billInput.value) || 4500)); calc(); });
+      catSel.addEventListener('change', calc);
+      calc();
+      var params = new URLSearchParams(window.location.search);
+      document.getElementById('solarEnqForm').addEventListener('submit', async function (ev) {
+        ev.preventDefault();
+        var errEl = document.getElementById('enqErr');
+        errEl.style.display = 'none';
+        var name = document.getElementById('enqName').value.trim();
+        var phone = document.getElementById('enqPhone').value.trim();
+        var city = document.getElementById('enqCity').value.trim();
+        if (!name || phone.replace(/\\D+/g, '').length < 10 || !city) {
+          errEl.textContent = 'Please enter your name, valid 10-digit WhatsApp/mobile number, and city.';
+          errEl.style.display = 'block';
+          return;
+        }
+        var btn = document.getElementById('enqSubmitBtn');
+        btn.disabled = true;
+        try {
+          var res = await fetch('/api/crm/public-enquiry', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              name: name, phone: phone, city: city,
+              company: document.getElementById('enqCompany').value.trim(),
+              category: catSel.value,
+              monthlyBill: Number(billInput.value) || 4500,
+              roofType: document.getElementById('enqRoof').value,
+              discom: document.getElementById('enqDiscom').value,
+              message: document.getElementById('enqNotes').value.trim(),
+              website_hp: document.querySelector('[name="website_hp"]').value,
+              utmSource: params.get('utm_source') || '',
+              utmMedium: params.get('utm_medium') || '',
+              utmCampaign: params.get('utm_campaign') || ''
+            })
+          });
+          var data = await res.json();
+          if (!res.ok || !data.ok) throw new Error((data && data.error) || 'Could not submit enquiry');
+          var est = data.estimate || {};
+          document.getElementById('enqSuccessTitle').textContent = 'Thank you, ' + name + '! Reference: ' + (data.leadCode || 'Registered');
+          document.getElementById('enqSuccessText').textContent = 'Recommended System: ' + (est.recommendedKw || '') + ' kWp · Net Investment: ' + fmt(est.netInvestment);
+          document.getElementById('enqSuccessBox').classList.add('on');
+          btn.textContent = 'Enquiry Registered ✓';
+        } catch (err) {
+          errEl.textContent = err.message || 'Network error, please try again.';
+          errEl.style.display = 'block';
+          btn.disabled = false;
+        }
+      });
+    })();
+  </script>
+</body>
+</html>`;
+}
+
 /* ---------- static + router ---------- */
 function serveStatic(req, res, urlPath) {
   if (!isPublicPath(urlPath)) {
@@ -9551,6 +10105,12 @@ function serveStatic(req, res, urlPath) {
   }
   const trimmed = urlPath.length > 1 ? urlPath.replace(/\/+$/, '') : urlPath;
   const lower = trimmed.toLowerCase();
+  if (lower === '/enquiry' || lower === '/solar-enquiry') {
+    const html = renderLocalPublicSolarEnquiryHtml();
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+    res.end(req.method === 'HEAD' ? '' : html);
+    return;
+  }
   const isCleanRoute = DASHBOARD_CLEAN_PATHS.has(lower) || Object.prototype.hasOwnProperty.call(PAGE_CLEAN_PATHS, lower);
   if (isCleanRoute && urlPath !== trimmed) {
     const rawUrl = String(req.url || '');
