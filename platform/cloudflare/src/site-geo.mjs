@@ -1,12 +1,14 @@
 /* Site location resolve + NASA POWER resource numbers.
    Mirrors the Excel workbook's flow: forward geocode of the location text
-   (Google when a key exists, else Open-Meteo + Nominatim) and then NASA POWER
-   for the measured resource values. Both are cached in D1 so repeated resolves
-   for the same site never re-hit the upstream APIs. */
+   (Google when a key exists, else Open-Meteo + Nominatim + India Post PIN
+   fallback) and then NASA POWER for the measured resource values. Both are
+   cached in D1 so repeated resolves for the same site never re-hit the
+   upstream APIs. */
 
 const NOMINATIM_URL = 'https://nominatim.openstreetmap.org/search';
 const NOMINATIM_UA = 'QuotationStudio/1.0 (KTM Energy Experts; solar quotation tool; single-user)';
 const OPEN_METEO_GEOCODE_URL = 'https://geocoding-api.open-meteo.com/v1/search';
+const POSTAL_PIN_URL = 'https://api.postalpincode.in/pincode/';
 const NASA_DAILY_URL = 'https://power.larc.nasa.gov/api/temporal/daily/point';
 const GEO_TTL_MS = 1000 * 60 * 60 * 24 * 180;
 const RESOURCE_TTL_MS = 1000 * 60 * 60 * 24 * 30;
@@ -26,81 +28,331 @@ async function fetchWithTimeout(url, init = {}, timeoutMs = UPSTREAM_TIMEOUT_MS)
   }
 }
 
-function parseCoordinates(text) {
-  const m = String(text || '').match(/^\s*(-?\d{1,3}(?:\.\d+)?)\s*[, ]\s*(-?\d{1,3}(?:\.\d+)?)\s*$/);
-  if (!m) return null;
-  const lat = Number(m[1]), lng = Number(m[2]);
-  return isValidLatLng(lat, lng) ? { lat, lng } : null;
-}
+/* Parses decimal coordinates, degree/cardinal coordinates, WhatsApp/Google DMS
+   pins (18°31'13.4"N 73°51'24.1"E), and Google Maps URLs (!3d/!4d, @lat,lng, ?q=). */
+export function parseCoordinates(text) {
+  const raw = String(text || '').trim();
+  if (!raw) return null;
 
-/* The same text in the forms a geocoder can actually match, best first.
-   Dealers type "Kothrud Pune", "Sai Nagar Phaltan", "Baramati MIDC" — no
-   commas, a locality in front and often a suffix (Nagar, MIDC, Colony,
-   Vasti) behind. So the ladder keeps shortening the text from BOTH ends,
-   longest first, and always prefers a word that is long enough to be a place
-   name on its own. */
-function queryLadder(q) {
-  const seen = new Set();
-  const out = [];
-  const push = (s, minLen) => {
-    const v = normalizeQuery(s);
-    if (!v || v.length < (minLen || 4)) return;
-    const k = v.toLowerCase();
-    if (seen.has(k)) return;
-    seen.add(k);
-    out.push(v);
-  };
-  push(q, 3);
-  const parts = q.split(',').map((s) => s.trim()).filter(Boolean);
-  if (parts.length > 1) {
-    push(parts.slice(-3).join(', '));
-    push(parts.slice(-2).join(', '));
-    push(parts[parts.length - 1]);
+  /* 1. Google Maps exact pin (!3dLAT!4dLNG) takes priority over viewport @lat,lng. */
+  const pin3d = raw.match(/!3d(-?\d{1,3}(?:\.\d+)?)!4d(-?\d{1,3}(?:\.\d+)?)/);
+  if (pin3d) {
+    const lat = Number(pin3d[1]), lng = Number(pin3d[2]);
+    if (isValidLatLng(lat, lng)) return { lat, lng };
   }
-  const words = q.replace(/,/g, ' ').split(/\s+/).filter(Boolean);
-  if (words.length > 1) {
-    for (let k = words.length - 1; k >= 1; k--) {
-      push(words.slice(0, k).join(' '));
-      push(words.slice(-k).join(' '));
+
+  /* 2. Google Maps query/ll/center or /@lat,lng URL forms. */
+  if (/^https?:\/\//i.test(raw) || /google\.[a-z.]+\/maps|maps\.google/i.test(raw)) {
+    const qParam = raw.match(/[?&](?:q|ll|query|center|daddr|saddr)=(-?\d{1,3}(?:\.\d+)?)\s*(?:,|%2C)\s*(-?\d{1,3}(?:\.\d+)?)/i);
+    if (qParam) {
+      const lat = Number(qParam[1]), lng = Number(qParam[2]);
+      if (isValidLatLng(lat, lng)) return { lat, lng };
+    }
+    const atPath = raw.match(/\/@(-?\d{1,3}(?:\.\d+)?),(-?\d{1,3}(?:\.\d+)?)/);
+    if (atPath) {
+      const lat = Number(atPath[1]), lng = Number(atPath[2]);
+      if (isValidLatLng(lat, lng)) return { lat, lng };
     }
   }
-  if (!/maharashtra|maharastra|india/i.test(q)) {
-    const bases = out.slice(0, 4);
-    for (const b of bases) push(b + ', Maharashtra, India', 3);
+
+  /* 3. DMS coordinates (e.g. 18°31'13.4"N 73°51'24.1"E). */
+  const dmsRe = /(\d{1,3})\s*°\s*(\d{1,2})\s*[′'’]\s*(\d{1,2}(?:\.\d+)?)\s*(?:[″"”]|'')?\s*([NSns])\s*[,;/\s]+\s*(\d{1,3})\s*°\s*(\d{1,2})\s*[′'’]\s*(\d{1,2}(?:\.\d+)?)\s*(?:[″"”]|'')?\s*([EWew])/;
+  const dms = raw.match(dmsRe);
+  if (dms) {
+    let lat = Number(dms[1]) + Number(dms[2]) / 60 + Number(dms[3]) / 3600;
+    let lng = Number(dms[5]) + Number(dms[6]) / 60 + Number(dms[7]) / 3600;
+    if (/s/i.test(dms[4])) lat = -lat;
+    if (/w/i.test(dms[8])) lng = -lng;
+    lat = Math.round(lat * 1e6) / 1e6;
+    lng = Math.round(lng * 1e6) / 1e6;
+    if (isValidLatLng(lat, lng)) return { lat, lng };
   }
-  return out.slice(0, 8);
+
+  /* 4. Decimal degrees with optional ° and N/S/E/W (e.g. 18.5204° N, 73.8567° E). */
+  const decCard = raw.match(/^\s*(-?\d{1,3}(?:\.\d+)?)\s*°?\s*([NSns])?\s*[, ]\s*(-?\d{1,3}(?:\.\d+)?)\s*°?\s*([EWew])?\s*$/);
+  if (decCard) {
+    let lat = Number(decCard[1]), lng = Number(decCard[3]);
+    if (decCard[2] && /s/i.test(decCard[2]) && lat > 0) lat = -lat;
+    if (decCard[4] && /w/i.test(decCard[4]) && lng > 0) lng = -lng;
+    if (isValidLatLng(lat, lng)) return { lat, lng };
+  }
+
+  return null;
 }
 
-/* Compact candidate list for Nominatim (street-level fallback): avoids firing
-   8 sequential 1.1s-throttled requests for a single resolve while still
-   covering full street text + state-qualified locality. */
-function nominatimLadder(q, allowForeign) {
+/* Extracts place text from a full Google Maps /maps/place/<Name>/ URL if no coordinates are embedded. */
+function extractPlaceFromMapsUrl(raw) {
+  const m = String(raw || '').match(/\/maps\/(?:place|search)\/([^/?#]+)/i);
+  if (!m) return '';
+  try {
+    return normalizeQuery(decodeURIComponent(m[1].replace(/\+/g, ' ')));
+  } catch (_) {
+    return normalizeQuery(m[1].replace(/\+/g, ' '));
+  }
+}
+
+/* Strictly allowlisted short-link expander for official WhatsApp/Google Maps links ONLY. */
+async function expandGoogleShortMapsUrl(raw) {
+  const m = String(raw || '').trim().match(/^https:\/\/(?:maps\.app\.goo\.gl|goo\.gl\/maps)\/[A-Za-z0-9_-]+\/?(?:\?[^\s]*)?$/i);
+  if (!m) return null;
+  try {
+    const res = await fetchWithTimeout(m[0], {
+      method: 'GET',
+      redirect: 'manual',
+      headers: { 'User-Agent': NOMINATIM_UA }
+    }, 5000);
+    const loc = res && res.headers ? res.headers.get('location') : '';
+    if (loc) return loc;
+  } catch (_) {
+    /* Fall through cleanly if redirect lookup fails. */
+  }
+  return null;
+}
+
+/* Official Maharashtra / India city & district renamings + common EPC abbreviations.
+   GeoNames (Open-Meteo) and OpenStreetMap index a mix of new and historical names,
+   so generating both variants guarantees zero misses regardless of which spelling the
+   dealer or MSEB electricity bill uses. */
+const PLACE_ALIASES = [
+  [/\bchhatrapati\s+sambhaji\s*nagar\b|\bchh\.?\s*sambhaji\s*nagar\b|\bsambhaji\s*nagar\b/i, ['Chhatrapati Sambhajinagar', 'Aurangabad']],
+  [/\baurangabad\b/i, ['Aurangabad', 'Chhatrapati Sambhajinagar']],
+  [/\bahilyanagar\b|\bahilya\s+nagar\b/i, ['Ahilyanagar', 'Ahmednagar']],
+  [/\bahmednagar\b|\bahmadnagar\b/i, ['Ahmednagar', 'Ahilyanagar']],
+  [/\bdharashiv\b/i, ['Dharashiv', 'Osmanabad']],
+  [/\bosmanabad\b/i, ['Osmanabad', 'Dharashiv']],
+  [/\bpcmc\b/i, ['Pimpri-Chinchwad', 'Pimpri']],
+  [/\bpimpri[\s\-]+chinchwad\b/i, ['Pimpri-Chinchwad', 'Pimpri', 'Chinchwad']],
+  [/\bhinjewadi\b|\bhinjawadi\b/i, ['Hinjawadi', 'Hinjewadi']],
+  [/\buran\s+islampur\b|\burun\s+islampur\b|\bislampur\b/i, ['Uran Islampur', 'Islampur']]
+];
+
+function expandPlaceVariants(name) {
+  const clean = normalizeQuery(name);
+  if (!clean) return [];
+  const out = [clean];
+  for (const [re, replacements] of PLACE_ALIASES) {
+    if (re.test(clean)) {
+      for (const rep of replacements) {
+        const replaced = normalizeQuery(clean.replace(re, rep));
+        if (replaced && !out.some((x) => x.toLowerCase() === replaced.toLowerCase())) out.push(replaced);
+        if (!out.some((x) => x.toLowerCase() === rep.toLowerCase())) out.push(rep);
+      }
+    }
+  }
+  return out;
+}
+
+export function extractIndianPin(q) {
+  const m = String(q || '').match(/(?:^|[\s,\-:/(])([1-8]\d{5})(?:$|[\s,.\-)/])/);
+  return m ? m[1] : null;
+}
+
+const BUILDING_OR_LANDMARK_RE = /\b(?:society|co-?op|chs|apartments?|apt\.?|residency|heights|towers?|complex|enclave|arcade|plaza|chambers|bungalows?|villas?|mansion|park|garden|view|pride|crest|classic|empire|icon|landmark|hospital|school|college|temple|mandir|masjid|church|bank|petrol\s+pump|hotel|chowk|bridge|naka|phata|corner|gate)\b/i;
+const LANDMARK_LEAD_RE = /^(?:near|opp\.?|opposite|behind|beside|next\s+to|in\s+front\s+of|above|below|adj\.?|adjacent\s+to)\b/i;
+const PURE_ADMIN_STATE_COUNTRY_RE = /^(?:maharashtra|maharastra|mh|india|bharat|in)$/i;
+const OTHER_INDIAN_STATES_RE = /\b(?:gujarat|karnataka|goa|madhya\s+pradesh|telangana|andhra\s+pradesh|tamil\s+nadu|kerala|rajasthan|delhi|uttar\s+pradesh|bihar|west\s+bengal|odisha|chhattisgarh|punjab|haryana|assam|jharkhand|uttarakhand|himachal)\b/i;
+
+/* Cleans one comma-separated segment of a customer address into a bare place candidate. */
+function cleanAddressSegment(seg) {
+  let s = String(seg || '').trim();
+  if (!s) return { text: '', isBuilding: false };
+  const isBuilding = BUILDING_OR_LANDMARK_RE.test(s) || LANDMARK_LEAD_RE.test(s);
+
+  /* Remove PIN codes ("- 411041", "Pin: 410501"). */
+  s = s.replace(/\b(?:pin(?:\s*code)?\s*[:\-]?\s*)?[1-8]\d{5}\b/gi, ' ');
+  /* Remove survey / plot / flat / gate / shop / house designators ONLY when followed by "No." or a number/code containing a digit. */
+  s = s.replace(/\b(?:(?:flat|shop|office|unit|room|house|bldg|building|door|plot|gat|gut|survey|cts|ward|lane|galli)\s*(?:no\.?|number|#)?\s*[:\-]?\s*[a-z]*\d[a-z0-9\/\-]*|(?:sr\.?|s\.?|h\.?|c\.t\.s\.?)\s*no\.?\s*[:\-]?\s*[a-z0-9\/\-]+|(?:plot|flat|shop|office|gat|gut)\s+[a-z]\s*-\s*\d+[a-z0-9\/\-]*)\b/gi, ' ');
+  /* Remove standalone wing / floor / phase / sector / stage markers. */
+  s = s.replace(/\b(?:[a-z0-9]+\s*-\s*wing|wing\s*[:\-]?\s*[a-z0-9]+|floor\s+\d+|\d+(?:st|nd|rd|th)\s+floor|phase\s*[:\-]?\s*(?:[ivx]+|\d+)|sector\s*[:\-]?\s*[a-z0-9\-]+|stage\s+\d+|part\s+\d+)\b/gi, ' ');
+  /* Remove landmark prepositions if any remain. */
+  s = s.replace(/^(?:near|opp\.?|opposite|behind|beside|next\s+to|in\s+front\s+of|adj\.?)\s+/i, '');
+  /* Strip administrative prefixes while preserving the town/taluka/district name! */
+  s = s.replace(/\b(?:at\s*\.?\s*post|a\s*\/\s*p\.?|a\.p\.|post(?:\s+office)?|p\.o\.|mouje|mauje|village|vill\.?|taluka|tal\.?|tahsil|tehsil|tq\.?|dist\.?|district|sub\s*dist\.?)\s*[:\-]?\s*/gi, ' ');
+  /* Drop generic industrial-zone-only words ("MIDC Area", "Industrial Estate") if no town name accompanies them. */
+  s = s.replace(/[()[\]#]/g, ' ').replace(/^[\s,\-:;/]+|[\s,\-:;/]+$/g, '').replace(/\s+/g, ' ').trim();
+  if (/^(?:m\.?i\.?d\.?c\.?|industrial|area|estate|zone|idc|sez|\s)+$/i.test(s)) s = '';
+  if (/^[\d\W]+$/.test(s)) s = '';
+  return { text: s, isBuilding };
+}
+
+/* Strips industrial/colony suffixes ("Baramati MIDC" -> "Baramati", "MIDC Waluj" -> "Waluj",
+   "Sai Nagar Phaltan" -> "Phaltan") so Open-Meteo can match the underlying town. */
+function stripAreaAffixes(text) {
+  const out = [];
+  const clean = normalizeQuery(text);
+  if (!clean) return out;
+  const noMidc = normalizeQuery(clean.replace(/\b(?:m\.?i\.?d\.?c\.?(?:\s+area)?|industrial\s+(?:area|estate)|idc|sez)\b/gi, ' '));
+  if (noMidc && noMidc.toLowerCase() !== clean.toLowerCase()) out.push(noMidc);
+  const noColonyPrefix = normalizeQuery(clean.replace(/^[a-z]+\s+(?:nagar|colony|vasti|wadi|peth|pada|layout|extension|extn)\s+/i, ''));
+  if (noColonyPrefix && noColonyPrefix.toLowerCase() !== clean.toLowerCase()) out.push(noColonyPrefix);
+  const noColonySuffix = normalizeQuery(clean.replace(/\s+(?:nagar|colony|vasti|wadi|peth|pada|layout|extension|extn|road|rd|phata|naka)$/i, ''));
+  if (noColonySuffix && noColonySuffix.toLowerCase() !== clean.toLowerCase()) out.push(noColonySuffix);
+  return out;
+}
+
+/* Builds clean place-name candidates specifically shaped for Open-Meteo's GeoNames
+   index (1–3 words, no commas, no PIN codes, no building/plot prefixes), ordered
+   from specific locality -> town -> taluka -> district/city. */
+export function openMeteoLadder(q) {
+  const seen = new Set();
+  const out = [];
+  const push = (s, minLen = 3) => {
+    for (const variant of expandPlaceVariants(s)) {
+      const v = normalizeQuery(variant.replace(/,/g, ' '));
+      if (!v || v.length < minLen) continue;
+      if (/^\d+$/.test(v)) continue;
+      if (PURE_ADMIN_STATE_COUNTRY_RE.test(v)) continue;
+      const k = v.toLowerCase();
+      if (seen.has(k)) continue;
+      seen.add(k);
+      out.push(v);
+    }
+  };
+
+  /* Short 1–2 word queries ("Kothrud Pune", "Baramati MIDC", "Phaltan"): try raw & stripped first. */
+  const rawNoPin = normalizeQuery(String(q || '').replace(/\b[1-8]\d{5}\b/g, ' ').replace(/[-–—]/g, ' '));
+  const rawWords = rawNoPin.replace(/,/g, ' ').split(/\s+/).filter(Boolean);
+  if (rawWords.length <= 3 && !q.includes(',')) {
+    push(rawNoPin, 3);
+    for (const stripped of stripAreaAffixes(rawNoPin)) push(stripped, 3);
+  }
+
+  /* Comma / semicolon / newline / " - " separated address segments:
+     Extract geographic segments (skipping pure Flat/Plot/Society/Landmark segments)
+     and push from most-specific locality towards Taluka/District! */
+  const rawSegments = String(q || '').split(/[,;\n]+|\s+[-–—]\s+/).map((s) => s.trim()).filter(Boolean);
+  const geoSegments = [];
+  for (const seg of rawSegments) {
+    const cleaned = cleanAddressSegment(seg);
+    if (!cleaned.text || PURE_ADMIN_STATE_COUNTRY_RE.test(cleaned.text)) continue;
+    if (!cleaned.isBuilding) {
+      geoSegments.push(cleaned.text);
+    }
+  }
+
+  for (const seg of geoSegments) {
+    /* Remove trailing state/country words inside a segment ("Pune Maharashtra" -> "Pune"). */
+    const bare = normalizeQuery(seg.replace(/\b(?:maharashtra|maharastra|india)\b/gi, ' '));
+    const target = bare || seg;
+    const wCount = target.split(/\s+/).filter(Boolean).length;
+    if (wCount <= 4) push(target, 3);
+    for (const stripped of stripAreaAffixes(target)) {
+      if (stripped.split(/\s+/).length <= 3) push(stripped, 3);
+    }
+    /* If a segment still has 2–4 words (e.g. "Kothrud Pune" or "Ranjangaon Ganpati"),
+       also offer its individual place-length tokens. */
+    const segWords = target.split(/\s+/).filter((w) => w.length >= 4 && !PURE_ADMIN_STATE_COUNTRY_RE.test(w));
+    if (segWords.length >= 2 && segWords.length <= 4) {
+      push(segWords[0], 4);
+      push(segWords[segWords.length - 1], 4);
+    }
+  }
+
+  /* Word-trimming fallback for un-comma'd multi-word queries ("Sai Nagar Phaltan Satara"). */
+  const cleanedWhole = cleanAddressSegment(q).text;
+  const words = cleanedWhole
+    .replace(/,/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length >= 3 && !PURE_ADMIN_STATE_COUNTRY_RE.test(w));
+  if (words.length >= 2 && words.length <= 6) {
+    for (let k = Math.min(3, words.length); k >= 1; k--) {
+      push(words.slice(0, k).join(' '), 4);
+      push(words.slice(-k).join(' '), 4);
+    }
+  } else if (words.length > 6) {
+    /* Long un-comma'd string: take the trailing locality/taluka/city tokens! */
+    push(words.slice(-3).join(' '), 4);
+    push(words.slice(-2).join(' '), 4);
+    push(words[words.length - 1], 4);
+    push(words[words.length - 2], 4);
+  }
+
+  /* Fallback if every segment looked like a landmark/society (e.g. "Powai Naka, Satara"). */
+  if (out.length === 0) {
+    push(rawNoPin, 3);
+    for (const seg of rawSegments) {
+      const c = cleanAddressSegment(seg).text;
+      if (c) push(c, 3);
+    }
+  }
+
+  const trimmed = out.slice(0, 8);
+  if (!/maharashtra|maharastra|india/i.test(q) && !OTHER_INDIAN_STATES_RE.test(q)) {
+    for (const base of trimmed.slice(0, 2)) {
+      const withState = base + ' Maharashtra';
+      if (!seen.has(withState.toLowerCase())) {
+        seen.add(withState.toLowerCase());
+        trimmed.push(withState);
+      }
+    }
+  }
+  return trimmed.slice(0, 10);
+}
+
+/* Extracts context tokens (district, taluka, state, PIN) from the full query so
+   Open-Meteo can disambiguate identically named towns (e.g. Karjat in Ahmednagar vs
+   Karjat in Raigad; Khed in Pune vs Khed in Ratnagiri). */
+function extractContextHints(q) {
+  const pin = extractIndianPin(q);
+  const expanded = expandPlaceVariants(q).join(' ');
+  const tokens = expanded
+    .toLowerCase()
+    .replace(/[^a-z\s]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length >= 4 && !/^(?:flat|plot|shop|near|behind|road|nagar|colony|midc|phase|maharashtra|india)$/.test(w));
+  const mentionsOtherState = OTHER_INDIAN_STATES_RE.test(q);
+  return { pin, tokens: Array.from(new Set(tokens)), preferMaharashtra: !mentionsOtherState };
+}
+
+/* Compact candidate list for Nominatim (street/colony-level fallback):
+   strips noisy Flat/Plot/Gat prefixes that cause Nominatim free-form search to return []
+   while keeping Colony/Road + Locality + City + State. */
+export function nominatimLadder(q, allowForeign) {
   const seen = new Set();
   const out = [];
   const push = (s) => {
-    const v = normalizeQuery(s);
-    if (!v || v.length < 3) return;
-    const k = v.toLowerCase();
-    if (seen.has(k)) return;
-    seen.add(k);
-    out.push(v);
+    for (const variant of expandPlaceVariants(s)) {
+      const v = normalizeQuery(variant);
+      if (!v || v.length < 3) continue;
+      const k = v.toLowerCase();
+      if (seen.has(k)) continue;
+      seen.add(k);
+      out.push(v);
+    }
   };
+
+  const qualify = (s) => (!allowForeign && !/maharashtra|maharastra|india/i.test(s) && !OTHER_INDIAN_STATES_RE.test(s)
+    ? s + ', Maharashtra, India'
+    : s);
+
+  /* Clean noisy plot/flat/Tal./Dist. prefixes across comma segments. */
+  const rawParts = String(q || '').split(/[,;\n]+/).map((s) => s.trim()).filter(Boolean);
+  const cleanedParts = rawParts
+    .map((p) => cleanAddressSegment(p).text)
+    .filter((p) => p && !PURE_ADMIN_STATE_COUNTRY_RE.test(p));
+
+  if (cleanedParts.length >= 2) {
+    push(qualify(cleanedParts.slice(-3).join(', ')));
+    push(qualify(cleanedParts.slice(-2).join(', ')));
+  } else if (cleanedParts.length === 1) {
+    push(cleanedParts[0]);
+    push(qualify(cleanedParts[0]));
+  }
+
   push(q);
-  if (!allowForeign && !/maharashtra|maharastra|india/i.test(q)) {
-    push(q + ', Maharashtra, India');
-  }
-  const parts = q.split(',').map((s) => s.trim()).filter(Boolean);
-  if (parts.length > 1) {
-    const tail = parts.slice(-2).join(', ');
-    push(!allowForeign && !/india/i.test(tail) ? tail + ', Maharashtra, India' : tail);
-  }
-  return out.slice(0, 3);
+  push(qualify(q));
+  return out.slice(0, 4);
+}
+
+/* Legacy export alias kept if any external caller imports queryLadder. */
+export function queryLadder(q) {
+  return openMeteoLadder(q);
 }
 
 /* A quotation is for a site in India unless the dealer explicitly typed a
    foreign country. Namesakes abroad ("Midco, California", "Pune, Timor-Leste")
    must never win — across Google, Open-Meteo, Nominatim, OR stale D1 cache. */
-const FOREIGN_QUERY = /\b(usa|u\.s\.a|united states|uk|england|uae|dubai|abu dhabi|nepal|sri lanka|bangladesh|bhutan|oman|qatar|saudi|kuwait|singapore|malaysia|australia|canada|germany|africa|kenya|timor)\b/i;
+const FOREIGN_QUERY = /\b(usa|u\.s\.a|united states|california|uk|england|london|uae|dubai|abu dhabi|nepal|sri lanka|bangladesh|bhutan|oman|qatar|saudi|kuwait|singapore|malaysia|australia|canada|germany|france|europe|africa|kenya|nigeria|timor)\b/i;
 function foreignAllowed(q) { return FOREIGN_QUERY.test(q); }
 
 function inIndiaBounds(lat, lng) {
@@ -145,31 +397,73 @@ async function geocodeGoogle(q, gKey, allowForeign) {
   return { okEmpty: true, hit: null };
 }
 
-async function geocodeOpenMeteo(q) {
+async function geocodeOpenMeteo(q, hints, allowForeign) {
   const url = OPEN_METEO_GEOCODE_URL + '?name=' + encodeURIComponent(q) +
-    '&count=5&language=en&format=json';
+    '&count=10&language=en&format=json';
   const res = await fetchWithTimeout(url, { headers: { 'User-Agent': NOMINATIM_UA } });
   if (!res.ok) throw new Error('Open-Meteo geocoding failed (' + res.status + ')');
   const data = await res.json().catch(() => ({}));
   const results = (data && Array.isArray(data.results) ? data.results : []);
-  const hit = results.find((r) => String(r.country_code || '').toUpperCase() === 'IN') || results[0];
-  if (!hit) return null;
-  const lat = Number(hit.latitude), lng = Number(hit.longitude);
+  if (!results.length) return null;
+
+  const pool = allowForeign
+    ? results
+    : results.filter((r) => {
+        const cc = String(r.country_code || '').toUpperCase();
+        if (cc) return cc === 'IN';
+        return inIndiaBounds(Number(r.latitude), Number(r.longitude));
+      });
+  if (!pool.length) return null;
+
+  /* Score candidates using district/taluka/PIN/Maharashtra context from the full address. */
+  let best = pool[0];
+  let bestScore = -Infinity;
+  const candLower = String(q || '').toLowerCase();
+  for (const r of pool) {
+    let score = 0;
+    const adminBlob = [r.name, r.admin3, r.admin2, r.admin1].filter(Boolean).join(' ').toLowerCase();
+    if (hints && hints.pin && Array.isArray(r.postcodes) && r.postcodes.includes(hints.pin)) {
+      score += 25;
+    }
+    if (hints && Array.isArray(hints.tokens)) {
+      for (const tok of hints.tokens) {
+        if (tok === candLower) continue;
+        if (adminBlob.includes(tok)) score += 10;
+      }
+    }
+    if (!allowForeign && hints && hints.preferMaharashtra && /maharashtra/i.test(String(r.admin1 || ''))) {
+      score += 4;
+    }
+    if (typeof r.population === 'number' && r.population > 0) {
+      score += Math.min(2, Math.log10(r.population + 1) * 0.3);
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      best = r;
+    }
+  }
+
+  const lat = Number(best.latitude), lng = Number(best.longitude);
   if (!isValidLatLng(lat, lng)) return null;
-  const label = [hit.name, hit.admin2, hit.admin1, hit.country].filter(Boolean).join(', ');
+  const label = [best.name, best.admin3, best.admin2, best.admin1, best.country]
+    .filter((v, idx, arr) => v && arr.indexOf(v) === idx)
+    .join(', ');
   return {
     lat, lng,
     displayName: label || q,
     source: 'Open-Meteo Geocoding',
-    countryCode: String(hit.country_code || '').toUpperCase()
+    countryCode: String(best.country_code || '').toUpperCase()
   };
 }
 
-async function geocodeNominatim(q, allowForeign) {
-  /* Nominatim policy: identifying User-Agent, max 1 request/second. */
+async function throttleNominatim() {
   const waitMs = 1100 - (Date.now() - lastNominatimAt);
   if (waitMs > 0) await new Promise((r) => setTimeout(r, waitMs));
   lastNominatimAt = Date.now();
+}
+
+async function geocodeNominatim(q, allowForeign) {
+  await throttleNominatim();
   const url = NOMINATIM_URL + '?q=' + encodeURIComponent(q) +
     (!allowForeign ? '&countrycodes=in' : '') +
     '&format=jsonv2&limit=1&addressdetails=1';
@@ -182,6 +476,59 @@ async function geocodeNominatim(q, allowForeign) {
   if (!isValidLatLng(lat, lng)) return null;
   const countryCode = String((hit.address && hit.address.country_code) || '').toUpperCase();
   return { lat, lng, displayName: String(hit.display_name || q), source: 'OpenStreetMap Nominatim', countryCode };
+}
+
+async function geocodeNominatimPostal(pin) {
+  await throttleNominatim();
+  const url = NOMINATIM_URL + '?postalcode=' + encodeURIComponent(pin) +
+    '&countrycodes=in&format=jsonv2&limit=1&addressdetails=1';
+  const res = await fetchWithTimeout(url, { headers: { 'User-Agent': NOMINATIM_UA, 'Accept-Language': 'en' } });
+  if (!res.ok) throw new Error('Nominatim postal geocoding failed (' + res.status + ')');
+  const data = await res.json().catch(() => []);
+  const hit = (Array.isArray(data) ? data : [])[0];
+  if (!hit) return null;
+  const lat = Number(hit.lat), lng = Number(hit.lon);
+  if (!isValidLatLng(lat, lng)) return null;
+  const countryCode = String((hit.address && hit.address.country_code) || '').toUpperCase();
+  return { lat, lng, displayName: String(hit.display_name || ('PIN ' + pin + ', India')), source: 'OpenStreetMap Nominatim', countryCode };
+}
+
+/* Resolves rural 6-digit Indian PIN codes via India Post's directory into Taluka + District + State,
+   then geocodes that exact Taluka/District through Open-Meteo. */
+async function resolveViaIndiaPostPin(pin, hints) {
+  try {
+    const res = await fetchWithTimeout(POSTAL_PIN_URL + encodeURIComponent(pin), {
+      headers: { 'User-Agent': NOMINATIM_UA }
+    }, 5000);
+    if (!res.ok) return null;
+    const arr = await res.json().catch(() => []);
+    const first = Array.isArray(arr) ? arr[0] : null;
+    const po = first && Array.isArray(first.PostOffice) ? first.PostOffice[0] : null;
+    if (!po) return null;
+    const pinHints = {
+      pin,
+      tokens: [po.Block, po.District, po.State]
+        .filter(Boolean)
+        .map((s) => String(s).toLowerCase()),
+      preferMaharashtra: /maharashtra/i.test(String(po.State || '')) || !!(hints && hints.preferMaharashtra)
+    };
+    const candidates = [po.Name, po.Block, po.Division, po.District]
+      .filter((s) => s && s !== 'NA')
+      .flatMap((s) => expandPlaceVariants(String(s).replace(/\s*\([^)]*\)\s*/g, ' ').trim()));
+    for (const c of candidates) {
+      if (!c || c.length < 3) continue;
+      const hit = await geocodeOpenMeteo(c, pinHints, false);
+      if (hit && isIndian(hit)) {
+        return {
+          ...hit,
+          displayName: [po.Name, po.Block, po.District, po.State, pin].filter(Boolean).join(', ')
+        };
+      }
+    }
+  } catch (_) {
+    /* Non-fatal fallback. */
+  }
+  return null;
 }
 
 function normalizeQuery(q) {
@@ -204,61 +551,90 @@ function cacheFresh(row, ttlMs) {
 }
 
 async function geoCacheGet(db, key) {
+  if (!db) return null;
   try {
     return await db.prepare(
       'SELECT lat, lng, display_name, source, created_at FROM site_geo_cache WHERE query_key = ?'
     ).bind(key).first();
-  } catch (_) {
-    return null;
-  }
+  } catch (_) { return null; }
 }
 
 async function geoCachePut(db, key, lat, lng, displayName, source) {
+  if (!db) return;
   try {
     await db.prepare(
       'INSERT OR REPLACE INTO site_geo_cache (query_key, lat, lng, display_name, source, created_at) VALUES (?, ?, ?, ?, ?, ?)'
-    ).bind(key, lat, lng, displayName.slice(0, 500), source, new Date().toISOString()).run();
-  } catch (_) { /* cache failure never blocks the answer */ }
+    ).bind(key, lat, lng, displayName, source, new Date().toISOString()).run();
+  } catch (_) { /* migration may not have run yet; live result still returned */ }
 }
 
-async function resourceCacheGet(db, key) {
+async function resourceCacheGet(db, gridKey) {
+  if (!db) return null;
   try {
     return await db.prepare(
       'SELECT lat, lng, ghi_annual, wind_ms, days, window_start, window_end, elevation_m, created_at FROM site_resource_cache WHERE grid_key = ?'
-    ).bind(key).first();
-  } catch (_) {
-    return null;
-  }
+    ).bind(gridKey).first();
+  } catch (_) { return null; }
 }
 
-async function resourceCachePut(db, key, rec) {
+async function resourceCachePut(db, gridKey, rec) {
+  if (!db) return;
   try {
     await db.prepare(
       'INSERT OR REPLACE INTO site_resource_cache (grid_key, lat, lng, ghi_annual, wind_ms, days, window_start, window_end, elevation_m, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
-    ).bind(key, rec.lat, rec.lng, rec.ghiAnnualKwhM2, rec.windMeanMs, rec.days,
-      rec.windowStart, rec.windowEnd, rec.elevationM, new Date().toISOString()).run();
-  } catch (_) { /* cache failure never blocks the answer */ }
+    ).bind(
+      gridKey, rec.lat, rec.lng, rec.ghiAnnualKwhM2, rec.windMeanMs, rec.days,
+      rec.windowStart, rec.windowEnd, rec.elevationM, new Date().toISOString()
+    ).run();
+  } catch (_) { /* see geoCachePut */ }
 }
 
-/* Forward geocode. Google when GOOGLE_GEOCODING_API_KEY is set (same key the
-   Excel SETTINGS sheet holds), else fast Open-Meteo place ladder followed by
-   targeted Nominatim street-level fallback. */
 export async function resolveLocation(env, db, query) {
-  const q = normalizeQuery(query);
-  if (!q || q.length < 3 || q.length > 200) {
-    const e = new Error('Provide a location text between 3 and 200 characters.');
+  let q = normalizeQuery(query);
+  if (!q || q.length < 3 || q.length > 600) {
+    const e = new Error('Enter a location name, address, PIN code, or coordinates (3–600 characters).');
     e.code = 'BAD_QUERY';
     throw e;
   }
+
+  /* 1. Direct coordinates, DMS pins, or Google Maps URLs with coordinates skip geocoding completely. */
+  const directCoords = parseCoordinates(q);
+  if (directCoords) {
+    const displayName = 'Coordinates ' + directCoords.lat.toFixed(4) + ', ' + directCoords.lng.toFixed(4);
+    return { lat: directCoords.lat, lng: directCoords.lng, displayName, source: 'Coordinates', cached: false, matchedQuery: q };
+  }
+
+  /* 2. Expand official WhatsApp/Google Maps short links (strictly host-allowlisted). */
+  if (/^https:\/\/(?:maps\.app\.goo\.gl|goo\.gl\/maps)\//i.test(q)) {
+    const expanded = await expandGoogleShortMapsUrl(q);
+    if (expanded) {
+      const expandedCoords = parseCoordinates(expanded);
+      if (expandedCoords) {
+        const displayName = 'Coordinates ' + expandedCoords.lat.toFixed(4) + ', ' + expandedCoords.lng.toFixed(4);
+        return { lat: expandedCoords.lat, lng: expandedCoords.lng, displayName, source: 'Google Maps Link', cached: false, matchedQuery: q };
+      }
+      const placeFromShort = extractPlaceFromMapsUrl(expanded);
+      if (placeFromShort) q = placeFromShort;
+    }
+    if (/^https?:\/\//i.test(q)) {
+      const e = new Error('Short Google Maps link could not be expanded automatically — paste the address, PIN code, or coordinates (e.g. 18.5204, 73.8567).');
+      e.code = 'BAD_QUERY';
+      throw e;
+    }
+  } else if (/^https?:\/\//i.test(q)) {
+    const placeText = extractPlaceFromMapsUrl(q);
+    if (placeText && placeText.length >= 3) {
+      q = placeText;
+    } else {
+      const e = new Error('URL does not contain map coordinates — paste the site address, PIN code, or coordinates (e.g. 18.5204, 73.8567).');
+      e.code = 'BAD_QUERY';
+      throw e;
+    }
+  }
+
   const key = geoKey(q);
   const allowForeign = foreignAllowed(q);
-
-  /* Coordinates pasted straight from Google Maps skip geocoding entirely. */
-  const coords = parseCoordinates(q);
-  if (coords) {
-    const displayName = 'Coordinates ' + coords.lat.toFixed(4) + ', ' + coords.lng.toFixed(4);
-    return { lat: coords.lat, lng: coords.lng, displayName, source: 'Coordinates', cached: false, matchedQuery: q };
-  }
+  const hints = extractContextHints(q);
 
   const cached = await geoCacheGet(db, key);
   if (cached && cacheFresh(cached, GEO_TTL_MS)) {
@@ -271,10 +647,13 @@ export async function resolveLocation(env, db, query) {
     }
   }
 
+  /* 3. Google Geocoding API (when GOOGLE_GEOCODING_API_KEY is configured). */
   const gKey = String((env && env.GOOGLE_GEOCODING_API_KEY) || '').trim();
   if (gKey) {
     try {
       const googleCandidates = [q];
+      const cleanedTail = nominatimLadder(q, allowForeign)[0];
+      if (cleanedTail && cleanedTail.toLowerCase() !== q.toLowerCase()) googleCandidates.push(cleanedTail);
       if (!allowForeign && !/maharashtra|maharastra|india/i.test(q)) {
         googleCandidates.push(q + ', Maharashtra, India');
       }
@@ -293,18 +672,14 @@ export async function resolveLocation(env, db, query) {
     }
   }
 
-  /* Two-stage ladder:
-     1. Open-Meteo across all candidates first (fast, unthrottled, excels at
-        Indian villages/towns/talukas/districts).
-     2. Nominatim only if Open-Meteo found nothing, on up to 3 targeted street/
-        locality forms so a single search never stalls for 9+ seconds. */
-  const attempts = queryLadder(q);
   let anyProviderResponded = false;
   let lastUpstreamErr = null;
 
-  for (const candidate of attempts) {
+  /* 4. Phase 1: Open-Meteo across clean geographic tokens (fast, unthrottled, context-scored). */
+  const omCandidates = openMeteoLadder(q);
+  for (const candidate of omCandidates) {
     try {
-      const om = await geocodeOpenMeteo(candidate);
+      const om = await geocodeOpenMeteo(candidate, hints, allowForeign);
       anyProviderResponded = true;
       if (om && (allowForeign || isIndian(om))) {
         await geoCachePut(db, key, om.lat, om.lng, om.displayName, om.source);
@@ -315,8 +690,22 @@ export async function resolveLocation(env, db, query) {
     }
   }
 
-  const nomAttempts = nominatimLadder(q, allowForeign);
-  for (const candidate of nomAttempts) {
+  /* 5. Phase 2: Nominatim street/colony-level search + structured 6-digit Indian PIN search. */
+  if (!allowForeign && hints.pin) {
+    try {
+      const pinHit = await geocodeNominatimPostal(hints.pin);
+      anyProviderResponded = true;
+      if (pinHit && isIndian(pinHit)) {
+        await geoCachePut(db, key, pinHit.lat, pinHit.lng, pinHit.displayName, pinHit.source);
+        return { ...pinHit, cached: false, matchedQuery: hints.pin };
+      }
+    } catch (err) {
+      lastUpstreamErr = err;
+    }
+  }
+
+  const nomCandidates = nominatimLadder(q, allowForeign);
+  for (const candidate of nomCandidates) {
     try {
       const nom = await geocodeNominatim(candidate, allowForeign);
       anyProviderResponded = true;
@@ -329,11 +718,19 @@ export async function resolveLocation(env, db, query) {
     }
   }
 
+  /* 6. Phase 3: Rural 6-digit Indian PIN code fallback via India Post -> Taluka/District. */
+  if (!allowForeign && hints.pin) {
+    const postHit = await resolveViaIndiaPostPin(hints.pin, hints);
+    if (postHit) {
+      await geoCachePut(db, key, postHit.lat, postHit.lng, postHit.displayName, postHit.source);
+      return { ...postHit, cached: false, matchedQuery: hints.pin };
+    }
+  }
+
   /* Only report 502 outage when EVERY provider request failed; if at least one
      geocoder answered 200 with no Indian match, report honest 404 NOT_FOUND. */
   if (!anyProviderResponded && lastUpstreamErr) throw lastUpstreamErr;
-  const e = new Error('No coordinates found for "' + q + '". Tried ' + attempts.length +
-    ' forms of the address. Type a nearby town, or paste the latitude and longitude (18.52, 73.85).');
+  const e = new Error('No coordinates found for "' + q + '". Add the town/city or 6-digit PIN code, or paste coordinates (e.g. 18.52, 73.85).');
   e.code = 'NOT_FOUND';
   throw e;
 }
