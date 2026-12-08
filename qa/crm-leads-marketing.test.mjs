@@ -389,8 +389,11 @@ test('Playwright Chromium E2E: AtMyTip-style CRM, Kanban, Campaigns, Channels & 
     assert.ok(await page.locator('#settingsConnections [data-service="outlook"]').count() === 1, 'Outlook card present in Settings -> Connections');
     assert.ok(await page.locator('#settingsConnections [data-service="gmail"]').count() === 1, 'Gmail free parser card present in Settings -> Connections');
     await page.fill('#scProviderForm input[name="pageAccessToken"]', 'EAAG_live_meta_token_998877');
-    await page.click('#scProviderForm button[type="submit"]');
-    await page.waitForFunction(() => document.querySelector('#settingsConnections [data-service="facebook"]')?.textContent.includes('Meta Graph API Connected'));
+    await Promise.all([
+      page.waitForResponse((r) => r.url().includes('/api/crm/connections') && r.request().method() === 'PUT' && r.ok()),
+      page.click('#scProviderForm button[type="submit"]')
+    ]);
+    await page.waitForFunction(() => !document.querySelector('#connectionDetails')?.open && document.querySelector('#settingsConnections [data-service="facebook"]')?.textContent.includes('Meta Graph API Connected'));
 
     /* Submit public /enquiry calculator lead & verify 10-digit deduplication */
     const pubEnqRes = await fetch(origin + '/api/crm/public-enquiry', {
@@ -407,26 +410,38 @@ test('Playwright Chromium E2E: AtMyTip-style CRM, Kanban, Campaigns, Channels & 
     assert.equal(pubDupRes.duplicate === true && pubDupRes.merged === true, true, '10-digit mobile deduplication merged repeat enquiry');
 
     /* Open Branded KTM Reports Hub (#navReports) & save branded HTML report to Drive archive */
-    await page.click('#navReports');
-    await page.waitForSelector('#panel-exec-reports.on #execReportPrintSheet .ktm-rpt-logo');
-    const logoVisible = await page.evaluate(() => {
-      const img = document.querySelector('#execReportPrintSheet .ktm-rpt-logo');
+    await Promise.all([
+      page.waitForResponse((r) => r.url().includes('/api/reports/drive') && r.request().method() === 'GET' && r.ok()),
+      page.click('#navReports')
+    ]);
+    await page.waitForFunction(() => {
+      const img = document.querySelector('#panel-exec-reports.on #execReportPrintSheet .ktm-rpt-logo');
       return !!(img && img.complete && img.naturalWidth > 50);
     });
-    assert.equal(logoVisible, true, 'Official KTM Energy Experts logo rendered in Reports Hub masthead');
-    await page.click('[data-rpt-action="save-drive"]');
+    await Promise.all([
+      page.waitForResponse((r) => r.url().includes('/api/reports/drive/save') && r.request().method() === 'POST' && r.ok()),
+      page.click('[data-rpt-action="save-drive"]')
+    ]);
     await page.waitForFunction(() => document.querySelector('#execReportsRoot')?.textContent.includes('Open in Drive'));
     await page.screenshot({ path: path.join(shotDir, 'ktm-reports-hub.png'), fullPage: false });
 
     /* Return to Sales & CRM -> Customer 360° -> save Rooftop Site Survey -> Convert lead to Solar Quotation */
-    await page.click('#navSales');
-    await page.waitForSelector('#panel-sales.on #crmOsRoot');
+    await Promise.all([
+      page.waitForResponse((r) => r.url().includes('/api/crm/bootstrap') && r.ok()),
+      page.click('#navSales')
+    ]);
+    await page.waitForFunction(() => document.querySelector('#panel-sales.on [data-crm-tab="leads"] .crm-nav-badge')?.textContent === '2');
     await page.click('[data-crm-tab="leads"]');
+    await page.waitForSelector('.crm-lead-card .crm-lead-name');
     await page.locator('.crm-lead-card .crm-lead-name').first().click();
     await page.waitForSelector('#crm360Dialog[open] #crm360SurveyForm', { timeout: 8000 });
     await page.fill('#svArea', '480');
     await page.fill('#svSanctioned', '6');
-    await page.click('#crm360SurveyForm button[type="submit"]');
+    await Promise.all([
+      page.waitForResponse((r) => r.url().includes('/api/crm/leads/') && r.request().method() === 'PUT' && r.ok()),
+      page.click('#crm360SurveyForm button[type="submit"]')
+    ]);
+    await page.waitForFunction(() => document.querySelector('#crm360Dialog')?.textContent.includes('Saved rooftop survey specs'));
     await page.screenshot({ path: path.join(shotDir, 'crm-360.png'), fullPage: false });
 
     await page.click('#crm360Dialog [data-crm-convert]');

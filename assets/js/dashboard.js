@@ -13672,11 +13672,12 @@
     }
     try {
       const [crmRes, amcRes, finRes, driveRes, portalRes] = await Promise.all([
-        (!crmState.loaded || force) && api.crmBootstrap ? api.crmBootstrap().catch(() => null) : Promise.resolve(null),
+        api.crmBootstrap ? api.crmBootstrap().catch(() => null) : Promise.resolve(null),
         api.listAmc ? api.listAmc().catch(() => null) : Promise.resolve(null),
         api.financeBootstrap ? api.financeBootstrap().catch(() => null) : Promise.resolve(null),
         api.getReportsDrive ? api.getReportsDrive().catch(() => null) : Promise.resolve(null),
-        api.getWorkspacePortalAnalytics ? api.getWorkspacePortalAnalytics(30).catch(() => null) : Promise.resolve(null)
+        api.getWorkspacePortalAnalytics ? api.getWorkspacePortalAnalytics(30).catch(() => null) : Promise.resolve(null),
+        ensureKtmReportLogoDataUri().catch(() => '')
       ]);
       if (crmRes && Array.isArray(crmRes.leads)) {
         crmState.leads = crmRes.leads;
@@ -13697,7 +13698,6 @@
       }
       if (portalRes) execReportsState.portalRollup = portalRes;
       execReportsState.loaded = true;
-      ensureKtmReportLogoDataUri().catch(() => {});
     } catch (_) {}
     renderExecReportsWorkspace();
   }

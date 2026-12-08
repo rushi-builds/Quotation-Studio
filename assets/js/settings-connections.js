@@ -105,7 +105,7 @@
 
   async function openProvider(idOrProvider) {
     window.QSDash?.showSettings('connections', true);
-    await refresh();
+    await refresh().catch(() => {});
     const hit = services.find((s) => s.id === idOrProvider || s.provider === idOrProvider);
     if (hit) showDetails(hit.id, null);
   }
@@ -210,7 +210,8 @@
   }
 
   async function refresh() {
-    if (!window.PlatformAPI?.crmGetConnections || !window.PlatformAPI?.getSessionToken?.()) return;
+    if (!window.PlatformAPI?.crmGetConnections) return;
+    if (!window.QSDash?.user?.() && !window.PlatformAPI?.hasStoredSession?.()) return;
     const canReports = !window.QSDash?.hasGate || window.QSDash.hasGate('panel:reports');
     try {
       const [res, repRes] = await Promise.all([
