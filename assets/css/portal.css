@@ -260,12 +260,396 @@ body.portal-mode .share-topbar {
 #portalMain.feedback-first .share-topbar,
 #portalMain.feedback-first .share-banner,
 #portalMain.feedback-first #savingsExplorer,
-#portalMain.feedback-first #sharePages{display:none!important;}
+#portalMain.feedback-first #sharePages,
+#portalMain.feedback-first #portalPrivacy{display:none!important;}
 #portalMain.feedback-first{padding-top:26px;}
-.feedback-full-pill{display:block;margin:0 auto 18px;padding:10px 22px;border:1px solid #d8dee8;border-radius:26px;background:#ffffffd9;font:500 12px/1.4 Inter,sans-serif;color:#263b56;letter-spacing:.4px;cursor:pointer;box-shadow:0 3px 12px #57402f0a;transition:border-color .2s ease,color .2s ease;}
-.feedback-full-pill:hover{border-color:#ef7f15;color:#ef7f15;}
+.feedback-full-pill{display:inline-flex;align-items:center;justify-content:center;gap:8px;margin:0 auto 20px;padding:11px 24px;border:1.5px solid #e6cdb5;border-radius:999px;background:linear-gradient(180deg,#ffffff,#fff8f1);font:600 12.5px/1.4 Inter,sans-serif;color:#172b45;letter-spacing:.2px;cursor:pointer;box-shadow:0 6px 18px rgba(23,43,69,.08);transition:border-color .2s ease,color .2s ease,transform .15s ease,box-shadow .2s ease;}
+.feedback-full-pill:hover{border-color:#ef7f15;color:#d96c06;transform:translateY(-1px);box-shadow:0 8px 22px rgba(239,127,21,.16);}
 .feedback-full-pill:focus-visible{outline:2px solid #ef7f15;outline-offset:3px;}
 @media(prefers-reduced-motion:reduce){.feedback-full-pill{transition:none;}}
+
+/* ---------- Executive Customer Portal Chrome (portal-mode) ---------- */
+.portal-sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0;}
+
+body.portal-mode .share-panel{
+  max-width:1040px;
+  margin:0 auto;
+  padding:14px 18px 56px;
+}
+
+body.portal-mode .share-topbar{
+  position:sticky;
+  top:10px;
+  z-index:40;
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:16px;
+  min-height:60px;
+  padding:10px 18px;
+  margin:0 auto 14px;
+  border-radius:14px;
+  background:rgba(255,255,255,.95);
+  backdrop-filter:blur(14px);
+  -webkit-backdrop-filter:blur(14px);
+  border:1px solid rgba(16,37,62,.1);
+  box-shadow:0 10px 28px rgba(16,37,62,.08);
+}
+
+body.portal-mode .share-topbar .st-left{
+  display:flex;
+  align-items:center;
+  gap:12px;
+  min-width:0;
+  flex:1 1 auto;
+}
+
+body.portal-mode .share-topbar .st-left img{
+  height:38px;
+  width:auto;
+  max-width:124px;
+  object-fit:contain;
+  flex:0 0 auto;
+}
+
+body.portal-mode .share-topbar .st-meta{
+  min-width:0;
+}
+
+body.portal-mode .share-topbar .st-title{
+  font-size:14.5px;
+  font-weight:800;
+  line-height:1.2;
+  color:#10253E;
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+}
+
+body.portal-mode .share-topbar .st-sub{
+  margin-top:2px;
+  font-size:11.5px;
+  font-weight:500;
+  line-height:1.25;
+  color:#5B6777;
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+}
+
+body.portal-mode .share-topbar .st-actions{
+  display:flex;
+  align-items:center;
+  justify-content:flex-end;
+  flex-wrap:nowrap;
+  gap:8px;
+  flex:0 0 auto;
+}
+
+body.portal-mode .share-topbar .st-status{
+  display:inline-flex;
+  align-items:center;
+  gap:6px;
+  height:32px;
+  padding:0 11px;
+  border-radius:999px;
+  background:#F0FAF4;
+  border:1px solid #C6EAD4;
+  color:#166534;
+  font:600 10.5px/1 Inter,sans-serif;
+  letter-spacing:.02em;
+  text-transform:none;
+  white-space:nowrap;
+}
+body.portal-mode .share-topbar .st-status::before{
+  content:'';
+  width:6px;
+  height:6px;
+  border-radius:50%;
+  background:#16A34A;
+  flex:0 0 auto;
+}
+body.portal-mode .share-topbar .st-status.is-busy{
+  background:#FFF7ED;
+  border-color:#FED7AA;
+  color:#C2410C;
+}
+body.portal-mode .share-topbar .st-status.is-busy::before{
+  background:#EA580C;
+}
+body.portal-mode .share-topbar .st-status.is-error{
+  background:#FEF2F2;
+  border-color:#FECACA;
+  color:#B91C1C;
+}
+body.portal-mode .share-topbar .st-status.is-error::before{
+  background:#DC2626;
+}
+
+body.portal-mode .share-topbar .pdf-format-label{
+  display:inline-flex;
+  align-items:center;
+  margin:0;
+  max-width:none;
+}
+
+body.portal-mode .share-topbar .pdf-format{
+  appearance:none;
+  -webkit-appearance:none;
+  height:38px;
+  min-width:252px;
+  max-width:280px;
+  padding:0 32px 0 12px;
+  border:1px solid #CFD8E3;
+  border-radius:10px;
+  background:#F8FAFC url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23334155' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 10px center;
+  color:#10253E;
+  font:600 12px/1 Inter,sans-serif;
+  cursor:pointer;
+  transition:border-color .15s ease,background-color .15s ease;
+}
+body.portal-mode .share-topbar .pdf-format:hover{
+  border-color:#94A3B8;
+  background-color:#fff;
+}
+body.portal-mode .share-topbar .pdf-format:focus-visible{
+  outline:2px solid #F2811D;
+  outline-offset:2px;
+}
+
+body.portal-mode #sharePrint{
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  gap:7px;
+  height:38px;
+  padding:0 16px;
+  border:1px solid #DC6B0B;
+  border-radius:10px;
+  background:linear-gradient(135deg,#F58820,#E06B08);
+  box-shadow:0 4px 12px rgba(224,107,8,.24);
+  color:#fff;
+  font:700 12.5px/1 Inter,sans-serif;
+  white-space:nowrap;
+  cursor:pointer;
+  transition:transform .12s ease,box-shadow .15s ease,filter .15s ease;
+}
+body.portal-mode #sharePrint:hover:not(:disabled){
+  filter:brightness(1.04);
+  transform:translateY(-1px);
+  box-shadow:0 6px 16px rgba(224,107,8,.3);
+}
+body.portal-mode #sharePrint:disabled{
+  opacity:.72;
+  cursor:wait;
+  transform:none;
+}
+body.portal-mode .portal-btn-ico{
+  width:15px;
+  height:15px;
+  flex:0 0 auto;
+}
+
+body.portal-mode #requestJump{
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  height:38px;
+  padding:0 14px;
+  border:1px solid #D6DEE8;
+  border-radius:10px;
+  background:#fff;
+  color:#1E293B;
+  font:600 12px/1 Inter,sans-serif;
+  white-space:nowrap;
+  cursor:pointer;
+  transition:border-color .15s ease,color .15s ease,background .15s ease;
+}
+body.portal-mode #requestJump:hover:not(:disabled){
+  border-color:#F2811D;
+  color:#C25900;
+  background:#FFF9F3;
+}
+
+/* Align banner, audio briefing, A4 sheets, scenario explorer, feedback & footer to exact 794px column */
+body.portal-mode .share-banner,
+body.portal-mode #savingsExplorer,
+body.portal-mode #shareAcceptWrap,
+body.portal-mode .portal-privacy,
+body.portal-mode #sharePages .proposal-briefing{
+  width:100%;
+  max-width:calc(var(--page-w, 794px) * var(--page-scale, 1));
+  margin-left:auto;
+  margin-right:auto;
+}
+
+body.portal-mode #sharePages .page-wrap{
+  margin-left:auto;
+  margin-right:auto;
+}
+
+body.portal-mode .share-banner{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:16px;
+  padding:15px 22px;
+  margin-bottom:12px;
+  border-radius:14px;
+}
+
+body.portal-mode .share-banner .sb-main{
+  min-width:0;
+}
+body.portal-mode .share-banner .sb-eyebrow{
+  font-size:10px;
+  letter-spacing:1.6px;
+  margin-bottom:3px;
+}
+body.portal-mode .share-banner .sb-name{
+  font-size:20px;
+  line-height:1.22;
+}
+body.portal-mode .share-banner .sb-cap{
+  font-size:12.5px;
+  margin-top:3px;
+}
+
+body.portal-mode .share-banner .sb-quick{
+  display:flex;
+  align-items:center;
+  gap:8px;
+  flex-wrap:wrap;
+  justify-content:flex-end;
+  flex:0 0 auto;
+}
+
+body.portal-mode .sb-chip{
+  display:inline-flex;
+  align-items:center;
+  gap:5px;
+  height:32px;
+  padding:0 12px;
+  border-radius:999px;
+  border:1px solid rgba(255,255,255,.22);
+  background:rgba(255,255,255,.1);
+  color:#F8FAFC;
+  font:600 11.5px/1 Inter,sans-serif;
+  text-decoration:none;
+  white-space:nowrap;
+  cursor:pointer;
+  transition:background .15s ease,border-color .15s ease;
+}
+body.portal-mode .sb-chip:hover{
+  background:rgba(255,255,255,.18);
+  border-color:rgba(255,255,255,.38);
+}
+body.portal-mode .sb-chip-wa{
+  background:rgba(34,197,94,.18);
+  border-color:rgba(74,222,128,.42);
+  color:#DCFCE7;
+}
+body.portal-mode .sb-chip-wa:hover{
+  background:rgba(34,197,94,.28);
+}
+
+body.portal-mode #savingsExplorer{
+  margin-top:22px;
+  margin-bottom:20px;
+}
+
+body.portal-mode .portal-privacy{
+  margin:18px auto 0;
+  padding:10px 14px;
+  background:transparent;
+  border:0;
+  border-top:1px solid rgba(16,37,62,.08);
+  border-radius:0;
+  text-align:center;
+  font-size:11.5px;
+  color:#64748B;
+}
+
+/* Tablet & smaller laptops */
+@media (max-width:960px){
+  body.portal-mode .share-topbar{
+    flex-wrap:wrap;
+    gap:10px;
+    padding:10px 14px;
+  }
+  body.portal-mode .share-topbar .st-actions{
+    width:100%;
+    justify-content:space-between;
+    flex-wrap:wrap;
+  }
+  body.portal-mode .share-topbar .pdf-format-label{
+    flex:1 1 220px;
+  }
+  body.portal-mode .share-topbar .pdf-format{
+    width:100%;
+    min-width:0;
+    max-width:none;
+  }
+}
+
+/* Mobile phones: clean 2-row card, non-sticky so 100% of phone screen stays free for pages */
+@media (max-width:640px){
+  body.portal-mode .share-panel{
+    padding:10px 10px 42px;
+  }
+  body.portal-mode .share-topbar{
+    position:relative;
+    top:auto;
+    padding:12px;
+    border-radius:12px;
+    gap:10px;
+  }
+  body.portal-mode .share-topbar .st-left img{
+    height:32px;
+  }
+  body.portal-mode .share-topbar .st-title{
+    font-size:13.5px;
+  }
+  body.portal-mode .share-topbar .st-sub{
+    font-size:11px;
+  }
+  body.portal-mode .share-topbar .st-status{
+    display:none;
+  }
+  body.portal-mode .share-topbar .st-status.is-busy,
+  body.portal-mode .share-topbar .st-status.is-error{
+    display:inline-flex;
+    width:100%;
+    justify-content:center;
+    order:-1;
+  }
+  body.portal-mode .share-topbar .st-actions{
+    display:grid;
+    grid-template-columns:minmax(0,1fr) auto;
+    gap:8px;
+    width:100%;
+  }
+  body.portal-mode .share-topbar .pdf-format-label{
+    grid-column:1 / -1;
+  }
+  body.portal-mode #sharePrint{
+    justify-content:center;
+    width:100%;
+  }
+  body.portal-mode .share-banner{
+    flex-direction:column;
+    align-items:flex-start;
+    padding:14px 16px;
+    gap:10px;
+  }
+  body.portal-mode .share-banner .sb-name{
+    font-size:18px;
+  }
+  body.portal-mode .share-banner .sb-quick{
+    width:100%;
+    justify-content:flex-start;
+  }
+}
 
 /* ---------- Feedback source selector (how the feedback reached us) ---------- */
 .feedback-source{margin:20px 0 0 42px;}

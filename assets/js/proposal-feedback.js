@@ -152,7 +152,7 @@
       setTimeout(() => ($('feedbackSuccess').hidden ? ratingInputs[0] : $('feedbackSuccess')).focus({ preventScroll: true }), 150);
     }
     const jumpButton = $('requestJump');
-    if (jumpButton) { jumpButton.disabled = false; jumpButton.addEventListener('click', () => { location.hash = 'proposalFeedback'; jump(); }); }
+    if (jumpButton) { jumpButton.disabled = false; jumpButton.addEventListener('click', () => { jump(); }); }
     const onHash = () => { if (['#proposalFeedback','#shareAcceptWrap'].includes(location.hash)) jump(); };
     window.addEventListener('hashchange', onHash); requestAnimationFrame(onHash);
     const ref = snapshot?.ref || snapshot?.form?.propRef || '';
@@ -167,12 +167,13 @@
       const pill = document.createElement('button');
       pill.type = 'button';
       pill.className = 'feedback-full-pill';
-      pill.textContent = 'View full proposal';
+      pill.textContent = '← View full proposal & Download PDF';
       host.prepend(pill);
       pill.addEventListener('click', () => {
         portalMain.classList.remove('feedback-first');
         pill.remove();
         try { history.replaceState(null, '', location.pathname + location.search); } catch (_) {}
+        window.dispatchEvent(new Event('resize'));
         window.scrollTo({ top: 0, behavior: 'smooth' });
       });
     }
