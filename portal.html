@@ -18,7 +18,7 @@
 <link rel="stylesheet" href="assets/css/proposal-values.css?v=four-icons-corner11">
 <link rel="stylesheet" href="assets/css/proposal-polish.css?v=solution-footer2">
 <link rel="stylesheet" href="assets/css/proposal-v2.css?v=pv2-7">
-  <link rel="stylesheet" href="assets/css/portal.css?v=portal-polish2" />
+  <link rel="stylesheet" href="assets/css/portal.css?v=portal-polish3" />
 </head>
 <body class="share-mode portal-mode">
   <div id="portalGate" class="portal-gate">
@@ -41,7 +41,7 @@
       <div class="st-actions">
         <span class="st-status" id="shareStatus"></span>
         <label class="pdf-format-label" for="pdfFormat"><span class="portal-sr-only">PDF format</span>
-          <select id="pdfFormat" class="pdf-format" aria-label="PDF format">
+          <select id="pdfFormat" class="pdf-format" aria-label="Proposal view and PDF format">
             <option value="full">Detailed Proposal - all applicable pages</option>
             <option value="power">Power Proposal - 9-page report</option>
           </select>
@@ -52,25 +52,73 @@
         </button>
         <button type="button" id="requestJump" class="request-jump" disabled>Feedback</button>
       </div>
+      <div class="portal-read-track screen-only" aria-hidden="true"><div class="portal-read-bar" id="portalReadBar"></div></div>
     </div>
 
     <div class="share-banner">
-      <div class="sb-main">
-        <div class="sb-eyebrow">PREPARED EXCLUSIVELY FOR</div>
-        <div class="sb-name" id="shareCustomer">—</div>
-        <div class="sb-cap" id="shareCapacity"></div>
+      <div class="sb-top">
+        <div class="sb-main">
+          <div class="sb-eyebrow">PREPARED EXCLUSIVELY FOR</div>
+          <div class="sb-name" id="shareCustomer">—</div>
+          <div class="sb-cap" id="shareCapacity"></div>
+        </div>
+        <div class="sb-quick screen-only">
+          <button type="button" class="sb-chip" id="portalCopyLink" title="Copy proposal link">Copy Link</button>
+          <button type="button" class="sb-chip" id="portalJumpExplorer" hidden>Tariff Calculator</button>
+          <a class="sb-chip sb-chip-wa" id="portalWaBtn" href="#" target="_blank" rel="noopener noreferrer" hidden>WhatsApp Team ↗</a>
+        </div>
       </div>
-      <div class="sb-quick screen-only">
-        <button type="button" class="sb-chip" id="portalJumpExplorer" hidden>Tariff Calculator ↓</button>
-        <a class="sb-chip sb-chip-wa" id="portalWaBtn" href="#" target="_blank" rel="noopener noreferrer" hidden>WhatsApp Team ↗</a>
+      <div class="sb-kpi-strip screen-only" id="portalKpiRow" hidden>
+        <div class="sb-kpis">
+          <div class="sb-kpi"><span class="sb-kpi-lbl">System Size</span><strong id="portalKpiCap">—</strong></div>
+          <div class="sb-kpi"><span class="sb-kpi-lbl">Est. Year-1 Output</span><strong id="portalKpiGen">—</strong></div>
+          <div class="sb-kpi"><span class="sb-kpi-lbl" id="portalKpiInvLbl">Net Investment</span><strong id="portalKpiInv">—</strong></div>
+          <div class="sb-kpi"><span class="sb-kpi-lbl">Est. Payback</span><strong id="portalKpiPayback">—</strong></div>
+        </div>
+        <div class="sb-view-toggle" role="group" aria-label="Proposal view mode">
+          <button type="button" class="sb-view-btn is-active" data-portal-view="full" id="portalViewFull">Detailed</button>
+          <button type="button" class="sb-view-btn" data-portal-view="power" id="portalViewPower">Short (9p)</button>
+        </div>
       </div>
     </div>
 
     <div id="sharePages"></div>
+    <div id="portalPowerPages" class="portal-power-pages" hidden></div>
 
-    <section id="savingsExplorer" class="savings-explorer screen-only" hidden aria-labelledby="scenarioTitle"></section>
+    <section class="portal-end-dock screen-only" id="portalEndDock" aria-label="Proposal tools and next steps">
+      <div class="ped-copy">
+        <div class="ped-eyebrow">EXPLORE &amp; NEXT STEPS</div>
+        <h3 class="ped-title">Interactive tools &amp; team connect</h3>
+        <p class="ped-sub">Test electricity tariff scenarios, share private feedback with our engineers, or download your PDF copy.</p>
+      </div>
+      <div class="ped-actions">
+        <button type="button" class="ped-btn ped-btn-secondary" id="portalBtnTariff" aria-expanded="false" hidden>
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 15.5h14M5.5 13V9.5m4.5 3.5V5.5m4.5 7.5V7.5"/></svg>
+          <span id="portalBtnTariffLabel">Tariff Calculator</span>
+        </button>
+        <button type="button" class="ped-btn ped-btn-secondary" id="portalBtnFeedback" aria-expanded="false" hidden>
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4.5h12a1.5 1.5 0 0 1 1.5 1.5v7a1.5 1.5 0 0 1-1.5 1.5H8l-4 3v-3H4A1.5 1.5 0 0 1 2.5 13V6A1.5 1.5 0 0 1 4 4.5Z"/></svg>
+          <span id="portalBtnFeedbackLabel">Share Feedback</span>
+        </button>
+        <button type="button" class="ped-btn ped-btn-primary" id="portalBtnDownload">
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3v9.5m0 0 3.5-3.5M10 12.5 6.5 9"/><path d="M4 15.5h12"/></svg>
+          <span>Download PDF</span>
+        </button>
+      </div>
+    </section>
+
+    <div class="portal-drawer screen-only" id="portalTariffDrawer" hidden>
+      <div class="portal-drawer-bar">
+        <span>Interactive Tariff &amp; Savings Explorer</span>
+        <button type="button" class="portal-drawer-close" id="portalCloseTariff">✕ Hide Calculator</button>
+      </div>
+      <section id="savingsExplorer" class="savings-explorer screen-only" hidden aria-labelledby="scenarioTitle"></section>
+    </div>
 
     <div class="share-accept-card" id="shareAcceptWrap" style="display:none;">
+      <div class="portal-feedback-collapse-bar screen-only" id="portalFeedbackBar" hidden>
+        <button type="button" class="portal-drawer-close" id="portalCloseFeedback">✕ Hide Feedback Form</button>
+      </div>
       <section class="proposal-feedback" id="proposalFeedback" aria-labelledby="feedbackHeading">
         <div class="feedback-heading">
           <div><div class="sac-badge">YOUR VOICE · OUR NEXT STEP</div>
@@ -143,6 +191,11 @@
     <div class="portal-privacy" id="portalPrivacy" hidden>
       Secure customer link · Opening this proposal may be noted so your KTM solar engineer can assist you. Your feedback is shared privately with our team and no payment details are collected here.
     </div>
+
+    <nav class="portal-page-nav screen-only" id="portalPageNav" aria-label="Quick page navigation" hidden>
+      <select id="portalPageSelect" class="portal-page-select" aria-label="Jump to page"></select>
+      <button type="button" class="portal-top-btn" id="portalBackTop" title="Back to top" aria-label="Back to top">↑</button>
+    </nav>
   </main>
 
   <!-- Customer portal loads render stack only — never control-panel, editor, or staff APIs with cookies. -->
@@ -168,10 +221,10 @@
   <script src="assets/js/salutation.js"></script>
   <script src="assets/js/briefing.js"></script>
   <script src="assets/js/export.js?v=vivid-pdf4"></script>
-  <script src="assets/js/proposal-feedback.js?v=portal-polish2"></script>
+  <script src="assets/js/proposal-feedback.js?v=portal-polish3"></script>
 
   <script src="assets/js/proposal-values.js?v=sol16"></script>
 <script src="assets/js/proposal-v2.js?v=pv2-7"></script>
-  <script src="assets/js/portal.js?v=portal-polish2"></script>
+  <script src="assets/js/portal.js?v=portal-polish3"></script>
 </body>
 </html>

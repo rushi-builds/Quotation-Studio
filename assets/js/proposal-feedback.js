@@ -148,6 +148,7 @@
       } finally { clearTimeout(timer); pending = false; }
     });
     function jump() {
+      if (typeof root.__qsOpenFeedbackDrawer === 'function') root.__qsOpenFeedbackDrawer();
       host.scrollIntoView({ behavior: 'smooth', block: 'start' });
       setTimeout(() => ($('feedbackSuccess').hidden ? ratingInputs[0] : $('feedbackSuccess')).focus({ preventScroll: true }), 150);
     }
