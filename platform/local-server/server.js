@@ -3628,9 +3628,57 @@ function storedRoleWord(u) {
   if (r === 'viewer') return 'viewer';
   return 'sales';
 }
+function normalizeIsoStamp(raw) {
+  if (!raw) return null;
+  let s = String(raw).trim();
+  if (!s) return null;
+  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(s)) {
+    s = s.replace(' ', 'T') + 'Z';
+  }
+  const ms = Date.parse(s);
+  if (!Number.isFinite(ms)) return null;
+  return new Date(ms).toISOString();
+}
+function resolveMemberSignInTimes(u, lastLogin) {
+  if (!u) return { firstSignIn: null, lastLogin: null, createdAt: null };
+  const createdIso = normalizeIsoStamp(u.created_at);
+  const lastCandidates = [
+    u.last_seen,
+    u.last_login_at,
+    u.last_session_seen,
+    u.last_login,
+    lastLogin
+  ].map(normalizeIsoStamp).filter(Boolean);
+  let latestMs = 0;
+  let latestIso = null;
+  for (const iso of lastCandidates) {
+    const ms = Date.parse(iso);
+    if (ms > latestMs) { latestMs = ms; latestIso = iso; }
+  }
+  const firstCandidates = [
+    u.first_login_at,
+    u.first_session_at
+  ].map(normalizeIsoStamp).filter(Boolean);
+  let earliestMs = Infinity;
+  let earliestIso = null;
+  for (const iso of firstCandidates) {
+    const ms = Date.parse(iso);
+    if (ms < earliestMs) { earliestMs = ms; earliestIso = iso; }
+  }
+  if (!earliestIso && latestIso) {
+    if (createdIso && Date.parse(createdIso) <= latestMs) earliestIso = createdIso;
+    else earliestIso = latestIso;
+  }
+  return {
+    firstSignIn: earliestIso,
+    lastLogin: latestIso,
+    createdAt: createdIso || (u.created_at || null)
+  };
+}
 function memberPayload(u, lastLogin, opts) {
   const stored = storedRoleWord(u);
-  const login = lastLogin || u.created_at || null;
+  const signInTimes = resolveMemberSignInTimes(u, lastLogin);
+  const login = signInTimes.lastLogin;
   const o = opts || {};
   const resolved = resolveArsPermissions(u, o.arsRules || null);
   const isBoss = roleRank(stored) >= roleRank('owner') || isAdminEmail(u);
@@ -3665,8 +3713,9 @@ function memberPayload(u, lastLogin, opts) {
     inheritedCapabilities: resolved.inherited,
     capabilitySources: resolved.sources,
     ...(o.signin ? { lastLogin: login } : {}),
-    ...(o.signin ? { lastLoginLabel: login ? new Date(login).toISOString() : null } : {}),
-    ...(o.signin ? { createdAt: u.created_at } : {})
+    ...(o.signin ? { lastLoginLabel: login } : {}),
+    ...(o.signin ? { firstSignIn: signInTimes.firstSignIn } : {}),
+    ...(o.signin ? { createdAt: signInTimes.createdAt } : {})
   };
 }
 function selfMemberPayload(u, lastLogin, opts) {
@@ -3818,13 +3867,15 @@ function requireUser(req, db) {
   const isPersistent = expMs > 0 && createdMs > 0 && (expMs - createdMs) > (SESSION_HOURS_SHORT + 2) * 3600 * 1000;
   const needsRenew = isPersistent && (expMs - nowMs) < (SESSION_DAYS - 1) * 864e5;
   const prevSeen = session.last_seen ? Date.parse(session.last_seen) : 0;
-  if (!prevSeen || (nowMs - prevSeen) > 120000 || needsRenew) {
+  if (!prevSeen || (nowMs - prevSeen) > 45000 || needsRenew) {
     const stamp = nowISO();
     session.last_seen = stamp;
     if (needsRenew) session.expires_at = new Date(nowMs + SESSION_DAYS * 864e5).toISOString();
     session.device = session.device || parseDeviceSummary(req && req.headers && req.headers['user-agent']);
     session.ip = session.ip || clientIp(req);
     user.last_seen = stamp;
+    if (!user.first_login_at) user.first_login_at = normalizeIsoStamp(session.created_at) || stamp;
+    if (!user.last_login_at) user.last_login_at = stamp;
     dirty = true;
   }
   if (dirty) saveDb(db);
@@ -3842,6 +3893,8 @@ function createSession(db, user, ttlMs, req) {
   const ip = req ? clientIp(req) : '';
   db.sessions.push({ token, user_id: user.id, device, ip, last_seen: now, expires_at: expires, created_at: now });
   user.last_seen = now;
+  user.last_login_at = now;
+  if (!user.first_login_at) user.first_login_at = now;
   return { token, expiresAt: expires, device, ip };
 }
 function authSuccessHeaders(token, req, remember) {
@@ -4135,6 +4188,7 @@ async function handleApi(req, res, url) {
         role, role_custom: roleCustom, department,
         is_admin: 0, full_access: fullAccess, phone: '', profile_done: 0,
         photo: '', photo_at: 0, theme: '', mail_off: 0, disabled: 0, last_seen: '',
+        first_login_at: '', last_login_at: '',
         created_at: nowISO(), updated_at: nowISO()
       };
       db.users.push(user);
@@ -7880,10 +7934,14 @@ async function handleApi(req, res, url) {
       );
       const kudos = (u) => ({ likes: likeCount.get(u.id) || 0, likedByMe: mineSet.has(u.id) });
       const members = (db.users || []).map((u) => {
-        const logins = (db.sessions || [])
-          .filter((x) => x.user_id === u.id)
-          .map((x) => String(x.created_at || ''));
-        const login = logins.sort().pop() || null;
+        const userSessions = (db.sessions || []).filter((x) => x.user_id === u.id);
+        const createdStamps = userSessions.map((x) => String(x.created_at || '')).filter(Boolean).sort();
+        const seenStamps = userSessions.map((x) => String(x.last_seen || x.created_at || '')).filter(Boolean).sort();
+        const uWithStats = Object.assign({}, u, {
+          first_session_at: createdStamps[0] || '',
+          last_session_seen: seenStamps[seenStamps.length - 1] || ''
+        });
+        const login = seenStamps[seenStamps.length - 1] || createdStamps[createdStamps.length - 1] || null;
         /* S2: only the actor's own row carries an elevation field. Contact
            detail, by contrast, goes to every member — the eye opens the same
            card for everyone — so only the CONTROLS stay behind the gate.
@@ -7891,8 +7949,8 @@ async function handleApi(req, res, url) {
            row; the caller's own row keeps them, because an account may always
            read when it itself last signed in. */
         return u.id === user.id
-          ? selfMemberPayload(u, login, Object.assign({ arsRules }, kudos(u)))
-          : memberPayload(u, login, Object.assign({ contact: true, signin: canAdmin, arsRules }, kudos(u)));
+          ? selfMemberPayload(uWithStats, login, Object.assign({ arsRules }, kudos(u)))
+          : memberPayload(uWithStats, login, Object.assign({ contact: true, signin: canAdmin, arsRules }, kudos(u)));
       });
       const pendingRequestsCount = canAdmin
         ? (db.access_requests || []).filter((r) => r && r.status === 'pending').length

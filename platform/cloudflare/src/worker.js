@@ -1382,7 +1382,9 @@ const USER_EXTRA_COLUMNS = [
   ['theme', "TEXT NOT NULL DEFAULT ''"],
   ['mail_off', 'INTEGER NOT NULL DEFAULT 0'],
   ['disabled', 'INTEGER NOT NULL DEFAULT 0'],
-  ['last_seen', "TEXT NOT NULL DEFAULT ''"]
+  ['last_seen', "TEXT NOT NULL DEFAULT ''"],
+  ['first_login_at', "TEXT NOT NULL DEFAULT ''"],
+  ['last_login_at', "TEXT NOT NULL DEFAULT ''"]
 ];
 const usersSchemaReadyDbs = new WeakSet();
 async function ensureUsersSchema(db) {
@@ -2958,11 +2960,59 @@ function storedRoleWord(u) {
   if (r === 'viewer') return 'viewer';
   return 'sales'; /* sales + custom */
 }
+function normalizeIsoStamp(raw) {
+  if (!raw) return null;
+  let s = String(raw).trim();
+  if (!s) return null;
+  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(s)) {
+    s = s.replace(' ', 'T') + 'Z';
+  }
+  const ms = Date.parse(s);
+  if (!Number.isFinite(ms)) return null;
+  return new Date(ms).toISOString();
+}
+function resolveMemberSignInTimes(u, lastLogin) {
+  if (!u) return { firstSignIn: null, lastLogin: null, createdAt: null };
+  const createdIso = normalizeIsoStamp(u.created_at);
+  const lastCandidates = [
+    u.last_seen,
+    u.last_login_at,
+    u.last_session_seen,
+    u.last_login,
+    lastLogin
+  ].map(normalizeIsoStamp).filter(Boolean);
+  let latestMs = 0;
+  let latestIso = null;
+  for (const iso of lastCandidates) {
+    const ms = Date.parse(iso);
+    if (ms > latestMs) { latestMs = ms; latestIso = iso; }
+  }
+  const firstCandidates = [
+    u.first_login_at,
+    u.first_session_at
+  ].map(normalizeIsoStamp).filter(Boolean);
+  let earliestMs = Infinity;
+  let earliestIso = null;
+  for (const iso of firstCandidates) {
+    const ms = Date.parse(iso);
+    if (ms < earliestMs) { earliestMs = ms; earliestIso = iso; }
+  }
+  if (!earliestIso && latestIso) {
+    if (createdIso && Date.parse(createdIso) <= latestMs) earliestIso = createdIso;
+    else earliestIso = latestIso;
+  }
+  return {
+    firstSignIn: earliestIso,
+    lastLogin: latestIso,
+    createdAt: createdIso || (u.created_at || null)
+  };
+}
 /* One team-panel row. Shared by GET /api/team/members and the response of
    POST /api/team/role so the two can never drift apart. */
 function memberPayload(u, env, lastLogin, opts) {
   const stored = storedRoleWord(u);
-  const login = lastLogin || u.created_at || null;
+  const signInTimes = resolveMemberSignInTimes(u, lastLogin);
+  const login = signInTimes.lastLogin;
   const o = opts || {};
   const resolved = resolveArsPermissions(u, o.arsRules || null, env);
   const isBoss = roleRank(stored) >= roleRank('owner') || isAdminEmail(u, env);
@@ -3005,8 +3055,9 @@ function memberPayload(u, env, lastLogin, opts) {
     capabilitySources: resolved.sources,
     /* Sign-in times for admin/owner. */
     ...(o.signin ? { lastLogin: login } : {}),
-    ...(o.signin ? { lastLoginLabel: login ? new Date(login).toISOString() : null } : {}),
-    ...(o.signin ? { createdAt: u.created_at } : {})
+    ...(o.signin ? { lastLoginLabel: login } : {}),
+    ...(o.signin ? { firstSignIn: signInTimes.firstSignIn } : {}),
+    ...(o.signin ? { createdAt: signInTimes.createdAt } : {})
   };
 }
 /* The actor's OWN row: the same payload plus own contact detail and sign-in
@@ -5105,15 +5156,28 @@ async function requireUser(request, db, env) {
   const isPersistent = expMs > 0 && createdMs > 0 && (expMs - createdMs) > (SESSION_HOURS_SHORT + 2) * 3600 * 1000;
   const needsRenew = isPersistent && (expMs - nowMs) < (SESSION_DAYS - 1) * 864e5;
   const prevSeen = session.last_seen ? Date.parse(session.last_seen) : 0;
-  if (!prevSeen || (nowMs - prevSeen) > 120000 || needsRenew) {
+  if (!prevSeen || (nowMs - prevSeen) > 45000 || needsRenew) {
     const stamp = nowISO();
+    const firstHint = normalizeIsoStamp(session.created_at) || stamp;
     const nextExp = needsRenew ? new Date(nowMs + SESSION_DAYS * 864e5).toISOString() : session.expires_at;
     const dev = session.device || parseDeviceSummary(request.headers.get('User-Agent'));
     const ip = session.ip || clientIp(request);
     try {
+      await ensureUsersSchema(db);
+      await ensureSessionsSchema(db);
       await run(db, 'UPDATE sessions SET last_seen = ?, expires_at = ?, device = ?, ip = ? WHERE token = ?', stamp, nextExp, dev, ip, token);
-      await run(db, 'UPDATE users SET last_seen = ? WHERE id = ?', stamp, user.id);
+      await run(
+        db,
+        `UPDATE users SET
+           last_seen = ?,
+           first_login_at = CASE WHEN COALESCE(first_login_at, '') = '' THEN ? ELSE first_login_at END,
+           last_login_at = CASE WHEN COALESCE(last_login_at, '') = '' THEN ? ELSE last_login_at END
+         WHERE id = ?`,
+        stamp, firstHint, stamp, user.id
+      );
       user.last_seen = stamp;
+      if (!user.first_login_at) user.first_login_at = firstHint;
+      if (!user.last_login_at) user.last_login_at = stamp;
       session.expires_at = nextExp;
     } catch (_) {
       if (needsRenew) {
@@ -5145,13 +5209,25 @@ async function createSession(db, user, ttlMs, request) {
   const device = request ? parseDeviceSummary(request.headers.get('User-Agent')) : '';
   const ip = request ? clientIp(request) : '';
   try {
+    await ensureUsersSchema(db);
+    await ensureSessionsSchema(db);
     await run(
       db,
       'INSERT INTO sessions (token, user_id, device, ip, last_seen, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
       token, user.id, device, ip, now, expires, now
     );
-    await run(db, 'UPDATE users SET last_seen = ? WHERE id = ?', now, user.id);
+    await run(
+      db,
+      `UPDATE users SET
+         last_seen = ?,
+         last_login_at = ?,
+         first_login_at = CASE WHEN COALESCE(first_login_at, '') = '' THEN ? ELSE first_login_at END
+       WHERE id = ?`,
+      now, now, now, user.id
+    );
     user.last_seen = now;
+    user.last_login_at = now;
+    if (!user.first_login_at) user.first_login_at = now;
   } catch (_) {
     await run(
       db,
@@ -6326,7 +6402,7 @@ async function handleApi(request, env, url, ctx) {
           const session = await one(db, 'SELECT created_at FROM sessions WHERE token = ? AND user_id = ?', sessionTokenFrom(r), user.id);
           return !!session && Date.parse(session.created_at) > Date.now() - 300000;
         },
-        session: user => createSession(db, user),
+        session: user => createSession(db, user, undefined, request),
         cookie: (token, r) => sessionCookie(token, SESSION_DAYS * 86400, r)
       }));
     }
@@ -6336,7 +6412,7 @@ async function handleApi(request, env, url, ctx) {
          502. */
       return withNoStore(await handlePhoneAuth(request, env, d1OAuthStore(db), {
         rateKey: request.headers.get('CF-Connecting-IP') || 'unknown',
-        session: user => createSession(db, user),
+        session: user => createSession(db, user, undefined, request),
         cookie: (token, r) => sessionCookie(token, SESSION_DAYS * 86400, r)
       }));
     }
@@ -10276,13 +10352,28 @@ async function handleApi(request, env, url, ctx) {
          designated admin may change anything (POST /api/team/role keeps its own
          gate) and only they receive contact detail. `canManageTeam` tells the
          front end which of the two to render. */
-      /* Last login comes from the sessions table (most recent session issued),
-         falling back to account creation when no session row survives. */
-      const members = await all(
-        db,
-        `SELECT u.*, (SELECT MAX(s.created_at) FROM sessions s WHERE s.user_id = u.id) AS last_login
-         FROM users u ORDER BY u.created_at ASC`
-      );
+      /* Last sign-in & activity combine users.last_seen / last_login_at with
+         session timestamps so 30-day "Keep me signed in" sessions and logged-out
+         accounts report accurate timestamps, while never-logged-in accounts stay null. */
+      await ensureUsersSchema(db);
+      await ensureSessionsSchema(db);
+      let members;
+      try {
+        members = await all(
+          db,
+          `SELECT u.*,
+             (SELECT MIN(s.created_at) FROM sessions s WHERE s.user_id = u.id) AS first_session_at,
+             (SELECT MAX(s.created_at) FROM sessions s WHERE s.user_id = u.id) AS last_login,
+             (SELECT MAX(NULLIF(s.last_seen, '')) FROM sessions s WHERE s.user_id = u.id) AS last_session_seen
+           FROM users u ORDER BY u.created_at ASC`
+        );
+      } catch (_) {
+        members = await all(
+          db,
+          `SELECT u.*, (SELECT MAX(s.created_at) FROM sessions s WHERE s.user_id = u.id) AS last_login
+           FROM users u ORDER BY u.created_at ASC`
+        );
+      }
       /* Kudos: one aggregate for the panel and one set for the caller, rather
          than a query per row. Both are wrapped because 007 may not have been
          applied yet — the panel must still open, with empty hearts. */
