@@ -78,7 +78,7 @@
   };
   function render() {
     const root = $('homeBody'); if (!root) return;
-    const u = D.user() || {}, P = D.proposals(), now = new Date(), cust = (p) => p.customer || 'Untitled';
+    const u = D.user() || {}, P = D.proposals(), now = new Date(), cust = (p) => p.customer || p.customerName || p.title || 'Untitled';
     const active = P.filter((p) => !CLOSED.includes(p.status || 'draft'));
     const open = X.tasks.filter((t) => t.status === 'open');
     const overdue = open.filter((t) => t.overdue), dueToday = open.filter((t) => t.dueAt && sameDay(new Date(t.dueAt), now));
@@ -138,7 +138,7 @@
       if ($('menuUserEmail')) $('menuUserEmail').textContent = u.email || '';
     }
     if ($('homeDate')) $('homeDate').textContent = now.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'short', year: 'numeric' });
-    if ($('homeSub')) $('homeSub').textContent = 'Solar EPC operations, O&M plant fleet, sales channels, inverter tech stack & live alerts — in one command center.';
+    if ($('homeSub')) $('homeSub').textContent = 'Quotations, leads, plant maintenance and daily follow-ups.';
 
     const kpi = (ic, c, label, val, hint, act) => '<button type="button" class="kpi2 ' + c + '" ' + act + '><span class="kic">' + svg(ic) + '</span><span><i>' + label + '</i><b>' + val + '</b><em>' + hint + '</em></span></button>';
     const reportValue = X.report && X.report.value;
@@ -178,22 +178,22 @@
       '</button>';
 
     const launchpad =
-      '<div class="cmd-section-head"><span>SOLAR EPC COMMAND MODULES</span><em>Jump straight into operations, growth, hardware engineering or executive reports</em></div>' +
+      '<div class="cmd-section-head"><span>QUICK ACCESS</span><button type="button" class="vall" ' + go('go', 'gallery') + '>Project Gallery &amp; Reviews →</button></div>' +
       '<div class="cmd-launchpad">' +
-        hubTile('emerald', 'Plant O&M · Sites', 'Solar Sites & AMC Fleet', 'Master solar plants, module cleaning schedules & field engineer visits', amcTotalSites ? (amcActiveSites + '/' + amcTotalSites + ' Active') : 'Site Master', SOLAR_ICON.fleet, go('go', 'amc')) +
-        hubTile('blue', 'CRM · Solar EPC', 'Sales, Leads & Channels', 'Kanban pipeline, /enquiry calculator, Meta, Google Ads & WhatsApp sync', openCrmLeads.length ? (openCrmLeads.length + ' Open Leads') : (waiting.length ? (waiting.length + ' In Review') : 'Live CRM'), SOLAR_ICON.growth, go('go', 'sales')) +
-        hubTile('amber', 'Hardware · Clean Tech', 'Inverters, PV & BESS Tech', 'TOPCon bifacial modules, string/hybrid inverters, LFP storage & structures', modCount + ' PV · ' + invCount + ' Inv', SOLAR_ICON.inverter, 'data-href="quotation.html"') +
-        hubTile('violet', 'Engineering · ROI', 'Proposal & Pricing Studio', 'kWp system sizing, PM Surya Ghar subsidy, EMI cashflow & branded PDFs', active.length + ' Active', ICON.proposals, go('go', 'proposals')) +
-        hubTile('teal', 'Executive · Drive Sync', 'KTM Branded Reports', 'Logo-branded CRM, Quotation, AMC & GST reports saved to Google Drive', 'Google Drive', ICON['exec-reports'], go('go', 'exec-reports')) +
-        hubTile('rose', 'AI · Telemetry Alerts', 'Studio AI & Live Alerts', 'Instant solar costing assistant, portal link opens & customer survey alerts', unread ? (unread + ' Unread') : 'AI Ready', SOLAR_ICON.sparkles, 'data-ai-open="1"') +
+        hubTile('emerald', 'O&M · Fleet', 'Solar Sites & AMC Fleet', 'Site master, cleaning & field visits', amcTotalSites ? (amcActiveSites + '/' + amcTotalSites + ' Active') : 'Site Master', SOLAR_ICON.fleet, go('go', 'amc')) +
+        hubTile('blue', 'CRM · Pipeline', 'Sales, Leads & Channels', 'Enquiries, surveys & deal tracking', openCrmLeads.length ? (openCrmLeads.length + ' Open Leads') : (waiting.length ? (waiting.length + ' In Review') : 'Live CRM'), SOLAR_ICON.growth, go('go', 'sales')) +
+        hubTile('amber', 'Equipment', 'Inverters, PV & BESS Tech', 'Modules, inverters & battery storage', modCount + ' PV · ' + invCount + ' Inv', SOLAR_ICON.inverter, 'data-href="quotation.html"') +
+        hubTile('violet', 'Quotations', 'Proposal & Pricing Studio', 'System sizing, subsidy & PDF export', active.length + ' Active', ICON.proposals, go('go', 'proposals')) +
+        hubTile('teal', 'Reports', 'KTM Branded Reports', 'Executive summaries & Google Drive archive', 'Google Drive', ICON['exec-reports'], go('go', 'exec-reports')) +
+        hubTile('rose', 'Assistant', 'Studio AI & Live Alerts', 'Pricing assistant & customer portal alerts', unread ? (unread + ' Unread') : 'AI Ready', SOLAR_ICON.sparkles, 'data-ai-open="1"') +
       '</div>';
 
     const prow = (n, t, s, act, c) => '<button type="button" class="prow" ' + act + '><b class="pn ' + c + '">' + n + '</b><span><strong>' + t + '</strong><i>' + s + '</i></span><u>›</u></button>';
     const prio =
-      prow(failures.has('tasks') ? '—' : totalOverdueFollowups, 'Overdue sales & CRM follow-ups', overdueCrmLeads.length ? (overdueCrmLeads.length + ' CRM leads + ' + overdue.length + ' tasks past due') : 'Customer calls & reminders past due time', overdueCrmLeads.length && !overdue.length ? go('go', 'sales') : go('tasks', 'overdue'), 'r') +
-      prow(amcOverdueVisits || amcOpenVisits, amcOverdueVisits > 0 ? 'Overdue AMC site visits' : 'Scheduled AMC cleaning & visits', amcOverdueVisits > 0 ? 'Plant O&M visits needing immediate dispatch' : 'Upcoming preventive cleaning & inverter checks', amcOverdueVisits > 0 ? 'data-amc-overdue="1"' : go('go', 'amc'), amcOverdueVisits > 0 ? 'r' : 'a') +
-      prow(waiting.length, 'Proposals with customers', 'Sent, viewed or in active negotiation', go('status', 'waiting'), 'v') +
-      prow(failures.has('notes') ? '—' : unread, 'Unread system & portal alerts', failures.has('notes') ? 'Unable to load' : 'Access requests, portal opens & team updates', go('go', 'activity'), 'b');
+      prow(failures.has('tasks') ? '—' : totalOverdueFollowups, 'Overdue follow-ups', overdueCrmLeads.length ? (overdueCrmLeads.length + ' leads · ' + overdue.length + ' tasks past due') : 'Calls & reminders past due', overdueCrmLeads.length && !overdue.length ? go('go', 'sales') : go('tasks', 'overdue'), 'r') +
+      prow(amcOverdueVisits || amcOpenVisits, amcOverdueVisits > 0 ? 'Overdue AMC visits' : 'Scheduled AMC visits', amcOverdueVisits > 0 ? 'Site visits needing dispatch' : 'Upcoming cleaning & service checks', amcOverdueVisits > 0 ? 'data-amc-overdue="1"' : go('go', 'amc'), amcOverdueVisits > 0 ? 'r' : 'a') +
+      prow(waiting.length, 'Proposals with customers', 'Sent, viewed or in negotiation', go('status', 'waiting'), 'v') +
+      prow(failures.has('notes') ? '—' : unread, 'Unread notifications', failures.has('notes') ? 'Unable to load' : 'Portal opens, feedback & alerts', go('go', 'activity'), 'b');
 
     const evtBadge = { link_opened: ['OPENED', 'is-blue'], pdf_download_requested: ['PDF', 'is-violet'], survey_requested: ['SURVEY', 'is-emerald'], interest_recorded: ['INTEREST', 'is-amber'], section_view: ['VIEWED', 'is-teal'] };
     const acts = D.orderedActivity(X.activity).filter((e) => ['link_opened', 'pdf_download_requested', 'survey_requested', 'interest_recorded', 'section_view'].includes(e.type)).slice().sort((a,b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)).slice(0, 4);
