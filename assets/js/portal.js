@@ -74,11 +74,200 @@
     const avail = Math.min(794, panel.clientWidth - 24);
     const scale = Math.min(1, avail / 794);
     document.documentElement.style.setProperty('--page-scale', scale);
-    document.querySelectorAll('.page-wrap').forEach((wrap) => {
+    document.querySelectorAll('#sharePages .page-wrap, #portalPowerPages .page-wrap').forEach((wrap) => {
       wrap.style.height = (1123 * scale + 8) + 'px';
     });
     if (window.Render && window.Render.refreshDiagramScale) {
       window.Render.refreshDiagramScale();
+    }
+  }
+
+  const POWER_SHEET_TITLES = [
+    'Cover',
+    'Solar Solution',
+    'Technical Specification',
+    'Scope, Warranty & Handover',
+    'Generation & Savings',
+    'Investment Summary',
+    'Why Choose KTM',
+    'Projects Portfolio',
+    'Closing & Next Steps'
+  ];
+
+  const STANDALONE_REPORT_IDS = {
+    bess: ['pageBessOverview', 'pageBessAssessment'],
+    system: ['pageSystemOverview', 'pageSystemDetail', 'pageRainwater'],
+    'system-power': ['pageSystemOverview']
+  };
+
+  function getActiveWraps() {
+    const powerHost = $('portalPowerPages');
+    if (powerHost && !powerHost.hidden) {
+      return [...powerHost.querySelectorAll(':scope > .page-wrap')];
+    }
+    const shareHost = $('sharePages');
+    if (!shareHost) return [];
+    return [...shareHost.querySelectorAll('.page-wrap')].filter((wrap) => {
+      if (wrap.dataset.portalFormatHidden === '1') return false;
+      const pg = wrap.querySelector('.page');
+      return pg && !pg.hidden && wrap.style.display !== 'none';
+    });
+  }
+
+  function refreshPageNavigator() {
+    const select = $('portalPageSelect');
+    if (!select) return;
+    const wraps = getActiveWraps();
+    select.innerHTML = '';
+    wraps.forEach((wrap, idx) => {
+      const lblEl = wrap.querySelector('.page-label');
+      const raw = lblEl ? lblEl.textContent.trim() : ('Page ' + (idx + 1));
+      const opt = document.createElement('option');
+      opt.value = String(idx);
+      opt.textContent = raw.replace(/\s+-\s+/, ' · ');
+      select.appendChild(opt);
+    });
+    updateScrollTracker();
+  }
+
+  function updateScrollTracker() {
+    const bar = $('portalReadBar');
+    const nav = $('portalPageNav');
+    const select = $('portalPageSelect');
+    const main = $('portalMain');
+    if (!main || main.hidden || main.classList.contains('feedback-first')) {
+      if (nav) nav.hidden = true;
+      return;
+    }
+    const docEl = document.documentElement;
+    const scrollTop = window.scrollY || docEl.scrollTop || 0;
+    const maxScroll = Math.max(1, docEl.scrollHeight - window.innerHeight);
+    const pct = Math.max(0, Math.min(100, (scrollTop / maxScroll) * 100));
+    if (bar) bar.style.width = pct.toFixed(1) + '%';
+    const wraps = getActiveWraps();
+    if (nav) nav.hidden = !(wraps.length > 1 && scrollTop > 260);
+    if (select && wraps.length && document.activeElement !== select) {
+      const mid = window.innerHeight * 0.38;
+      let bestIdx = 0;
+      for (let i = 0; i < wraps.length; i++) {
+        const rect = wraps[i].getBoundingClientRect();
+        if (rect.top <= mid) bestIdx = i;
+        else break;
+      }
+      select.value = String(bestIdx);
+    }
+  }
+
+  function updateKpiStrip(state) {
+    const row = $('portalKpiRow');
+    if (!row || !window.Finance || typeof window.Finance.compute !== 'function') return;
+    try {
+      const s = state || (window.Render && window.Render.lastState);
+      if (!s) return;
+      const f = window.Finance.compute(s);
+      const inr = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 0 });
+      if ($('portalKpiCap')) $('portalKpiCap').textContent = (f.capacity || s.capacity || '—') + ' kWp';
+      if ($('portalKpiGen')) $('portalKpiGen').textContent = inr.format(Math.round(f.annualGen || 0)) + ' kWh/yr';
+      if ($('portalKpiInv')) {
+        const hasSub = Number(f.subsidy) > 0;
+        if ($('portalKpiInvLbl')) $('portalKpiInvLbl').textContent = hasSub ? 'Net Investment' : 'Total Investment';
+        $('portalKpiInv').textContent = '₹' + inr.format(Math.round(hasSub ? f.netInvestment : f.grossTotal));
+      }
+      if ($('portalKpiPayback')) {
+        $('portalKpiPayback').textContent = Number.isFinite(f.payback)
+          ? (Number(f.payback).toFixed(1).replace(/\.0$/, '') + ' yrs')
+          : '—';
+      }
+      row.hidden = false;
+    } catch (_) {}
+  }
+
+  let syncingFormat = false;
+
+  function clearPortalFormatOverrides() {
+    const powerHost = $('portalPowerPages');
+    const shareHost = $('sharePages');
+    if (powerHost) {
+      powerHost.innerHTML = '';
+      powerHost.hidden = true;
+    }
+    if (shareHost) {
+      shareHost.hidden = false;
+      shareHost.classList.remove('is-power-mode');
+      shareHost.querySelectorAll('.page-wrap[data-portal-format-hidden]').forEach((wrap) => {
+        delete wrap.dataset.portalFormatHidden;
+      });
+    }
+  }
+
+  function syncProposalFormatView(requestedFormat) {
+    if (syncingFormat) return;
+    syncingFormat = true;
+    try {
+      const select = $('pdfFormat');
+      const fmt = requestedFormat || (select && select.value) || 'full';
+      if (select && select.value !== fmt && [...select.options].some((o) => o.value === fmt)) {
+        select.value = fmt;
+        if (window.Exporter && typeof window.Exporter.updateLabel === 'function') {
+          try { window.Exporter.updateLabel(); } catch (_) {}
+        }
+      }
+      const viewFullBtn = $('portalViewFull');
+      const viewPowerBtn = $('portalViewPower');
+      if (viewFullBtn) viewFullBtn.classList.toggle('is-active', fmt === 'full');
+      if (viewPowerBtn) viewPowerBtn.classList.toggle('is-active', fmt === 'power');
+
+      const powerHost = $('portalPowerPages');
+      const shareHost = $('sharePages');
+      if (!powerHost || !shareHost) return;
+
+      /* Reset to clean Detailed state first so buildPowerPages always reads live source sheets. */
+      clearPortalFormatOverrides();
+
+      if (fmt === 'power' && window.Experience && typeof window.Experience.buildPowerPages === 'function' && window.Render && window.Render.lastState) {
+        try {
+          const snap = window.Experience.buildPowerPages(window.Render.lastState);
+          const sheets = [...snap.querySelectorAll(':scope > .power-page')];
+          sheets.forEach((sheet, idx) => {
+            sheet.style.removeProperty('transform');
+            sheet.style.removeProperty('margin');
+            const wrap = document.createElement('div');
+            wrap.className = 'page-wrap';
+            const lbl = document.createElement('div');
+            lbl.className = 'page-label';
+            lbl.textContent = 'Page ' + (idx + 1) + ' of ' + sheets.length + ' - ' + (POWER_SHEET_TITLES[idx] || ('Sheet ' + (idx + 1)));
+            wrap.appendChild(lbl);
+            wrap.appendChild(sheet);
+            sheet.querySelectorAll('a[href="#proposalFeedback"], a[href="#shareAcceptWrap"], #v_clDiscuss').forEach((el) => {
+              el.addEventListener('click', (ev) => {
+                ev.preventDefault();
+                if (typeof window.__qsOpenFeedbackDrawer === 'function') window.__qsOpenFeedbackDrawer();
+                const fb = $('proposalFeedback') || $('shareAcceptWrap');
+                if (fb) fb.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              });
+            });
+            powerHost.appendChild(wrap);
+          });
+          snap.remove();
+          shareHost.classList.add('is-power-mode');
+          powerHost.hidden = false;
+        } catch (_) {
+          clearPortalFormatOverrides();
+        }
+      } else if (STANDALONE_REPORT_IDS[fmt]) {
+        const allowed = new Set(STANDALONE_REPORT_IDS[fmt]);
+        shareHost.querySelectorAll('.page-wrap').forEach((wrap) => {
+          const pg = wrap.querySelector('.page');
+          if (pg && !allowed.has(pg.id)) {
+            wrap.dataset.portalFormatHidden = '1';
+          }
+        });
+      }
+
+      fitPages();
+      refreshPageNavigator();
+    } finally {
+      syncingFormat = false;
     }
   }
 
@@ -166,11 +355,70 @@
     if ($('portalPrivacy')) $('portalPrivacy').hidden = false;
 
     const explorerEl = $('savingsExplorer');
+    const tariffDrawer = $('portalTariffDrawer');
     const jumpExplorerBtn = $('portalJumpExplorer');
-    if (jumpExplorerBtn && explorerEl) {
-      jumpExplorerBtn.hidden = !!explorerEl.hidden;
-      jumpExplorerBtn.addEventListener('click', () => {
-        explorerEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    const dockTariffBtn = $('portalBtnTariff');
+    const dockTariffLbl = $('portalBtnTariffLabel');
+    const closeTariffBtn = $('portalCloseTariff');
+    const hasExplorer = !!(explorerEl && !explorerEl.hidden);
+
+    function setTariffOpen(open, scroll) {
+      if (!tariffDrawer) return;
+      tariffDrawer.hidden = !open;
+      if (dockTariffBtn) {
+        dockTariffBtn.setAttribute('aria-expanded', String(!!open));
+        dockTariffBtn.classList.toggle('is-open', !!open);
+      }
+      if (dockTariffLbl) dockTariffLbl.textContent = open ? 'Hide Tariff Calculator' : 'Tariff Calculator';
+      if (jumpExplorerBtn) jumpExplorerBtn.classList.toggle('is-open', !!open);
+      if (open) {
+        try { window.dispatchEvent(new Event('resize')); } catch (_) {}
+        if (scroll !== false) tariffDrawer.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+      updateScrollTracker();
+    }
+
+    if (hasExplorer) {
+      if (jumpExplorerBtn) {
+        jumpExplorerBtn.hidden = false;
+        jumpExplorerBtn.addEventListener('click', () => setTariffOpen(true, true));
+      }
+      if (dockTariffBtn) {
+        dockTariffBtn.hidden = false;
+        dockTariffBtn.addEventListener('click', () => setTariffOpen(tariffDrawer ? tariffDrawer.hidden : true, true));
+      }
+      if (closeTariffBtn) {
+        closeTariffBtn.addEventListener('click', () => setTariffOpen(false, false));
+      }
+    }
+
+    const copyBtn = $('portalCopyLink');
+    if (copyBtn) {
+      copyBtn.addEventListener('click', async () => {
+        const cleanUrl = location.origin + location.pathname + location.search;
+        let ok = false;
+        try {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(cleanUrl);
+            ok = true;
+          }
+        } catch (_) {}
+        if (!ok) {
+          try {
+            const ta = document.createElement('textarea');
+            ta.value = cleanUrl;
+            ta.style.position = 'fixed';
+            ta.style.opacity = '0';
+            document.body.appendChild(ta);
+            ta.select();
+            ok = document.execCommand('copy');
+            ta.remove();
+          } catch (_) {}
+        }
+        if (ok) {
+          copyBtn.textContent = '✓ Link Copied';
+          setTimeout(() => { copyBtn.textContent = 'Copy Link'; }, 2000);
+        }
       });
     }
 
@@ -184,46 +432,124 @@
       waBtn.hidden = false;
     }
 
-    const printBtn = $('sharePrint');
-    const printLabel = $('sharePrintLabel');
-    if (printBtn && window.Exporter && typeof window.Exporter.exportPdf === 'function') {
-      printBtn.disabled = false;
-      printBtn.addEventListener('click', async () => {
-        const format = $('pdfFormat')?.value || 'full';
-        printBtn.disabled = true;
-        printBtn.classList.add('is-busy');
-        if (printLabel) printLabel.textContent = 'Preparing PDF…';
-        if (statusEl) {
-          statusEl.classList.remove('is-error');
-          statusEl.classList.add('is-busy');
-        }
-        postEvent(token, 'pdf_download_requested', {format});
-        let failed = false;
-        try {
-          await window.Exporter.exportPdf(message => {
-            if (statusEl) statusEl.textContent = message;
-          }, {format});
-          if (statusEl) {
-            statusEl.classList.remove('is-busy', 'is-error');
-            statusEl.textContent = 'PDF downloaded';
-          }
-        } catch (err) {
-          failed = true;
-          if (statusEl) {
-            statusEl.classList.remove('is-busy');
-            statusEl.classList.add('is-error');
-            statusEl.textContent = err.message || 'PDF export failed on this device';
-          }
-        } finally {
-          printBtn.disabled = false;
-          printBtn.classList.remove('is-busy');
-          if (printLabel) printLabel.textContent = failed ? 'Download PDF' : 'Download PDF';
-        }
+    const pdfSelect = $('pdfFormat');
+    if (pdfSelect) {
+      pdfSelect.addEventListener('change', () => {
+        syncProposalFormatView(pdfSelect.value);
+      });
+    }
+    ['portalViewFull', 'portalViewPower'].forEach((btnId) => {
+      const btn = $(btnId);
+      if (btn) {
+        btn.addEventListener('click', () => {
+          syncProposalFormatView(btn.dataset.portalView || 'full');
+        });
+      }
+    });
+
+    const pageSelect = $('portalPageSelect');
+    if (pageSelect) {
+      pageSelect.addEventListener('change', () => {
+        const wraps = getActiveWraps();
+        const target = wraps[Number(pageSelect.value)];
+        if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+    }
+    const backTopBtn = $('portalBackTop');
+    if (backTopBtn) {
+      backTopBtn.addEventListener('click', () => {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
       });
     }
 
+    const printBtn = $('sharePrint');
+    const dockDownloadBtn = $('portalBtnDownload');
+    const printLabel = $('sharePrintLabel');
+    async function triggerPdfDownload() {
+      if (!printBtn || printBtn.disabled || !window.Exporter || typeof window.Exporter.exportPdf !== 'function') return;
+      const format = $('pdfFormat')?.value || 'full';
+      printBtn.disabled = true;
+      if (dockDownloadBtn) dockDownloadBtn.disabled = true;
+      printBtn.classList.add('is-busy');
+      if (printLabel) printLabel.textContent = 'Preparing PDF…';
+      if (statusEl) {
+        statusEl.classList.remove('is-error');
+        statusEl.classList.add('is-busy');
+      }
+      postEvent(token, 'pdf_download_requested', {format});
+      /* Temporarily restore clean single-copy Detailed DOM so Exporter.exportPdf snapshots with zero duplicate IDs. */
+      clearPortalFormatOverrides();
+      fitPages();
+      try {
+        await window.Exporter.exportPdf(message => {
+          if (statusEl) statusEl.textContent = message;
+        }, {format});
+        if (statusEl) {
+          statusEl.classList.remove('is-busy', 'is-error');
+          statusEl.textContent = 'PDF downloaded';
+        }
+      } catch (err) {
+        if (statusEl) {
+          statusEl.classList.remove('is-busy');
+          statusEl.classList.add('is-error');
+          statusEl.textContent = err.message || 'PDF export failed on this device';
+        }
+      } finally {
+        syncProposalFormatView(format);
+        printBtn.disabled = false;
+        if (dockDownloadBtn) dockDownloadBtn.disabled = false;
+        printBtn.classList.remove('is-busy');
+        if (printLabel) printLabel.textContent = 'Download PDF';
+      }
+    }
+
+    if (printBtn && window.Exporter && typeof window.Exporter.exportPdf === 'function') {
+      printBtn.disabled = false;
+      printBtn.addEventListener('click', triggerPdfDownload);
+      if (dockDownloadBtn) {
+        dockDownloadBtn.disabled = false;
+        dockDownloadBtn.addEventListener('click', triggerPdfDownload);
+      }
+    }
+
     const accept = $('shareAcceptWrap');
-    if (accept) accept.style.display = '';
+    const feedbackBar = $('portalFeedbackBar');
+    const dockFeedbackBtn = $('portalBtnFeedback');
+    const dockFeedbackLbl = $('portalBtnFeedbackLabel');
+    const closeFeedbackBtn = $('portalCloseFeedback');
+    const initialFeedbackHash = ['#proposalFeedback', '#shareAcceptWrap'].includes(location.hash);
+
+    function setFeedbackOpen(open, scroll) {
+      if (!accept) return;
+      accept.style.display = open ? '' : 'none';
+      if (feedbackBar) feedbackBar.hidden = !open;
+      if (dockFeedbackBtn) {
+        dockFeedbackBtn.setAttribute('aria-expanded', String(!!open));
+        dockFeedbackBtn.classList.toggle('is-open', !!open);
+      }
+      if (dockFeedbackLbl) dockFeedbackLbl.textContent = open ? 'Hide Feedback' : 'Share Feedback';
+      if (open && scroll) {
+        const target = $('proposalFeedback') || accept;
+        target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+      updateScrollTracker();
+    }
+
+    window.__qsOpenFeedbackDrawer = () => setFeedbackOpen(true, false);
+
+    if (dockFeedbackBtn) {
+      dockFeedbackBtn.hidden = false;
+      dockFeedbackBtn.addEventListener('click', () => {
+        const currentlyOpen = accept && accept.style.display !== 'none';
+        setFeedbackOpen(!currentlyOpen, !currentlyOpen);
+      });
+    }
+    if (closeFeedbackBtn) {
+      closeFeedbackBtn.addEventListener('click', () => setFeedbackOpen(false, false));
+    }
+
+    /* Keep closed by default unless opened via #proposalFeedback deep link. */
+    setFeedbackOpen(initialFeedbackHash && feedbackAvailable === true, false);
     await window.ProposalFeedback.mount({ token, available: feedbackAvailable === true, snapshot });
   }
 
@@ -292,11 +618,22 @@
          once visible so charts, fitPages and ProposalV2 measure live A4 sheets. */
       if (window.Render && window.Render.renderAll) window.Render.renderAll(state);
       else if (window.ProposalV2 && typeof window.ProposalV2.sync === 'function') window.ProposalV2.sync();
+      updateKpiStrip(state);
+      refreshPageNavigator();
       window.addEventListener('resize', fitPages);
+      window.addEventListener('scroll', updateScrollTracker, { passive: true });
+      document.addEventListener('qs:rendered', () => {
+        updateKpiStrip(window.Render && window.Render.lastState);
+        const curFmt = $('pdfFormat')?.value || 'full';
+        if (curFmt !== 'full') syncProposalFormatView(curFmt);
+        else refreshPageNavigator();
+      });
       if (document.fonts && document.fonts.ready) {
         document.fonts.ready.then(() => {
-          if (window.Render && window.Render.renderAll) window.Render.renderAll(state);
-          fitPages();
+          const curFmt = $('pdfFormat')?.value || 'full';
+          clearPortalFormatOverrides();
+          if (window.Render && window.Render.renderAll) window.Render.renderAll(window.Render.lastState || state);
+          syncProposalFormatView(curFmt);
         });
       }
     } catch (err) {
