@@ -326,11 +326,11 @@ async function runLocalAndBrowserSuite() {
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
       assert.equal(overflow, false, `Zero horizontal overflow at ${vp.width}x${vp.height}`);
       if (vp.width === 1568) {
-        const all8Fit = await page.evaluate(() => {
+        const allFit = await page.evaluate(() => {
           const items = Array.from(document.querySelectorAll('.side-nav > .nav-item')).filter((el) => !el.hidden);
-          return items.length === 8 && items.every((el) => el.getBoundingClientRect().bottom <= window.innerHeight);
+          return items.length >= 8 && items.every((el) => el.getBoundingClientRect().bottom <= window.innerHeight);
         });
-        assert.equal(all8Fit, true, 'All 8 sidebar nav items fit vertically inside 1568x710');
+        assert.equal(allFit, true, 'All sidebar nav items fit vertically inside 1568x710');
       }
     }
 

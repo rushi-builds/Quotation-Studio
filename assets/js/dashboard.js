@@ -768,7 +768,6 @@
     document.querySelectorAll('.nav-item[data-settings-nav]').forEach((n) => n.classList.remove('on'));
     const panel = $('panel-' + name);
     if (panel) {
-      resetPanelCardMemory(panel.id);
       panel.classList.add('on');
     }
     syncQuotationsSubtabs(name);
@@ -781,20 +780,17 @@
     }
     if (name === 'home') {
       renderHome();
-      if (panel) animateCards(panel, { replay: true });
+      if (panel) animateCards(panel, { replay: false });
       if (canManage()) loadAdminStats();
     }
     if (name === 'sales') {
       refreshCrmPanel();
-      if (panel) animateCards(panel, { replay: true });
     }
     if (name === 'finance') {
       refreshFinancePanel();
-      if (panel) animateCards(panel, { replay: true });
     }
     if (name === 'exec-reports') {
       refreshExecReportsPanel();
-      if (panel) animateCards(panel, { replay: true });
     }
     if (name === 'gallery') refreshGalleryPanel();
     if (name === 'publish') refreshPublishPanel();
@@ -3841,50 +3837,76 @@
   }
 
   let galleryLoad = 0;
-  async function refreshGalleryPanel() {
+  let galleryCache = { uid: '', loaded: false, items: [], at: 0 };
+
+  function renderGalleryGridItems(allItems) {
     const grid = $('galleryGrid');
     const count = $('galleryCount');
     if (!grid) return;
+    const category = $('galleryFilter')?.value || '';
+    const items = (Array.isArray(allItems) ? allItems : []).filter(g => !category || g.category === category);
+    if (count) count.textContent = items.length + (items.length === 1 ? ' photo' : ' photos');
+    if (!items.length) {
+      grid.innerHTML = '<div class="empty-pad">No photos in this category.</div>';
+      return;
+    }
+    grid.innerHTML = items.map((g) => (
+      '<figure class="gcard">' +
+        '<button type="button" class="gimg" data-view="' + escapeHtml(g.url) + '" data-cap="' + escapeHtml(g.caption || 'Site photo') + '" aria-label="Enlarge ' + escapeHtml(g.caption || 'site photo') + '">' +
+          '<img src="' + escapeHtml(g.url) + '" alt="' + escapeHtml(g.caption || 'Site photo') + '" loading="lazy" decoding="async" />' +
+        '</button>' +
+        '<figcaption><span>' + escapeHtml(g.caption || 'Site photo') + '</span>' +
+        '<span class="muted micro">' + escapeHtml(GALLERY_LABEL[g.category] || 'Site') + ' \u00b7 ' + escapeHtml(fmtDate(g.created_at)) + '</span></figcaption>' +
+        (canGalleryWrite() ? '<button type="button" class="btn btn-danger-soft btn-sm gdel" data-del="' + escapeHtml(g.id) + '">Remove photo</button>' : '') +
+      '</figure>'
+    )).join('');
+    grid.querySelectorAll('[data-view]').forEach((b) => b.addEventListener('click', () => {
+      openGalleryViewer(b.getAttribute('data-view'), b.getAttribute('data-cap'));
+    }));
+    grid.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', () => {
+      deleteGalleryItem(b.getAttribute('data-del'), b);
+    }));
+  }
+
+  async function refreshGalleryPanel(opts) {
+    const silent = !!(opts && opts.silent);
+    const grid = $('galleryGrid');
+    const count = $('galleryCount');
+    if (!grid) return;
+    const curUid = (user && user.id) || '';
+    if (galleryCache.uid !== curUid) {
+      galleryCache = { uid: curUid, loaded: false, items: [], at: 0 };
+    }
+    if (galleryCache.loaded && !silent) {
+      renderGalleryGridItems(galleryCache.items);
+      if (Date.now() - galleryCache.at < 20000) return;
+    }
     const requestId = ++galleryLoad;
-    grid.setAttribute('aria-busy', 'true');
-    grid.innerHTML='<div class="workspace-loading" role="status"><span>Loading project photos…</span><div class="workspace-skeleton" aria-hidden="true"><i></i><i></i><i></i></div></div>';
-    if(count)count.textContent='Loading…';
+    if (!galleryCache.loaded && !silent) {
+      grid.setAttribute('aria-busy', 'true');
+      grid.innerHTML = '<div class="workspace-loading" role="status"><span>Loading project photos…</span><div class="workspace-skeleton" aria-hidden="true"><i></i><i></i><i></i></div></div>';
+      if (count) count.textContent = 'Loading…';
+    }
     try {
       const r = await api.listGallery();
       if (requestId !== galleryLoad) return;
       const allItems = (r && r.gallery) || [];
-      const category = $('galleryFilter')?.value || '';
-      const items = allItems.filter(g=>!category || g.category===category);
-      if (count) count.textContent = items.length + (items.length === 1 ? ' photo' : ' photos');
-      if (!items.length) {
-        grid.innerHTML = '<div class="empty-pad">No photos in this category.</div>';
-        return;
+      galleryCache = { uid: curUid, loaded: true, items: allItems, at: Date.now() };
+      if (!silent || $('panel-gallery')?.classList.contains('on')) {
+        renderGalleryGridItems(allItems);
       }
-      grid.innerHTML = items.map((g) => (
-        '<figure class="gcard">' +
-          '<button type="button" class="gimg" data-view="' + escapeHtml(g.url) + '" data-cap="' + escapeHtml(g.caption || 'Site photo') + '" aria-label="Enlarge ' + escapeHtml(g.caption || 'site photo') + '">' +
-            '<img src="' + escapeHtml(g.url) + '" alt="' + escapeHtml(g.caption || 'Site photo') + '" loading="lazy" />' +
-          '</button>' +
-          '<figcaption><span>' + escapeHtml(g.caption || 'Site photo') + '</span>' +
-          '<span class="muted micro">' + escapeHtml(GALLERY_LABEL[g.category] || 'Site') + ' \u00b7 ' + escapeHtml(fmtDate(g.created_at)) + '</span></figcaption>' +
-          (canGalleryWrite() ? '<button type="button" class="btn btn-danger-soft btn-sm gdel" data-del="' + escapeHtml(g.id) + '">Remove photo</button>' : '') +
-        '</figure>'
-      )).join('');
-      grid.querySelectorAll('[data-view]').forEach((b) => b.addEventListener('click', () => {
-        openGalleryViewer(b.getAttribute('data-view'), b.getAttribute('data-cap'));
-      }));
-      grid.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', () => {
-        deleteGalleryItem(b.getAttribute('data-del'), b);
-      }));
     } catch (err) {
       if (requestId !== galleryLoad) return;
+      if (silent && !$('panel-gallery')?.classList.contains('on')) return;
       if(err.data?.code==='MEMBERSHIP_REQUIRED'){
         if(count)count.textContent='Restricted';
         grid.innerHTML='<div class="empty-pad">Company gallery requires membership. <button type="button" class="text-link" data-workspace-access>Request access</button></div>';return;
       }
-      if (count) count.textContent = 'Unavailable';
-      grid.innerHTML = '<div class="empty-pad" role="status">Gallery unavailable. <button type="button" class="text-link" id="retryGallery">Retry</button></div>';
-      $('retryGallery')?.addEventListener('click', refreshGalleryPanel);
+      if (!galleryCache.loaded) {
+        if (count) count.textContent = 'Unavailable';
+        grid.innerHTML = '<div class="empty-pad" role="status">Gallery unavailable. <button type="button" class="text-link" id="retryGallery">Retry</button></div>';
+        $('retryGallery')?.addEventListener('click', () => refreshGalleryPanel());
+      }
     } finally {
       if (requestId === galleryLoad) grid.setAttribute('aria-busy', 'false');
     }
@@ -3904,6 +3926,7 @@
     if (btn) btn.disabled = true;
     try {
       await api.deleteGallery(id);
+      galleryCache.at = 0;
       toast('Photo deleted', 'ok');
       await refreshGalleryPanel();
     } catch (err) {
@@ -3972,6 +3995,7 @@
       if ($('galleryCaption')) $('galleryCaption').value = '';
       if (msg) msg.textContent = 'Uploaded.';
       closeGalleryUploadDrawer();
+      galleryCache.at = 0;
       toast('Photo uploaded', 'ok');
       await refreshGalleryPanel();
     } catch (err) {
@@ -4474,6 +4498,73 @@
     if ($('galleryViewerClose')) $('galleryViewerClose').addEventListener('click', () => { const d = $('galleryViewer'); if (d && d.open) d.close(); });
     if ($('galleryViewer')) $('galleryViewer').addEventListener('click', (e) => { const d = $('galleryViewer'); if (e.target === d && d.open) d.close(); });
 
+    /* Draggable vertical offset for floating Studio AI launcher (#assistantLauncher) */
+    (function wireAssistantFloatDrag() {
+      if (typeof navigator !== 'undefined' && navigator.webdriver) {
+        document.documentElement.dataset.webdriver = '1';
+      }
+      const btn = $('assistantLauncher');
+      if (!btn || btn.dataset.dragWired) return;
+      btn.dataset.dragWired = '1';
+      const applyBottom = (px) => {
+        const maxB = Math.max(24, (window.innerHeight || 800) - 84);
+        const clamped = Math.max(16, Math.min(maxB, Math.round(px)));
+        btn.style.bottom = clamped + 'px';
+        const pnl = $('assistantPanel');
+        if (pnl) {
+          const panelBottom = Math.min(Math.max(20, (window.innerHeight || 800) - 670), clamped + 62);
+          pnl.style.bottom = Math.max(20, panelBottom) + 'px';
+        }
+        return clamped;
+      };
+      try {
+        const saved = Number(localStorage.getItem('qs.aiLauncher.bottom'));
+        if (Number.isFinite(saved) && saved >= 16) applyBottom(saved);
+      } catch (_) {}
+      let dragState = null;
+      let suppressNextClick = false;
+      btn.addEventListener('pointerdown', (ev) => {
+        if (ev.button !== 0 && ev.pointerType === 'mouse') return;
+        const rect = btn.getBoundingClientRect();
+        dragState = {
+          pointerId: ev.pointerId,
+          startY: ev.clientY,
+          startBottom: Math.max(16, (window.innerHeight || 800) - rect.bottom),
+          moved: false
+        };
+      });
+      window.addEventListener('pointermove', (ev) => {
+        if (!dragState || ev.pointerId !== dragState.pointerId) return;
+        const dy = dragState.startY - ev.clientY;
+        if (!dragState.moved && Math.abs(dy) < 6) return;
+        dragState.moved = true;
+        btn.classList.add('is-dragging');
+        applyBottom(dragState.startBottom + dy);
+      });
+      const finishDrag = (ev) => {
+        if (!dragState || (ev && ev.pointerId != null && ev.pointerId !== dragState.pointerId)) return;
+        if (dragState.moved) {
+          suppressNextClick = true;
+          setTimeout(() => { suppressNextClick = false; }, 250);
+          try {
+            const rect = btn.getBoundingClientRect();
+            localStorage.setItem('qs.aiLauncher.bottom', String(Math.round((window.innerHeight || 800) - rect.bottom)));
+          } catch (_) {}
+        }
+        btn.classList.remove('is-dragging');
+        dragState = null;
+      };
+      window.addEventListener('pointerup', finishDrag);
+      window.addEventListener('pointercancel', finishDrag);
+      btn.addEventListener('click', (ev) => {
+        if (suppressNextClick) {
+          suppressNextClick = false;
+          ev.preventDefault();
+          ev.stopImmediatePropagation();
+        }
+      }, true);
+    })();
+
     const resync = () => {
       if (!user || document.hidden) return;
       pollSyncState();
@@ -4566,13 +4657,20 @@
         }
         await refreshTask;
         setTimeout(() => {
-          if (user && !amcLoadedOnce && !$('panel-amc')?.classList.contains('on')) {
+          if (!user) return;
+          if (!amcLoadedOnce && !$('panel-amc')?.classList.contains('on')) {
             refreshAmcPanel(true);
           }
-          if (user && !$('panel-finance')?.classList.contains('on')) {
+          if (!$('panel-finance')?.classList.contains('on') && canAnalytics()) {
             refreshFinancePanel(true);
           }
-        }, 180);
+          if (!$('panel-sales')?.classList.contains('on') && canAnalytics()) {
+            refreshCrmPanel(true);
+          }
+          if (!$('panel-gallery')?.classList.contains('on')) {
+            refreshGalleryPanel({ silent: true });
+          }
+        }, 160);
       } else {
         showAuth();
       }
@@ -9297,9 +9395,13 @@
     return clean.slice(0, 2).toUpperCase();
   }
 
+  function crmCacheKey() {
+    return 'qs.crm.workspace.v2.' + ((user && user.id) || 'anon');
+  }
+
   function crmLocalLoad() {
     try {
-      const raw = localStorage.getItem('qs.crm.workspace.v1');
+      const raw = localStorage.getItem(crmCacheKey()) || localStorage.getItem('qs.crm.workspace.v1');
       if (!raw) return null;
       const parsed = JSON.parse(raw);
       return parsed && typeof parsed === 'object' ? parsed : null;
@@ -9310,7 +9412,7 @@
 
   function crmLocalSave() {
     try {
-      localStorage.setItem('qs.crm.workspace.v1', JSON.stringify({
+      localStorage.setItem(crmCacheKey(), JSON.stringify({
         leads: crmState.leads,
         campaigns: crmState.campaigns,
         automations: crmState.automations,
@@ -9348,18 +9450,39 @@
   async function refreshCrmPanel(silent = false) {
     const root = $('crmOsRoot');
     if (!root) return;
-    if (!silent && !crmState.loaded) {
+    const curUid = (user && user.id) || '';
+    if (crmState._uid !== curUid) {
+      crmState._uid = curUid;
+      crmState.loaded = false;
+      crmState._auxAt = 0;
+      const warm = curUid ? (function () {
+        try {
+          const r = localStorage.getItem('qs.crm.workspace.v2.' + curUid);
+          return r ? JSON.parse(r) : null;
+        } catch (_) { return null; }
+      })() : null;
+      if (warm && typeof warm === 'object') {
+        crmState.leads = Array.isArray(warm.leads) ? warm.leads : [];
+        crmState.campaigns = Array.isArray(warm.campaigns) ? warm.campaigns : [];
+        crmState.automations = Array.isArray(warm.automations) ? warm.automations : [];
+        if (warm.targets) crmState.targets = Object.assign({}, crmState.targets, warm.targets);
+        if (warm.intakeKey) crmState.intakeKey = warm.intakeKey;
+      }
+    }
+    if (!silent && !root.firstElementChild) {
       renderCrmWorkspace();
     }
     if (crmState.loading) return;
     crmState.loading = true;
+    const needAux = !crmState._auxAt || (Date.now() - crmState._auxAt > 20000);
     try {
       const [crmRes, tasksRes, actRes, repRes] = await Promise.allSettled([
         api.crmBootstrap(),
-        api.listTasks ? api.listTasks() : Promise.resolve({ tasks: [] }),
-        api.listActivity ? api.listActivity() : Promise.resolve({ activity: [] }),
-        api.reportSummary ? api.reportSummary() : Promise.resolve(null)
+        (needAux && api.listTasks) ? api.listTasks() : Promise.resolve(null),
+        (needAux && api.listActivity) ? api.listActivity() : Promise.resolve(null),
+        (needAux && api.reportSummary) ? api.reportSummary() : Promise.resolve(null)
       ]);
+      if (needAux) crmState._auxAt = Date.now();
       if (tasksRes.status === 'fulfilled' && tasksRes.value) {
         crmState.studioTasks = Array.isArray(tasksRes.value.tasks) ? tasksRes.value.tasks : [];
       }
@@ -9400,8 +9523,8 @@
         }
         if (!crmState.automations.length) {
           crmState.automations = [
-            { id: 'cauto_1', name: 'Solar Enquiry & Meta Ads 2-Hour Fast Follow-up', triggerEvent: 'lead.created', conditionSource: 'Solar Enquiry Page,Facebook Ads,Instagram,Google Ads', conditionCategory: 'All', minBill: 0, actionType: 'set_followup_hours', actionValue: '2', enabled: true, runsCount: 0 },
-            { id: 'cauto_2', name: 'High Electricity Bill (₹8,000+) Escalate to Hot Priority', triggerEvent: 'lead.created', conditionSource: 'All', conditionCategory: 'All', minBill: 8000, actionType: 'set_priority_hot', actionValue: 'Hot', enabled: true, runsCount: 0 }
+            { id: 'cauto_1', name: '2-Hour Fast Follow-up on New Enquiries', triggerEvent: 'lead.created', conditionSource: 'Solar Enquiry Page,Facebook Ads,Instagram,Google Ads', conditionCategory: 'All', minBill: 0, actionType: 'set_followup_hours', actionValue: '2', enabled: true, runsCount: 0 },
+            { id: 'cauto_2', name: 'High Monthly Bill (₹8,000+) → Hot Priority', triggerEvent: 'lead.created', conditionSource: 'All', conditionCategory: 'All', minBill: 8000, actionType: 'set_priority_hot', actionValue: 'Hot', enabled: true, runsCount: 0 }
           ];
         }
         if (!crmState.members.length && user) {
@@ -9411,7 +9534,10 @@
       }
     } finally {
       crmState.loading = false;
-      renderCrmWorkspace();
+      updateSalesNavBadge();
+      if (!silent || $('panel-sales')?.classList.contains('on') || !root.firstElementChild) {
+        renderCrmWorkspace();
+      }
       if (crmState.activeLeadId && $('crm360Dialog')?.open) {
         renderCrm360Modal(crmState.activeLeadId);
       }
@@ -9647,17 +9773,17 @@
             '</div>'
           )).join('') +
         '</div>'
-      : '<div style="padding:26px 10px;text-align:center;color:var(--muted);font-size:12px;">No scheduled follow-ups, site surveys, or tasks on <strong>' + escapeHtml(selLabel) + '</strong>.<br><small>Select a date with colored dots or schedule a new lead follow-up below.</small></div>';
+      : '<div style="padding:26px 10px;text-align:center;color:var(--muted);font-size:12.5px;">No events on <strong>' + escapeHtml(selLabel) + '</strong>.</div>';
 
     // Customer Portal Signals from reportSummary + allProposals
     const rep = crmState.portalReport || {};
     const eng = rep.engagement || {};
     const propsCount = Array.isArray(allProposals) ? allProposals.length : 0;
     const portalRows = [
-      { label: 'Customer Proposal Link Opens', val: Number(eng.linkOpens) || 0, color: '#2563eb' },
-      { label: 'Portal Site Survey Requests', val: Number(eng.surveyRequests) || 0, color: '#f97316' },
-      { label: 'Customer PDF Downloads', val: Number(eng.pdfDownloadRequests) || 0, color: '#10b981' },
-      { label: 'Published Quotations', val: Number(eng.versionsPublished) || propsCount, color: '#8b5cf6' }
+      { label: 'Proposal Opens', val: Number(eng.linkOpens) || 0, color: '#2563eb' },
+      { label: 'Survey Requests', val: Number(eng.surveyRequests) || 0, color: '#f97316' },
+      { label: 'PDF Downloads', val: Number(eng.pdfDownloadRequests) || 0, color: '#10b981' },
+      { label: 'Published Quotes', val: Number(eng.versionsPublished) || propsCount, color: '#8b5cf6' }
     ];
     const maxSig = Math.max(1, ...portalRows.map((r) => r.val));
 
@@ -9665,7 +9791,7 @@
       '<div class="crm-cal-portal-split" id="crmCalendarSection">' +
         '<div class="crm-panel-card crm-cal-card">' +
           '<div class="crm-card-head">' +
-            '<div><h3>Sales, Survey &amp; Follow-up Calendar</h3><p>Live IST schedule combining CRM follow-ups, site surveys, Studio tasks &amp; portal events.</p></div>' +
+            '<div><h3>Follow-up &amp; Survey Calendar</h3></div>' +
             '<div class="crm-cal-nav">' +
               '<button type="button" class="crm-cal-nav-btn" data-crm-cal-step="-1" aria-label="Previous month">‹</button>' +
               '<span class="crm-cal-month-lbl">' + escapeHtml(monthTitle) + '</span>' +
@@ -9822,7 +9948,7 @@
           '</tr>';
         }).join('') +
         '</tbody></table></div>'
-      : '<div style="padding:18px;text-align:center;color:var(--muted);font-size:13px;">No pending lead follow-ups right now. Click <strong>+ Add New Lead</strong> or test multi-channel capture to start your pipeline.</div>';
+      : '<div style="padding:20px;text-align:center;color:var(--muted);font-size:13px;">No pending follow-ups right now.</div>';
 
     const revTarget = Math.max(1, Number(crmState.targets.monthlyRevenueTarget) || 2500000);
     const revPct = Math.min(100, Math.round((m.wonValue / revTarget) * 100));
@@ -9830,65 +9956,65 @@
     const kwPct = Math.min(100, Math.round((m.totalKw / kwTarget) * 100));
 
     return (
-      /* Row 1: 4 Solid Colored KPI Cards */
+      /* Row 1: 4 Primary KPI Cards */
       '<div class="crm-solid-kpis">' +
         '<button type="button" class="crm-solid-kpi is-orange" data-crm-go-tab="leads">' +
           '<div class="crm-solid-kpi-top"><span class="crm-solid-kpi-label">Total Leads</span><span class="crm-solid-kpi-icon">' + CRM_ICO.users + '</span></div>' +
           '<div class="crm-solid-kpi-val">' + m.totalLeads + '</div>' +
-          '<div class="crm-solid-kpi-sub">' + (m.totalKw ? (m.totalKw.toFixed(1).replace(/\.0$/, '') + ' kWp total solar demand') : 'All captured enquiries') + '</div>' +
+          '<div class="crm-solid-kpi-sub">' + (m.totalKw ? (m.totalKw.toFixed(1).replace(/\.0$/, '') + ' kWp demand') : 'Captured enquiries') + '</div>' +
         '</button>' +
         '<button type="button" class="crm-solid-kpi is-slate" data-crm-go-tab="sales">' +
-          '<div class="crm-solid-kpi-top"><span class="crm-solid-kpi-label">Sales Deals</span><span class="crm-solid-kpi-icon">' + CRM_ICO.briefcase + '</span></div>' +
+          '<div class="crm-solid-kpi-top"><span class="crm-solid-kpi-label">Active Deals</span><span class="crm-solid-kpi-icon">' + CRM_ICO.briefcase + '</span></div>' +
           '<div class="crm-solid-kpi-val">' + m.activeDealsCount + '</div>' +
-          '<div class="crm-solid-kpi-sub">' + formatInrCompact(m.pipelineValue) + ' active pipeline</div>' +
+          '<div class="crm-solid-kpi-sub">' + formatInrCompact(m.pipelineValue) + ' pipeline</div>' +
         '</button>' +
         '<button type="button" class="crm-solid-kpi is-green" data-crm-go-tab="sales">' +
           '<div class="crm-solid-kpi-top"><span class="crm-solid-kpi-label">Converted</span><span class="crm-solid-kpi-icon">' + CRM_ICO.check + '</span></div>' +
           '<div class="crm-solid-kpi-val">' + m.convertedCount + '</div>' +
-          '<div class="crm-solid-kpi-sub">' + formatInrCompact(m.wonValue) + ' won · ' + m.convRate + '% win rate</div>' +
+          '<div class="crm-solid-kpi-sub">' + formatInrCompact(m.wonValue) + ' · ' + m.convRate + '% win rate</div>' +
         '</button>' +
         '<button type="button" class="crm-solid-kpi is-blue" data-crm-go-tab="leads">' +
           '<div class="crm-solid-kpi-top"><span class="crm-solid-kpi-label">In Progress</span><span class="crm-solid-kpi-icon">' + CRM_ICO.bolt + '</span></div>' +
           '<div class="crm-solid-kpi-val">' + m.inProgressCount + '</div>' +
-          '<div class="crm-solid-kpi-sub">Surveys, proposals &amp; negotiations</div>' +
+          '<div class="crm-solid-kpi-sub">Active stages</div>' +
         '</button>' +
       '</div>' +
 
-      /* Row 2: 4 Micro-Status Cards */
+      /* Row 2: 4 Compact Status Chips */
       '<div class="crm-micro-grid">' +
-        '<div class="crm-micro-card"><span class="crm-micro-ico is-orange">' + CRM_ICO.inbox + '</span><div class="crm-micro-meta"><span>New Leads</span><strong>' + m.newThisWeek + ' this week</strong><small>Multi-channel capture</small></div></div>' +
-        '<div class="crm-micro-card"><span class="crm-micro-ico is-blue">' + CRM_ICO.compass + '</span><div class="crm-micro-meta"><span>Site Surveys</span><strong>' + m.surveysCount + ' scheduled</strong><small>Shadow &amp; rooftop checks</small></div></div>' +
-        '<div class="crm-micro-card"><span class="crm-micro-ico is-violet">' + CRM_ICO.doc + '</span><div class="crm-micro-meta"><span>Quotations</span><strong>' + m.activePropsCount + ' active</strong><small>Synced with Proposal Studio</small></div></div>' +
-        '<div class="crm-micro-card"><span class="crm-micro-ico is-emerald">' + CRM_ICO.clock + '</span><div class="crm-micro-meta"><span>Follow-ups</span><strong>' + m.followupsDue.length + ' due today</strong><small>Calls &amp; WhatsApp nudges</small></div></div>' +
+        '<div class="crm-micro-card"><span class="crm-micro-ico is-orange">' + CRM_ICO.inbox + '</span><div class="crm-micro-meta"><span>New This Week</span><strong>' + m.newThisWeek + '</strong></div></div>' +
+        '<div class="crm-micro-card"><span class="crm-micro-ico is-blue">' + CRM_ICO.compass + '</span><div class="crm-micro-meta"><span>Site Surveys</span><strong>' + m.surveysCount + '</strong></div></div>' +
+        '<div class="crm-micro-card"><span class="crm-micro-ico is-violet">' + CRM_ICO.doc + '</span><div class="crm-micro-meta"><span>Active Quotes</span><strong>' + m.activePropsCount + '</strong></div></div>' +
+        '<div class="crm-micro-card"><span class="crm-micro-ico is-emerald">' + CRM_ICO.clock + '</span><div class="crm-micro-meta"><span>Due Today</span><strong>' + m.followupsDue.length + '</strong></div></div>' +
       '</div>' +
 
-      /* Row 3: 4 Quick Action Cards */
+      /* Row 3: 4 Compact Quick Actions */
       '<div class="crm-quick-grid">' +
-        '<button type="button" class="crm-quick-tile" data-crm-action="new-lead"><div><strong>+ Add New Lead</strong><small>Capture enquiry &amp; assign rep</small></div><span class="crm-quick-arrow">+</span></button>' +
-        '<button type="button" class="crm-quick-tile" data-crm-go-tab="automations"><div><strong>Automation</strong><small>Set follow-up &amp; routing rules</small></div><span class="crm-quick-arrow">' + CRM_ICO.bolt + '</span></button>' +
-        '<button type="button" class="crm-quick-tile" data-crm-go-tab="marketing"><div><strong>Digital Campaigns</strong><small>Meta, Google &amp; Solar Enquiry ROI</small></div><span class="crm-quick-arrow">' + CRM_ICO.megaphone + '</span></button>' +
-        '<button type="button" class="crm-quick-tile" data-crm-action="share-enquiry"><div><strong>Share /enquiry Link</strong><small>PM Surya Ghar calculator &amp; QR</small></div><span class="crm-quick-arrow">' + CRM_ICO.link + '</span></button>' +
+        '<button type="button" class="crm-quick-tile" data-crm-action="new-lead"><div><strong>+ Add Lead</strong></div><span class="crm-quick-arrow">+</span></button>' +
+        '<button type="button" class="crm-quick-tile" data-crm-go-tab="automations"><div><strong>Automations</strong></div><span class="crm-quick-arrow">' + CRM_ICO.bolt + '</span></button>' +
+        '<button type="button" class="crm-quick-tile" data-crm-go-tab="marketing"><div><strong>Campaigns</strong></div><span class="crm-quick-arrow">' + CRM_ICO.megaphone + '</span></button>' +
+        '<button type="button" class="crm-quick-tile" data-crm-action="share-enquiry"><div><strong>Share /enquiry</strong></div><span class="crm-quick-arrow">' + CRM_ICO.link + '</span></button>' +
       '</div>' +
 
       /* Row 4: Leads Performance Bar Chart + Lead Sources Donut */
       '<div class="crm-charts-split">' +
         '<div class="crm-panel-card">' +
           '<div class="crm-card-head">' +
-            '<div><h3>Leads &amp; Sales Performance (' + curYear + ')</h3><p>Monthly enquiries, active pipeline proposals &amp; converted solar orders.</p></div>' +
+            '<div><h3>Monthly Pipeline (' + curYear + ')</h3></div>' +
             '<div class="crm-chart-legend">' +
-              '<span><i class="crm-leg-dot" style="background:#f97316"></i>New Leads</span>' +
-              '<span><i class="crm-leg-dot" style="background:#3b82f6"></i>In Progress</span>' +
-              '<span><i class="crm-leg-dot" style="background:#10b981"></i>Converted</span>' +
+              '<span><i class="crm-leg-dot" style="background:#f97316"></i>New</span>' +
+              '<span><i class="crm-leg-dot" style="background:#3b82f6"></i>Active</span>' +
+              '<span><i class="crm-leg-dot" style="background:#10b981"></i>Won</span>' +
             '</div>' +
           '</div>' +
           '<div class="crm-bars-wrap">' + barsHtml + '</div>' +
         '</div>' +
         '<div class="crm-panel-card">' +
-          '<div class="crm-card-head"><div><h3>Lead Sources</h3><p>Click any channel to filter leads.</p></div></div>' +
+          '<div class="crm-card-head"><div><h3>Lead Channels</h3></div></div>' +
           '<div class="crm-donut-layout">' +
             '<div class="crm-donut-svg-wrap">' +
               '<svg width="154" height="154" viewBox="0 0 154 154">' + arcsHtml + '</svg>' +
-              '<div class="crm-donut-center"><strong>' + srcTotal + '</strong><span>Enquiries</span></div>' +
+              '<div class="crm-donut-center"><strong>' + srcTotal + '</strong><span>Leads</span></div>' +
             '</div>' +
             '<div class="crm-source-list">' + srcLegendHtml + '</div>' +
           '</div>' +
@@ -9898,15 +10024,14 @@
       /* Row 5: Priority Follow-up Desk + Monthly Target Progress */
       '<div class="crm-charts-split">' +
         '<div class="crm-panel-card">' +
-          '<div class="crm-card-head"><div><h3>Priority Follow-up Desk</h3><p>One-click WhatsApp, Customer 360° &amp; instant Quotation conversion.</p></div><button type="button" class="crm-btn-soft" data-crm-go-tab="leads">View Full Pipeline →</button></div>' +
+          '<div class="crm-card-head"><div><h3>Priority Follow-ups</h3></div><button type="button" class="crm-btn-soft" data-crm-go-tab="leads">All Leads →</button></div>' +
           queueHtml +
         '</div>' +
         '<div class="crm-panel-card">' +
-          '<div class="crm-card-head"><div><h3>Monthly Revenue &amp; kWp Target</h3><p>Live progress across won CRM deals &amp; accepted quotations.</p></div><button type="button" class="crm-btn-soft" data-crm-go-tab="sales">Edit Targets</button></div>' +
-          '<div style="display:flex;flex-direction:column;gap:14px;margin-top:8px;">' +
-            '<div><div style="display:flex;justify-content:space-between;font-size:12.5px;font-weight:700;margin-bottom:5px;"><span>Won Revenue (' + formatInrCompact(m.wonValue) + ' / ' + formatInrCompact(revTarget) + ')</span><span>' + revPct + '%</span></div><div style="height:10px;border-radius:999px;background:rgba(148,163,184,0.2);overflow:hidden;"><div style="height:100%;width:' + revPct + '%;background:linear-gradient(90deg,#10b981,#059669);border-radius:999px;"></div></div></div>' +
-            '<div><div style="display:flex;justify-content:space-between;font-size:12.5px;font-weight:700;margin-bottom:5px;"><span>Solar Capacity Demand (' + m.totalKw.toFixed(1).replace(/\.0$/, '') + ' / ' + kwTarget + ' kWp)</span><span>' + kwPct + '%</span></div><div style="height:10px;border-radius:999px;background:rgba(148,163,184,0.2);overflow:hidden;"><div style="height:100%;width:' + kwPct + '%;background:linear-gradient(90deg,#f97316,#ea580c);border-radius:999px;"></div></div></div>' +
-            '<div style="padding:11px 13px;border-radius:11px;background:rgba(249,115,22,0.07);font-size:12px;color:var(--ink);"><strong>Connected EPC Workflow:</strong> Every lead here converts in 1 click into a pre-filled 15-page Solar Quotation and hands off to AMC &amp; Maintenance on commissioning.</div>' +
+          '<div class="crm-card-head"><div><h3>Monthly Targets</h3></div><button type="button" class="crm-btn-soft" data-crm-go-tab="sales">Edit</button></div>' +
+          '<div style="display:flex;flex-direction:column;gap:16px;margin-top:10px;">' +
+            '<div><div style="display:flex;justify-content:space-between;font-size:12.5px;font-weight:700;margin-bottom:6px;"><span>Won Revenue (' + formatInrCompact(m.wonValue) + ' / ' + formatInrCompact(revTarget) + ')</span><span>' + revPct + '%</span></div><div style="height:9px;border-radius:999px;background:rgba(148,163,184,0.18);overflow:hidden;"><div style="height:100%;width:' + revPct + '%;background:linear-gradient(90deg,#10b981,#059669);border-radius:999px;"></div></div></div>' +
+            '<div><div style="display:flex;justify-content:space-between;font-size:12.5px;font-weight:700;margin-bottom:6px;"><span>Capacity Demand (' + m.totalKw.toFixed(1).replace(/\.0$/, '') + ' / ' + kwTarget + ' kWp)</span><span>' + kwPct + '%</span></div><div style="height:9px;border-radius:999px;background:rgba(148,163,184,0.18);overflow:hidden;"><div style="height:100%;width:' + kwPct + '%;background:linear-gradient(90deg,#f97316,#ea580c);border-radius:999px;"></div></div></div>' +
           '</div>' +
         '</div>' +
       '</div>' +
@@ -10067,8 +10192,8 @@
 
       '<div class="crm-charts-split">' +
         '<div class="crm-panel-card">' +
-          '<div class="crm-card-head"><div><h3>Sales Team Leaderboard</h3><p>Leads owned, active pipeline &amp; closed solar revenue per team member.</p></div></div>' +
-          '<div class="crm-table-wrap"><table class="crm-table"><thead><tr><th>Team Member</th><th>Leads</th><th>Active Pipeline</th><th>Won Deals</th><th>Won Value</th></tr></thead><tbody>' +
+          '<div class="crm-card-head"><div><h3>Team Performance</h3></div></div>' +
+          '<div class="crm-table-wrap"><table class="crm-table"><thead><tr><th>Team Member</th><th>Leads</th><th>Pipeline</th><th>Won</th><th>Won Value</th></tr></thead><tbody>' +
             (repRows.length ? repRows.map((r) => (
               '<tr><td><strong>' + escapeHtml(r.name) + '</strong></td><td>' + r.leads + '</td><td>' + formatInrCompact(r.pipelineVal) + '</td><td>' + r.won + '</td><td><strong>' + formatInrCompact(r.wonVal) + '</strong></td></tr>'
             )).join('') : '<tr><td colspan="5" style="text-align:center;color:var(--muted);">No team data yet.</td></tr>') +
@@ -10076,7 +10201,7 @@
         '</div>' +
 
         '<div class="crm-panel-card">' +
-          '<div class="crm-card-head"><div><h3>Monthly Sales Targets</h3><p>Set workspace monthly revenue, capacity &amp; deal closure goals.</p></div></div>' +
+          '<div class="crm-card-head"><div><h3>Monthly Targets</h3></div></div>' +
           '<form id="crmTargetsForm" style="display:flex;flex-direction:column;gap:10px;">' +
             '<label style="font-size:12px;font-weight:700;">Monthly Won Revenue Target (₹)<input type="number" id="crmTargetRev" class="input" min="0" step="50000" value="' + escapeHtml(String(crmState.targets.monthlyRevenueTarget || 2500000)) + '" /></label>' +
             '<label style="font-size:12px;font-weight:700;">Monthly Solar Capacity Target (kWp)<input type="number" id="crmTargetKw" class="input" min="0" step="5" value="' + escapeHtml(String(crmState.targets.monthlyKwTarget || 45)) + '" /></label>' +
@@ -10087,7 +10212,7 @@
       '</div>' +
 
       '<div class="crm-panel-card">' +
-        '<div class="crm-card-head"><div><h3>Connected CRM Lead ↔ Solar Quotation Handoff</h3><p>Leads converted into 15-page Studio Quotations &amp; ready for AMC plant onboarding.</p></div><button type="button" class="crm-btn-soft" data-go-panel="proposals">Open All Quotations →</button></div>' +
+        '<div class="crm-card-head"><div><h3>Quotation &amp; AMC Handoff</h3></div><button type="button" class="crm-btn-soft" data-go-panel="proposals">All Quotations →</button></div>' +
         (handoffLeads.length
           ? '<div class="crm-table-wrap"><table class="crm-table"><thead><tr><th>Lead</th><th>Stage</th><th>kWp</th><th>Linked Quotation</th><th>Next Step</th></tr></thead><tbody>' +
             handoffLeads.map((l) => {
@@ -10149,8 +10274,8 @@
 
       '<div class="crm-panel-card">' +
         '<div class="crm-card-head">' +
-          '<div><h3>Digital Marketing &amp; Lead Generation Campaigns</h3><p>Track Meta/Facebook Lead Ads, Instagram Reels, Google Search, Solar Enquiry Page (/enquiry) &amp; WhatsApp broadcasts.</p></div>' +
-          '<button type="button" class="crm-btn-orange" data-crm-action="new-campaign">+ Launch Campaign</button>' +
+          '<div><h3>Marketing Campaigns</h3></div>' +
+          '<button type="button" class="crm-btn-orange" data-crm-action="new-campaign">+ Campaign</button>' +
         '</div>' +
         (campStats.length
           ? '<div class="crm-table-wrap"><table class="crm-table"><thead><tr><th>Campaign</th><th>Channel</th><th>Status</th><th>Spend / Budget</th><th>Clicks (CTR)</th><th>Leads</th><th>CPL</th><th>Pipeline / Won</th><th>Actions</th></tr></thead><tbody>' +
@@ -10176,7 +10301,7 @@
       '</div>' +
 
       '<div class="crm-panel-card">' +
-        '<div class="crm-card-head"><div><h3>UTM Campaign &amp; Ad Tracking URL Builder</h3><p>Generate tagged landing links pointing directly to your live KTM Solar Enquiry &amp; Subsidy Calculator (/enquiry).</p></div></div>' +
+        '<div class="crm-card-head"><div><h3>UTM Link Builder</h3></div></div>' +
         '<div class="crm-form-grid" style="margin-top:4px;">' +
           '<label>Landing Page URL<input type="url" id="crmUtmUrl" class="input" value="' + escapeHtml(crmState.utmUrl) + '" /></label>' +
           '<label>UTM Source<input type="text" id="crmUtmSource" class="input" value="' + escapeHtml(crmState.utmSource) + '" placeholder="instagram, facebook, google, whatsapp" /></label>' +
@@ -10242,16 +10367,16 @@
     return (
       '<div class="crm-panel-card">' +
         '<div class="crm-card-head">' +
-          '<div><h3>Solar EPC Lead Channels &amp; Live Webhooks</h3><p>Your public <strong>Solar Enquiry &amp; PM Surya Ghar Calculator (/enquiry)</strong> is live now with automatic 10-digit mobile deduplication. Configure Meta, Google Ads, WhatsApp &amp; Google Drive keys in <strong>Settings → Connections</strong>.</p></div>' +
+          '<div><h3>Lead Channels &amp; Integrations</h3><p>Connect enquiry pages, ad channels and webhooks.</p></div>' +
           '<div style="display:flex;gap:8px;flex-wrap:wrap;">' +
-            '<button type="button" class="crm-btn-orange" data-crm-action="share-enquiry">Share /enquiry Link &amp; QR</button>' +
-            '<button type="button" class="crm-btn-soft" data-open-connections="1">Settings → Connections</button>' +
-            (crmState.intakeKey ? '<button type="button" class="crm-btn-soft" data-crm-copy-webhook="1">Copy Intake URL</button><button type="button" class="crm-btn-soft" data-crm-rotate-key="1">Rotate Key</button>' : '') +
+            '<button type="button" class="crm-btn-orange" data-crm-action="share-enquiry">Share /enquiry</button>' +
+            '<button type="button" class="crm-btn-soft" data-open-connections="1">Connections →</button>' +
+            (crmState.intakeKey ? '<button type="button" class="crm-btn-soft" data-crm-copy-webhook="1">Copy Webhook</button><button type="button" class="crm-btn-soft" data-crm-rotate-key="1">Rotate Key</button>' : '') +
           '</div>' +
         '</div>' +
-        '<div class="crm-code-box" style="margin-bottom:10px;">PUBLIC ENQUIRY PAGE: ' + escapeHtml(publicEnquiryUrl) + (crmState.intakeKey ? '  |  WEBHOOK: POST ' + escapeHtml(webhookUrl) : '') + '</div>' +
+        '<div class="crm-code-box" style="margin-bottom:10px;">Enquiry URL: ' + escapeHtml(publicEnquiryUrl) + (crmState.intakeKey ? '  ·  Webhook: POST ' + escapeHtml(webhookUrl) : '') + '</div>' +
         (crmState.intakeKey
-          ? '<details><summary style="cursor:pointer;font-size:12px;font-weight:700;color:#ea580c;">View JSON Payload Schema (REST / Webhook / Website)</summary><pre class="crm-code-box" style="margin-top:8px;">' + escapeHtml(examplePayload) + '</pre></details>'
+          ? '<details><summary style="cursor:pointer;font-size:12px;font-weight:700;color:#ea580c;">Webhook JSON format</summary><pre class="crm-code-box" style="margin-top:8px;">' + escapeHtml(examplePayload) + '</pre></details>'
           : '') +
       '</div>' +
       '<div class="crm-channels-grid">' + cards + '</div>'
@@ -10263,8 +10388,8 @@
     return (
       '<div class="crm-panel-card">' +
         '<div class="crm-card-head">' +
-          '<div><h3>Workflow Automation Engine</h3><p>Trigger → Condition → Action rules that execute automatically whenever enquiries arrive or change stage.</p></div>' +
-          '<button type="button" class="crm-btn-orange" data-crm-action="new-automation">+ New Automation Rule</button>' +
+          '<div><h3>Automation Rules</h3></div>' +
+          '<button type="button" class="crm-btn-orange" data-crm-action="new-automation">+ New Rule</button>' +
         '</div>' +
         (autos.length
           ? '<div class="crm-table-wrap"><table class="crm-table"><thead><tr><th>Rule Name</th><th>Trigger</th><th>Conditions</th><th>Automated Action</th><th>Runs</th><th>Active</th><th></th></tr></thead><tbody>' +
@@ -10314,31 +10439,31 @@
     else if (crmState.tab === 'automations') tabBody = renderCrmAutomationsTab();
     else tabBody = renderCrmOverviewTab(m);
 
-    const syncLabel = crmState.fallbackLocal ? 'Workspace Store Active' : 'Live Cloud CRM Synced';
+    const syncLabel = crmState.fallbackLocal ? 'Local Store' : 'Synced';
 
     root.innerHTML =
       '<div class="crm-hero-head">' +
         '<div class="crm-hero-title-group">' +
           '<div class="crm-eyebrow-row">' +
-            '<span class="crm-eyebrow">KTM SOLAR EPC REVENUE &amp; GROWTH OS</span>' +
+            '<span class="crm-eyebrow">SALES PIPELINE</span>' +
             '<span class="crm-sync-pill' + (crmState.fallbackLocal ? ' is-local' : '') + '">' + escapeHtml(syncLabel) + '</span>' +
           '</div>' +
-          '<h2 class="crm-hero-title">CRM, Sales, Leads &amp; Digital Marketing</h2>' +
-          '<p class="crm-hero-sub">Solar EPC lead capture (/enquiry, Meta, Google Ads &amp; WhatsApp), 10-digit phone deduplication, rooftop survey sheet &amp; 1-click Quotation conversion.</p>' +
+          '<h2 class="crm-hero-title">Sales &amp; CRM</h2>' +
+          '<p class="crm-hero-sub">Enquiries, site surveys, follow-ups and quotation conversions.</p>' +
         '</div>' +
         '<div class="crm-hero-actions">' +
-          '<button type="button" class="crm-btn-soft" data-crm-action="share-enquiry">Share /enquiry Link</button>' +
-          '<button type="button" class="crm-btn-soft" data-go-panel="exec-reports">KTM Reports ↗</button>' +
+          '<button type="button" class="crm-btn-soft" data-crm-action="share-enquiry">Share /enquiry</button>' +
+          '<button type="button" class="crm-btn-soft" data-go-panel="exec-reports">Reports ↗</button>' +
           '<button type="button" class="crm-btn-soft" data-crm-action="new-campaign">+ Campaign</button>' +
-          '<button type="button" class="crm-btn-orange" data-crm-action="new-lead">+ Add New Lead</button>' +
+          '<button type="button" class="crm-btn-orange" data-crm-action="new-lead">+ Add Lead</button>' +
         '</div>' +
       '</div>' +
       '<nav class="crm-nav-tabs" aria-label="CRM and Marketing sections">' +
-        '<button type="button" class="crm-nav-tab' + (crmState.tab === 'overview' ? ' is-active' : '') + '" data-crm-tab="overview">Lead &amp; Sales Hub</button>' +
+        '<button type="button" class="crm-nav-tab' + (crmState.tab === 'overview' ? ' is-active' : '') + '" data-crm-tab="overview">Overview</button>' +
         '<button type="button" class="crm-nav-tab' + (crmState.tab === 'leads' ? ' is-active' : '') + '" data-crm-tab="leads">Leads &amp; Kanban <span class="crm-nav-badge">' + crmState.leads.length + '</span></button>' +
-        '<button type="button" class="crm-nav-tab' + (crmState.tab === 'sales' ? ' is-active' : '') + '" data-crm-tab="sales">Sales &amp; Quotations</button>' +
-        '<button type="button" class="crm-nav-tab' + (crmState.tab === 'marketing' ? ' is-active' : '') + '" data-crm-tab="marketing">Digital Marketing <span class="crm-nav-badge">' + crmState.campaigns.length + '</span></button>' +
-        '<button type="button" class="crm-nav-tab' + (crmState.tab === 'channels' ? ' is-active' : '') + '" data-crm-tab="channels">Channels &amp; Webhooks</button>' +
+        '<button type="button" class="crm-nav-tab' + (crmState.tab === 'sales' ? ' is-active' : '') + '" data-crm-tab="sales">Pipeline &amp; Targets</button>' +
+        '<button type="button" class="crm-nav-tab' + (crmState.tab === 'marketing' ? ' is-active' : '') + '" data-crm-tab="marketing">Campaigns <span class="crm-nav-badge">' + crmState.campaigns.length + '</span></button>' +
+        '<button type="button" class="crm-nav-tab' + (crmState.tab === 'channels' ? ' is-active' : '') + '" data-crm-tab="channels">Channels</button>' +
         '<button type="button" class="crm-nav-tab' + (crmState.tab === 'automations' ? ' is-active' : '') + '" data-crm-tab="automations">Automations <span class="crm-nav-badge">' + crmState.automations.filter((a) => a.enabled).length + '</span></button>' +
       '</nav>' +
       tabBody;
@@ -11651,9 +11776,13 @@
     return 'Rupees ' + parts.join(' ') + ' Only';
   }
 
+  function finCacheKey() {
+    return 'qs.fin.workspace.v2.' + ((user && user.id) || 'anon');
+  }
+
   function finLocalLoad() {
     try {
-      const raw = localStorage.getItem(FIN_LOCAL_KEY);
+      const raw = localStorage.getItem(finCacheKey()) || localStorage.getItem(FIN_LOCAL_KEY);
       if (!raw) return;
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed.invoices)) finState.invoices = parsed.invoices;
@@ -11667,7 +11796,7 @@
 
   function finLocalSave() {
     try {
-      localStorage.setItem(FIN_LOCAL_KEY, JSON.stringify({
+      localStorage.setItem(finCacheKey(), JSON.stringify({
         invoices: finState.invoices,
         payments: finState.payments,
         expenses: finState.expenses,
@@ -11739,6 +11868,38 @@
 
   let finLoadPromise = null;
   async function refreshFinancePanel(silent = false) {
+    const curUid = (user && user.id) || '';
+    if (finState._uid !== curUid) {
+      finState._uid = curUid;
+      finState.loaded = false;
+      finState._loadedAt = 0;
+      finState.invoices = [];
+      finState.payments = [];
+      finState.expenses = [];
+      finState.profile = Object.assign({}, FIN_DEFAULT_SELLER);
+      if (curUid) {
+        try {
+          const raw = localStorage.getItem('qs.fin.workspace.v2.' + curUid);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed.invoices)) finState.invoices = parsed.invoices;
+            if (Array.isArray(parsed.payments)) finState.payments = parsed.payments;
+            if (Array.isArray(parsed.expenses)) finState.expenses = parsed.expenses;
+            if (parsed.profile && typeof parsed.profile === 'object') {
+              finState.profile = Object.assign({}, FIN_DEFAULT_SELLER, parsed.profile);
+            }
+          }
+        } catch (_) {}
+      }
+    }
+    bindFinanceGlobalEvents();
+    if (!silent && $('finOsRoot') && !$('finOsRoot').firstElementChild) {
+      renderFinanceWorkspace();
+    }
+    if (!silent && finState.loaded && (Date.now() - (finState._loadedAt || 0) < 15000)) {
+      if ($('finOsRoot')) renderFinanceWorkspace();
+      return;
+    }
     if (finLoadPromise) return finLoadPromise;
     finState.loading = true;
     finLoadPromise = (async () => {
@@ -11750,6 +11911,8 @@
         finState.expenses = (Array.isArray(data && data.expenses) ? data.expenses : []).map(finNormalizeExpense);
         finState.profile = Object.assign({}, FIN_DEFAULT_SELLER, (data && data.profile) || {});
         finState.loaded = true;
+        finState._loadedAt = Date.now();
+        finLocalSave();
       } catch (err) {
         finState.fallbackLocal = true;
         finLocalLoad();
@@ -11759,7 +11922,7 @@
         finState.loading = false;
         finLoadPromise = null;
         updateFinanceNavBadge();
-        if ($('finOsRoot') && ($('panel-finance')?.classList.contains('on') || !silent)) {
+        if ($('finOsRoot') && ($('panel-finance')?.classList.contains('on') || !$('finOsRoot').firstElementChild)) {
           renderFinanceWorkspace();
         }
         bindFinanceGlobalEvents();
@@ -12037,37 +12200,40 @@
     else if (finState.tab === 'expenses') tabBody = renderFinExpensesTab(m);
     else tabBody = renderFinReportsTab(m);
 
+    const rawGstin = String(prof.gstin || '').trim();
+    const gstinLabel = (!rawGstin || rawGstin === '27AAFCK0000A1Z5') ? 'Set GSTIN →' : ('GSTIN: ' + rawGstin);
+
     root.innerHTML =
       '<header class="fin-acct-topbar">' +
         '<div>' +
           '<div class="fin-acct-meta-strip">' +
-            '<span class="fin-acct-eyebrow">' + FIN_ICO.rupee + ' BOOKS OF ACCOUNTS &amp; GST SUITE</span>' +
-            '<button type="button" class="fin-acct-gstin-chip" data-fin-tab="reports" title="Edit Seller GSTIN &amp; Bank Profile">GSTIN: ' + escapeHtml(prof.gstin || '27AAFCK0000A1Z5') + '</button>' +
-            '<span class="fin-acct-gstin-chip" style="cursor:default;">POS: ' + escapeHtml(prof.stateCode || '27 - Maharashtra') + '</span>' +
+            '<span class="fin-acct-eyebrow">BILLING &amp; GST</span>' +
+            '<button type="button" class="fin-acct-gstin-chip" data-fin-tab="reports" title="Edit Organization GSTIN &amp; Bank Details">' + escapeHtml(gstinLabel) + '</button>' +
+            '<span class="fin-acct-gstin-chip" style="cursor:default;">' + escapeHtml(prof.stateCode || '27 - Maharashtra') + '</span>' +
           '</div>' +
-          '<h1 id="finOsHeading" class="fin-acct-title">Finance &amp; GST Billing</h1>' +
-          '<p class="fin-acct-sub">Accounts Receivable Aging, GSTR-1 / GSTR-3B Electronic Tax Ledger, Solar EPC Milestones &amp; Branded KTM Vouchers.</p>' +
+          '<h1 id="finOsHeading" class="fin-acct-title">Finance &amp; Billing</h1>' +
+          '<p class="fin-acct-sub">Invoices, receipts, project milestones and GST summaries.</p>' +
         '</div>' +
         '<div class="fin-acct-cmd crm-hero-actions">' +
           '<select id="finFySelect" class="fin-fy-select" aria-label="Accounting Period">' +
-            '<option value="all"' + (finState.fyPeriod === 'all' ? ' selected' : '') + '>All Accounting Periods</option>' +
-            '<option value="fy"' + (finState.fyPeriod === 'fy' ? ' selected' : '') + '>Current FY (Apr–Mar)</option>' +
+            '<option value="all"' + (finState.fyPeriod === 'all' ? ' selected' : '') + '>All Periods</option>' +
+            '<option value="fy"' + (finState.fyPeriod === 'fy' ? ' selected' : '') + '>Current FY</option>' +
             '<option value="quarter"' + (finState.fyPeriod === 'quarter' ? ' selected' : '') + '>This Quarter</option>' +
             '<option value="month"' + (finState.fyPeriod === 'month' ? ' selected' : '') + '>This Month</option>' +
           '</select>' +
-          '<button type="button" class="fin-btn fin-btn-ghost-light" data-fin-open-report="executive">' + FIN_ICO.print + ' KTM Report</button>' +
+          '<button type="button" class="fin-btn fin-btn-ghost-light" data-fin-open-report="executive">' + FIN_ICO.print + ' Report</button>' +
           '<button type="button" class="fin-btn fin-btn-ghost-light" data-fin-new-inv="Proforma Invoice">+ Proforma</button>' +
-          '<button type="button" class="fin-btn fin-btn-indigo" data-fin-open-pay="">₹ Record Receipt</button>' +
-          '<button type="button" class="fin-btn fin-btn-primary" data-fin-new-inv="Tax Invoice">+ New Tax Invoice</button>' +
+          '<button type="button" class="fin-btn fin-btn-indigo" data-fin-open-pay="">₹ Receipt</button>' +
+          '<button type="button" class="fin-btn fin-btn-primary" data-fin-new-inv="Tax Invoice">+ New Invoice</button>' +
         '</div>' +
       '</header>' +
 
       '<nav class="fin-ledger-tabs" role="tablist" aria-label="Finance Ledger Books">' +
-        '<button type="button" class="fin-ledger-tab' + (finState.tab === 'overview' ? ' is-active' : '') + '" data-fin-tab="overview">Dashboard &amp; Cashbook</button>' +
-        '<button type="button" class="fin-ledger-tab' + (finState.tab === 'invoices' ? ' is-active' : '') + '" data-fin-tab="invoices">Sales Invoices &amp; Proformas <span class="fin-tab-count">' + finState.invoices.length + '</span></button>' +
-        '<button type="button" class="fin-ledger-tab' + (finState.tab === 'payments' ? ' is-active' : '') + '" data-fin-tab="payments">Receipts &amp; EPC Milestones <span class="fin-tab-count">' + finState.payments.length + '</span></button>' +
-        '<button type="button" class="fin-ledger-tab' + (finState.tab === 'expenses' ? ' is-active' : '') + '" data-fin-tab="expenses">Purchase Bills &amp; ITC <span class="fin-tab-count">' + finState.expenses.length + '</span></button>' +
-        '<button type="button" class="fin-ledger-tab' + (finState.tab === 'reports' ? ' is-active' : '') + '" data-fin-tab="reports">GST Returns &amp; Settings</button>' +
+        '<button type="button" class="fin-ledger-tab' + (finState.tab === 'overview' ? ' is-active' : '') + '" data-fin-tab="overview">Overview</button>' +
+        '<button type="button" class="fin-ledger-tab' + (finState.tab === 'invoices' ? ' is-active' : '') + '" data-fin-tab="invoices">Invoices <span class="fin-tab-count">' + finState.invoices.length + '</span></button>' +
+        '<button type="button" class="fin-ledger-tab' + (finState.tab === 'payments' ? ' is-active' : '') + '" data-fin-tab="payments">Milestones &amp; Receipts <span class="fin-tab-count">' + finState.payments.length + '</span></button>' +
+        '<button type="button" class="fin-ledger-tab' + (finState.tab === 'expenses' ? ' is-active' : '') + '" data-fin-tab="expenses">Purchase Bills <span class="fin-tab-count">' + finState.expenses.length + '</span></button>' +
+        '<button type="button" class="fin-ledger-tab' + (finState.tab === 'reports' ? ' is-active' : '') + '" data-fin-tab="reports">GST &amp; Settings</button>' +
       '</nav>' +
 
       tabBody;
@@ -12247,9 +12413,9 @@
       '<div class="fin-books-mid-grid">' +
         '<section class="fin-section-card">' +
           '<div class="fin-sec-head">' +
-            '<div><h3>Cash Flow, Sales Billing &amp; Purchase Outflow</h3><p>6-month direct ledger comparison across GST invoices, customer receipts &amp; vendor bills.</p></div>' +
+            '<div><h3>Cash Flow &amp; Billing (6 Months)</h3></div>' +
             '<div style="display:flex;gap:12px;font-size:11.5px;font-weight:700;">' +
-              '<span style="display:inline-flex;align-items:center;gap:5px;"><i style="width:9px;height:9px;border-radius:2px;background:#1d4ed8;display:inline-block;"></i>Sales Billed</span>' +
+              '<span style="display:inline-flex;align-items:center;gap:5px;"><i style="width:9px;height:9px;border-radius:2px;background:#1d4ed8;display:inline-block;"></i>Billed</span>' +
               '<span style="display:inline-flex;align-items:center;gap:5px;"><i style="width:9px;height:9px;border-radius:2px;background:#0d9488;display:inline-block;"></i>Receipts</span>' +
               '<span style="display:inline-flex;align-items:center;gap:5px;"><i style="width:9px;height:9px;border-radius:2px;background:#f59e0b;display:inline-block;"></i>Purchases</span>' +
             '</div>' +
@@ -12258,16 +12424,16 @@
             '<div class="fin-cf-svg-box">' + cashSvg + '</div>' +
             '<div class="fin-cf-side">' +
               '<div class="fin-cf-stat"><span>Taxable Turnover</span><strong>' + fmtInrFull(m.totalTaxable) + '</strong></div>' +
-              '<div class="fin-cf-stat"><span>Gross Billed (Incl. GST)</span><strong style="color:#1d4ed8;">' + fmtInrFull(m.totalBilled) + '</strong></div>' +
+              '<div class="fin-cf-stat"><span>Gross Billed</span><strong style="color:#1d4ed8;">' + fmtInrFull(m.totalBilled) + '</strong></div>' +
               '<div class="fin-cf-stat"><span>Vendor Purchases</span><strong style="color:#d97706;">' + fmtInrFull(m.totalPurchases) + '</strong></div>' +
-              '<div class="fin-cf-stat"><span>Proforma Estimates</span><strong style="color:#4f46e5;">' + fmtInrFull(m.proformaValue) + '</strong></div>' +
+              '<div class="fin-cf-stat"><span>Proforma Open</span><strong style="color:#4f46e5;">' + fmtInrFull(m.proformaValue) + '</strong></div>' +
             '</div>' +
           '</div>' +
         '</section>' +
 
         '<section class="fin-section-card">' +
           '<div class="fin-sec-head">' +
-            '<div><h3>Solar EPC Milestone Realization</h3><p>Collection progress across 20 / 50 / 20 / 10% project stages.</p></div>' +
+            '<div><h3>Project Milestone Collections</h3></div>' +
             '<button type="button" class="fin-lc-link" data-fin-tab="payments">Milestones →</button>' +
           '</div>' +
           '<div class="fin-epc-stage-list">' +
@@ -12299,10 +12465,10 @@
       /* ROW 3: Live Accounting Voucher Daybook & Register */
       '<section class="fin-section-card">' +
         '<div class="fin-sec-head">' +
-          '<div><h3>Voucher Daybook &amp; GST Register</h3><p>Live double-entry invoice &amp; receipt register with KTM letterhead PDF, milestone tracking &amp; WhatsApp reminders.</p></div>' +
+          '<div><h3>Invoice &amp; Receipt Register</h3></div>' +
           '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">' +
             '<div class="fin-daybook-pills">' +
-              [['ALL', 'All Vouchers'], ['DUE', 'Unpaid / Due'], ['PAID', 'Settled'], ['PROFORMA', 'Proformas'], ['RECEIPTS', 'Receipts']].map(([k, lbl]) => (
+              [['ALL', 'All'], ['DUE', 'Due'], ['PAID', 'Paid'], ['PROFORMA', 'Proforma'], ['RECEIPTS', 'Receipts']].map(([k, lbl]) => (
                 '<button type="button" class="fin-daybook-pill' + (dbf === k ? ' is-active' : '') + '" data-fin-daybook="' + k + '">' + lbl + '</button>'
               )).join('') +
             '</div>' +
@@ -12329,7 +12495,7 @@
 
   function renderFinReceiptLedgerTable(paymentsList) {
     if (!paymentsList.length) {
-      return '<div style="padding:26px 16px;text-align:center;color:var(--muted);font-size:13px;">No payment receipt vouchers recorded in this period. Click <strong>₹ Record Receipt</strong> above to issue a KTM Payment Voucher.</div>';
+      return '<div style="padding:26px 16px;text-align:center;color:var(--muted);font-size:13px;">No receipts recorded yet.</div>';
     }
     return '<div class="fin-ledger-table-wrap"><table class="fin-ledger-table"><thead><tr>' +
       '<th>Receipt Voucher</th><th>Date</th><th>Customer &amp; Linked Invoice</th><th>EPC Stage</th><th>Mode / UTR</th><th class="fin-num-col">Amount Realized</th><th>Actions</th>' +
@@ -12353,9 +12519,7 @@
 
   function renderFinInvoiceTableRows(list) {
     if (!list.length) {
-      return '<div style="padding:28px 16px;text-align:center;color:var(--muted);font-size:13px;">' +
-        'No GST vouchers match this view. Click <strong>+ New Tax Invoice</strong> above to raise a Rule-46 compliant KTM Solar Tax Invoice or Proforma.' +
-      '</div>';
+      return '<div style="padding:26px 16px;text-align:center;color:var(--muted);font-size:13px;">No invoices in this view yet.</div>';
     }
     return '<div class="fin-ledger-table-wrap"><table class="fin-ledger-table"><thead><tr>' +
       '<th>Voucher No. &amp; Date</th><th>Party &amp; GSTIN</th><th>Plant</th><th class="fin-num-col">Taxable</th><th class="fin-num-col">GST</th><th class="fin-num-col">Total</th><th class="fin-num-col">Balance Due</th><th>Status</th><th>Actions</th>' +
@@ -13609,11 +13773,11 @@
   let execReportsBound = false;
 
   const EXEC_REPORT_SUITES = [
-    { key: 'executive', label: 'Executive Summary', title: 'KTM Solar EPC — Executive Master Report', sub: 'Unified boardroom summary across CRM Funnel, Solar Quotations (kWp), AMC Fleet & GST Cashflow.' },
-    { key: 'crm', label: 'CRM & Lead Funnel', title: 'CRM, Lead Channels, Marketing ROI & Lost-Deal Report', sub: 'Channel-wise solar enquiries, conversion rates, campaign CPL, sales owner leaderboard & lost reasons.' },
-    { key: 'proposals', label: 'Quotations & kWp', title: 'Solar Quotations, Segment Mix & EPC Capacity Pipeline', sub: 'Quoted vs accepted solar capacity (kWp), Residential / RWA / C&I mix & live customer portal opens.' },
-    { key: 'amc', label: 'AMC & Plant O&M', title: 'AMC Fleet, Preventive Cleaning & Plant O&M Report', sub: 'Active solar O&M contracts, commissioned fleet kWp, cleaning schedules & renewal pipeline.' },
-    { key: 'finance', label: 'Finance & GST', title: 'GST Billing, Collections, Receivables & Input ITC Report', sub: 'Tax vs Proforma billing, collected cashflow, outstanding receivables & net GST liability.' }
+    { key: 'executive', label: 'Executive Summary', title: 'KTM Solar EPC — Executive Summary', sub: 'Performance overview across CRM leads, quotations, AMC fleet and billing.' },
+    { key: 'crm', label: 'CRM & Leads', title: 'CRM & Lead Pipeline Report', sub: 'Enquiries by channel, conversion rates and active deal pipeline.' },
+    { key: 'proposals', label: 'Quotations', title: 'Solar Quotations & Capacity Report', sub: 'Issued vs accepted solar capacity (kWp), segment mix and portal opens.' },
+    { key: 'amc', label: 'AMC & O&M', title: 'AMC Fleet & Maintenance Report', sub: 'Managed solar sites, capacity under care and scheduled service visits.' },
+    { key: 'finance', label: 'Finance & GST', title: 'Finance, Billing & GST Report', sub: 'Tax billing, customer collections, receivables and GST ledger summary.' }
   ];
 
   const EXEC_REPORT_PERIODS = [
@@ -13667,17 +13831,62 @@
     const root = $('execReportsRoot');
     if (!root) return;
     bindExecReportsEventsOnce();
-    if (!execReportsState.loaded && !root.innerHTML.trim()) {
-      root.innerHTML = '<div class="crm-panel-card" style="padding:28px;text-align:center;color:var(--muted);">Compiling live KTM Energy Experts report data &amp; Google Drive archive…</div>';
+    const curUid = (user && user.id) || '';
+    if (execReportsState._uid !== curUid) {
+      execReportsState._uid = curUid;
+      execReportsState.loaded = false;
+      execReportsState.driveInfo = {
+        configured: true,
+        folderName: 'KTM Reports',
+        folderId: '1eU4cuu7_itvUZU-drevsKYTQ7-t_3xpe',
+        folderUrl: 'https://drive.google.com/drive/folders/1eU4cuu7_itvUZU-drevsKYTQ7-t_3xpe',
+        files: []
+      };
+      if (curUid) {
+        try {
+          const cachedDrv = JSON.parse(localStorage.getItem('qs.rpt.drive.v2.' + curUid) || 'null');
+          if (cachedDrv && typeof cachedDrv === 'object') {
+            execReportsState.driveInfo = Object.assign({}, execReportsState.driveInfo, cachedDrv);
+          }
+        } catch (_) {}
+      }
     }
+    if (Array.isArray(amcContracts) && amcContracts.length) execReportsState.amcRows = amcContracts;
+    if (Array.isArray(finState.invoices) && finState.invoices.length) execReportsState.finInvoices = finState.invoices;
+    if (Array.isArray(finState.expenses) && finState.expenses.length) execReportsState.finExpenses = finState.expenses;
+    renderExecReportsWorkspace();
+
+    ensureKtmReportLogoDataUri().then((uri) => {
+      if (uri && $('panel-exec-reports')?.classList.contains('on')) {
+        const img = document.querySelector('#execReportPrintSheet .ktm-rpt-logo');
+        if (img && img.getAttribute('src') !== uri) img.setAttribute('src', uri);
+      }
+    }).catch(() => {});
+
+    // Non-blocking Google Drive archive check so report sheet renders in 0ms
+    const driveTask = api.getReportsDrive ? api.getReportsDrive().then((driveRes) => {
+      if (driveRes) {
+        const list = Array.isArray(driveRes.reports) ? driveRes.reports : (Array.isArray(driveRes.files) ? driveRes.files : []);
+        execReportsState.driveInfo = Object.assign({}, execReportsState.driveInfo, driveRes, { files: list });
+        if (curUid) {
+          try { localStorage.setItem('qs.rpt.drive.v2.' + curUid, JSON.stringify(execReportsState.driveInfo)); } catch (_) {}
+        }
+        if ($('panel-exec-reports')?.classList.contains('on')) renderExecReportsWorkspace();
+      }
+    }).catch(() => null) : Promise.resolve(null);
+
+    const needFreshData = force || !execReportsState.loaded;
+    if (!needFreshData) {
+      await driveTask;
+      return;
+    }
+
     try {
-      const [crmRes, amcRes, finRes, driveRes, portalRes] = await Promise.all([
-        api.crmBootstrap ? api.crmBootstrap().catch(() => null) : Promise.resolve(null),
-        api.listAmc ? api.listAmc().catch(() => null) : Promise.resolve(null),
-        api.financeBootstrap ? api.financeBootstrap().catch(() => null) : Promise.resolve(null),
-        api.getReportsDrive ? api.getReportsDrive().catch(() => null) : Promise.resolve(null),
-        api.getWorkspacePortalAnalytics ? api.getWorkspacePortalAnalytics(30).catch(() => null) : Promise.resolve(null),
-        ensureKtmReportLogoDataUri().catch(() => '')
+      const [crmRes, amcRes, finRes, portalRes] = await Promise.all([
+        (!crmState.loaded && api.crmBootstrap) ? api.crmBootstrap().catch(() => null) : Promise.resolve(null),
+        (!amcLoadedOnce && api.listAmc) ? api.listAmc().catch(() => null) : Promise.resolve(null),
+        (!finState.loaded && api.financeBootstrap) ? api.financeBootstrap().catch(() => null) : Promise.resolve(null),
+        (!execReportsState.portalRollup && api.getWorkspacePortalAnalytics) ? api.getWorkspacePortalAnalytics(30).catch(() => null) : Promise.resolve(null)
       ]);
       if (crmRes && Array.isArray(crmRes.leads)) {
         crmState.leads = crmRes.leads;
@@ -13686,20 +13895,21 @@
         updateSalesNavBadge();
       }
       if (amcRes && Array.isArray(amcRes.contracts)) execReportsState.amcRows = amcRes.contracts;
+      else if (Array.isArray(amcContracts)) execReportsState.amcRows = amcContracts;
       if (finRes) {
         if (Array.isArray(finRes.invoices)) execReportsState.finInvoices = finRes.invoices;
         if (Array.isArray(finRes.expenses)) execReportsState.finExpenses = finRes.expenses;
-      }
-      if (driveRes) {
-        const list = Array.isArray(driveRes.reports) ? driveRes.reports : (Array.isArray(driveRes.files) ? driveRes.files : []);
-        execReportsState.driveInfo = Object.assign({}, execReportsState.driveInfo, driveRes, {
-          files: list
-        });
+      } else {
+        execReportsState.finInvoices = finState.invoices || [];
+        execReportsState.finExpenses = finState.expenses || [];
       }
       if (portalRes) execReportsState.portalRollup = portalRes;
       execReportsState.loaded = true;
     } catch (_) {}
-    renderExecReportsWorkspace();
+    if ($('panel-exec-reports')?.classList.contains('on')) {
+      renderExecReportsWorkspace();
+    }
+    await driveTask;
   }
 
   function buildExecReportDataset() {
@@ -14046,22 +14256,22 @@
             '</tr>'
           )).join('') +
         '</tbody></table></div>'
-      : '<div style="padding:20px;text-align:center;color:var(--muted);font-size:13px;">No reports archived yet. Click <strong>Save Branded Report to Google Drive</strong> above to publish directly into your <strong>KTM Reports</strong> Google Drive folder.</div>';
+      : '<div style="padding:20px;text-align:center;color:var(--muted);font-size:13px;">No reports saved in Google Drive yet.</div>';
 
     root.innerHTML =
       '<div class="crm-hero-head exec-rpt-no-print">' +
         '<div class="crm-hero-title-group">' +
           '<div class="crm-eyebrow-row">' +
-            '<span class="crm-eyebrow">KTM ENERGY EXPERTS · CORPORATE REPORTING SUITE</span>' +
-            '<a class="crm-sync-pill" style="text-decoration:none;" href="' + escapeHtml(folderUrl) + '" target="_blank" rel="noopener">Google Drive · ' + escapeHtml(drv.folderName || 'KTM Reports') + ' ↗</a>' +
+            '<span class="crm-eyebrow">REPORTS &amp; ARCHIVE</span>' +
+            '<a class="crm-sync-pill" style="text-decoration:none;" href="' + escapeHtml(folderUrl) + '" target="_blank" rel="noopener">Drive · ' + escapeHtml(drv.folderName || 'KTM Reports') + ' ↗</a>' +
           '</div>' +
-          '<h2 class="crm-hero-title">Branded Executive Reports &amp; Google Drive Archive</h2>' +
-          '<p class="crm-hero-sub">Official KTM Energy Experts logo-branded reports across CRM, Quotations, AMC &amp; GST Finance — saved directly to your Google Drive <strong>KTM Reports</strong> folder with zero server bloat.</p>' +
+          '<h2 class="crm-hero-title">Executive Reports</h2>' +
+          '<p class="crm-hero-sub">Branded summaries across CRM, quotations, AMC and billing.</p>' +
         '</div>' +
         '<div class="crm-hero-actions">' +
-          '<button type="button" class="crm-btn-orange" data-rpt-action="save-drive"' + (execReportsState.savingDrive ? ' disabled' : '') + '>' + (execReportsState.savingDrive ? 'Uploading to Google Drive…' : '☁ Save Branded Report to Google Drive') + '</button>' +
-          '<button type="button" class="crm-btn-soft" data-rpt-action="save-snapshot"' + (execReportsState.savingDrive ? ' disabled' : '') + '>+ Dated Drive Snapshot</button>' +
-          '<button type="button" class="crm-btn-soft" data-rpt-action="print-pdf">🖨 Print / Branded PDF</button>' +
+          '<button type="button" class="crm-btn-orange" data-rpt-action="save-drive"' + (execReportsState.savingDrive ? ' disabled' : '') + '>' + (execReportsState.savingDrive ? 'Saving to Drive…' : '☁ Save to Google Drive') + '</button>' +
+          '<button type="button" class="crm-btn-soft" data-rpt-action="save-snapshot"' + (execReportsState.savingDrive ? ' disabled' : '') + '>+ Snapshot</button>' +
+          '<button type="button" class="crm-btn-soft" data-rpt-action="print-pdf">🖨 Print / PDF</button>' +
           '<button type="button" class="crm-btn-soft" data-rpt-action="export-csv">⬇ CSV</button>' +
         '</div>' +
       '</div>' +
@@ -14078,12 +14288,11 @@
       '<section class="crm-panel-card exec-rpt-no-print" style="margin-top:18px;">' +
         '<div class="crm-card-head">' +
           '<div>' +
-            '<h3>Google Drive Archive — KTM Software / ' + escapeHtml(drv.folderName || 'KTM Reports') + ' (' + files.length + ')</h3>' +
-            '<p>Every report below is stored directly inside your Google Drive folder — Cloudflare stores only lightweight index links.</p>' +
+            '<h3>Google Drive Archive · ' + escapeHtml(drv.folderName || 'KTM Reports') + ' (' + files.length + ')</h3>' +
           '</div>' +
           '<div style="display:flex;gap:8px;flex-wrap:wrap;">' +
-            '<button type="button" class="crm-btn-soft" data-rpt-action="save-csv-drive"' + (execReportsState.savingDrive ? ' disabled' : '') + '>☁ Upload CSV to Drive</button>' +
-            '<a class="crm-btn-soft" style="text-decoration:none;" href="' + escapeHtml(folderUrl) + '" target="_blank" rel="noopener">Open "KTM Reports" Folder in Drive ↗</a>' +
+            '<button type="button" class="crm-btn-soft" data-rpt-action="save-csv-drive"' + (execReportsState.savingDrive ? ' disabled' : '') + '>☁ Save CSV</button>' +
+            '<a class="crm-btn-soft" style="text-decoration:none;" href="' + escapeHtml(folderUrl) + '" target="_blank" rel="noopener">Open in Drive ↗</a>' +
           '</div>' +
         '</div>' +
         archiveRowsHtml +
