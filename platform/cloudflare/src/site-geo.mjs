@@ -1,33 +1,30 @@
 /* Site location resolve + NASA POWER resource numbers.
-   Mirrors the Excel workbook's flow exactly: forward geocode of the location
-   text (Google when a key exists, else Nominatim) and then NASA POWER for the
-   measured resource values. Both are cached in D1 so repeated resolves for
-   the same site never re-hit the upstream APIs. */
+   Mirrors the Excel workbook's flow: forward geocode of the location text
+   (Google when a key exists, else Open-Meteo + Nominatim) and then NASA POWER
+   for the measured resource values. Both are cached in D1 so repeated resolves
+   for the same site never re-hit the upstream APIs. */
 
 const NOMINATIM_URL = 'https://nominatim.openstreetmap.org/search';
 const NOMINATIM_UA = 'QuotationStudio/1.0 (KTM Energy Experts; solar quotation tool; single-user)';
+const OPEN_METEO_GEOCODE_URL = 'https://geocoding-api.open-meteo.com/v1/search';
 const NASA_DAILY_URL = 'https://power.larc.nasa.gov/api/temporal/daily/point';
 const GEO_TTL_MS = 1000 * 60 * 60 * 24 * 180;
 const RESOURCE_TTL_MS = 1000 * 60 * 60 * 24 * 30;
+const UPSTREAM_TIMEOUT_MS = 8000;
 
 let lastNominatimAt = 0;
 
-/* ---- forward geocode helpers -------------------------------------------
-   The dealer types what is on the bill: a village, a colony, a building or a
-   society name, sometimes the whole address with a house number. Nominatim's
-   free-form search returns nothing for many of those, which is why the studio
-   appeared to "not fetch" locations at all. Three fixes live here:
-
-     1. coordinates pasted as "18.52, 73.85" are used as they are;
-     2. a provider that understands bare Indian place names (Open-Meteo's
-        geocoder) is tried before giving up;
-     3. the query is retried in progressively simpler forms — last 3 address
-        parts, last 2, the locality alone — with "Maharashtra, India" added
-        when the text carries no state, because a bare colony name is
-        ambiguous worldwide but not in Maharashtra.
-   Every attempt is bounded and cached under the ORIGINAL query, so a repeat
-   resolve for the same address costs nothing. */
-const OPEN_METEO_GEOCODE_URL = 'https://geocoding-api.open-meteo.com/v1/search';
+async function fetchWithTimeout(url, init = {}, timeoutMs = UPSTREAM_TIMEOUT_MS) {
+  if (typeof AbortController === 'undefined') return fetch(url, init);
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(new Error('Upstream timeout')), timeoutMs);
+  if (timer && typeof timer.unref === 'function') timer.unref();
+  try {
+    return await fetch(url, { ...init, signal: ctrl.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 function parseCoordinates(text) {
   const m = String(text || '').match(/^\s*(-?\d{1,3}(?:\.\d+)?)\s*[, ]\s*(-?\d{1,3}(?:\.\d+)?)\s*$/);
@@ -62,15 +59,11 @@ function queryLadder(q) {
   }
   const words = q.replace(/,/g, ' ').split(/\s+/).filter(Boolean);
   if (words.length > 1) {
-    /* "Baramati MIDC" → "Baramati" before "MIDC": the leading word names the
-       town, the trailing one is usually the suffix. */
     for (let k = words.length - 1; k >= 1; k--) {
       push(words.slice(0, k).join(' '));
       push(words.slice(-k).join(' '));
     }
   }
-  /* Finally, the state: a bare colony name is ambiguous worldwide but not in
-     Maharashtra, and this is the form providers index most reliably. */
   if (!/maharashtra|maharastra|india/i.test(q)) {
     const bases = out.slice(0, 4);
     for (const b of bases) push(b + ', Maharashtra, India', 3);
@@ -78,42 +71,109 @@ function queryLadder(q) {
   return out.slice(0, 8);
 }
 
-/* A quotation is for a site in India. A namesake abroad — "Midco" in
-   California, "Pune" in Timor-Leste — is a wrong answer, not a match, so a
-   foreign hit is skipped unless the dealer typed a foreign country. */
-const FOREIGN_QUERY = /\b(usa|u\.s\.a|united states|uk|england|uae|dubai|abu dhabi|nepal|sri lanka|bangladesh|bhutan|oman|qatar|saudi|kuwait|singapore|malaysia|australia|canada|germany|africa|kenya|timor)\b/i;
-function foreignAllowed(q) { return FOREIGN_QUERY.test(q); }
-function isIndian(hit) {
-  const code = String(hit && hit.countryCode || '').toUpperCase();
-  return code ? code === 'IN' : true; /* no code offered: the text check below decides */
+/* Compact candidate list for Nominatim (street-level fallback): avoids firing
+   8 sequential 1.1s-throttled requests for a single resolve while still
+   covering full street text + state-qualified locality. */
+function nominatimLadder(q, allowForeign) {
+  const seen = new Set();
+  const out = [];
+  const push = (s) => {
+    const v = normalizeQuery(s);
+    if (!v || v.length < 3) return;
+    const k = v.toLowerCase();
+    if (seen.has(k)) return;
+    seen.add(k);
+    out.push(v);
+  };
+  push(q);
+  if (!allowForeign && !/maharashtra|maharastra|india/i.test(q)) {
+    push(q + ', Maharashtra, India');
+  }
+  const parts = q.split(',').map((s) => s.trim()).filter(Boolean);
+  if (parts.length > 1) {
+    const tail = parts.slice(-2).join(', ');
+    push(!allowForeign && !/india/i.test(tail) ? tail + ', Maharashtra, India' : tail);
+  }
+  return out.slice(0, 3);
 }
 
+/* A quotation is for a site in India unless the dealer explicitly typed a
+   foreign country. Namesakes abroad ("Midco, California", "Pune, Timor-Leste")
+   must never win — across Google, Open-Meteo, Nominatim, OR stale D1 cache. */
+const FOREIGN_QUERY = /\b(usa|u\.s\.a|united states|uk|england|uae|dubai|abu dhabi|nepal|sri lanka|bangladesh|bhutan|oman|qatar|saudi|kuwait|singapore|malaysia|australia|canada|germany|africa|kenya|timor)\b/i;
+function foreignAllowed(q) { return FOREIGN_QUERY.test(q); }
+
+function inIndiaBounds(lat, lng) {
+  return Number.isFinite(lat) && Number.isFinite(lng) &&
+    lat >= 5.5 && lat <= 37.6 && lng >= 67.5 && lng <= 98.0;
+}
+
+function isIndian(hit) {
+  if (!hit) return false;
+  const code = String(hit.countryCode || '').trim().toUpperCase();
+  if (code) return code === 'IN';
+  const lat = Number(hit.lat), lng = Number(hit.lng);
+  const dn = String(hit.displayName || '');
+  if (/\bIndia\b/i.test(dn)) return Number.isFinite(lat) ? inIndiaBounds(lat, lng) : true;
+  return inIndiaBounds(lat, lng);
+}
+
+async function geocodeGoogle(q, gKey, allowForeign) {
+  const url = 'https://maps.googleapis.com/maps/api/geocode/json?address=' +
+    encodeURIComponent(q) +
+    (!allowForeign ? '&region=in' : '') +
+    '&key=' + encodeURIComponent(gKey);
+  const res = await fetchWithTimeout(url);
+  if (!res.ok) throw new Error('Google geocoding failed (' + res.status + ')');
+  const data = await res.json().catch(() => ({}));
+  if (data.status === 'ZERO_RESULTS') return { okEmpty: true, hit: null };
+  if (data.status !== 'OK' || !Array.isArray(data.results) || !data.results.length) {
+    throw new Error('Google geocoding returned ' + (data.status || 'no result'));
+  }
+  for (const item of data.results) {
+    const lat = Number(item.geometry && item.geometry.location && item.geometry.location.lat);
+    const lng = Number(item.geometry && item.geometry.location && item.geometry.location.lng);
+    if (!isValidLatLng(lat, lng)) continue;
+    const countryComp = Array.isArray(item.address_components)
+      ? item.address_components.find((c) => Array.isArray(c.types) && c.types.includes('country'))
+      : null;
+    const countryCode = String((countryComp && countryComp.short_name) || '').toUpperCase();
+    const displayName = String(item.formatted_address || q);
+    const candidate = { lat, lng, displayName, source: 'Google Geocoding API', countryCode };
+    if (allowForeign || isIndian(candidate)) return { okEmpty: false, hit: candidate };
+  }
+  return { okEmpty: true, hit: null };
+}
 
 async function geocodeOpenMeteo(q) {
   const url = OPEN_METEO_GEOCODE_URL + '?name=' + encodeURIComponent(q) +
     '&count=5&language=en&format=json';
-  const res = await fetch(url, { headers: { 'User-Agent': NOMINATIM_UA } });
+  const res = await fetchWithTimeout(url, { headers: { 'User-Agent': NOMINATIM_UA } });
   if (!res.ok) throw new Error('Open-Meteo geocoding failed (' + res.status + ')');
   const data = await res.json().catch(() => ({}));
   const results = (data && Array.isArray(data.results) ? data.results : []);
-  /* "Pune" also exists in Timor-Leste and "Phaltan" is not unique either. An
-     Indian quote must not land on a foreign grid point, so an Indian hit wins
-     whenever the provider offers one. */
   const hit = results.find((r) => String(r.country_code || '').toUpperCase() === 'IN') || results[0];
   if (!hit) return null;
   const lat = Number(hit.latitude), lng = Number(hit.longitude);
   if (!isValidLatLng(lat, lng)) return null;
   const label = [hit.name, hit.admin2, hit.admin1, hit.country].filter(Boolean).join(', ');
-  return { lat, lng, displayName: label || q, source: 'Open-Meteo Geocoding', countryCode: String(hit.country_code || '').toUpperCase() };
+  return {
+    lat, lng,
+    displayName: label || q,
+    source: 'Open-Meteo Geocoding',
+    countryCode: String(hit.country_code || '').toUpperCase()
+  };
 }
 
-async function geocodeNominatim(q) {
+async function geocodeNominatim(q, allowForeign) {
   /* Nominatim policy: identifying User-Agent, max 1 request/second. */
   const waitMs = 1100 - (Date.now() - lastNominatimAt);
   if (waitMs > 0) await new Promise((r) => setTimeout(r, waitMs));
   lastNominatimAt = Date.now();
-  const url = NOMINATIM_URL + '?q=' + encodeURIComponent(q) + '&format=jsonv2&limit=1&addressdetails=1';
-  const res = await fetch(url, { headers: { 'User-Agent': NOMINATIM_UA, 'Accept-Language': 'en' } });
+  const url = NOMINATIM_URL + '?q=' + encodeURIComponent(q) +
+    (!allowForeign ? '&countrycodes=in' : '') +
+    '&format=jsonv2&limit=1&addressdetails=1';
+  const res = await fetchWithTimeout(url, { headers: { 'User-Agent': NOMINATIM_UA, 'Accept-Language': 'en' } });
   if (!res.ok) throw new Error('Nominatim geocoding failed (' + res.status + ')');
   const data = await res.json().catch(() => []);
   const hit = (Array.isArray(data) ? data : [])[0];
@@ -181,7 +241,8 @@ async function resourceCachePut(db, key, rec) {
 }
 
 /* Forward geocode. Google when GOOGLE_GEOCODING_API_KEY is set (same key the
-   Excel SETTINGS sheet holds), else OpenStreetMap Nominatim. */
+   Excel SETTINGS sheet holds), else fast Open-Meteo place ladder followed by
+   targeted Nominatim street-level fallback. */
 export async function resolveLocation(env, db, query) {
   const q = normalizeQuery(query);
   if (!q || q.length < 3 || q.length > 200) {
@@ -190,64 +251,87 @@ export async function resolveLocation(env, db, query) {
     throw e;
   }
   const key = geoKey(q);
+  const allowForeign = foreignAllowed(q);
+
   /* Coordinates pasted straight from Google Maps skip geocoding entirely. */
   const coords = parseCoordinates(q);
   if (coords) {
     const displayName = 'Coordinates ' + coords.lat.toFixed(4) + ', ' + coords.lng.toFixed(4);
     return { lat: coords.lat, lng: coords.lng, displayName, source: 'Coordinates', cached: false, matchedQuery: q };
   }
+
   const cached = await geoCacheGet(db, key);
   if (cached && cacheFresh(cached, GEO_TTL_MS)) {
-    return {
-      lat: cached.lat, lng: cached.lng,
-      displayName: cached.display_name, source: cached.source, cached: true
-    };
+    const cachedHit = { lat: Number(cached.lat), lng: Number(cached.lng), displayName: cached.display_name };
+    if (isValidLatLng(cachedHit.lat, cachedHit.lng) && (allowForeign || isIndian(cachedHit))) {
+      return {
+        lat: cached.lat, lng: cached.lng,
+        displayName: cached.display_name, source: cached.source, cached: true
+      };
+    }
   }
 
-  const gKey = String(env.GOOGLE_GEOCODING_API_KEY || '').trim();
+  const gKey = String((env && env.GOOGLE_GEOCODING_API_KEY) || '').trim();
   if (gKey) {
     try {
-      const url = 'https://maps.googleapis.com/maps/api/geocode/json?address=' +
-        encodeURIComponent(q) + '&key=' + encodeURIComponent(gKey);
-      const res = await fetch(url);
-      if (!res.ok) throw new Error('Google geocoding failed (' + res.status + ')');
-      const data = await res.json().catch(() => ({}));
-      const hit = (data.results || [])[0];
-      if (data.status !== 'OK' || !hit) throw new Error('Google geocoding returned ' + (data.status || 'no result'));
-      const lat = Number(hit.geometry && hit.geometry.location && hit.geometry.location.lat);
-      const lng = Number(hit.geometry && hit.geometry.location && hit.geometry.location.lng);
-      if (!isValidLatLng(lat, lng)) throw new Error('Google geocoding returned invalid coordinates');
-      const displayName = String(hit.formatted_address || q);
-      await geoCachePut(db, key, lat, lng, displayName, 'Google Geocoding API');
-      return { lat, lng, displayName, source: 'Google Geocoding API', cached: false };
+      const googleCandidates = [q];
+      if (!allowForeign && !/maharashtra|maharastra|india/i.test(q)) {
+        googleCandidates.push(q + ', Maharashtra, India');
+      }
+      for (const gq of googleCandidates) {
+        const gRes = await geocodeGoogle(gq, gKey, allowForeign);
+        if (gRes && gRes.hit) {
+          await geoCachePut(db, key, gRes.hit.lat, gRes.hit.lng, gRes.hit.displayName, gRes.hit.source);
+          return {
+            lat: gRes.hit.lat, lng: gRes.hit.lng,
+            displayName: gRes.hit.displayName, source: gRes.hit.source, cached: false
+          };
+        }
+      }
     } catch (_) {
-      /* A key-restricted / denied Google key falls back to Nominatim, matching
-         the workbook's "Google when a key exists, else Nominatim" flow. */
+      /* A key-restricted / denied Google key degrades cleanly to Open-Meteo + Nominatim. */
     }
   }
 
-  /* Walk the ladder. Open-Meteo first: it is built for place names and needs no
-     key, so "Sai Nagar, Phaltan" resolves where Nominatim's free-form search
-     often returns nothing. Nominatim follows for street-level and landmark
-     text. The first hit wins; a failed provider never throws past the ladder. */
+  /* Two-stage ladder:
+     1. Open-Meteo across all candidates first (fast, unthrottled, excels at
+        Indian villages/towns/talukas/districts).
+     2. Nominatim only if Open-Meteo found nothing, on up to 3 targeted street/
+        locality forms so a single search never stalls for 9+ seconds. */
   const attempts = queryLadder(q);
-  let upstream = null;
-  const allowForeign = foreignAllowed(q);
+  let anyProviderResponded = false;
+  let lastUpstreamErr = null;
+
   for (const candidate of attempts) {
-    const om = await geocodeOpenMeteo(candidate).catch((err) => { upstream = err; return null; });
-    if (om && (allowForeign || isIndian(om))) {
-      await geoCachePut(db, key, om.lat, om.lng, om.displayName, om.source);
-      return { ...om, cached: false, matchedQuery: candidate };
-    }
-    const nom = await geocodeNominatim(candidate).catch((err) => { upstream = err; return null; });
-    if (nom && (allowForeign || isIndian(nom))) {
-      await geoCachePut(db, key, nom.lat, nom.lng, nom.displayName, nom.source);
-      return { ...nom, cached: false, matchedQuery: candidate };
+    try {
+      const om = await geocodeOpenMeteo(candidate);
+      anyProviderResponded = true;
+      if (om && (allowForeign || isIndian(om))) {
+        await geoCachePut(db, key, om.lat, om.lng, om.displayName, om.source);
+        return { ...om, cached: false, matchedQuery: candidate };
+      }
+    } catch (err) {
+      lastUpstreamErr = err;
     }
   }
-  /* Every provider refused the request — that is an outage, not "no such
-     place", and the dealer must be told which one it was. */
-  if (upstream) throw upstream;
+
+  const nomAttempts = nominatimLadder(q, allowForeign);
+  for (const candidate of nomAttempts) {
+    try {
+      const nom = await geocodeNominatim(candidate, allowForeign);
+      anyProviderResponded = true;
+      if (nom && (allowForeign || isIndian(nom))) {
+        await geoCachePut(db, key, nom.lat, nom.lng, nom.displayName, nom.source);
+        return { ...nom, cached: false, matchedQuery: candidate };
+      }
+    } catch (err) {
+      lastUpstreamErr = err;
+    }
+  }
+
+  /* Only report 502 outage when EVERY provider request failed; if at least one
+     geocoder answered 200 with no Indian match, report honest 404 NOT_FOUND. */
+  if (!anyProviderResponded && lastUpstreamErr) throw lastUpstreamErr;
   const e = new Error('No coordinates found for "' + q + '". Tried ' + attempts.length +
     ' forms of the address. Type a nearby town, or paste the latitude and longitude (18.52, 73.85).');
   e.code = 'NOT_FOUND';
@@ -287,7 +371,7 @@ export async function fetchSiteResource(env, db, lat, lng) {
     '&longitude=' + encodeURIComponent(Number(lng).toFixed(4)) +
     '&latitude=' + encodeURIComponent(Number(lat).toFixed(4)) +
     '&start=' + window.start + '&end=' + window.end + '&format=JSON';
-  const res = await fetch(url, { headers: { 'User-Agent': NOMINATIM_UA } });
+  const res = await fetchWithTimeout(url, { headers: { 'User-Agent': NOMINATIM_UA } });
   if (!res.ok) throw new Error('NASA POWER request failed (' + res.status + ')');
   const data = await res.json().catch(() => ({}));
   const props = data.properties && data.properties.parameter ? data.properties.parameter : {};

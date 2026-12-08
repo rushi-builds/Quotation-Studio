@@ -1191,24 +1191,68 @@
         /* Tariff is NOT applied silently: what a unit is worth depends on the
            bill the customer actually pays, so the dealer confirms the slab.
            The ladder comes from the published MSEDCL FY 2026-27 schedule
-           (assets/js/tariff-model.js), never from an average. */
+           (assets/js/tariff-model.js), matched to system capacity / monthly bill. */
         const tm = window.TariffModel;
         const cType = $('customerType') ? $('customerType').value : 'residential';
-        const preset = tm && tm.suggestFor ? tm.suggestFor(cType) : null;
+        const capKw = $('capacity') ? parseFloat($('capacity').value) : NaN;
+        const mBill = $('monthlyBill') ? parseFloat($('monthlyBill').value) : NaN;
+        const preset = tm && tm.suggestFor
+          ? tm.suggestFor(cType, { capacityKw: capKw, monthlyBill: mBill, genFactor: suggest })
+          : null;
         if (preset) {
-          status.append('Tariff (' + tm.FY + '): ' + preset.label + '. ');
-          const applyTariff = document.createElement('button');
-          applyTariff.type = 'button';
-          applyTariff.className = 'link-btn';
-          applyTariff.textContent = 'Apply ₹' + preset.value + '/unit';
-          applyTariff.addEventListener('click', () => {
-            window.StateStore.applyForm({ tariff: String(preset.value) });
-            window.Render.renderAll();
-            scheduleSave();
-            status.textContent = 'Tariff set to ₹' + preset.value + '/unit — ' + preset.label + ' (' + preset.source + ').';
-            studioToast('Tariff updated to ₹' + preset.value + '/unit', 'ok');
-          });
-          status.append(applyTariff);
+          const allPresets = tm.presets ? tm.presets(cType, capKw) : [preset];
+          status.append('Tariff (' + tm.FY + '): ');
+          let activePreset = preset;
+          if (allPresets.length > 1) {
+            const sel = document.createElement('select');
+            sel.setAttribute('aria-label', 'MSEDCL tariff slab');
+            sel.style.cssText = 'font:inherit;font-size:11.5px;padding:2px 6px;margin:0 6px 0 2px;border-radius:5px;border:1px solid #cbd5e1;background:#fff;color:#1e293b;max-width:100%;';
+            allPresets.forEach((p, idx) => {
+              const opt = document.createElement('option');
+              opt.value = String(idx);
+              opt.textContent = p.label + ' (₹' + p.value + '/u)';
+              if (Math.abs(p.value - preset.value) < 0.005) opt.selected = true;
+              sel.appendChild(opt);
+            });
+            status.append(sel);
+            const applyTariff = document.createElement('button');
+            applyTariff.type = 'button';
+            applyTariff.className = 'link-btn';
+            applyTariff.textContent = 'Apply ₹' + activePreset.value + '/unit';
+            sel.addEventListener('change', (ev) => {
+              ev.stopPropagation();
+              const picked = allPresets[Number(sel.value)] || preset;
+              activePreset = picked;
+              applyTariff.textContent = 'Apply ₹' + picked.value + '/unit';
+            });
+            applyTariff.addEventListener('click', () => {
+              window.StateStore.applyForm({ tariff: String(activePreset.value) });
+              window.Render.renderAll();
+              scheduleSave();
+              status.textContent = 'Tariff set to ₹' + activePreset.value + '/unit — ' + activePreset.label + ' (' + activePreset.source + ').' +
+                (preset.gridSupportNote ? ' Note: ' + preset.gridSupportNote + '.' : '');
+              studioToast('Tariff updated to ₹' + activePreset.value + '/unit', 'ok');
+            });
+            status.append(applyTariff);
+          } else {
+            status.append(preset.label + '. ');
+            const applyTariff = document.createElement('button');
+            applyTariff.type = 'button';
+            applyTariff.className = 'link-btn';
+            applyTariff.textContent = 'Apply ₹' + preset.value + '/unit';
+            applyTariff.addEventListener('click', () => {
+              window.StateStore.applyForm({ tariff: String(preset.value) });
+              window.Render.renderAll();
+              scheduleSave();
+              status.textContent = 'Tariff set to ₹' + preset.value + '/unit — ' + preset.label + ' (' + preset.source + ').' +
+                (preset.gridSupportNote ? ' Note: ' + preset.gridSupportNote + '.' : '');
+              studioToast('Tariff updated to ₹' + preset.value + '/unit', 'ok');
+            });
+            status.append(applyTariff);
+          }
+          if (preset.gridSupportNote) {
+            status.append(' (' + preset.gridSupportNote + '.)');
+          }
         }
         if (explicit) studioToast('Site solar data fetched', 'ok');
       } catch (e) {

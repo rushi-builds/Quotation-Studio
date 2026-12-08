@@ -4667,6 +4667,62 @@ async function handleApi(req, res, url) {
       return sendJson(res, 200, { user: publicUser(user, userArs) });
     }
 
+    if (parts[0] === 'site' && (parts[1] === 'resolve' || parts[1] === 'resource') && method === 'GET') {
+      const user = requireUser(req, db);
+      if (!user) return sendJson(res, 401, { error: 'Sign in required' });
+      const { resolveLocation, fetchSiteResource } = await import('../cloudflare/src/site-geo.mjs');
+      if (!db.site_geo_cache) db.site_geo_cache = {};
+      if (!db.site_resource_cache) db.site_resource_cache = {};
+      const localGeoDb = {
+        prepare(sql) {
+          let bound = [];
+          return {
+            bind(...args) { bound = args; return this; },
+            async first() {
+              if (sql.includes('site_geo_cache')) return db.site_geo_cache[bound[0]] || null;
+              if (sql.includes('site_resource_cache')) return db.site_resource_cache[bound[0]] || null;
+              return null;
+            },
+            async run() {
+              if (sql.includes('INSERT OR REPLACE INTO site_geo_cache')) {
+                db.site_geo_cache[bound[0]] = {
+                  lat: bound[1], lng: bound[2], display_name: bound[3], source: bound[4], created_at: bound[5]
+                };
+                saveDb(db);
+              } else if (sql.includes('INSERT OR REPLACE INTO site_resource_cache')) {
+                db.site_resource_cache[bound[0]] = {
+                  lat: bound[1], lng: bound[2], ghi_annual: bound[3], wind_ms: bound[4], days: bound[5],
+                  window_start: bound[6], window_end: bound[7], elevation_m: bound[8], created_at: bound[9]
+                };
+                saveDb(db);
+              }
+              return { success: true };
+            }
+          };
+        }
+      };
+      if (parts[1] === 'resolve') {
+        const q = String(url.searchParams.get('q') || '');
+        try {
+          const r = await resolveLocation(process.env, localGeoDb, q);
+          return sendJson(res, 200, { ok: true, ...r });
+        } catch (e) {
+          if (e && e.code === 'NOT_FOUND') return sendJson(res, 404, { error: e.message, code: 'NOT_FOUND' });
+          if (e && e.code === 'BAD_QUERY') return sendJson(res, 400, { error: e.message, code: 'BAD_QUERY' });
+          return sendJson(res, 502, { error: 'Location resolve failed: ' + (e && e.message ? e.message : e) });
+        }
+      }
+      const lat = parseFloat(url.searchParams.get('lat') || '');
+      const lng = parseFloat(url.searchParams.get('lng') || '');
+      try {
+        const r = await fetchSiteResource(process.env, localGeoDb, lat, lng);
+        return sendJson(res, 200, { ok: true, ...r });
+      } catch (e) {
+        if (e && e.code === 'BAD_COORDINATES') return sendJson(res, 400, { error: e.message, code: 'BAD_COORDINATES' });
+        return sendJson(res, 502, { error: 'NASA resource fetch failed: ' + (e && e.message ? e.message : e) });
+      }
+    }
+
     if (parts[0] === 'health' && method === 'GET') {
       /* Role configuration warnings — STATE ONLY. This route is
          unauthenticated, so it never names an email, counts admins, or admits
