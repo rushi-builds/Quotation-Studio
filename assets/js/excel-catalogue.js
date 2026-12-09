@@ -163,7 +163,7 @@
       if (error && (error.status === 401 || error.status === 403)) {
         display('error', error.status === 403 ? 'Only the workspace owner or an elevated admin can sync the catalogue.' :
           'Sign in to sync the catalogue.');
-      } else if (error && error.code === 'TIMEOUT' && await confirmServerSync(beforeSyncedAt)) {
+      } else if (error && (error.code === 'TIMEOUT' || error.code === 'NETWORK') && await confirmServerSync(beforeSyncedAt)) {
         success = true;
       } else {
         display('error', 'Sync could not be confirmed. Your last browser catalogue is still available. Save the workbook, check the connection and retry.');

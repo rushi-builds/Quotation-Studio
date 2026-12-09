@@ -1,4 +1,9 @@
-function abortAfter(ms) { const c = new AbortController(); setTimeout(() => c.abort(), ms); return c.signal; }
+function abortAfter(ms) {
+  const c = new AbortController();
+  const t = setTimeout(() => c.abort(), ms);
+  if (t && typeof t.unref === 'function') t.unref();
+  return c.signal;
+}
 /* ============================================================================
    Quotation Studio — equipment catalogue sync (Google Drive .xlsm -> D1)
    ----------------------------------------------------------------------------
@@ -17,6 +22,7 @@ function abortAfter(ms) { const c = new AbortController(); setTimeout(() => c.ab
 'use strict';
 
 import { createHash } from 'node:crypto';
+import { inflateRawSync } from 'node:zlib';
 
 export const KIND_SPECS = {
   modules:   { sheet: 'MODULE_DB',   from: 5,   to: 316 },
@@ -24,54 +30,33 @@ export const KIND_SPECS = {
   cables:    { sheet: 'CABLE_DB',    from: 6,   to: 113 }
 };
 
-/* ---------------- tiny xlsm (zip) reader ---------------- */
+/* ---------------- selective xlsm (zip) & byte-level XML reader ----------------
+   Cloudflare Workers Free Plan enforces a strict 10 ms CPU budget per request.
+   Instead of inflating all ~140 ZIP entries (~8 MB including VBA & 2 MB BOM/
+   Protection sheets) and running regexes over 7,000+ shared strings, we:
+     1. Index the ZIP central directory without inflating anything (~0.2 ms).
+     2. Inflate only workbook.xml, rels, sharedStrings.xml, the 3 sheet _rels/
+        linked table XMLs, and the 3 product worksheet XMLs via native zlib.
+     3. Index <si> byte offsets once and lazily decode only referenced strings.
+     4. Scan worksheet bytes directly up to each table's max row & column. */
 
-async function unzipEntries(buffer) {
-  const bytes = new Uint8Array(buffer);
-  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  let eocd = -1;
-  for (let i = bytes.length - 22; i >= 0 && i >= bytes.length - 22 - 65536; i--) {
-    if (bytes[i] === 0x50 && bytes[i + 1] === 0x4b && bytes[i + 2] === 0x05 && bytes[i + 3] === 0x06) { eocd = i; break; }
+const UTF8_DECODER = new TextDecoder('utf-8');
+
+function decodeXml(u8) { return UTF8_DECODER.decode(u8); }
+
+function asciiOrUtf8(u8, start, end) {
+  for (let i = start; i < end; i++) {
+    if (u8[i] >= 128) return UTF8_DECODER.decode(u8.subarray(start, end));
   }
-  if (eocd < 0) throw new Error('Not a zip file (no end-of-central-directory record).');
-  const count = dv.getUint16(eocd + 10, true);
-  let off = dv.getUint32(eocd + 16, true);
-  const entries = [];
-  for (let n = 0; n < count; n++) {
-    if (dv.getUint32(off, true) !== 0x02014b50) throw new Error('Corrupt zip central directory.');
-    const method = dv.getUint16(off + 10, true);
-    const compressedSize = dv.getUint32(off + 20, true);
-    const nameLen = dv.getUint16(off + 28, true);
-    const extraLen = dv.getUint16(off + 30, true);
-    const commentLen = dv.getUint16(off + 32, true);
-    const localOffset = dv.getUint32(off + 42, true);
-    const name = new TextDecoder().decode(bytes.subarray(off + 46, off + 46 + nameLen));
-    if (dv.getUint32(localOffset, true) !== 0x04034b50) throw new Error('Corrupt zip local header for ' + name);
-    const lNameLen = dv.getUint16(localOffset + 26, true);
-    const lExtraLen = dv.getUint16(localOffset + 28, true);
-    const dataStart = localOffset + 30 + lNameLen + lExtraLen;
-    entries.push({ name, method, compressedSize, dataStart });
-    off += 46 + nameLen + extraLen + commentLen;
-  }
-  const out = new Map();
-  for (const e of entries) {
-    const raw = bytes.subarray(e.dataStart, e.dataStart + e.compressedSize);
-    let data;
-    if (e.method === 0) data = raw;
-    else if (e.method === 8) {
-      const ds = new DecompressionStream('deflate-raw');
-      const stream = new Blob([raw]).stream().pipeThrough(ds);
-      data = new Uint8Array(await new Response(stream).arrayBuffer());
-    } else throw new Error('Unsupported zip compression method ' + e.method + ' for ' + e.name);
-    out.set(e.name, data);
-  }
-  return out;
+  let s = '';
+  for (let i = start; i < end; i++) s += String.fromCharCode(u8[i]);
+  return s;
 }
 
-function decodeXml(u8) { return new TextDecoder('utf-8').decode(u8); }
-
 function decodeEntities(s) {
-  return String(s)
+  const str = String(s);
+  if (str.indexOf('&') === -1) return str;
+  return str
     .replace(/&#x([0-9a-fA-F]+);/g, (_, h) => { try { return String.fromCodePoint(parseInt(h, 16)); } catch { return '?'; } })
     .replace(/&#(\d+);/g, (_, d) => { try { return String.fromCodePoint(parseInt(d, 10)); } catch { return '?'; } })
     .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
@@ -85,61 +70,269 @@ function attrsOf(tag) {
   return out;
 }
 
-function colIndex(ref) {
-  let n = 0;
-  for (const ch of ref) n = n * 26 + (ch.charCodeAt(0) - 64);
-  return n;
+function indexZipEntries(buffer) {
+  const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let eocd = -1;
+  const minOff = Math.max(0, bytes.length - 22 - 65536);
+  for (let i = bytes.length - 22; i >= minOff; i--) {
+    if (bytes[i] === 0x50 && bytes[i + 1] === 0x4b && bytes[i + 2] === 0x05 && bytes[i + 3] === 0x06) { eocd = i; break; }
+  }
+  if (eocd < 0) throw new Error('Not a zip file (no end-of-central-directory record).');
+  const count = dv.getUint16(eocd + 10, true);
+  let off = dv.getUint32(eocd + 16, true);
+  const map = new Map();
+  for (let n = 0; n < count; n++) {
+    if (dv.getUint32(off, true) !== 0x02014b50) throw new Error('Corrupt zip central directory.');
+    const method = dv.getUint16(off + 10, true);
+    const compressedSize = dv.getUint32(off + 20, true);
+    const nameLen = dv.getUint16(off + 28, true);
+    const extraLen = dv.getUint16(off + 30, true);
+    const commentLen = dv.getUint16(off + 32, true);
+    const localOffset = dv.getUint32(off + 42, true);
+    const name = asciiOrUtf8(bytes, off + 46, off + 46 + nameLen);
+    map.set(name, { method, compressedSize, localOffset });
+    off += 46 + nameLen + extraLen + commentLen;
+  }
+  function readBytes(name) {
+    const e = map.get(name);
+    if (!e) return null;
+    if (dv.getUint32(e.localOffset, true) !== 0x04034b50) throw new Error('Corrupt zip local header for ' + name);
+    const lNameLen = dv.getUint16(e.localOffset + 26, true);
+    const lExtraLen = dv.getUint16(e.localOffset + 28, true);
+    const dataStart = e.localOffset + 30 + lNameLen + lExtraLen;
+    const raw = bytes.subarray(dataStart, dataStart + e.compressedSize);
+    if (e.method === 0) return raw;
+    if (e.method === 8) return inflateRawSync(raw);
+    throw new Error('Unsupported zip compression method ' + e.method + ' for ' + name);
+  }
+  function readText(name) {
+    const b = readBytes(name);
+    return b ? decodeXml(b) : null;
+  }
+  return { bytes, map, readBytes, readText };
 }
 
-/* Returns sheets as a Map: name -> Map(rowNumber -> Map(colNumber -> value)). */
-export function parseSheetXml(xml, sharedStrings) {
-  const rows = new Map();
-  const cellRe = /<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g;
-  let m;
-  while ((m = cellRe.exec(xml))) {
-    const attrs = attrsOf(m[1]);
-    const ref = attrs.r;
-    if (!ref) continue;
-    const col = colIndex(ref.replace(/\d+$/, ''));
-    const row = parseInt(ref.replace(/^[A-Z]+/, ''), 10);
-    const inner = m[2] || '';
-    let value = null;
-    if (attrs.t === 'inlineStr') {
-      const t = /<t\b[^>]*>([\s\S]*?)<\/t>/.exec(inner);
-      if (t) value = decodeEntities(t[1]);
-    } else {
-      const v = /<v>([^<]*)<\/v>/.exec(inner);
-      if (v) {
-        if (attrs.t === 's') value = sharedStrings[parseInt(v[1], 10)] != null ? sharedStrings[parseInt(v[1], 10)] : null;
-        else value = decodeEntities(v[1]);
+function extractTBytes(u8, start, end) {
+  let text = '';
+  for (let i = start; i < end - 3; i++) {
+    if (u8[i] === 60 && u8[i + 1] === 116) {
+      const ch = u8[i + 2];
+      if (ch !== 62 && ch > 32 && ch !== 47) continue;
+      let gt = i + 2;
+      while (gt < end && u8[gt] !== 62) gt++;
+      if (gt >= end) break;
+      if (u8[gt - 1] === 47) { i = gt; continue; }
+      let close = gt + 1;
+      while (close < end - 3) {
+        if (u8[close] === 60 && u8[close + 1] === 47 && u8[close + 2] === 116 && u8[close + 3] === 62) break;
+        close++;
+      }
+      if (close >= end - 3 && !(u8[close] === 60 && u8[close + 1] === 47 && u8[close + 2] === 116 && u8[close + 3] === 62)) break;
+      text += asciiOrUtf8(u8, gt + 1, close);
+      i = close + 3;
+    }
+  }
+  return decodeEntities(text);
+}
+
+function createSharedLookupBytes(u8) {
+  if (!u8 || !u8.length) return () => null;
+  let cap = 16384, arr = new Int32Array(cap), len = 0;
+  const end = u8.length - 4;
+  for (let i = 0; i < end; i++) {
+    if (u8[i] === 60 && u8[i + 1] === 115 && u8[i + 2] === 105) {
+      const ch = u8[i + 3];
+      if (ch === 62 || ch <= 32 || ch === 47) {
+        let j = i + 3;
+        while (j < end) {
+          if (u8[j] === 60 && u8[j + 1] === 47 && u8[j + 2] === 115 && u8[j + 3] === 105 && u8[j + 4] === 62) break;
+          j++;
+        }
+        if (len + 2 > cap) {
+          cap *= 2;
+          const next = new Int32Array(cap);
+          next.set(arr);
+          arr = next;
+        }
+        arr[len++] = i + 3;
+        arr[len++] = j;
+        i = j + 4;
       }
     }
-    if (value === null || value === '') continue;
-    let rowMap = rows.get(row);
-    if (!rowMap) { rowMap = new Map(); rows.set(row, rowMap); }
-    rowMap.set(col, value);
+  }
+  const total = len >> 1;
+  const cache = new Array(total);
+  return (idx) => {
+    if (idx < 0 || idx >= total) return null;
+    const hit = cache[idx];
+    if (hit !== undefined) return hit;
+    const val = extractTBytes(u8, arr[idx * 2], arr[idx * 2 + 1]);
+    cache[idx] = val;
+    return val;
+  };
+}
+
+function parseSheetBytes(u8, getShared, minRow = 0, maxRow = 0, maxCol = 0) {
+  const rows = new Map();
+  if (!u8 || !u8.length) return rows;
+  const len = u8.length;
+  for (let i = 0; i < len - 5; i++) {
+    if (u8[i] === 60 && u8[i + 1] === 114 && u8[i + 2] === 111 && u8[i + 3] === 119) {
+      const ch = u8[i + 4];
+      if (ch !== 62 && ch > 32 && ch !== 47) continue;
+      let rowGt = i + 4, rowNum = 0;
+      while (rowGt < len && u8[rowGt] !== 62) {
+        if (u8[rowGt] <= 32 && u8[rowGt + 1] === 114 && u8[rowGt + 2] === 61 && u8[rowGt + 3] === 34) {
+          let k = rowGt + 4;
+          while (k < len && u8[k] !== 34) {
+            const d = u8[k] - 48;
+            if (d >= 0 && d <= 9) rowNum = rowNum * 10 + d;
+            k++;
+          }
+          rowGt = k;
+          continue;
+        }
+        rowGt++;
+      }
+      if (rowGt >= len) break;
+      if (u8[rowGt - 1] === 47) { i = rowGt; continue; }
+      if (maxRow > 0 && rowNum > maxRow) break;
+      if (minRow > 0 && rowNum > 0 && rowNum < minRow) {
+        let rc = rowGt + 1;
+        while (rc < len - 5) {
+          if (u8[rc] === 60 && u8[rc + 1] === 47 && u8[rc + 2] === 114 && u8[rc + 3] === 111 && u8[rc + 4] === 119 && u8[rc + 5] === 62) break;
+          rc++;
+        }
+        i = rc + 5;
+        continue;
+      }
+      let rowMap = null;
+      let c = rowGt + 1;
+      while (c < len - 3) {
+        if (u8[c] === 60) {
+          if (u8[c + 1] === 47 && u8[c + 2] === 114 && u8[c + 3] === 111 && u8[c + 4] === 119 && u8[c + 5] === 62) {
+            i = c + 5;
+            break;
+          }
+          if (u8[c + 1] === 99 && (u8[c + 2] <= 32 || u8[c + 2] === 62 || u8[c + 2] === 47)) {
+            let cGt = c + 2, col = 0, cellRow = rowNum, tCode = 0;
+            while (cGt < len && u8[cGt] !== 62) {
+              if (u8[cGt] <= 32) {
+                if (u8[cGt + 1] === 114 && u8[cGt + 2] === 61 && u8[cGt + 3] === 34) {
+                  let k = cGt + 4;
+                  while (k < len) {
+                    const code = u8[k];
+                    if (code >= 65 && code <= 90) { col = col * 26 + (code - 64); k++; } else break;
+                  }
+                  if (!cellRow) {
+                    while (k < len && u8[k] !== 34) {
+                      const d = u8[k] - 48;
+                      if (d >= 0 && d <= 9) cellRow = cellRow * 10 + d;
+                      k++;
+                    }
+                  } else {
+                    while (k < len && u8[k] !== 34) k++;
+                  }
+                  cGt = k;
+                  continue;
+                }
+                if (u8[cGt + 1] === 116 && u8[cGt + 2] === 61 && u8[cGt + 3] === 34) {
+                  const tc = u8[cGt + 4];
+                  if (tc === 115 && u8[cGt + 5] === 34) tCode = 1; // "s"
+                  else if (tc === 105 && u8[cGt + 13] === 34) tCode = 2; // "inlineStr"
+                }
+              }
+              cGt++;
+            }
+            if (cGt >= len) { i = len; break; }
+            if (u8[cGt - 1] === 47) { c = cGt + 1; continue; }
+            let cClose = cGt + 1, vStart = -1, vEnd = -1;
+            while (cClose < len - 3) {
+              if (u8[cClose] === 60) {
+                if (u8[cClose + 1] === 47 && u8[cClose + 2] === 99 && u8[cClose + 3] === 62) break;
+                if (tCode !== 2 && vStart === -1 && u8[cClose + 1] === 118 && u8[cClose + 2] === 62) {
+                  vStart = cClose + 3;
+                  let ve = vStart;
+                  while (ve < len - 3) {
+                    if (u8[ve] === 60 && u8[ve + 1] === 47 && u8[ve + 2] === 118 && u8[ve + 3] === 62) { vEnd = ve; break; }
+                    ve++;
+                  }
+                  if (vEnd !== -1) { cClose = vEnd + 4; continue; }
+                }
+              }
+              cClose++;
+            }
+            if (col > 0 && (!maxCol || col <= maxCol) && (!minRow || cellRow >= minRow) && (!maxRow || cellRow <= maxRow)) {
+              let value = null;
+              if (tCode === 2) {
+                value = extractTBytes(u8, cGt + 1, cClose);
+              } else if (vStart !== -1 && vEnd !== -1) {
+                if (tCode === 1) {
+                  let sIdx = 0;
+                  for (let j = vStart; j < vEnd; j++) sIdx = sIdx * 10 + (u8[j] - 48);
+                  value = getShared(sIdx);
+                } else {
+                  value = decodeEntities(asciiOrUtf8(u8, vStart, vEnd));
+                }
+              }
+              if (value !== null && value !== '') {
+                if (!rowMap) {
+                  rowMap = rows.get(cellRow);
+                  if (!rowMap) { rowMap = new Map(); rows.set(cellRow, rowMap); }
+                }
+                rowMap.set(col, value);
+              }
+            }
+            c = cClose + 4;
+            continue;
+          }
+        }
+        c++;
+      }
+    }
   }
   return rows;
 }
 
+/* Returns sheets as a Map(rowNumber -> Map(colNumber -> value)). */
+export function parseSheetXml(xml, sharedStrings) {
+  const u8 = new TextEncoder().encode(String(xml || ''));
+  const lookup = typeof sharedStrings === 'function'
+    ? sharedStrings
+    : (idx) => (sharedStrings && sharedStrings[idx] != null ? sharedStrings[idx] : null);
+  return parseSheetBytes(u8, lookup);
+}
+
 export function parseSharedStrings(xml) {
+  const str = String(xml || '');
+  if (!str) return [];
   const out = [];
-  const siRe = /<si\b[^>]*>([\s\S]*?)<\/si>/g;
-  let m;
-  while ((m = siRe.exec(xml))) {
-    let text = '';
-    const tRe = /<t\b[^>]*>([\s\S]*?)<\/t>/g;
-    let t;
-    while ((t = tRe.exec(m[1]))) text += t[1];
+  let pos = 0;
+  while ((pos = str.indexOf('<si', pos)) !== -1) {
+    const ch = str.charCodeAt(pos + 3);
+    if (ch !== 62 && ch > 32 && ch !== 47) { pos += 3; continue; }
+    const close = str.indexOf('</si>', pos + 3);
+    if (close === -1) break;
+    let text = '', tp = pos + 3;
+    while ((tp = str.indexOf('<t', tp)) !== -1 && tp < close) {
+      const tch = str.charCodeAt(tp + 2);
+      if (tch !== 62 && tch > 32 && tch !== 47) { tp += 2; continue; }
+      const gt = str.indexOf('>', tp + 2);
+      if (gt === -1 || gt >= close) break;
+      if (str.charCodeAt(gt - 1) === 47) { tp = gt + 1; continue; }
+      const tClose = str.indexOf('</t>', gt + 1);
+      if (tClose === -1 || tClose > close) break;
+      text += str.slice(gt + 1, tClose);
+      tp = tClose + 4;
+    }
     out.push(decodeEntities(text));
+    pos = close + 5;
   }
   return out;
 }
 
-/* Maps workbook.xml + rels to { sheetName -> xmlPath }. */
-export function resolveSheets(entries) {
-  const workbook = decodeXml(entries.get('xl/workbook.xml'));
-  const rels = decodeXml(entries.get('xl/_rels/workbook.xml.rels'));
+function parseWorkbookSheetsXml(workbook, rels) {
   const relTargets = new Map();
   let m;
   const relRe = /<Relationship\b([^>]*?)\/?>/g;
@@ -159,6 +352,13 @@ export function resolveSheets(entries) {
     sheets.set(a.name, target);
   }
   return sheets;
+}
+
+/* Maps workbook.xml + rels to { sheetName -> xmlPath }. */
+export function resolveSheets(entries) {
+  const workbook = decodeXml(entries.get('xl/workbook.xml'));
+  const rels = decodeXml(entries.get('xl/_rels/workbook.xml.rels'));
+  return parseWorkbookSheetsXml(workbook, rels);
 }
 
 /* ---------------- extraction (mirrors extract_catalogue.ps1) ---------------- */
@@ -282,49 +482,106 @@ function extractOptimizers(rowsByRow, afterRow) {
   return out;
 }
 
+async function sha256Hex(bytes) {
+  try {
+    const digest = await crypto.subtle.digest('SHA-256', bytes);
+    return Buffer.from(digest).toString('hex');
+  } catch (_) {
+    return createHash('sha256').update(bytes).digest('hex');
+  }
+}
+
+async function md5Hex(bytes) {
+  try {
+    const digest = await crypto.subtle.digest('MD5', bytes);
+    return Buffer.from(digest).toString('hex');
+  } catch (_) {
+    return createHash('md5').update(bytes).digest('hex');
+  }
+}
+
 /* Full pipeline: bytes of the .xlsm -> { modules, inverters, cables, optimizers }. */
 export async function extractCatalogue(buffer, fileName) {
-  const entries = await unzipEntries(buffer);
-  const sheets = resolveSheets(entries);
-  const shared = parseSharedStrings(entries.has('xl/sharedStrings.xml') ? decodeXml(entries.get('xl/sharedStrings.xml')) : '');
+  const zip = indexZipEntries(buffer);
+  const shaPromise = sha256Hex(zip.bytes);
+  const wbXml = zip.readText('xl/workbook.xml');
+  const relsXml = zip.readText('xl/_rels/workbook.xml.rels');
+  if (!wbXml || !relsXml) throw new Error('Invalid Excel workbook structure.');
+  const sheets = parseWorkbookSheetsXml(wbXml, relsXml);
   const pick = (suffix) => {
     const name = [...sheets.keys()].find((n) => String(n).trim().endsWith(suffix));
     return name ? sheets.get(name) : null;
   };
-  const read = (kind) => {
-    const path = pick(KIND_SPECS[kind].sheet);
-    if (!path || !entries.has(path)) throw new Error(KIND_SPECS[kind].sheet + ' sheet not found in ' + (fileName || 'workbook'));
-    return parseSheetXml(decodeXml(entries.get(path)), shared);
+  const paths = {
+    modules: pick(KIND_SPECS.modules.sheet),
+    inverters: pick(KIND_SPECS.inverters.sheet),
+    cables: pick(KIND_SPECS.cables.sheet)
   };
-  // Follow expanded Excel tables, not historical row ceilings. Do not scan
-  // unrelated factor/operational tables below the whitelisted product tables.
-  const tableNames = { modules: 'tblModule', inverters: 'tblInv', cables: 'tblCable' };
-  const bounds = (kind) => {
-    for (const [path, bytes] of entries) {
-      if (!/^xl\/tables\/[^/]+\.xml$/.test(path)) continue;
-      const tag = /<table\b([^>]+)>/.exec(decodeXml(bytes));
-      if (!tag) continue;
-      const a = attrsOf(tag[1]);
-      if (a.name !== tableNames[kind] && a.displayName !== tableNames[kind]) continue;
-      const range = /^\$?[A-Z]+\$?(\d+):\$?[A-Z]+\$?(\d+)$/.exec(a.ref || '');
-      if (!range) throw new Error('Invalid catalogue table range.');
-      const from = Number(range[1]) + 1, to = Number(range[2]) - Number(a.totalsRowCount || 0);
-      if (to < from || to - from + 1 > 5000) throw new Error('Catalogue table must contain 1–5000 product rows.');
-      return { from, to };
+  for (const kind of ['modules', 'inverters', 'cables']) {
+    if (!paths[kind] || !zip.map.has(paths[kind])) {
+      throw new Error(KIND_SPECS[kind].sheet + ' sheet not found in ' + (fileName || 'workbook'));
     }
-    return KIND_SPECS[kind]; // Older workbooks without named-table XML.
+  }
+  // Follow expanded Excel tables, not historical row ceilings. Resolve via
+  // each product sheet's _rels first so we don't inflate 50+ unrelated tables,
+  // falling back to xl/tables/*.xml when a table has no _rels link.
+  const tableByName = { tblModule: 'modules', tblInv: 'inverters', tblCable: 'cables' };
+  const resolvedBounds = {};
+  const checkedTables = new Set();
+  const inspectTable = (tablePath) => {
+    if (checkedTables.has(tablePath)) return;
+    checkedTables.add(tablePath);
+    const txml = zip.readText(tablePath);
+    if (!txml) return;
+    const tag = /<table\b([^>]+)>/.exec(txml);
+    if (!tag) return;
+    const a = attrsOf(tag[1]);
+    const kind = tableByName[a.name] || tableByName[a.displayName];
+    if (!kind || resolvedBounds[kind]) return;
+    const range = /^\$?[A-Z]+\$?(\d+):\$?[A-Z]+\$?(\d+)$/.exec(a.ref || '');
+    if (!range) throw new Error('Invalid catalogue table range.');
+    const from = Number(range[1]) + 1, to = Number(range[2]) - Number(a.totalsRowCount || 0);
+    if (to < from || to - from + 1 > 5000) throw new Error('Catalogue table must contain 1–5000 product rows.');
+    resolvedBounds[kind] = { from, to };
   };
-  const invBounds = bounds('inverters');
-  const modules = extractTable(read('modules'), 'modules', bounds('modules'));
-  const inverters = extractTable(read('inverters'), 'inverters', invBounds);
-  const cables = extractTable(read('cables'), 'cables', bounds('cables'));
+  const relRe = /<Relationship\b([^>]*?)\/?>/g;
+  for (const sheetPath of Object.values(paths)) {
+    const slash = sheetPath.lastIndexOf('/');
+    const relPath = sheetPath.slice(0, slash + 1) + '_rels/' + sheetPath.slice(slash + 1) + '.rels';
+    const rxml = zip.readText(relPath);
+    if (!rxml) continue;
+    let rm;
+    while ((rm = relRe.exec(rxml))) {
+      const a = attrsOf(rm[1]);
+      if (a.Target && a.Target.includes('tables/')) {
+        let target = a.Target.replace(/^\.\.\//, 'xl/').replace(/^\//, '');
+        if (!target.startsWith('xl/')) target = 'xl/' + target;
+        inspectTable(target);
+      }
+    }
+  }
+  if (!resolvedBounds.modules || !resolvedBounds.inverters || !resolvedBounds.cables) {
+    for (const name of zip.map.keys()) {
+      if (/^xl\/tables\/[^/]+\.xml$/.test(name)) inspectTable(name);
+    }
+  }
+  const modBounds = resolvedBounds.modules || KIND_SPECS.modules;
+  const invBounds = resolvedBounds.inverters || KIND_SPECS.inverters;
+  const cabBounds = resolvedBounds.cables || KIND_SPECS.cables;
+  const getShared = createSharedLookupBytes(zip.readBytes('xl/sharedStrings.xml'));
+  const modRows = parseSheetBytes(zip.readBytes(paths.modules), getShared, modBounds.from, modBounds.to, 22);
+  const invRows = parseSheetBytes(zip.readBytes(paths.inverters), getShared, invBounds.from, invBounds.to + 105, 29);
+  const cabRows = parseSheetBytes(zip.readBytes(paths.cables), getShared, cabBounds.from, cabBounds.to, 11);
+  const modules = extractTable(modRows, 'modules', modBounds);
+  const inverters = extractTable(invRows, 'inverters', invBounds);
+  const cables = extractTable(cabRows, 'cables', cabBounds);
   /* Optimizers are optional: an older workbook simply has no block. */
   let optimizers = [];
-  try { optimizers = extractOptimizers(read('inverters'), invBounds.to + 1); } catch (_) { optimizers = []; }
+  try { optimizers = extractOptimizers(invRows, invBounds.to + 1); } catch (_) { optimizers = []; }
   if (!modules.length || !inverters.length || !cables.length) {
     throw new Error('Catalogue extraction came back empty (modules=' + modules.length + ', inverters=' + inverters.length + ', cables=' + cables.length + '). Wrong workbook?');
   }
-  const sha = createHash('sha256').update(new Uint8Array(buffer)).digest('hex');
+  const sha = await shaPromise;
   return { modules, inverters, cables, optimizers, sha, fileName: fileName || '' };
 }
 
@@ -387,9 +644,9 @@ async function serviceAccountToken(email, pem) {
   return data.access_token;
 }
 
-async function findInFolder(folderId, token) {
+async function findInFolder(folderId, token, force = false) {
   const cached = fileIdCache.get(folderId);
-  if (cached && Date.now() - cached.at < 5 * 60000) return cached.id;
+  if (!force && cached && Date.now() - cached.at < 5 * 60000) return cached.id;
   const q = "(name contains 'Software Engine' or name contains 'Solar_EPC') and '" + folderId + "' in parents and mimeType != 'application/vnd.google-apps.folder' and trashed = false";
   const url = 'https://www.googleapis.com/drive/v3/files?q=' + encodeURIComponent(q) +
     '&supportsAllDrives=true&includeItemsFromAllDrives=true&fields=files(id,name,modifiedTime,size)&orderBy=modifiedTime%20desc&pageSize=10';
@@ -403,23 +660,41 @@ async function findInFolder(folderId, token) {
 }
 
 const MAX_WORKBOOK_BYTES = 10 * 1024 * 1024;
+const ACTIVE_SOFTWARE_ENGINE_FILE_ID = '1BaCB5Lwslopl1P4sHahtkw-8Fltk3pyc';
 const RETIRED_CATALOGUE_FILE_IDS = new Map([
-  ['17V9Os-1ZV-_0dpoHQwvTcNwLdAdQz_Gh', '1BaCB5Lwslopl1P4sHahtkw-8Fltk3pyc']
+  ['17V9Os-1ZV-_0dpoHQwvTcNwLdAdQz_Gh', ACTIVE_SOFTWARE_ENGINE_FILE_ID],
+  ['1aHEhZILyUyXxH98ywkI1B6V8jjMsODF9', ACTIVE_SOFTWARE_ENGINE_FILE_ID],
+  ['1zti8X4x6-qNOan4mEM3nB3vKVIZqCf2Y', ACTIVE_SOFTWARE_ENGINE_FILE_ID],
+  ['1n9FVAjL0PexacwJI9IdwMrXYvUQaAQxy', ACTIVE_SOFTWARE_ENGINE_FILE_ID],
+  ['1lEFxKmXxX6rvDf2Ob7Tf-husx-fVdFaO', ACTIVE_SOFTWARE_ENGINE_FILE_ID],
+  ['1T3zl2sCGyiS6P_AV9qL1R4Z_3nORcQUw', ACTIVE_SOFTWARE_ENGINE_FILE_ID],
+  ['1JoikXXXV6N1wALscXq80BpKaUyVsKmzx', ACTIVE_SOFTWARE_ENGINE_FILE_ID],
+  ['1ZnNE9lpjYW-W5XcQAPqiJOp2D4mtY-VmybllRHh7hIA', ACTIVE_SOFTWARE_ENGINE_FILE_ID]
 ]);
 const sourceChecks = new Map(); // Isolate-local metadata cache only; no workbook polling/writes.
 export function clearCatalogueStatusCache() { sourceChecks.clear(); }
+
+export function normalizeCatalogueFileId(raw) {
+  let value = String(raw || '').trim();
+  if (!value) return '';
+  const pathMatch = /\/d\/([A-Za-z0-9_-]{15,})/.exec(value) || /[?&]id=([A-Za-z0-9_-]{15,})/.exec(value);
+  if (pathMatch) value = pathMatch[1];
+  return RETIRED_CATALOGUE_FILE_IDS.get(value) || value;
+}
+
 function configuredFileId(env) {
   const raw = [env.GOOGLE_DRIVE_PRODUCT_CATALOG_FILE_ID, env.GOOGLE_DRIVE_MODULE_CATALOG_FILE_ID, env.GOOGLE_DRIVE_CATALOGUE_FILE_ID, env.GDRIVE_FILE_ID]
     .map(value => String(value || '').trim()).find(Boolean) || '';
-  return RETIRED_CATALOGUE_FILE_IDS.get(raw) || raw;
+  return normalizeCatalogueFileId(raw);
 }
+
 async function resolveSource(env) {
   const mode = String(env.GDRIVE_MODE || 'service').toLowerCase();
   let id = configuredFileId(env);
   const folderId = String(env.GDRIVE_FOLDER_ID || env.GOOGLE_DRIVE_FOLDER_ID || '').trim();
   if (mode === 'public') {
     if (!id) throw notConfigured('catalogue file ID missing');
-    return { id, mode, headers: {} };
+    return { id, mode, folderId: '', token: '', headers: {} };
   }
   let account;
   try { account = JSON.parse(env.GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON || '{}'); }
@@ -428,8 +703,9 @@ async function resolveSource(env) {
   const token = await serviceAccountToken(account.client_email, account.private_key);
   if (!id && folderId) id = await findInFolder(folderId, token);
   if (!id) throw notConfigured('catalogue file ID missing');
-  return { id, mode, headers: { Authorization: 'Bearer ' + token } };
+  return { id, mode, folderId, token, headers: { Authorization: 'Bearer ' + token } };
 }
+
 async function sourceMetadata(source) {
   const { id, mode, headers } = source;
   const base = { fileId: id, workbookUrl: 'https://drive.google.com/file/d/' + encodeURIComponent(id) + '/view',
@@ -438,16 +714,31 @@ async function sourceMetadata(source) {
   const url = 'https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(id) +
     '?supportsAllDrives=true&fields=id,name,mimeType,modifiedTime,md5Checksum,version,size,trashed';
   const response = await fetch(url, { headers, redirect: 'manual', signal: abortAfter(10000) });
+  if (response.status === 404 && source.folderId && source.token && !source.recovered) {
+    const nextId = await findInFolder(source.folderId, source.token, true);
+    if (nextId && nextId !== id) { source.id = nextId; source.recovered = true; return sourceMetadata(source); }
+  }
   if (!response.ok) throw new Error('The connected workbook is unavailable. Check its file-scoped Viewer access.');
   const meta = await response.json();
+  if (meta.trashed && source.folderId && source.token && !source.recovered) {
+    const nextId = await findInFolder(source.folderId, source.token, true);
+    if (nextId && nextId !== id) { source.id = nextId; source.recovered = true; return sourceMetadata(source); }
+  }
   if (meta.id !== id || meta.trashed || !/\.xls[mx]$/i.test(meta.name || '') || Number(meta.size) > MAX_WORKBOOK_BYTES) {
     throw new Error('The connected file must be an available Excel workbook of at most 10 MB.');
   }
   return { ...base, fileName: meta.name, modifiedAt: meta.modifiedTime || '', checksum: meta.md5Checksum || '',
     revision: String(meta.md5Checksum || meta.version || meta.modifiedTime || '') };
 }
+
 async function boundedBytes(response) {
-  if (Number(response.headers.get('content-length')) > MAX_WORKBOOK_BYTES) throw new Error('Excel workbook exceeds 10 MB.');
+  const declared = Number(response.headers.get('content-length'));
+  if (declared > MAX_WORKBOOK_BYTES) throw new Error('Excel workbook exceeds 10 MB.');
+  if (declared > 0 && declared <= MAX_WORKBOOK_BYTES) {
+    const buf = await response.arrayBuffer();
+    if (buf.byteLength > MAX_WORKBOOK_BYTES) throw new Error('Excel workbook exceeds 10 MB.');
+    return new Uint8Array(buf);
+  }
   const reader = response.body.getReader(), chunks = []; let total = 0;
   try {
     while (true) {
@@ -461,6 +752,7 @@ async function boundedBytes(response) {
   for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.length; }
   return bytes;
 }
+
 /* A metadata check never downloads the workbook or mutates the saved catalogue. */
 export async function catalogueStatus(env, db, fresh = false) {
   const meta = await readCatalogueMeta(db);
@@ -480,6 +772,7 @@ export async function catalogueStatus(env, db, fresh = false) {
   return { ...current, status, syncedAt: meta.syncedAt || '', sha: meta.sha || '', counts: meta.counts || {},
     reason: current.reason || (meta.syncedAt && unverified ? 'Sync once to verify the existing catalogue against the connected Excel workbook.' : ''), sourceSelection: configuredFileId(env) ? 'file' : 'folder-latest' };
 }
+
 /* Returns verified bytes from the same exact file exposed by the metadata route.
    Never mark bytes current if the file changes while being downloaded. */
 export async function fetchCatalogueWorkbook(env) {
@@ -491,8 +784,11 @@ export async function fetchCatalogueWorkbook(env) {
   const response = await fetch(url, { headers: source.headers, signal: abortAfter(20000) });
   if (!response.ok) throw new Error('The connected Excel workbook could not be downloaded.');
   const bytes = await boundedBytes(response);
-  const after = source.mode === 'public' ? before : await sourceMetadata(source);
-  if (before.revision !== after.revision || (before.checksum && createHash('md5').update(bytes).digest('hex') !== before.checksum)) {
+  const [after, digest] = await Promise.all([
+    source.mode === 'public' ? Promise.resolve(before) : sourceMetadata(source),
+    before.checksum ? md5Hex(bytes) : Promise.resolve('')
+  ]);
+  if (before.revision !== after.revision || (before.checksum && digest !== before.checksum)) {
     throw new Error('Excel changed during sync. Save the workbook and sync again. The previous catalogue has been kept.');
   }
   return { bytes, name: before.fileName, sourceMeta: before };
@@ -512,10 +808,10 @@ export async function storeCatalogue(db, catalogue, meta) {
   // D1 bind() returns a NEW statement: retain every row, not just one per chunk.
   // One batch transaction replaces rows + metadata atomically; failed writes roll back.
   const stmts = [db.prepare('DELETE FROM equipment_catalogue')];
-  // 25 rows = 100 bind parameters, within D1's per-statement bound. A typical
-  // 500-row catalogue takes about 20 queries rather than 500 per request.
-  for (let i = 0; i < rows.length; i += 25) {
-    const chunk = rows.slice(i, i + 25);
+  // 20 rows = 80 bind parameters, safely below D1's 100-parameter bound while
+  // keeping a ~500-row catalogue around ~35 statements in one atomic batch.
+  for (let i = 0; i < rows.length; i += 20) {
+    const chunk = rows.slice(i, i + 20);
     const sql = 'INSERT INTO equipment_catalogue (kind, make, model, row_json) VALUES ' + chunk.map(() => '(?, ?, ?, ?)').join(', ');
     stmts.push(db.prepare(sql).bind(...chunk.flat()));
   }

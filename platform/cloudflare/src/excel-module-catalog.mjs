@@ -124,6 +124,367 @@ function cleanRecord(raw, rowNumber) {
   };
 }
 
+import { normalizeCatalogueFileId } from './catalogue.mjs';
+
+const FAST_UTF8 = new TextDecoder('utf-8');
+
+function fastAsciiOrUtf8(u8, start, end) {
+  for (let i = start; i < end; i += 1) {
+    if (u8[i] >= 128) return FAST_UTF8.decode(u8.subarray(start, end));
+  }
+  let s = '';
+  for (let i = start; i < end; i += 1) s += String.fromCharCode(u8[i]);
+  return s;
+}
+
+function fastDecodeXmlEntities(s) {
+  const str = String(s);
+  if (str.indexOf('&') === -1) return str;
+  return str
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, h) => { try { return String.fromCodePoint(parseInt(h, 16)); } catch { return '?'; } })
+    .replace(/&#(\d+);/g, (_, d) => { try { return String.fromCodePoint(parseInt(d, 10)); } catch { return '?'; } })
+    .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
+}
+
+function fastExtractT(u8, start, end) {
+  let text = '';
+  for (let i = start; i < end - 3; i += 1) {
+    if (u8[i] === 60 && u8[i + 1] === 116) {
+      const ch = u8[i + 2];
+      if (ch !== 62 && ch > 32 && ch !== 47) continue;
+      let gt = i + 2;
+      while (gt < end && u8[gt] !== 62) gt += 1;
+      if (gt >= end) break;
+      if (u8[gt - 1] === 47) { i = gt; continue; }
+      let close = gt + 1;
+      while (close < end - 3) {
+        if (u8[close] === 60 && u8[close + 1] === 47 && u8[close + 2] === 116 && u8[close + 3] === 62) break;
+        close += 1;
+      }
+      if (close >= end - 3 && !(u8[close] === 60 && u8[close + 1] === 47 && u8[close + 2] === 116 && u8[close + 3] === 62)) break;
+      text += fastAsciiOrUtf8(u8, gt + 1, close);
+      i = close + 3;
+    }
+  }
+  return fastDecodeXmlEntities(text);
+}
+
+function fastSharedStrings(u8) {
+  if (!u8 || !u8.length) return () => '';
+  let cap = 16384, arr = new Int32Array(cap), len = 0;
+  const end = u8.length - 4;
+  for (let i = 0; i < end; i += 1) {
+    if (u8[i] === 60 && u8[i + 1] === 115 && u8[i + 2] === 105) {
+      const ch = u8[i + 3];
+      if (ch === 62 || ch <= 32 || ch === 47) {
+        let j = i + 3;
+        while (j < end) {
+          if (u8[j] === 60 && u8[j + 1] === 47 && u8[j + 2] === 115 && u8[j + 3] === 105 && u8[j + 4] === 62) break;
+          j += 1;
+        }
+        if (len + 2 > cap) {
+          cap *= 2;
+          const next = new Int32Array(cap);
+          next.set(arr);
+          arr = next;
+        }
+        arr[len] = i + 3;
+        arr[len + 1] = j;
+        len += 2;
+        i = j + 4;
+      }
+    }
+  }
+  const total = len >> 1;
+  const cache = new Array(total);
+  return (idx) => {
+    if (idx < 0 || idx >= total) return '';
+    const hit = cache[idx];
+    if (hit !== undefined) return hit;
+    const val = fastExtractT(u8, arr[idx * 2], arr[idx * 2 + 1]);
+    cache[idx] = val;
+    return val;
+  };
+}
+
+function fastParseSheetRows(u8, getShared, maxCol = 32) {
+  const rows = [];
+  if (!u8 || !u8.length) return { rows, startRow: 0 };
+  const len = u8.length;
+  let autoRow = 0;
+  for (let i = 0; i < len - 5; i += 1) {
+    if (u8[i] === 60 && u8[i + 1] === 114 && u8[i + 2] === 111 && u8[i + 3] === 119) {
+      const ch = u8[i + 4];
+      if (ch !== 62 && ch > 32 && ch !== 47) continue;
+      let rowGt = i + 4, rowNum = 0;
+      while (rowGt < len && u8[rowGt] !== 62) {
+        if (u8[rowGt] <= 32 && u8[rowGt + 1] === 114 && u8[rowGt + 2] === 61 && u8[rowGt + 3] === 34) {
+          let k = rowGt + 4;
+          while (k < len && u8[k] !== 34) {
+            const d = u8[k] - 48;
+            if (d >= 0 && d <= 9) rowNum = rowNum * 10 + d;
+            k += 1;
+          }
+          rowGt = k;
+          continue;
+        }
+        rowGt += 1;
+      }
+      if (rowGt >= len) break;
+      autoRow = rowNum > 0 ? rowNum : (autoRow + 1);
+      if (u8[rowGt - 1] === 47) { i = rowGt; continue; }
+      let cells = null;
+      let c = rowGt + 1;
+      while (c < len - 3) {
+        if (u8[c] === 60) {
+          if (u8[c + 1] === 47 && u8[c + 2] === 114 && u8[c + 3] === 111 && u8[c + 4] === 119 && u8[c + 5] === 62) {
+            i = c + 5;
+            break;
+          }
+          if (u8[c + 1] === 99 && (u8[c + 2] <= 32 || u8[c + 2] === 62 || u8[c + 2] === 47)) {
+            let cGt = c + 2, col = 0, tCode = 0;
+            while (cGt < len && u8[cGt] !== 62) {
+              if (u8[cGt] <= 32) {
+                if (u8[cGt + 1] === 114 && u8[cGt + 2] === 61 && u8[cGt + 3] === 34) {
+                  let k = cGt + 4;
+                  while (k < len) {
+                    const code = u8[k];
+                    if (code >= 65 && code <= 90) { col = col * 26 + (code - 64); k += 1; } else break;
+                  }
+                  while (k < len && u8[k] !== 34) k += 1;
+                  cGt = k;
+                  continue;
+                }
+                if (u8[cGt + 1] === 116 && u8[cGt + 2] === 61 && u8[cGt + 3] === 34) {
+                  const tc = u8[cGt + 4];
+                  if (tc === 115 && u8[cGt + 5] === 34) tCode = 1; // "s"
+                  else if (tc === 105 && u8[cGt + 13] === 34) tCode = 2; // "inlineStr"
+                  else if (tc === 115 && u8[cGt + 7] === 34) tCode = 3; // "str"
+                  else if (tc === 98 && u8[cGt + 5] === 34) tCode = 4; // "b"
+                  else if (tc === 101 && u8[cGt + 5] === 34) tCode = 5; // "e"
+                }
+              }
+              cGt += 1;
+            }
+            if (cGt >= len) { i = len; break; }
+            if (u8[cGt - 1] === 47) { c = cGt + 1; continue; }
+            let cClose = cGt + 1, vStart = -1, vEnd = -1;
+            while (cClose < len - 3) {
+              if (u8[cClose] === 60) {
+                if (u8[cClose + 1] === 47 && u8[cClose + 2] === 99 && u8[cClose + 3] === 62) break;
+                if (tCode !== 2 && vStart === -1 && u8[cClose + 1] === 118 && u8[cClose + 2] === 62) {
+                  vStart = cClose + 3;
+                  let ve = vStart;
+                  while (ve < len - 3) {
+                    if (u8[ve] === 60 && u8[ve + 1] === 47 && u8[ve + 2] === 118 && u8[ve + 3] === 62) { vEnd = ve; break; }
+                    ve += 1;
+                  }
+                  if (vEnd !== -1) { cClose = vEnd + 4; continue; }
+                }
+              }
+              cClose += 1;
+            }
+            if (col > 0 && col <= maxCol && tCode !== 5) {
+              let val = '';
+              if (tCode === 2) val = fastExtractT(u8, cGt + 1, cClose);
+              else if (vStart !== -1 && vEnd !== -1) {
+                if (tCode === 1) {
+                  let sIdx = 0;
+                  for (let j = vStart; j < vEnd; j += 1) sIdx = sIdx * 10 + (u8[j] - 48);
+                  val = getShared(sIdx);
+                } else if (tCode === 3) {
+                  val = fastDecodeXmlEntities(fastAsciiOrUtf8(u8, vStart, vEnd));
+                } else if (tCode === 4) {
+                  val = u8[vStart] === 49;
+                } else {
+                  const rawS = fastAsciiOrUtf8(u8, vStart, vEnd);
+                  const num = Number(rawS);
+                  val = rawS !== '' && Number.isFinite(num) ? num : fastDecodeXmlEntities(rawS);
+                }
+              }
+              if (val !== '' && val !== null) {
+                if (!cells) cells = [];
+                while (cells.length < col) cells.push('');
+                cells[col - 1] = val;
+              }
+            }
+            c = cClose + 4;
+            continue;
+          }
+        }
+        c += 1;
+      }
+      if (cells) {
+        while (rows.length < autoRow - 1) rows.push([]);
+        rows[autoRow - 1] = cells;
+      }
+    }
+  }
+  return { rows, startRow: 0 };
+}
+
+function readZipProductSheets(bytes, wantedKeys) {
+  if (bytes.byteLength < 22 || bytes[0] !== 0x50 || bytes[1] !== 0x4b) return null;
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let eocd = -1;
+  const minOff = Math.max(0, bytes.byteLength - 22 - 65536);
+  for (let i = bytes.byteLength - 22; i >= minOff; i -= 1) {
+    if (bytes[i] === 0x50 && bytes[i + 1] === 0x4b && bytes[i + 2] === 0x05 && bytes[i + 3] === 0x06) { eocd = i; break; }
+  }
+  if (eocd < 0) throw catalogError('EXCEL_WORKBOOK_INVALID');
+  const count = dv.getUint16(eocd + 10, true);
+  let off = dv.getUint32(eocd + 16, true);
+  const entries = new Map();
+  for (let n = 0; n < count; n += 1) {
+    if (off + 46 > bytes.byteLength || dv.getUint32(off, true) !== 0x02014b50) throw catalogError('EXCEL_WORKBOOK_INVALID');
+    const method = dv.getUint16(off + 10, true);
+    const compressedSize = dv.getUint32(off + 20, true);
+    const nameLen = dv.getUint16(off + 28, true);
+    const extraLen = dv.getUint16(off + 30, true);
+    const commentLen = dv.getUint16(off + 32, true);
+    const localOffset = dv.getUint32(off + 42, true);
+    const name = fastAsciiOrUtf8(bytes, off + 46, off + 46 + nameLen);
+    entries.set(name, { method, compressedSize, localOffset });
+    off += 46 + nameLen + extraLen + commentLen;
+  }
+  const inflateEntry = (name) => {
+    const e = entries.get(name);
+    if (!e) return null;
+    if (e.localOffset + 30 > bytes.byteLength || dv.getUint32(e.localOffset, true) !== 0x04034b50) {
+      throw catalogError('EXCEL_WORKBOOK_INVALID');
+    }
+    const lNameLen = dv.getUint16(e.localOffset + 26, true);
+    const lExtraLen = dv.getUint16(e.localOffset + 28, true);
+    const dataStart = e.localOffset + 30 + lNameLen + lExtraLen;
+    const raw = bytes.subarray(dataStart, dataStart + e.compressedSize);
+    if (e.method === 0) return raw;
+    if (e.method === 8) return inflateRawSync(raw);
+    throw catalogError('EXCEL_WORKBOOK_INVALID');
+  };
+  const wbBytes = inflateEntry('xl/workbook.xml');
+  const relBytes = inflateEntry('xl/_rels/workbook.xml.rels');
+  if (!wbBytes || !relBytes) throw catalogError('EXCEL_WORKBOOK_INVALID');
+  const wbXml = FAST_UTF8.decode(wbBytes);
+  const relXml = FAST_UTF8.decode(relBytes);
+  const relTargets = new Map();
+  const attrRe = /([A-Za-z_:][\w:.-]*)\s*=\s*"([^"]*)"/g;
+  const parseAttrs = (s) => {
+    const out = {};
+    attrRe.lastIndex = 0;
+    let m;
+    while ((m = attrRe.exec(s))) out[m[1]] = fastDecodeXmlEntities(m[2]);
+    return out;
+  };
+  let m;
+  const relRe = /<Relationship\b([^>]*?)\/?>/g;
+  while ((m = relRe.exec(relXml))) {
+    const a = parseAttrs(m[1]);
+    if (a.Id && a.Target) relTargets.set(a.Id, a.Target);
+  }
+  const sheetList = [];
+  const sheetRe = /<sheet\b([^>]*?)\/?>/g;
+  while ((m = sheetRe.exec(wbXml))) {
+    const a = parseAttrs(m[1]);
+    if (!a.name || !a['r:id']) continue;
+    let target = relTargets.get(a['r:id']) || '';
+    target = target.replace(/^\//, '');
+    if (target && !target.startsWith('xl/')) target = 'xl/' + target;
+    sheetList.push({ name: a.name, key: sheetKey(a.name), path: target });
+  }
+  const wantedSet = new Set(wantedKeys);
+  const matched = new Map();
+  for (const want of wantedSet) {
+    const found = sheetList.find(s => s.key === want);
+    if (found) matched.set(want, found);
+  }
+  let getShared = null;
+  const loadSheetRows = (wantKey, invalidCode, maxCol = 32) => {
+    const meta = matched.get(wantKey);
+    if (!meta || !meta.path || !entries.has(meta.path)) throw catalogError(invalidCode);
+    try {
+      if (!getShared) getShared = fastSharedStrings(inflateEntry('xl/sharedStrings.xml'));
+      const parsed = fastParseSheetRows(inflateEntry(meta.path), getShared, maxCol);
+      return { sheetName: meta.name, rows: parsed.rows, startRow: parsed.startRow };
+    } catch (_) {
+      throw catalogError(invalidCode);
+    }
+  };
+  return { sheetNames: sheetList.map(s => s.name), matched, loadSheetRows };
+}
+
+function parseModuleRowsData(sheetName, rows, startRow) {
+  const headerIndex = rows.findIndex(row => {
+    const headers = headerMap(row || []);
+    return column(headers, 'MODULE MAKE') >= 0 && column(headers, 'MODEL') >= 0 &&
+      column(headers, 'WATT (Wp)', ['WATT Wp', 'WATT']) >= 0;
+  });
+  if (headerIndex < 0) throw catalogError('EXCEL_MODULE_HEADERS_INVALID');
+
+  const headers = headerMap(rows[headerIndex] || []);
+  const fields = {
+    make: column(headers, 'MODULE MAKE'), series: column(headers, 'SERIES'),
+    model: column(headers, 'MODEL'), cellType: column(headers, 'CELL TYPE'),
+    moduleType: column(headers, 'MODULE TYPE'), wp: column(headers, 'WATT (Wp)', ['WATT Wp', 'WATT']),
+    voc: column(headers, 'Voc (V)', ['VOC V']), vmp: column(headers, 'Vmp (V)', ['VMP V']),
+    isc: column(headers, 'Isc (A)', ['ISC A']), imp: column(headers, 'Imp (A)', ['IMP A']),
+    efficiency: column(headers, 'EFFICIENCY (%)', ['EFFICIENCY']),
+    lengthMm: column(headers, 'LENGTH (mm)', ['LENGTH MM']),
+    widthMm: column(headers, 'WIDTH (mm)', ['WIDTH MM']),
+    maxSystemVoltageV: column(headers, 'MAX SYSTEM VOLTAGE (V)', ['MAX SYSTEM VOLTAGE V']),
+    vocBetaPct: column(headers, 'TEMP COEFF VOC (%/°C)', ['TEMP COEFF VOC']),
+    pmaxBetaPct: column(headers, 'TEMP COEFF PMAX (%/°C)', ['TEMP COEFF PMAX']),
+    maxSeriesFuseA: column(headers, 'MAX SERIES FUSE (A)', ['MAX SERIES FUSE A']),
+    operatingTemperature: column(headers, 'OPERATING TEMP (°C)+', ['OPERATING TEMP']),
+    weightKg: column(headers, 'WEIGHT (kg)', ['WEIGHT KG']),
+    warrantyYears: column(headers, 'WARRANTY (Years)', ['WARRANTY YEARS']),
+    revision: column(headers, 'DATASHEET REVISION')
+  };
+  for (const required of ['make', 'model', 'wp']) {
+    if (fields[required] < 0) throw catalogError('EXCEL_MODULE_HEADERS_INVALID');
+  }
+  const records = [];
+  let rejectedRows = 0;
+  for (let i = headerIndex + 1; i < rows.length; i += 1) {
+    const row = rows[i] || [];
+    const at = key => fields[key] >= 0 && row[fields[key]] !== undefined ? row[fields[key]] : '';
+    const record = cleanRecord({
+      make: at('make'), series: at('series'), model: at('model'),
+      cellType: at('cellType'), moduleType: at('moduleType'), wp: at('wp'),
+      voc: at('voc'), vmp: at('vmp'), isc: at('isc'), imp: at('imp'),
+      efficiency: at('efficiency'), lengthMm: at('lengthMm'), widthMm: at('widthMm'),
+      maxSystemVoltageV: at('maxSystemVoltageV'), vocBetaPct: at('vocBetaPct'),
+      pmaxBetaPct: at('pmaxBetaPct'), maxSeriesFuseA: at('maxSeriesFuseA'),
+      operatingTemperature: at('operatingTemperature'), weightKg: at('weightKg'),
+      warrantyYears: at('warrantyYears'), revision: at('revision')
+    }, startRow + i + 1);
+    if (record) records.push(record);
+    else if (textCell(at('make')) || textCell(at('model')) || textCell(at('wp'))) rejectedRows += 1;
+    if (records.length > MODULE_CATALOG_MAX_ROWS) throw catalogError('EXCEL_MODULE_ROW_LIMIT');
+  }
+  if (!records.length) throw catalogError('EXCEL_MODULE_CATALOG_EMPTY');
+
+  const counts = new Map();
+  records.forEach(record => {
+    const key = [record.make, record.productName, record.wp, record.sourceRevision].join('\u0000').toLowerCase();
+    counts.set(key, (counts.get(key) || 0) + 1);
+  });
+  records.forEach(record => {
+    const key = [record.make, record.productName, record.wp, record.sourceRevision].join('\u0000').toLowerCase();
+    if (counts.get(key) > 1) {
+      record.model = (record.model + ' · Excel row ' + record.sourceRow).slice(0, 220);
+      record.modelLabel = record.model;
+      record.id += '-duplicate';
+    }
+  });
+  return {
+    sheet: sheetName,
+    modules: records,
+    rowCount: records.length,
+    rejectedRows,
+    sourceFileName: 'Solar_EPC_Software_FINAL_v0.2.xlsm'
+  };
+}
+
 /** Parse only the whitelisted MODULE_DB worksheet. Product/bin revisions and
  * conflicting duplicate rows remain separately selectable; no row wins by
  * accident. The workbook's other operational sheets are never exported. */
@@ -131,6 +492,12 @@ export function parseModuleCatalogWorkbook(input) {
   const bytes = bytesOf(input);
   if (!bytes.byteLength || bytes.byteLength > MODULE_CATALOG_MAX_BYTES) {
     throw catalogError('EXCEL_WORKBOOK_SIZE_INVALID');
+  }
+  const fastZip = readZipProductSheets(bytes, [MODULE_SHEET_KEY]);
+  if (fastZip) {
+    if (!fastZip.matched.has(MODULE_SHEET_KEY)) throw catalogError('EXCEL_MODULE_SHEET_MISSING');
+    const loaded = fastZip.loadSheetRows(MODULE_SHEET_KEY, 'EXCEL_MODULE_SHEET_INVALID', 28);
+    return parseModuleRowsData(loaded.sheetName, loaded.rows, loaded.startRow);
   }
   let index;
   try {
@@ -160,82 +527,45 @@ export function parseModuleCatalogWorkbook(input) {
   let rows;
   try { rows = XLSX.utils.sheet_to_json(sheet, { header: 1, raw: true, defval: '' }); }
   catch (_) { throw catalogError('EXCEL_MODULE_SHEET_INVALID'); }
-  const headerIndex = rows.findIndex(row => {
-    const headers = headerMap(row);
-    return column(headers, 'MODULE MAKE') >= 0 && column(headers, 'MODEL') >= 0 &&
-      column(headers, 'WATT (Wp)', ['WATT Wp', 'WATT']) >= 0;
-  });
-  if (headerIndex < 0) throw catalogError('EXCEL_MODULE_HEADERS_INVALID');
-
-  const headers = headerMap(rows[headerIndex]);
-  const fields = {
-    make: column(headers, 'MODULE MAKE'), series: column(headers, 'SERIES'),
-    model: column(headers, 'MODEL'), cellType: column(headers, 'CELL TYPE'),
-    moduleType: column(headers, 'MODULE TYPE'), wp: column(headers, 'WATT (Wp)', ['WATT Wp', 'WATT']),
-    voc: column(headers, 'Voc (V)', ['VOC V']), vmp: column(headers, 'Vmp (V)', ['VMP V']),
-    isc: column(headers, 'Isc (A)', ['ISC A']), imp: column(headers, 'Imp (A)', ['IMP A']),
-    efficiency: column(headers, 'EFFICIENCY (%)', ['EFFICIENCY']),
-    lengthMm: column(headers, 'LENGTH (mm)', ['LENGTH MM']),
-    widthMm: column(headers, 'WIDTH (mm)', ['WIDTH MM']),
-    maxSystemVoltageV: column(headers, 'MAX SYSTEM VOLTAGE (V)', ['MAX SYSTEM VOLTAGE V']),
-    vocBetaPct: column(headers, 'TEMP COEFF VOC (%/°C)', ['TEMP COEFF VOC']),
-    pmaxBetaPct: column(headers, 'TEMP COEFF PMAX (%/°C)', ['TEMP COEFF PMAX']),
-    maxSeriesFuseA: column(headers, 'MAX SERIES FUSE (A)', ['MAX SERIES FUSE A']),
-    operatingTemperature: column(headers, 'OPERATING TEMP (°C)+', ['OPERATING TEMP']),
-    weightKg: column(headers, 'WEIGHT (kg)', ['WEIGHT KG']),
-    warrantyYears: column(headers, 'WARRANTY (Years)', ['WARRANTY YEARS']),
-    revision: column(headers, 'DATASHEET REVISION')
-  };
-  for (const required of ['make', 'model', 'wp']) {
-    if (fields[required] < 0) throw catalogError('EXCEL_MODULE_HEADERS_INVALID');
-  }
   const startRow = XLSX.utils.decode_range(sheet['!ref'] || 'A1').s.r;
+  return parseModuleRowsData(sheetName, rows, startRow);
+}
+
+function sheetKey(name) { return normalizeKey(name).replace(/[^A-Z0-9]/g, ''); }
+function parseProductRowsData(sheetName, rows, startRow, kind, requiredHeaders, maxRows, cleanRecordForRow) {
+  const tag = ({ inverters: 'INVERTER', cables: 'CABLE', protection: 'PROTECTION' })[kind] || kind.toUpperCase();
+  const headerIndex = rows.findIndex(row => {
+    const headers = headerMap(row || []);
+    return requiredHeaders.every(header => header.optional || column(headers, header.name, header.aliases || []) >= 0);
+  });
+  if (headerIndex < 0) throw catalogError('EXCEL_' + tag + '_HEADERS_INVALID');
+  const headers = headerMap(rows[headerIndex] || []);
+  const fields = Object.fromEntries(requiredHeaders.map(header => [
+    header.key, column(headers, header.name, header.aliases || [])
+  ]));
   const records = [];
   let rejectedRows = 0;
   for (let i = headerIndex + 1; i < rows.length; i += 1) {
     const row = rows[i] || [];
-    const at = key => fields[key] >= 0 ? row[fields[key]] : '';
-    const record = cleanRecord({
-      make: at('make'), series: at('series'), model: at('model'),
-      cellType: at('cellType'), moduleType: at('moduleType'), wp: at('wp'),
-      voc: at('voc'), vmp: at('vmp'), isc: at('isc'), imp: at('imp'),
-      efficiency: at('efficiency'), lengthMm: at('lengthMm'), widthMm: at('widthMm'),
-      maxSystemVoltageV: at('maxSystemVoltageV'), vocBetaPct: at('vocBetaPct'),
-      pmaxBetaPct: at('pmaxBetaPct'), maxSeriesFuseA: at('maxSeriesFuseA'),
-      operatingTemperature: at('operatingTemperature'), weightKg: at('weightKg'),
-      warrantyYears: at('warrantyYears'), revision: at('revision')
-    }, startRow + i + 1);
+    if (!row.some(value => textCell(value))) continue;
+    const raw = Object.fromEntries(Object.entries(fields).map(([field, index]) => [
+      field, index >= 0 && row[index] !== undefined ? row[index] : ''
+    ]));
+    if (kind === 'cables' && normalizeKey(raw.make) === 'PARAMETER' &&
+        normalizeKey(raw.category) === 'VALUE' && normalizeKey(raw.sizeMm2) === 'FACTOR') break;
+    const record = cleanRecordForRow(raw, startRow + i + 1);
     if (record) records.push(record);
-    else if (textCell(at('make')) || textCell(at('model')) || textCell(at('wp'))) rejectedRows += 1;
-    if (records.length > MODULE_CATALOG_MAX_ROWS) throw catalogError('EXCEL_MODULE_ROW_LIMIT');
-  }
-  if (!records.length) throw catalogError('EXCEL_MODULE_CATALOG_EMPTY');
-
-  // Disambiguate duplicate make/model/bin/revision rows instead of silently
-  // selecting one of conflicting worksheet records.
-  const counts = new Map();
-  records.forEach(record => {
-    const key = [record.make, record.productName, record.wp, record.sourceRevision].join('\u0000').toLowerCase();
-    counts.set(key, (counts.get(key) || 0) + 1);
-  });
-  records.forEach(record => {
-    const key = [record.make, record.productName, record.wp, record.sourceRevision].join('\u0000').toLowerCase();
-    if (counts.get(key) > 1) {
-      record.model = (record.model + ' · Excel row ' + record.sourceRow).slice(0, 220);
-      record.modelLabel = record.model;
-      record.id += '-duplicate';
+    else {
+      const requiredValues = requiredHeaders.filter(header => !header.optional)
+        .map(header => textCell(raw[header.key])).filter(Boolean);
+      const isRepeatedHeader = requiredValues.some(value => /^(?:MAKE|MODEL|CATEGORY)$/i.test(value));
+      if (requiredValues.length >= 2 && !isRepeatedHeader) rejectedRows += 1;
     }
-  });
-  return {
-    sheet: sheetName,
-    modules: records,
-    rowCount: records.length,
-    rejectedRows,
-    sourceFileName: 'Solar_EPC_Software_FINAL_v0.2.xlsm'
-  };
+    if (records.length > maxRows) throw catalogError('EXCEL_' + tag + '_ROW_LIMIT');
+  }
+  if (!records.length) throw catalogError('EXCEL_' + tag + '_CATALOG_EMPTY');
+  return { sheet: sheetName, records, rejectedRows };
 }
-
-function sheetKey(name) { return normalizeKey(name).replace(/[^A-Z0-9]/g, ''); }
 function productSheetRows(workbook, kind, requiredHeaders, maxRows, cleanRecordForRow) {
   const key = PRODUCT_SHEET_KEYS[kind];
   const sheetName = (workbook.SheetNames || []).find(name => sheetKey(name) === key);
@@ -246,42 +576,8 @@ function productSheetRows(workbook, kind, requiredHeaders, maxRows, cleanRecordF
   let rows;
   try { rows = XLSX.utils.sheet_to_json(sheet, { header: 1, raw: true, defval: '' }); }
   catch (_) { throw catalogError('EXCEL_' + tag + '_SHEET_INVALID'); }
-  const headerIndex = rows.findIndex(row => {
-    const headers = headerMap(row);
-    return requiredHeaders.every(header => header.optional || column(headers, header.name, header.aliases || []) >= 0);
-  });
-  if (headerIndex < 0) throw catalogError('EXCEL_' + tag + '_HEADERS_INVALID');
-  const headers = headerMap(rows[headerIndex]);
-  const fields = Object.fromEntries(requiredHeaders.map(header => [
-    header.key, column(headers, header.name, header.aliases || [])
-  ]));
   const startRow = XLSX.utils.decode_range(sheet['!ref'] || 'A1').s.r;
-  const records = [];
-  let rejectedRows = 0;
-  for (let i = headerIndex + 1; i < rows.length; i += 1) {
-    const row = rows[i] || [];
-    if (!row.some(value => textCell(value))) continue;
-    const raw = Object.fromEntries(Object.entries(fields).map(([field, index]) => [
-      field, index >= 0 ? row[index] : ''
-    ]));
-    // CABLE_DB has a separate temperature/installation/grouping correction
-    // factor table after the cable products. It is not a product catalogue row.
-    if (kind === 'cables' && normalizeKey(raw.make) === 'PARAMETER' &&
-        normalizeKey(raw.category) === 'VALUE' && normalizeKey(raw.sizeMm2) === 'FACTOR') break;
-    const record = cleanRecordForRow(raw, startRow + i + 1);
-    if (record) records.push(record);
-    else {
-      const requiredValues = requiredHeaders.filter(header => !header.optional)
-        .map(header => textCell(raw[header.key])).filter(Boolean);
-      const isRepeatedHeader = requiredValues.some(value => /^(?:MAKE|MODEL|CATEGORY)$/i.test(value));
-      // Single-cell section labels are not product rows; partially populated
-      // identities are counted so the sync status can flag them for review.
-      if (requiredValues.length >= 2 && !isRepeatedHeader) rejectedRows += 1;
-    }
-    if (records.length > maxRows) throw catalogError('EXCEL_' + tag + '_ROW_LIMIT');
-  }
-  if (!records.length) throw catalogError('EXCEL_' + tag + '_CATALOG_EMPTY');
-  return { sheet: sheetName, records, rejectedRows };
+  return parseProductRowsData(sheetName, rows, startRow, kind, requiredHeaders, maxRows, cleanRecordForRow);
 }
 function makeProductId(kind, make, model, rowNumber) {
   return 'excel-' + kind + '-' + stableSlug(make) + '-' + stableSlug(model) + '-' + rowNumber;
@@ -339,69 +635,95 @@ function cleanProtection(raw, rowNumber) {
   };
 }
 
+const INVERTER_HEADERS = [
+  { key: 'make', name: 'MAKE' }, { key: 'model', name: 'MODEL' }, { key: 'type', name: 'TYPE', optional: true },
+  { key: 'hybrid', name: 'HYBRID', optional: true }, { key: 'acKw', name: 'AC POWER (kW)', aliases: ['AC POWER KW'] },
+  { key: 'phase', name: 'PHASE', optional: true }, { key: 'mpptCount', name: 'MPPT', optional: true },
+  { key: 'inputsPerMppt', name: 'INPUTS / MPPT', optional: true }, { key: 'totalDcInputs', name: 'TOTAL DC INPUTS', optional: true },
+  { key: 'maxDcPowerKwp', name: 'MAX DC POWER (kWp)', optional: true },
+  { key: 'maxDcVoltageV', name: 'MAX DC VOLTAGE (V)', optional: true }, { key: 'startVoltageV', name: 'START VOLTAGE (V)', optional: true },
+  { key: 'mpptMinV', name: 'MPPT MIN (V)', optional: true }, { key: 'mpptMaxV', name: 'MPPT MAX (V)', optional: true },
+  { key: 'nominalMpptV', name: 'NOMINAL MPPT (V)', optional: true },
+  { key: 'maxInputCurrentPerMpptA', name: 'MAX INPUT CURRENT / MPPT (A)', optional: true },
+  { key: 'maxIscPerMpptA', name: 'MAX ISC / MPPT (A)', optional: true },
+  { key: 'acOutputCurrentA', name: 'AC OUTPUT CURRENT (A)', optional: true },
+  { key: 'maxEfficiencyPct', name: 'MAX EFFICIENCY (%)', optional: true }, { key: 'ipRating', name: 'IP RATING', optional: true },
+  { key: 'cooling', name: 'COOLING', optional: true }, { key: 'communication', name: 'COMMUNICATION', optional: true },
+  { key: 'weightKg', name: 'WEIGHT (kg)', aliases: ['WEIGHT KG'], optional: true }
+];
+const CABLE_HEADERS = [
+  { key: 'make', name: 'MAKE' }, { key: 'category', name: 'CATEGORY' },
+  { key: 'sizeMm2', name: 'CABLE SIZE (sq.mm)', aliases: ['CABLE SIZE SQ MM'] },
+  { key: 'material', name: 'MATERIAL' }, { key: 'ampacityA', name: 'AMPACITY (A)', optional: true },
+  { key: 'dcResistanceOhmKm', name: 'DC RESISTANCE @20°C (Ω/km)', optional: true },
+  { key: 'voltageRating', name: 'VOLTAGE RATING', optional: true }, { key: 'cores', name: 'CORE', optional: true },
+  { key: 'insulation', name: 'INSULATION', optional: true }, { key: 'armoured', name: 'ARMOURED', optional: true },
+  { key: 'standard', name: 'STANDARD', optional: true }
+];
+const PROTECTION_HEADERS = [
+  { key: 'category', name: 'CATEGORY' }, { key: 'make', name: 'MAKE' },
+  { key: 'series', name: 'SERIES', optional: true }, { key: 'model', name: 'MODEL' },
+  { key: 'catalogNumber', name: 'CATALOG NO.', optional: true },
+  { key: 'ratedCurrentA', name: 'RATED CURRENT (A)', optional: true }, { key: 'ratedVoltageV', name: 'RATED VOLTAGE (V)', optional: true },
+  { key: 'poles', name: 'POLES', optional: true }, { key: 'breakingCapacityKa', name: 'BREAKING CAPACITY (kA)', optional: true },
+  { key: 'tripType', name: 'TRIP TYPE', optional: true }, { key: 'uiV', name: 'UI (V)', optional: true }, { key: 'ueV', name: 'UE (V)', optional: true },
+  { key: 'uimpKv', name: 'UIMP (kV)', optional: true }, { key: 'frequencyHz', name: 'FREQUENCY (Hz)', optional: true },
+  { key: 'standard', name: 'STANDARD', optional: true }, { key: 'mounting', name: 'MOUNTING', optional: true },
+  { key: 'ipRating', name: 'IP RATING', optional: true }, { key: 'weightKg', name: 'WEIGHT (kg)', optional: true }
+  // COUNTRY OF ORIGIN and REMARKS are intentionally excluded.
+];
+
 /** Parse the quotation-facing product tabs only. Customer/site, costing,
  * macros, formulas, rules and report sheets are deliberately never returned. */
 export function parseProductCatalogWorkbook(input) {
   const bytes = bytesOf(input);
-  const moduleData = parseModuleCatalogWorkbook(bytes);
-  let sheetIndex;
-  try { sheetIndex = XLSX.read(bytes, { type: 'array', bookSheets: true, bookVBA: false }); }
-  catch (_) { throw catalogError('EXCEL_WORKBOOK_INVALID'); }
-  const selectedNames = Object.values(PRODUCT_SHEET_KEYS).map(key =>
-    (sheetIndex.SheetNames || []).find(name => sheetKey(name) === key)
-  );
-  if (selectedNames.some(name => !name)) {
-    const missingKey = Object.entries(PRODUCT_SHEET_KEYS).find(([_, key]) =>
-      !sheetIndex.SheetNames.some(name => sheetKey(name) === key)
-    )?.[1] || 'PRODUCT';
-    const kind = Object.keys(PRODUCT_SHEET_KEYS).find(name => PRODUCT_SHEET_KEYS[name] === missingKey) || 'product';
-    const tag = ({ modules: 'MODULE', inverters: 'INVERTER', cables: 'CABLE', protection: 'PROTECTION' })[kind] || 'PRODUCT';
-    throw catalogError('EXCEL_' + tag + '_SHEET_MISSING');
+  if (!bytes.byteLength || bytes.byteLength > PRODUCT_CATALOG_MAX_BYTES) {
+    throw catalogError('EXCEL_WORKBOOK_SIZE_INVALID');
   }
-  let workbook;
-  try {
-    workbook = XLSX.read(bytes, {
-      type: 'array', sheets: selectedNames, bookVBA: false,
-      cellFormula: false, cellHTML: false, cellStyles: false
-    });
-  } catch (_) { throw catalogError('EXCEL_PRODUCT_SHEET_INVALID'); }
-  const inverter = productSheetRows(workbook, 'inverters', [
-    { key: 'make', name: 'MAKE' }, { key: 'model', name: 'MODEL' }, { key: 'type', name: 'TYPE', optional: true },
-    { key: 'hybrid', name: 'HYBRID', optional: true }, { key: 'acKw', name: 'AC POWER (kW)', aliases: ['AC POWER KW'] },
-    { key: 'phase', name: 'PHASE', optional: true }, { key: 'mpptCount', name: 'MPPT', optional: true },
-    { key: 'inputsPerMppt', name: 'INPUTS / MPPT', optional: true }, { key: 'totalDcInputs', name: 'TOTAL DC INPUTS', optional: true },
-    { key: 'maxDcPowerKwp', name: 'MAX DC POWER (kWp)', optional: true },
-    { key: 'maxDcVoltageV', name: 'MAX DC VOLTAGE (V)', optional: true }, { key: 'startVoltageV', name: 'START VOLTAGE (V)', optional: true },
-    { key: 'mpptMinV', name: 'MPPT MIN (V)', optional: true }, { key: 'mpptMaxV', name: 'MPPT MAX (V)', optional: true },
-    { key: 'nominalMpptV', name: 'NOMINAL MPPT (V)', optional: true },
-    { key: 'maxInputCurrentPerMpptA', name: 'MAX INPUT CURRENT / MPPT (A)', optional: true },
-    { key: 'maxIscPerMpptA', name: 'MAX ISC / MPPT (A)', optional: true },
-    { key: 'acOutputCurrentA', name: 'AC OUTPUT CURRENT (A)', optional: true },
-    { key: 'maxEfficiencyPct', name: 'MAX EFFICIENCY (%)', optional: true }, { key: 'ipRating', name: 'IP RATING', optional: true },
-    { key: 'cooling', name: 'COOLING', optional: true }, { key: 'communication', name: 'COMMUNICATION', optional: true },
-    { key: 'weightKg', name: 'WEIGHT (kg)', aliases: ['WEIGHT KG'], optional: true }
-  ], INVERTER_CATALOG_MAX_ROWS, cleanInverter);
-  const cables = productSheetRows(workbook, 'cables', [
-    { key: 'make', name: 'MAKE' }, { key: 'category', name: 'CATEGORY' },
-    { key: 'sizeMm2', name: 'CABLE SIZE (sq.mm)', aliases: ['CABLE SIZE SQ MM'] },
-    { key: 'material', name: 'MATERIAL' }, { key: 'ampacityA', name: 'AMPACITY (A)', optional: true },
-    { key: 'dcResistanceOhmKm', name: 'DC RESISTANCE @20°C (Ω/km)', optional: true },
-    { key: 'voltageRating', name: 'VOLTAGE RATING', optional: true }, { key: 'cores', name: 'CORE', optional: true },
-    { key: 'insulation', name: 'INSULATION', optional: true }, { key: 'armoured', name: 'ARMOURED', optional: true },
-    { key: 'standard', name: 'STANDARD', optional: true }
-  ], CABLE_CATALOG_MAX_ROWS, cleanCable);
-  const protection = productSheetRows(workbook, 'protection', [
-    { key: 'category', name: 'CATEGORY' }, { key: 'make', name: 'MAKE' },
-    { key: 'series', name: 'SERIES', optional: true }, { key: 'model', name: 'MODEL' },
-    { key: 'catalogNumber', name: 'CATALOG NO.', optional: true },
-    { key: 'ratedCurrentA', name: 'RATED CURRENT (A)', optional: true }, { key: 'ratedVoltageV', name: 'RATED VOLTAGE (V)', optional: true },
-    { key: 'poles', name: 'POLES', optional: true }, { key: 'breakingCapacityKa', name: 'BREAKING CAPACITY (kA)', optional: true },
-    { key: 'tripType', name: 'TRIP TYPE', optional: true }, { key: 'uiV', name: 'UI (V)', optional: true }, { key: 'ueV', name: 'UE (V)', optional: true },
-    { key: 'uimpKv', name: 'UIMP (kV)', optional: true }, { key: 'frequencyHz', name: 'FREQUENCY (Hz)', optional: true },
-    { key: 'standard', name: 'STANDARD', optional: true }, { key: 'mounting', name: 'MOUNTING', optional: true },
-    { key: 'ipRating', name: 'IP RATING', optional: true }, { key: 'weightKg', name: 'WEIGHT (kg)', optional: true }
-    // COUNTRY OF ORIGIN and REMARKS are intentionally excluded.
-  ], PROTECTION_CATALOG_MAX_ROWS, cleanProtection);
+  const fastZip = readZipProductSheets(bytes, Object.values(PRODUCT_SHEET_KEYS));
+  let moduleData, inverter, cables, protection;
+  if (fastZip) {
+    for (const [kind, key] of Object.entries(PRODUCT_SHEET_KEYS)) {
+      if (!fastZip.matched.has(key)) {
+        const tag = ({ modules: 'MODULE', inverters: 'INVERTER', cables: 'CABLE', protection: 'PROTECTION' })[kind] || 'PRODUCT';
+        throw catalogError('EXCEL_' + tag + '_SHEET_MISSING');
+      }
+    }
+    const modLoaded = fastZip.loadSheetRows(PRODUCT_SHEET_KEYS.modules, 'EXCEL_MODULE_SHEET_INVALID', 28);
+    moduleData = parseModuleRowsData(modLoaded.sheetName, modLoaded.rows, modLoaded.startRow);
+    const invLoaded = fastZip.loadSheetRows(PRODUCT_SHEET_KEYS.inverters, 'EXCEL_INVERTER_SHEET_INVALID', 28);
+    inverter = parseProductRowsData(invLoaded.sheetName, invLoaded.rows, invLoaded.startRow, 'inverters', INVERTER_HEADERS, INVERTER_CATALOG_MAX_ROWS, cleanInverter);
+    const cabLoaded = fastZip.loadSheetRows(PRODUCT_SHEET_KEYS.cables, 'EXCEL_CABLE_SHEET_INVALID', 16);
+    cables = parseProductRowsData(cabLoaded.sheetName, cabLoaded.rows, cabLoaded.startRow, 'cables', CABLE_HEADERS, CABLE_CATALOG_MAX_ROWS, cleanCable);
+    const protLoaded = fastZip.loadSheetRows(PRODUCT_SHEET_KEYS.protection, 'EXCEL_PROTECTION_SHEET_INVALID', 24);
+    protection = parseProductRowsData(protLoaded.sheetName, protLoaded.rows, protLoaded.startRow, 'protection', PROTECTION_HEADERS, PROTECTION_CATALOG_MAX_ROWS, cleanProtection);
+  } else {
+    moduleData = parseModuleCatalogWorkbook(bytes);
+    let sheetIndex;
+    try { sheetIndex = XLSX.read(bytes, { type: 'array', bookSheets: true, bookVBA: false }); }
+    catch (_) { throw catalogError('EXCEL_WORKBOOK_INVALID'); }
+    const selectedNames = Object.values(PRODUCT_SHEET_KEYS).map(key =>
+      (sheetIndex.SheetNames || []).find(name => sheetKey(name) === key)
+    );
+    if (selectedNames.some(name => !name)) {
+      const missingKey = Object.entries(PRODUCT_SHEET_KEYS).find(([_, key]) =>
+        !sheetIndex.SheetNames.some(name => sheetKey(name) === key)
+      )?.[1] || 'PRODUCT';
+      const kind = Object.keys(PRODUCT_SHEET_KEYS).find(name => PRODUCT_SHEET_KEYS[name] === missingKey) || 'product';
+      const tag = ({ modules: 'MODULE', inverters: 'INVERTER', cables: 'CABLE', protection: 'PROTECTION' })[kind] || 'PRODUCT';
+      throw catalogError('EXCEL_' + tag + '_SHEET_MISSING');
+    }
+    let workbook;
+    try {
+      workbook = XLSX.read(bytes, {
+        type: 'array', sheets: selectedNames, bookVBA: false,
+        cellFormula: false, cellHTML: false, cellStyles: false
+      });
+    } catch (_) { throw catalogError('EXCEL_PRODUCT_SHEET_INVALID'); }
+    inverter = productSheetRows(workbook, 'inverters', INVERTER_HEADERS, INVERTER_CATALOG_MAX_ROWS, cleanInverter);
+    cables = productSheetRows(workbook, 'cables', CABLE_HEADERS, CABLE_CATALOG_MAX_ROWS, cleanCable);
+    protection = productSheetRows(workbook, 'protection', PROTECTION_HEADERS, PROTECTION_CATALOG_MAX_ROWS, cleanProtection);
+  }
 
   const rowCounts = {
     modules: moduleData.modules.length, inverters: inverter.records.length,
@@ -503,7 +825,7 @@ async function boundedArrayBuffer(response, maxBytes) {
 export async function syncModuleCatalogFromDrive(env, options = {}) {
   let serviceAccount;
   const rawFileId = String(env.GOOGLE_DRIVE_PRODUCT_CATALOG_FILE_ID || env.GOOGLE_DRIVE_MODULE_CATALOG_FILE_ID || env.GOOGLE_DRIVE_CATALOGUE_FILE_ID || '').trim();
-  const fileId = rawFileId === '17V9Os-1ZV-_0dpoHQwvTcNwLdAdQz_Gh' ? '1BaCB5Lwslopl1P4sHahtkw-8Fltk3pyc' : rawFileId;
+  const fileId = normalizeCatalogueFileId(rawFileId);
   try { serviceAccount = JSON.parse(String(env.GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON || '')); }
   catch (_) { throw catalogError('EXCEL_DRIVE_CONFIG_INVALID'); }
   if (!/^[A-Za-z0-9_-]{10,200}$/.test(fileId)) throw catalogError('EXCEL_DRIVE_CONFIG_INVALID');
