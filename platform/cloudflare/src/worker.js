@@ -7006,6 +7006,7 @@ async function handleApi(request, env, url, ctx) {
           const status = await catalogueStatus(env, db, canSync && url.searchParams.get('fresh') === '1');
           return json({ ok: true, ...status, canSync });
         } catch (e) {
+          console.error('[catalogue/status]', e && e.message ? e.message : e);
           return json({ error: e && e.code === 'NOT_CONFIGURED' ? 'The Excel catalogue connection is not configured.' : 'Workbook status could not be checked. The last saved catalogue is unchanged.',
             code: e && e.code === 'NOT_CONFIGURED' ? 'NOT_CONFIGURED' : 'CATALOGUE_STATUS_UNAVAILABLE' }, e && e.code === 'NOT_CONFIGURED' ? 503 : 502);
         }
@@ -7025,6 +7026,7 @@ async function handleApi(request, env, url, ctx) {
           try { await run(db, 'DELETE FROM excel_product_catalog_cache WHERE catalog_key = ?', 'products'); } catch (_) {}
           return json({ ok: true, ...result });
         } catch (e) {
+          console.error('[catalogue/sync]', e && e.message ? e.message : e);
           if (e && e.code === 'NOT_CONFIGURED') return json({ error: 'The Excel catalogue connection is not configured.', code: 'NOT_CONFIGURED' }, 503);
           return json({ error: 'Catalogue sync failed. Save the workbook and retry; the last saved catalogue is unchanged.', code: 'CATALOGUE_SYNC_FAILED' }, 502);
         }
