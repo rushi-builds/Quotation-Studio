@@ -85,9 +85,9 @@ test('storeCatalogue -> readCatalogue round-trips rows and meta through the D1 c
   const db = memDb();
   const cat = await extractCatalogue(FIXTURE, 'catalogue-fixture.xlsm');
   const counts = await storeCatalogue(db, cat, { syncedAt: '2026-10-13T10:00:00.000Z', source: 'fixture' });
-  assert.deepEqual(counts, { modules: 2, inverters: 2, cables: 1 });
+  assert.deepEqual(counts, { modules: 2, inverters: 2, cables: 1, optimizers: 0 });
   assert.equal(db.rows.length, 5);
-  assert.deepEqual(db.meta.get('counts'), JSON.stringify({ modules: 2, inverters: 2, cables: 1 }));
+  assert.deepEqual(db.meta.get('counts'), JSON.stringify({ modules: 2, inverters: 2, cables: 1, optimizers: 0 }));
   assert.equal(db.meta.get('sha'), FIXTURE_SHA);
   const back = await readCatalogue(db);
   assert.equal(back.syncedAt, '2026-10-13T10:00:00.000Z');
@@ -98,7 +98,7 @@ test('storeCatalogue -> readCatalogue round-trips rows and meta through the D1 c
   assert.equal(back.inverters.find((r) => r.make === 'Sungrow').maxIscA, '54');
   assert.equal(back.inverters.find((r) => r.make === 'Growatt').maxIscA, '16');
   assert.equal(back.cables[0].standard, 'IS 694');
-  assert.deepEqual(back.counts, { modules: 2, inverters: 2, cables: 1 });
+  assert.deepEqual(back.counts, { modules: 2, inverters: 2, cables: 1, optimizers: 0 });
   assert.equal(await readCatalogue(memDb()), null, 'never-synced db reads as null');
 });
 

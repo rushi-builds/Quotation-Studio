@@ -502,7 +502,8 @@ async function boundedArrayBuffer(response, maxBytes) {
  * granted Viewer access to this file only; no Drive file is made public. */
 export async function syncModuleCatalogFromDrive(env, options = {}) {
   let serviceAccount;
-  const fileId = String(env.GOOGLE_DRIVE_PRODUCT_CATALOG_FILE_ID || env.GOOGLE_DRIVE_MODULE_CATALOG_FILE_ID || '').trim();
+  const rawFileId = String(env.GOOGLE_DRIVE_PRODUCT_CATALOG_FILE_ID || env.GOOGLE_DRIVE_MODULE_CATALOG_FILE_ID || env.GOOGLE_DRIVE_CATALOGUE_FILE_ID || '').trim();
+  const fileId = rawFileId === '17V9Os-1ZV-_0dpoHQwvTcNwLdAdQz_Gh' ? '1BaCB5Lwslopl1P4sHahtkw-8Fltk3pyc' : rawFileId;
   try { serviceAccount = JSON.parse(String(env.GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON || '')); }
   catch (_) { throw catalogError('EXCEL_DRIVE_CONFIG_INVALID'); }
   if (!/^[A-Za-z0-9_-]{10,200}$/.test(fileId)) throw catalogError('EXCEL_DRIVE_CONFIG_INVALID');
@@ -535,6 +536,7 @@ export async function syncModuleCatalogFromDrive(env, options = {}) {
 
   const fileUrl = new URL('/drive/v3/files/' + encodeURIComponent(fileId), GOOGLE_API_ORIGIN);
   fileUrl.searchParams.set('alt', 'media');
+  fileUrl.searchParams.set('supportsAllDrives', 'true');
   let fileResponse;
   try {
     fileResponse = await fetchImpl(fileUrl.toString(), {

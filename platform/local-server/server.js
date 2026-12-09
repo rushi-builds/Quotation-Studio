@@ -1473,7 +1473,7 @@ function saveDb(db) {
 async function getExcelProductCatalogLocal(force) {
   const db = loadDb();
   const cache = db.excelProductCatalog || null;
-  const configured = !!((process.env.GOOGLE_DRIVE_PRODUCT_CATALOG_FILE_ID || process.env.GOOGLE_DRIVE_MODULE_CATALOG_FILE_ID) && process.env.GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON);
+  const configured = !!((process.env.GOOGLE_DRIVE_PRODUCT_CATALOG_FILE_ID || process.env.GOOGLE_DRIVE_MODULE_CATALOG_FILE_ID || process.env.GOOGLE_DRIVE_CATALOGUE_FILE_ID) && process.env.GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON);
   const rawTtl = Number(process.env.EXCEL_CATALOG_SYNC_TTL_SECONDS);
   const ttl = (Number.isFinite(rawTtl) ? Math.min(3600, Math.max(30, rawTtl)) : 300) * 1000;
   const age = cache ? Date.now() - Date.parse(cache.checkedAt || '') : Infinity;
@@ -4667,6 +4667,84 @@ async function handleApi(req, res, url) {
       return sendJson(res, 200, { user: publicUser(user, userArs) });
     }
 
+    if (parts[0] === 'catalogue') {
+      const { syncCatalogue, readCatalogue, catalogueStatus } = await import('../cloudflare/src/catalogue.mjs');
+      if (!Array.isArray(db.equipment_catalogue)) db.equipment_catalogue = [];
+      if (!db.equipment_catalogue_meta || typeof db.equipment_catalogue_meta !== 'object') db.equipment_catalogue_meta = {};
+      const localCatDb = {
+        prepare(sql) {
+          const makeStmt = (bound) => ({
+            sql, bound,
+            bind(...args) { return makeStmt(args); },
+            async all() {
+              if (sql.includes('FROM equipment_catalogue_meta')) {
+                return { results: Object.entries(db.equipment_catalogue_meta).map(([key, value]) => ({ key, value })) };
+              }
+              if (sql.includes('FROM equipment_catalogue')) {
+                const sorted = db.equipment_catalogue.slice().sort((a, b) =>
+                  String(a.kind).localeCompare(String(b.kind)) ||
+                  String(a.make).localeCompare(String(b.make)) ||
+                  String(a.model).localeCompare(String(b.model)));
+                return { results: sorted.map((r) => ({ kind: r.kind, row_json: r.row_json })) };
+              }
+              return { results: [] };
+            }
+          });
+          return makeStmt([]);
+        },
+        async batch(stmts) {
+          for (const st of stmts) {
+            if (st.sql.startsWith('DELETE FROM equipment_catalogue')) {
+              db.equipment_catalogue = [];
+            } else if (st.sql.startsWith('INSERT INTO equipment_catalogue')) {
+              for (let i = 0; i < st.bound.length; i += 4) {
+                db.equipment_catalogue.push({
+                  kind: st.bound[i], make: st.bound[i + 1], model: st.bound[i + 2], row_json: st.bound[i + 3]
+                });
+              }
+            } else if (st.sql.startsWith('INSERT OR REPLACE INTO equipment_catalogue_meta')) {
+              db.equipment_catalogue_meta[st.bound[0]] = st.bound[1];
+            }
+          }
+          saveDb(db);
+        }
+      };
+      if (parts.length === 2 && parts[1] === 'status' && method === 'GET') {
+        const current = requireUser(req, db);
+        if (!current) return sendJson(res, 401, { error: 'Sign in to check the connected Excel workbook.' });
+        try {
+          const canSync = canManagePower(current);
+          const status = await catalogueStatus(process.env, localCatDb, canSync && url.searchParams.get('fresh') === '1');
+          return sendJson(res, 200, { ok: true, ...status, canSync });
+        } catch (e) {
+          const notCfg = e && e.code === 'NOT_CONFIGURED';
+          return sendJson(res, notCfg ? 503 : 502, {
+            error: notCfg ? 'The Excel catalogue connection is not configured.' : 'Workbook status could not be checked. The last saved catalogue is unchanged.',
+            code: notCfg ? 'NOT_CONFIGURED' : 'CATALOGUE_STATUS_UNAVAILABLE'
+          });
+        }
+      }
+      if (parts.length === 1 && method === 'GET') {
+        const stored = await readCatalogue(localCatDb);
+        if (!stored) return sendJson(res, 404, { error: 'Catalogue has not been synced yet. Open Quotation Studio and click "Sync Catalogue".' });
+        return sendJson(res, 200, { ok: true, catalogue: stored });
+      }
+      if (method === 'POST' && (parts.length === 1 || (parts.length === 2 && parts[1] === 'sync'))) {
+        const current = requireUser(req, db);
+        if (!current || !canManagePower(current)) {
+          return sendJson(res, 403, { error: 'Only the owner (or an elevated admin) can sync the equipment catalogue.' });
+        }
+        try {
+          const result = await syncCatalogue(process.env, localCatDb);
+          if (db.excelProductCatalog) { delete db.excelProductCatalog; saveDb(db); }
+          return sendJson(res, 200, { ok: true, ...result });
+        } catch (e) {
+          if (e && e.code === 'NOT_CONFIGURED') return sendJson(res, 503, { error: 'The Excel catalogue connection is not configured.', code: 'NOT_CONFIGURED' });
+          return sendJson(res, 502, { error: 'Catalogue sync failed. Save the workbook and retry; the last saved catalogue is unchanged.', code: 'CATALOGUE_SYNC_FAILED' });
+        }
+      }
+    }
+
     if (parts[0] === 'site' && (parts[1] === 'resolve' || parts[1] === 'resource') && method === 'GET') {
       const user = requireUser(req, db);
       if (!user) return sendJson(res, 401, { error: 'Sign in required' });
@@ -6868,6 +6946,7 @@ async function handleApi(req, res, url) {
     }
     if (parts[0] === 'catalog' && ['products', 'modules'].includes(parts[1]) && parts[2] === 'sync' && parts.length === 3 && method === 'POST') {
       if (!canAdmin) return sendJson(res, 403, { error: 'Only the workspace owner can sync the connected Excel catalogue.' });
+      try { (await import('../cloudflare/src/catalogue.mjs')).clearCatalogueStatusCache(); } catch (_) {}
       const result = await getExcelProductCatalogLocal(true);
       return sendJson(res, result.status, result.body);
     }

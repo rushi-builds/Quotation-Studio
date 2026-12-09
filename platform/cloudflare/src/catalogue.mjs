@@ -172,7 +172,20 @@ function numOf(v) {
   const d = Number(s);
   return Number.isFinite(d) ? d : s;
 }
-function txtOf(v) { return v == null ? '' : String(v).replace(CLEAN_RE, '?').trim(); }
+function optNumOf(v) {
+  const r = numOf(v);
+  if (typeof r === 'string' && /^(n\/a|na|-|--|\u2013|\u2014|\?+)$/i.test(r.trim())) return null;
+  return r;
+}
+function txtOf(v) {
+  if (v == null) return '';
+  const s = String(v).replace(CLEAN_RE, '?').trim();
+  if (/^-?\d+\.\d{8,}$/.test(s)) {
+    const n = Number(s);
+    if (Number.isFinite(n)) return String(Math.round(n * 1e6) / 1e6);
+  }
+  return s;
+}
 
 function extractTable(rowsByRow, kind, bounds) {
   const spec = bounds || KIND_SPECS[kind];
@@ -256,13 +269,13 @@ function extractOptimizers(rowsByRow, afterRow) {
     if (!model || /^NOTE\b/i.test(model)) break;
     const cell = (c) => (row.get(c) == null ? null : row.get(c));
     out.push({
-      model, type: txtOf(cell(2)), ratedW: numOf(cell(3)), absVoc: numOf(cell(4)),
-      mpptRange: txtOf(cell(5)), maxIscA: numOf(cell(6)), maxIinA: numOf(cell(7)),
-      maxIoutA: numOf(cell(8)), outV: txtOf(cell(9)), systemV: numOf(cell(10)),
-      minPo1ph: numOf(cell(11)), maxPo1ph: numOf(cell(12)),
-      minPo3ph: numOf(cell(13)), maxPo3ph: numOf(cell(14)),
-      maxKwStr1ph: numOf(cell(15)), maxKwStr3ph: numOf(cell(16)),
-      compatible: txtOf(cell(17)), ip: txtOf(cell(18)), weightKg: numOf(cell(19)),
+      model, type: txtOf(cell(2)), ratedW: optNumOf(cell(3)), absVoc: optNumOf(cell(4)),
+      mpptRange: txtOf(cell(5)), maxIscA: optNumOf(cell(6)), maxIinA: optNumOf(cell(7)),
+      maxIoutA: optNumOf(cell(8)), outV: txtOf(cell(9)), systemV: optNumOf(cell(10)),
+      minPo1ph: optNumOf(cell(11)), maxPo1ph: optNumOf(cell(12)),
+      minPo3ph: optNumOf(cell(13)), maxPo3ph: optNumOf(cell(14)),
+      maxKwStr1ph: optNumOf(cell(15)), maxKwStr3ph: optNumOf(cell(16)),
+      compatible: txtOf(cell(17)), ip: txtOf(cell(18)), weightKg: optNumOf(cell(19)),
       source: txtOf(cell(20))
     });
   }
@@ -377,27 +390,33 @@ async function serviceAccountToken(email, pem) {
 async function findInFolder(folderId, token) {
   const cached = fileIdCache.get(folderId);
   if (cached && Date.now() - cached.at < 5 * 60000) return cached.id;
-  const q = "name contains 'Solar_EPC' and '" + folderId + "' in parents and mimeType != 'application/vnd.google-apps.folder'";
+  const q = "(name contains 'Software Engine' or name contains 'Solar_EPC') and '" + folderId + "' in parents and mimeType != 'application/vnd.google-apps.folder' and trashed = false";
   const url = 'https://www.googleapis.com/drive/v3/files?q=' + encodeURIComponent(q) +
-    '&fields=files(id,name,modifiedTime,size)&orderBy=modifiedTime%20desc&pageSize=10';
+    '&supportsAllDrives=true&includeItemsFromAllDrives=true&fields=files(id,name,modifiedTime,size)&orderBy=modifiedTime%20desc&pageSize=10';
   const res = await fetch(url, { headers: { Authorization: 'Bearer ' + token }, signal: abortAfter(10000) });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error('Google Drive search failed (' + res.status + '): ' + (data.error && data.error.message || 'unknown'));
   const hit = (data.files || []).find((f) => /\.xlsm$/i.test(f.name));
-  if (!hit) throw new Error('No Solar_EPC *.xlsm workbook found in the Drive folder. Check that the Desktop → Drive sync has run.');
+  if (!hit) throw new Error('No Software Engine / Solar_EPC *.xlsm workbook found in the Drive folder. Check that the Desktop → Drive sync has run.');
   fileIdCache.set(folderId, { id: hit.id, at: Date.now() });
   return hit.id;
 }
 
 const MAX_WORKBOOK_BYTES = 10 * 1024 * 1024;
+const RETIRED_CATALOGUE_FILE_IDS = new Map([
+  ['17V9Os-1ZV-_0dpoHQwvTcNwLdAdQz_Gh', '1BaCB5Lwslopl1P4sHahtkw-8Fltk3pyc']
+]);
 const sourceChecks = new Map(); // Isolate-local metadata cache only; no workbook polling/writes.
+export function clearCatalogueStatusCache() { sourceChecks.clear(); }
 function configuredFileId(env) {
-  return [env.GOOGLE_DRIVE_PRODUCT_CATALOG_FILE_ID, env.GOOGLE_DRIVE_MODULE_CATALOG_FILE_ID, env.GDRIVE_FILE_ID]
+  const raw = [env.GOOGLE_DRIVE_PRODUCT_CATALOG_FILE_ID, env.GOOGLE_DRIVE_MODULE_CATALOG_FILE_ID, env.GOOGLE_DRIVE_CATALOGUE_FILE_ID, env.GDRIVE_FILE_ID]
     .map(value => String(value || '').trim()).find(Boolean) || '';
+  return RETIRED_CATALOGUE_FILE_IDS.get(raw) || raw;
 }
 async function resolveSource(env) {
   const mode = String(env.GDRIVE_MODE || 'service').toLowerCase();
   let id = configuredFileId(env);
+  const folderId = String(env.GDRIVE_FOLDER_ID || env.GOOGLE_DRIVE_FOLDER_ID || '').trim();
   if (mode === 'public') {
     if (!id) throw notConfigured('catalogue file ID missing');
     return { id, mode, headers: {} };
@@ -407,7 +426,7 @@ async function resolveSource(env) {
   catch (_) { throw notConfigured('service account configuration invalid'); }
   if (!account.client_email || !account.private_key) throw notConfigured('service account configuration missing');
   const token = await serviceAccountToken(account.client_email, account.private_key);
-  if (!id && env.GDRIVE_FOLDER_ID) id = await findInFolder(env.GDRIVE_FOLDER_ID, token);
+  if (!id && folderId) id = await findInFolder(folderId, token);
   if (!id) throw notConfigured('catalogue file ID missing');
   return { id, mode, headers: { Authorization: 'Bearer ' + token } };
 }
@@ -472,10 +491,8 @@ export async function fetchCatalogueWorkbook(env) {
   const response = await fetch(url, { headers: source.headers, signal: abortAfter(20000) });
   if (!response.ok) throw new Error('The connected Excel workbook could not be downloaded.');
   const bytes = await boundedBytes(response);
-  /* The md5 of the downloaded bytes proves which revision was extracted, so a
-     second metadata round-trip is unnecessary. Public mode has no checksum and
-     is already documented as unverifiable. */
-  if (before.checksum && createHash('md5').update(bytes).digest('hex') !== before.checksum) {
+  const after = source.mode === 'public' ? before : await sourceMetadata(source);
+  if (before.revision !== after.revision || (before.checksum && createHash('md5').update(bytes).digest('hex') !== before.checksum)) {
     throw new Error('Excel changed during sync. Save the workbook and sync again. The previous catalogue has been kept.');
   }
   return { bytes, name: before.fileName, sourceMeta: before };

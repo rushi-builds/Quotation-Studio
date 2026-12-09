@@ -2407,7 +2407,7 @@
     const mpptMinVal = plan.mpptMin > 0 ? plan.mpptMin : ($('mpptMinV') ? numOf($('mpptMinV').value) : null);
     const mpptMaxVal = plan.mpptMax > 0 ? plan.mpptMax : ($('mpptMaxV') ? numOf($('mpptMaxV').value) : null);
     const mpptWinDisplay = mpptMinVal > 0 ? mpptMinVal + (mpptMaxVal > 0 ? '–' + mpptMaxVal : '') + (plan.mpptMin > 0 ? ' V' : ' V*') : '—';
-    const maxIscDisplay = (st && st.ok && st.optimizerActive && st.optimizerOk && st.inverterMaxCurrentA !== null)
+    const maxIscDisplay = (st && st.ok && ((st.optimizer && st.optimizer.active && st.optimizer.ok) || (st.optimizerActive && st.optimizerOk)) && st.inverterMaxCurrentA !== null)
       ? st.inverterMaxCurrentA
       : plan.maxIscA;
     const items = [
