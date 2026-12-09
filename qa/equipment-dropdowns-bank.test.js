@@ -1040,7 +1040,7 @@ const check = (name, ok) => { assert(ok, name); passed++; console.log('  ✓ ' +
         capacity: '25',
         inverterMixed: true,
         inverterBankMode: 'manual',
-        inverterBank: JSON.stringify([{ make: 'SolarEdge', model: '25', custom: true, kw: 25, qty: 1 }]),
+        inverterBank: JSON.stringify([{ make: 'SolarEdge', model: 'SE-CUSTOM-25', custom: true, kw: 25, qty: 1 }]),
         optimizerSystem: 'auto',
       });
       Render.renderAll();
@@ -1090,6 +1090,34 @@ const check = (name, ok) => { assert(ok, name); passed++; console.log('  ✓ ' +
       se25Status.rows[0]?.model === 'SE25K' &&
       se25Status.status === 'ok' &&
       se25Status.iscTile === '15 A / MPPT'
+    );
+
+    const sSeriesCheck = await page.evaluate(() => {
+      StateStore.applyForm(StateStore.DEFAULTS);
+      StateStore.applyForm({
+        capacity: '33',
+        inverterMixed: true,
+        inverterBankMode: 'manual',
+        inverterBank: JSON.stringify([{ make: 'SolarEdge', model: 'SE33.3K', qty: 1 }]),
+        optimizerSystem: 'manual',
+        optimizerModel: 'S1200',
+      });
+      Render.renderAll();
+      const opts = [...document.getElementById('optimizerModel').options].map((o) => o.value);
+      return {
+        hasS1000: opts.includes('S1000'),
+        hasS1200: opts.includes('S1200'),
+        status: document.getElementById('inverterBankWarning')?.dataset.status,
+        iscTile: [...document.querySelectorAll('#inverterBankSummary .bank-limit-tile')].find((t) =>
+          t.querySelector('.bank-limit-k')?.textContent === 'ISC LIMIT'
+        )?.querySelector('.bank-limit-v')?.textContent || '',
+      };
+    });
+    check('SolarEdge S1000 & S1200 appear in optimizer selector and SE33.3K + S1200 passes mixed bank (20 A / MPPT)',
+      sSeriesCheck.hasS1000 &&
+      sSeriesCheck.hasS1200 &&
+      sSeriesCheck.status === 'ok' &&
+      sSeriesCheck.iscTile === '20 A / MPPT'
     );
 
     check('no runtime page errors during dropdown and bank suite', errors.length === 0);
