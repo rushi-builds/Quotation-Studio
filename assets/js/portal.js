@@ -237,7 +237,12 @@
 
       if (fmt === 'power' && window.Experience && typeof window.Experience.buildPowerPages === 'function' && window.Render && window.Render.lastState) {
         try {
-          const snap = window.Experience.buildPowerPages(window.Render.lastState);
+          /* A Short Proposal the owner edited (reworded, removed or added pages) is
+             built by the document layer, exactly as the Studio previews and prints
+             it; an unedited one keeps the plain builder. */
+          const edited = window.DocumentStudio && typeof window.DocumentStudio.powerDocument === 'function' &&
+            typeof window.DocumentStudio.hasEdits === 'function' && window.DocumentStudio.hasEdits();
+          const snap = edited ? window.DocumentStudio.powerDocument() : window.Experience.buildPowerPages(window.Render.lastState);
           const sheets = [...snap.querySelectorAll(':scope > .power-page')];
           sheets.forEach((sheet, idx) => {
             sheet.style.removeProperty('transform');

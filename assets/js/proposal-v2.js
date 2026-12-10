@@ -316,8 +316,12 @@
     };
   }
 
+  /* A line the user reworded in "Pages, sections & text" is theirs. Document Studio
+     marks it (data-doc-edited); the wording worked out here from the equipment
+     must not put the standard text back over it on the next render. */
+  const userWorded = (el) => !!(el.closest && (el.closest('[data-doc-edited]') || el.querySelector('[data-doc-edited]')));
   function setIfDiff(el, text) {
-    if (el && text !== undefined && el.textContent !== text) el.textContent = text;
+    if (el && text !== undefined && el.textContent !== text && !userWorded(el)) el.textContent = text;
   }
 
   function syncDynamicCopy(s, f) {

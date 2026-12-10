@@ -361,18 +361,31 @@
   let cloudOpenInFlight = false;
   let cloudOpenMappedLocalId = null;
   let studioSetMode = null;
-  function showSaveState(state) {
+  let shownSave = null;                        /* what the label last reported: { state, time } */
+  function showSaveState(state, shownTime) {
     const el = $('saveIndicator');
     if (!el) return;
     el.dataset.state = state;
     const at = new Date();
-    const time = String(at.getHours()).padStart(2, '0') + ':' + String(at.getMinutes()).padStart(2, '0');
-    el.textContent = {saving: 'Saving…', saved: 'Saved in this browser · ' + time, error: 'Not saved'}[state];
-    el.title = state === 'error'
+    const time = shownTime || String(at.getHours()).padStart(2, '0') + ':' + String(at.getMinutes()).padStart(2, '0');
+    shownSave = { state, time };
+    let text = {saving: 'Saving…', saved: 'Saved in this browser · ' + time, error: 'Not saved'}[state];
+    let title = state === 'error'
       ? 'Browser storage could not save your changes. Your work is still open here - use Save now, or Export backup before closing this tab.'
       : 'Saved in this browser only, at ' + time + '. Export a backup to keep a portable copy.';
+    /* data-state stays the browser's own save. Whether the quotation is also in
+       the cloud workspace is the cloud keeper's to say (assets/js/cloud-keeper.js):
+       when it has an answer, the label reads that instead of "in this browser". */
+    let cloud = null;
+    try { cloud = window.CloudKeeper ? window.CloudKeeper.label(state, time) : null; } catch (_) { cloud = null; }
+    if (cloud) { text = cloud.text; title = cloud.title; el.dataset.cloud = cloud.cloud; }
+    else delete el.dataset.cloud;
+    if (el.textContent !== text) el.textContent = text;
+    el.title = title;
     el.classList.add('on');
   }
+  /* The cloud keeper calls this when what it knows changes; the time shown stays that of the save. */
+  window.__qsRepaintSave = () => { if (shownSave) showSaveState(shownSave.state, shownSave.time); };
   /* ---------- the proposal date follows the day of the last real change ----------
      A quotation that is reopened on a later day, CHANGED and saved goes out as
      a new issue, so its date - and the "Valid Until" worked out from it - has
@@ -843,6 +856,9 @@
     renderOptionsUI();
     // Rebind editor closures to the newly loaded proposal's content objects.
     if ($('advContainer')?.children.length) window.Editor.build();
+    /* The cloud keeper notes what was loaded, so that only a change made from
+       here on is sent - opening a quotation sends nothing. */
+    try { window.CloudKeeper?.opened(); } catch (_) {}
   }
 
   function setCloudOpeningHold() {
@@ -1002,11 +1018,17 @@
       // claiming success in the workspace, including private image uploads.
       const saved = blob && window.Proposals.get(blob.id);
       const ok = !!saved && JSON.stringify(saved) === JSON.stringify(blob);
+      /* Keep the cloud row in step with what was typed, so the Dashboard, any
+         other device and the next customer link carry it too. The cloud keeper
+         follows every save until the two copies are the same, retries, and says
+         so on the label; without it (switched off) the earlier single attempt
+         is made. Asked first, so the label below already knows a change is on
+         its way and never reads "Saved in cloud" for one that is not. */
+      try {
+        if (window.CloudKeeper) window.CloudKeeper.changed();
+        else window.CloudBridge?.syncIfLinked?.();
+      } catch (_) {}
       showSaveState(ok ? 'saved' : 'error');
-      /* Keep the cloud row in step with what was typed, so the Dashboard
-         always shows the latest customer name and values. Quiet: it skips
-         itself while another save is in flight or nothing changed. */
-      try { window.CloudBridge?.syncIfLinked?.(); } catch (_) {}
       return ok ? blob : null;
     } catch (error) { showSaveState('error'); return null; }
   }
@@ -1270,9 +1292,27 @@
     /* ----- Save now: same path as autosave, but immediate and explicit ----- */
     function saveNowFromMenu() {
       const blob = saveNow();
-      if (blob) {
+      const clock = () => new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      const keeper = window.CloudKeeper;
+      if (blob && keeper && keeper.canSave()) {
+        /* Signed in: "save" means the cloud workspace, not only this browser. A
+           quotation that was never there is stored there now; one that is, is
+           brought up to date. */
+        $('statusMsg').textContent = 'Saving to your cloud workspace\u2026';
+        keeper.save().then((result) => {
+          if (result && result.where === 'cloud') {
+            $('statusMsg').textContent = 'Saved to your cloud workspace at ' + clock() + '. It opens the same from the Dashboard and on any other device.';
+            studioToast('Saved to cloud', 'ok');
+          } else {
+            $('statusMsg').textContent = 'Saved in this browser at ' + clock() + ', but not in the cloud yet'
+              + (result && result.error ? ': ' + result.error : '.') + ' It is sent again by itself.';
+            studioToast('Saved in this browser \u2014 not in the cloud yet', 'error');
+          }
+          refreshManager(false);
+        }).catch(() => {});
+      } else if (blob) {
         $('statusMsg').textContent = 'Saved in this browser at '
-          + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+          + clock()
           + '. Export a backup for a portable copy.';
         studioToast('Saved in this browser', 'ok');
       } else {
@@ -1941,6 +1981,9 @@
       if (!window.Proposals.active() && window.CloudBridge?.isOpening?.()) return;
       saveNow();
       saveWorkspace();
+      /* The last change also goes to the cloud in a request the browser
+         completes after this page is gone (closing the tab, opening the Dashboard). */
+      try { window.CloudKeeper?.leaving(); } catch (_) {}
     };
     window.addEventListener('pagehide', flushBeforeHide);
     /* Another tab saved a newer revision of this proposal: keep this tab's work
