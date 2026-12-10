@@ -327,6 +327,14 @@ async function waitHealthy(base) {
     s = await dated(page, DAY1_TEXT);
     check('the validity period changed: 30 days counted from today', datedToday(s, DAY1, DAY1_TEXT) && s.valid === '9th January 2027', s);
 
+    await use(page, ids.k);
+    await show(page, '#propVersion');
+    await page.click('#propVersion');
+    await page.keyboard.press('Control+a');
+    await page.keyboard.type('2.0');
+    s = await dated(page, DAY1_TEXT);
+    check('a new version number typed by hand', datedToday(s, DAY1, DAY1_TEXT) && s.header.includes('v2.0'), s);
+
     await use(page, ids.h);
     await typeAtEnd(page, '#custName', ' W');
     await use(page, ids.i);   /* leave before the autosave has fired */

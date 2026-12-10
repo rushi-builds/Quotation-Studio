@@ -391,8 +391,8 @@
      one chosen by hand today (a decision, respected for the rest of the day). */
   const HAND_DATE_KEY = 'qstudio.dateByHand';  /* quotation id -> the day its date was chosen by hand */
   const USER_REACH_MS = 5000;                  /* how long an action may take to land (file read, site lookup) */
-  /* Written by the share flow as bookkeeping; none of them is a change to the offer. */
-  const NOT_AN_EDIT = ['propDate', 'shareUrl', 'propVersion'];
+  /* The date itself, and the customer link the share flow writes as bookkeeping. */
+  const NOT_AN_EDIT = ['propDate', 'shareUrl'];
   /* The state has not changed yet when these fire, so they can record a "before". */
   const BEFORE_EVENTS = ['pointerdown', 'mousedown', 'touchstart', 'keydown', 'beforeinput'];
   const USER_EVENTS = BEFORE_EVENTS.concat(['input', 'change', 'click', 'dblclick', 'pointerup', 'mouseup', 'touchend', 'keyup',
