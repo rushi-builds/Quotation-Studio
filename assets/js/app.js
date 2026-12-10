@@ -373,8 +373,160 @@
       : 'Saved in this browser only, at ' + time + '. Export a backup to keep a portable copy.';
     el.classList.add('on');
   }
-  function scheduleSave() {
+  /* ---------- the proposal date follows the day of the last real change ----------
+     A quotation that is reopened on a later day, CHANGED and saved goes out as
+     a new issue, so its date - and the "Valid Until" worked out from it - has
+     to be the day of that change, not the day the quotation was first written.
+     Opening, reading, downloading or sharing a quotation changes nothing.
+
+     A change means two things at once:
+       1. the person at the controls did something (a trusted pointer, key or
+          input event) - loading, catalogue refreshes and other programmatic
+          updates never qualify; and
+       2. what is about to be saved differs from what the quotation was just
+          before they did it - clicking around, searching, re-picking the same
+          value or typing a letter and taking it straight back do not qualify.
+
+     Two dates are left alone: one in the future (only a person sets that), and
+     one chosen by hand today (a decision, respected for the rest of the day). */
+  const HAND_DATE_KEY = 'qstudio.dateByHand';  /* quotation id -> the day its date was chosen by hand */
+  const USER_REACH_MS = 5000;                  /* how long an action may take to land (file read, site lookup) */
+  /* Written by the share flow as bookkeeping; none of them is a change to the offer. */
+  const NOT_AN_EDIT = ['propDate', 'shareUrl', 'propVersion'];
+  /* The state has not changed yet when these fire, so they can record a "before". */
+  const BEFORE_EVENTS = ['pointerdown', 'mousedown', 'touchstart', 'keydown', 'beforeinput'];
+  const USER_EVENTS = BEFORE_EVENTS.concat(['input', 'change', 'click', 'dblclick', 'pointerup', 'mouseup', 'touchend', 'keyup',
+    'paste', 'cut', 'drop', 'compositionend']);
+  const handDateSession = {};                  /* the same choices, for a browser that refuses storage */
+  let userEvent = null, userEventAt = -Infinity;
+  let editBaseline = null;                     /* { id, at, sig }: the quotation just before the person's current action */
+  let editPending = false;                     /* that action asked for a save which has not run yet */
+  /* True while the person's own event is still being handled - through a
+     blocking "are you sure?" as well - and not a moment longer. */
+  function inUserEvent() { return !!userEvent && userEvent.eventPhase !== 0; }
+
+  function isoDay(value) { return /^\d{4}-\d{2}-\d{2}$/.test(String(value || '')); }
+  function handDateIds() {
+    const localId = (window.Proposals && window.Proposals.activeId()) || '';
+    let cloudId = '';
+    try { cloudId = (localId && window.CloudBridge?.cloudIdFor?.(localId)) || ''; } catch (_) {}
+    return [localId, cloudId].filter(Boolean);
+  }
+  function handDates() {
+    try {
+      const map = JSON.parse(localStorage.getItem(HAND_DATE_KEY) || '{}');
+      return map && typeof map === 'object' && !Array.isArray(map) ? map : {};
+    } catch (_) { return {}; }
+  }
+  function dateChosenByHandToday() {
+    const map = handDates(), day = today();
+    return handDateIds().some((id) => map[id] === day || handDateSession[id] === day);
+  }
+  function rememberHandDate() {
+    const day = today(), stored = handDates(), next = {};
+    Object.keys(stored).forEach((id) => { if (stored[id] === day) next[id] = day; });  /* earlier days have lapsed */
+    handDateIds().forEach((id) => { next[id] = day; handDateSession[id] = day; });
+    try { localStorage.setItem(HAND_DATE_KEY, JSON.stringify(next)); } catch (_) {}
+  }
+  /* Is the open quotation one whose date should move when it is changed? */
+  function dateFollowsEdits() {
+    const field = $('propDate');
+    if (!field || cloudOpenInFlight || !window.Proposals.activeId()) return false;
+    const current = field.value;
+    if (current && !isoDay(current)) return false;
+    return current < today() && !dateChosenByHandToday();
+  }
+  /* Photographs are megabytes of base64; their size and edges tell them apart. */
+  function lightValue(key, value) {
+    return typeof value === 'string' && value.length > 30000
+      ? value.length + ':' + value.slice(0, 32) + value.slice(-32) : value;
+  }
+  function editSignature() {
+    const form = window.StateStore.collectForm();
+    NOT_AN_EDIT.forEach((key) => { delete form[key]; });
+    return [JSON.stringify(form), JSON.stringify(CONTENT, lightValue), JSON.stringify(window.__qsOptions || []),
+      JSON.stringify(PROJECT_IMAGES, lightValue), JSON.stringify(window.__qsPageImages || {}, lightValue)].join('\n');
+  }
+  function hideDateNote() { const note = $('propDateNote'); if (note) note.remove(); }
+  /* Says what happened under the field it happened to, with the way back. */
+  function showDateNote(previous) {
+    hideDateNote();
+    const field = $('propDate'), host = field && field.closest('.field');
+    if (!host) return;
+    const note = document.createElement('div');
+    note.id = 'propDateNote';
+    note.className = 'rate-auto';
+    const text = document.createElement('span');
+    text.className = 'rate-auto-hint';
+    text.textContent = 'Set to today because this quotation was changed.';
+    note.appendChild(text);
+    if (isoDay(previous)) {
+      const keep = document.createElement('button');
+      keep.type = 'button';
+      keep.className = 'link-btn';
+      keep.textContent = 'Keep ' + (window.Finance.fmtDate(previous) || previous);
+      keep.addEventListener('click', () => {
+        field.value = previous;
+        rememberHandDate();
+        hideDateNote();
+        window.Render.renderAll();
+        scheduleSave();
+      });
+      note.appendChild(keep);
+    }
+    host.appendChild(note);
+  }
+  /* A newly loaded quotation starts clean: nothing done before it counts for it. */
+  function forgetEditBaseline() { editBaseline = null; editPending = false; userEventAt = -Infinity; hideDateNote(); }
+  function noteUserEvent(event) {
+    if (!event.isTrusted) return;
+    userEvent = event;
+    userEventAt = performance.now();
+    if (event.type === 'input' || event.type === 'change') {
+      /* A date typed by hand is a decision to remember. */
+      if (event.target && event.target.id === 'propDate') { rememberHandDate(); hideDateNote(); }
+      return;
+    }
+    if (editPending || !BEFORE_EVENTS.includes(event.type)) return;   /* keep the "before" of an action still being saved */
+    try {
+      if (!dateFollowsEdits()) return;
+      const id = window.Proposals.activeId();
+      if (editBaseline && editBaseline.id === id && userEventAt - editBaseline.at < 400) return;
+      editBaseline = { id, at: userEventAt, sig: editSignature() };
+    } catch (_) { editBaseline = null; }
+  }
+  USER_EVENTS.forEach((type) => document.addEventListener(type, noteUserEvent, { capture: true, passive: true }));
+  /* scheduleSave() calls this: was the save asked for by the person, or by the program?
+     A form event has to arrive while the person's own event is still being
+     handled (their keystroke, or the pick their click made). A direct call may
+     be an action landing late - a photograph that had to be read first. */
+  function noteUserChange(formEvent) {
+    if (!editBaseline) return;
+    if (inUserEvent() || (!formEvent && performance.now() - userEventAt <= USER_REACH_MS)) editPending = true;
+  }
+  /* saveNow() calls this first, so the date is part of the very save that carries the change. */
+  function followEditDate() {
+    if (!editPending) return;
+    const baseline = editBaseline;
+    editPending = false;
+    editBaseline = null;
+    try {
+      if (!baseline || baseline.id !== window.Proposals.activeId() || !dateFollowsEdits()) return;
+      if (editSignature() === baseline.sig) return;                    /* touched, but nothing changed */
+      const field = $('propDate'), previous = field.value, day = today();
+      field.value = day;
+      showDateNote(previous);
+      const shown = $('studioToast');
+      if (!(shown && shown.classList.contains('is-visible') && shown.dataset.kind === 'error')) {
+        studioToast('Proposal date set to today \u00b7 ' + (window.Finance.fmtDate(day) || day), 'ok');
+      }
+      if (!pendingRender && !pendingFrame) scheduleRender(0);          /* the pages show the date too */
+    } catch (_) { /* the date is a convenience: saving must never depend on it */ }
+  }
+
+  function scheduleSave(formEvent) {
     if (cloudOpenInFlight) return;
+    noteUserChange(formEvent);
     clearTimeout(saveTimer);
     showSaveState('saving');
     saveTimer = setTimeout(() => {
@@ -593,6 +745,7 @@
   }
 
   function resetFormToPristineDefaults() {
+    forgetEditBaseline();
     document.querySelectorAll('[data-equipment-custom]').forEach((inp) => { inp.value = ''; });
     const cleanBase = Object.assign({}, pristine || {}, window.StateStore.DEFAULTS, {
       custName: '',
@@ -625,6 +778,7 @@
   }
 
   function loadActiveIntoUI() {
+    forgetEditBaseline();
     const blob = window.Proposals.active();
     if (!blob) return;
     document.querySelectorAll('[data-equipment-custom]').forEach((inp) => { inp.value = ''; });
@@ -842,6 +996,7 @@
   function saveNow() {
     clearTimeout(saveTimer);
     try {
+      followEditDate();
       const blob = window.Proposals.saveActive(window.StateStore.collectForm(), CONTENT, PROJECT_IMAGES, window.__qsOptions || [], window.__qsPageImages || {});
       // The store tolerates quota errors; verify the actual saved blob before
       // claiming success in the workspace, including private image uploads.
@@ -1084,10 +1239,10 @@
     const onActivity = (e, delay) => {
       if (e.target && e.target.type === 'file') return;
       if (e.isTrusted && cloudOpenInFlight) clearCloudOpeningHold();
-      if (batchUserPick) { scheduleSave(); return; }
+      if (batchUserPick) { scheduleSave(e); return; }
       if (e.isTrusted) scheduleRender(delay);
       else { cancelPendingRender(); window.Render.renderAll(); }
-      scheduleSave();
+      scheduleSave(e);
     };
     form.addEventListener('input', (e) => onActivity(e, 120));
     form.addEventListener('change', (e) => onActivity(e, 0));
