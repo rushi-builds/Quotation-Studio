@@ -277,6 +277,53 @@
     return res.text();
   }
 
+  /* Browser-side catalogue sync, step 1: the exact workbook bytes and the
+     Drive revision they belong to (sent by the server in one header, so the
+     two can never be mismatched). `source` is null when the connected back
+     end answered without that header - the caller then uses the server sync. */
+  async function requestWorkbook(path, timeoutMs) {
+    assertPreviewBackendSafe();
+    const opts = { method: 'GET', credentials: 'same-origin', cache: 'no-store', headers: {} };
+    const token = readToken();
+    if (token) {
+      writeClientCookie(token);
+      opts.headers['Authorization'] = 'Bearer ' + token;
+      opts.headers['X-QS-Session'] = token;
+    }
+    const controller = new AbortController();
+    opts.signal = controller.signal;
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    let res, bytes = null, data = null;
+    try {
+      res = await fetch(BASE + path, opts);
+      if (res.ok) bytes = new Uint8Array(await res.arrayBuffer());
+      else {
+        const text = await res.text();
+        if (text) { try { data = JSON.parse(text); } catch (_) { data = { raw: text }; } }
+      }
+    } catch (err) {
+      const timedOut = controller.signal.aborted;
+      const e = new Error(timedOut ? 'The workbook download timed out. Please retry.' : 'Cannot reach the platform server. Please try again.');
+      e.code = timedOut ? 'TIMEOUT' : 'NETWORK'; e.cause = err; throw e;
+    } finally { clearTimeout(timer); }
+    if (!res.ok) {
+      if (res.status === 401 && token) clearToken();
+      const e = new Error((data && data.error) || ('Request failed (' + res.status + ')'));
+      e.status = res.status;
+      e.data = data;
+      throw e;
+    }
+    let source = null;
+    try {
+      const header = (res.headers && res.headers.get('X-Catalogue-Source')) || '';
+      if (header) {
+        const binary = atob(header.replace(/-/g, '+').replace(/_/g, '/'));
+        source = JSON.parse(new TextDecoder().decode(Uint8Array.from(binary, (c) => c.charCodeAt(0))));
+      }
+    } catch (_) { source = null; }
+    return { bytes, source };
+  }
+
   async function requestBlob(path) {
     assertPreviewBackendSafe();
     const opts = { method: 'GET', credentials: 'same-origin', cache: 'no-store', headers: {} };
@@ -855,6 +902,11 @@
        catalogue in one request. 60 s was shorter than a slow Drive day and
        turned a successful server sync into a "retry" on screen. */
     syncEquipmentCatalogue() { return request('POST', '/api/catalogue/sync', {}, 240000); },
+    /* Browser-side sync: on a host with a small CPU allowance per request
+       (Cloudflare Workers Free: 10 ms) the server cannot read the workbook
+       itself. It relays the file; this browser reads it and sends the rows. */
+    catalogueWorkbook() { return requestWorkbook('/api/catalogue/workbook', 120000); },
+    importCatalogueRows(payload) { return request('POST', '/api/catalogue/import', payload, 120000); },
     productCatalog() { return request('GET', '/api/catalog/products'); },
     syncProductCatalog() { return request('POST', '/api/catalog/products/sync', {}); },
     moduleCatalog() { return request('GET', '/api/catalog/products'); },

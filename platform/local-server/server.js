@@ -4668,7 +4668,7 @@ async function handleApi(req, res, url) {
     }
 
     if (parts[0] === 'catalogue') {
-      const { syncCatalogue, readCatalogue, catalogueStatus } = await import('../cloudflare/src/catalogue.mjs');
+      const { syncCatalogue, readCatalogue, catalogueStatus, openCatalogueWorkbook, importCatalogueRows } = await import('../cloudflare/src/catalogue.mjs');
       if (!Array.isArray(db.equipment_catalogue)) db.equipment_catalogue = [];
       if (!db.equipment_catalogue_meta || typeof db.equipment_catalogue_meta !== 'object') db.equipment_catalogue_meta = {};
       const localCatDb = {
@@ -4729,6 +4729,53 @@ async function handleApi(req, res, url) {
         if (!stored) return sendJson(res, 404, { error: 'Catalogue has not been synced yet. Open Quotation Studio and click "Sync Catalogue".' });
         return sendJson(res, 200, { ok: true, catalogue: stored });
       }
+      /* Same replies as the Worker's catalogueSyncFailure(): the owner/admin is
+         told why a sync failed instead of a bare "retry". */
+      const catalogueSyncFailure = (e, fallbackMessage, fallbackCode) => {
+        const code = e && e.code ? String(e.code) : '';
+        const detail = String(e && e.message ? e.message : e || '').replace(/\s+/g, ' ').slice(0, 240);
+        if (code === 'NOT_CONFIGURED') return sendJson(res, 503, { error: 'The Excel catalogue connection is not configured.', code });
+        if (code === 'CATALOGUE_BROWSER_SYNC_UNSUPPORTED') return sendJson(res, 501, { error: 'Browser-side sync is not available for this workbook connection.', code, detail });
+        if (code === 'INVALID_CATALOGUE_PAYLOAD') return sendJson(res, 400, { error: detail, code });
+        if (code === 'CATALOGUE_SOURCE_CHANGED') return sendJson(res, 409, { error: detail, code });
+        if (e && (e.status === 400 || e.status === 413)) return sendJson(res, e.status, { error: detail || 'Invalid request body.', code: 'INVALID_CATALOGUE_PAYLOAD' });
+        return sendJson(res, 502, { error: fallbackMessage, code: fallbackCode, detail });
+      };
+      /* Browser-side sync (parity with the Worker): relay the workbook, then
+         check and save the rows the owner/admin's browser read from it. */
+      if (parts.length === 2 && parts[1] === 'workbook' && method === 'GET') {
+        const current = requireUser(req, db);
+        if (!current || !canManagePower(current)) {
+          return sendJson(res, 403, { error: 'Only the owner (or an elevated admin) can sync the equipment catalogue.' });
+        }
+        try {
+          const file = await openCatalogueWorkbook(process.env);
+          const meta = file.sourceMeta;
+          const bytes = Buffer.from(await new Response(file.body).arrayBuffer());
+          return send(res, 200, bytes, {
+            'Content-Type': 'application/octet-stream',
+            'X-Catalogue-Source': Buffer.from(JSON.stringify({
+              fileId: meta.fileId, fileName: meta.fileName, revision: meta.revision,
+              checksum: meta.checksum || '', modifiedAt: meta.modifiedAt || ''
+            })).toString('base64url')
+          });
+        } catch (e) {
+          return catalogueSyncFailure(e, 'The workbook could not be read from Google Drive. The last saved catalogue is unchanged.', 'CATALOGUE_SOURCE_UNAVAILABLE');
+        }
+      }
+      if (parts.length === 2 && parts[1] === 'import' && method === 'POST') {
+        const current = requireUser(req, db);
+        if (!current || !canManagePower(current)) {
+          return sendJson(res, 403, { error: 'Only the owner (or an elevated admin) can sync the equipment catalogue.' });
+        }
+        try {
+          const result = await importCatalogueRows(process.env, localCatDb, await readBody(req));
+          if (db.excelProductCatalog) { delete db.excelProductCatalog; saveDb(db); }
+          return sendJson(res, 200, { ok: true, ...result });
+        } catch (e) {
+          return catalogueSyncFailure(e, 'The catalogue could not be saved. The last saved catalogue is unchanged.', 'CATALOGUE_IMPORT_FAILED');
+        }
+      }
       if (method === 'POST' && (parts.length === 1 || (parts.length === 2 && parts[1] === 'sync'))) {
         const current = requireUser(req, db);
         if (!current || !canManagePower(current)) {
@@ -4739,8 +4786,7 @@ async function handleApi(req, res, url) {
           if (db.excelProductCatalog) { delete db.excelProductCatalog; saveDb(db); }
           return sendJson(res, 200, { ok: true, ...result });
         } catch (e) {
-          if (e && e.code === 'NOT_CONFIGURED') return sendJson(res, 503, { error: 'The Excel catalogue connection is not configured.', code: 'NOT_CONFIGURED' });
-          return sendJson(res, 502, { error: 'Catalogue sync failed. Save the workbook and retry; the last saved catalogue is unchanged.', code: 'CATALOGUE_SYNC_FAILED' });
+          return catalogueSyncFailure(e, 'Catalogue sync failed. Save the workbook and retry; the last saved catalogue is unchanged.', 'CATALOGUE_SYNC_FAILED');
         }
       }
     }

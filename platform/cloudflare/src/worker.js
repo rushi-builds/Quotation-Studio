@@ -39,7 +39,7 @@ import {
 
 import { handleAssistant, boundedJson, quotaWindows } from '../../gemini.mjs';
 
-import { syncCatalogue, readCatalogue, catalogueStatus, clearCatalogueStatusCache } from './catalogue.mjs';
+import { syncCatalogue, readCatalogue, catalogueStatus, clearCatalogueStatusCache, openCatalogueWorkbook, importCatalogueRows } from './catalogue.mjs';
 import { resolveLocation, fetchSiteResource } from './site-geo.mjs';
 
 import { scryptSync, randomBytes, createHash, timingSafeEqual } from 'node:crypto';
@@ -2667,6 +2667,20 @@ function json(data, status = 200, headers = {}) {
       ...headers
     }
   });
+}
+/* Catalogue sync failures. Only the owner / elevated admin can reach these
+   routes, and "retry" with no reason left them guessing, so the reply names
+   the cause. `detail` is this module's own wording (or the runtime's error
+   text), never a credential: tokens and keys are not part of any message. */
+function catalogueSyncFailure(e, fallbackMessage, fallbackCode) {
+  const code = e && e.code ? String(e.code) : '';
+  const detail = String(e && e.message ? e.message : e || '').replace(/\s+/g, ' ').slice(0, 240);
+  if (code === 'NOT_CONFIGURED') return json({ error: 'The Excel catalogue connection is not configured.', code }, 503);
+  if (code === 'CATALOGUE_BROWSER_SYNC_UNSUPPORTED') return json({ error: 'Browser-side sync is not available for this workbook connection.', code, detail }, 501);
+  if (code === 'INVALID_CATALOGUE_PAYLOAD') return json({ error: detail, code }, 400);
+  if (code === 'CATALOGUE_SOURCE_CHANGED') return json({ error: detail, code }, 409);
+  if (e && (e.status === 400 || e.status === 413)) return json({ error: detail || 'Invalid request body.', code: 'INVALID_CATALOGUE_PAYLOAD' }, e.status);
+  return json({ error: fallbackMessage, code: fallbackCode, detail }, 502);
 }
 function withNoStore(res) {
   if (!res || !res.headers) return res;
@@ -7016,6 +7030,46 @@ async function handleApi(request, env, url, ctx) {
         if (!stored) return json({ error: 'Catalogue has not been synced yet. Open Quotation Studio and click "Sync Catalogue".' }, 404);
         return json({ ok: true, catalogue: stored });
       }
+      /* Browser-side sync, for hosts where one request cannot afford to read
+         the workbook (Workers Free: 10 ms CPU). Same owner/admin gate as the
+         one-request sync below. Step 1 relays the exact file without touching
+         its bytes; step 2 checks and saves the rows that browser read from it. */
+      if (parts.length === 2 && parts[1] === 'workbook' && method === 'GET') {
+        const current = await requireUser(request, db, env);
+        if (!current || !canManagePower(current, env)) {
+          return json({ error: 'Only the owner (or an elevated admin) can sync the equipment catalogue.' }, 403);
+        }
+        try {
+          const file = await openCatalogueWorkbook(env);
+          const meta = file.sourceMeta;
+          const sourceHeader = Buffer.from(JSON.stringify({
+            fileId: meta.fileId, fileName: meta.fileName, revision: meta.revision,
+            checksum: meta.checksum || '', modifiedAt: meta.modifiedAt || ''
+          })).toString('base64url');
+          return new Response(file.body, { status: 200, headers: {
+            'Content-Type': 'application/octet-stream', 'Cache-Control': 'no-store',
+            'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
+            'X-Catalogue-Source': sourceHeader
+          } });
+        } catch (e) {
+          console.error('[catalogue/workbook]', e && e.message ? e.message : e);
+          return catalogueSyncFailure(e, 'The workbook could not be read from Google Drive. The last saved catalogue is unchanged.', 'CATALOGUE_SOURCE_UNAVAILABLE');
+        }
+      }
+      if (parts.length === 2 && parts[1] === 'import' && method === 'POST') {
+        const current = await requireUser(request, db, env);
+        if (!current || !canManagePower(current, env)) {
+          return json({ error: 'Only the owner (or an elevated admin) can sync the equipment catalogue.' }, 403);
+        }
+        try {
+          const result = await importCatalogueRows(env, db, await readBody(request));
+          try { await run(db, 'DELETE FROM excel_product_catalog_cache WHERE catalog_key = ?', 'products'); } catch (_) {}
+          return json({ ok: true, ...result });
+        } catch (e) {
+          console.error('[catalogue/import]', e && e.message ? e.message : e);
+          return catalogueSyncFailure(e, 'The catalogue could not be saved. The last saved catalogue is unchanged.', 'CATALOGUE_IMPORT_FAILED');
+        }
+      }
       if (method === 'POST' && (parts.length === 1 || (parts.length === 2 && parts[1] === 'sync'))) {
         const current = await requireUser(request, db, env);
         if (!current || !canManagePower(current, env)) {
@@ -7027,8 +7081,7 @@ async function handleApi(request, env, url, ctx) {
           return json({ ok: true, ...result });
         } catch (e) {
           console.error('[catalogue/sync]', e && e.message ? e.message : e);
-          if (e && e.code === 'NOT_CONFIGURED') return json({ error: 'The Excel catalogue connection is not configured.', code: 'NOT_CONFIGURED' }, 503);
-          return json({ error: 'Catalogue sync failed. Save the workbook and retry; the last saved catalogue is unchanged.', code: 'CATALOGUE_SYNC_FAILED' }, 502);
+          return catalogueSyncFailure(e, 'Catalogue sync failed. Save the workbook and retry; the last saved catalogue is unchanged.', 'CATALOGUE_SYNC_FAILED');
         }
       }
     }
