@@ -120,29 +120,3 @@ jobs:
       # Exit 2 = the site could not be reached, which is reported as itself.
       - name: Compare live bytes with the repository
         run: node scripts/check-live.cjs --origin https://cloud.ktmenergyexperts.co.in
-
-  # TEMPORARY (removed in the next commit): the sandbox cannot reach production,
-  # so this reads what both live hosts serve after PR #161. Reads only.
-  tmp-live-probe:
-    name: TEMP read what the live hosts serve
-    if: github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: main
-      - name: Read both hosts
-        run: |
-          repo_sha=$(sha256sum assets/js/app.js | cut -c1-16)
-          repo_html=$(sha256sum quotation.html | cut -c1-16)
-          echo "::notice title=repo main::commit=$(git rev-parse --short HEAD) app.js=$repo_sha quotation.html=$repo_html tag=$(grep -o 'app\.js?v=[A-Za-z0-9._-]*' quotation.html | head -1)"
-          for origin in https://cloud.ktmenergyexperts.co.in https://quotation-studio-two.vercel.app; do
-            curl -sS --max-time 40 -o /tmp/q.html -D /tmp/q.h "$origin/quotation.html" || echo "fetch failed: html"
-            curl -sS --max-time 40 -o /tmp/a.js -D /tmp/a.h "$origin/assets/js/app.js?v=edit-date1" || echo "fetch failed: js"
-            tag=$(grep -o 'app\.js?v=[A-Za-z0-9._-]*' /tmp/q.html | head -1)
-            hs=$(head -1 /tmp/q.h | tr -d '\r'); js=$(head -1 /tmp/a.h | tr -d '\r')
-            cc_h=$(grep -i '^cache-control:' /tmp/q.h | tr -d '\r' | head -1)
-            cc_j=$(grep -i '^cache-control:' /tmp/a.h | tr -d '\r' | head -1)
-            echo "::notice title=live $origin::html[$hs] tag=$tag sha=$(sha256sum /tmp/q.html | cut -c1-16) same_as_main=$([ "$(sha256sum /tmp/q.html | cut -c1-16)" = "$repo_html" ] && echo yes || echo NO) | app.js[$js] sha=$(sha256sum /tmp/a.js | cut -c1-16) same_as_main=$([ "$(sha256sum /tmp/a.js | cut -c1-16)" = "$repo_sha" ] && echo yes || echo NO) has_fix=$(grep -c 'followEditDate' /tmp/a.js) bytes=$(wc -c < /tmp/a.js) | $cc_h | $cc_j"
-          done
