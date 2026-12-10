@@ -2380,6 +2380,7 @@
     if (btn) btn.disabled = true;
     const draft = {
       channel: ($('sendChannel') && $('sendChannel').value) || 'whatsapp_manual',
+      proposalFormat: ($('sendLinkFormat') && $('sendLinkFormat').value) || 'full',
       recipientName: ($('sendRecipientName') && $('sendRecipientName').value) || '',
       recipientTo: ($('sendRecipientTo') && $('sendRecipientTo').value) || '',
       messageBody: ($('sendMessage') && $('sendMessage').value) || ''
@@ -2395,8 +2396,9 @@
       });
       const formChanged = $('sendSelect').value !== id ||
         ($('sendChannel') && $('sendChannel').value !== draft.channel) ||
+        ($('sendLinkFormat') && $('sendLinkFormat').value !== draft.proposalFormat) ||
         ($('sendRecipientName') && $('sendRecipientName').value !== draft.recipientName) ||
-        ($('sendRecipientTo') && $('sendRecipientTo').value !== draft.recipientTo) ||
+        ($('sendRecipientTo') && $('sendRecipientTo') && $('sendRecipientTo').value !== draft.recipientTo) ||
         ($('sendMessage') && $('sendMessage').value !== draft.messageBody);
       if (formChanged) {
         lastLaunch = null;
@@ -2412,7 +2414,7 @@
       lastSendId = r.send && r.send.id || null;
       lastSendChannel = draft.channel;
       if (r.launch && r.launch.portalUrl) {
-        rememberCustomerPortalUrl(id, r.access && r.access.id, r.launch.portalUrl);
+        rememberCustomerPortalUrl(id, r.access && r.access.id, r.launch.portalUrl, draft.proposalFormat, r.version && r.version.id);
       }
       if ($('sendMessage') && r.send && r.send.messageBody) {
         $('sendMessage').value = r.send.messageBody;
@@ -2551,6 +2553,7 @@
 
   const PORTAL_MAP_LS_KEY = 'qstudio.portalMap';
   const LINK_URLS_LS_KEY = 'qstudio.linkUrls';
+  const FORMAT_PORTALS_LS_KEY = 'qstudio.portalFormats';
 
   function readJsonStorageMap(key) {
     try { return JSON.parse(localStorage.getItem(key) || '{}') || {}; }
@@ -2558,6 +2561,18 @@
   }
   function writeJsonStorageMap(key, map) {
     try { localStorage.setItem(key, JSON.stringify(map || {})); } catch (_) {}
+  }
+  function inferDashLinkFormat(linkObj, urlStr) {
+    if (linkObj && (linkObj.proposalFormat === 'power' || linkObj.proposalFormat === 'full')) {
+      return linkObj.proposalFormat;
+    }
+    const lbl = String((linkObj && linkObj.label) || '');
+    if (/\b(short\s+proposal|power\s+proposal|short\s*\(9[- ]?page\)|9[- ]page\s+report)\b/i.test(lbl) || /\[short\]/i.test(lbl)) return 'power';
+    if (/\b(full\s+proposal|detailed\s+proposal|full\s*\(detailed\))\b/i.test(lbl) || /\[full\]/i.test(lbl)) return 'full';
+    const u = String(urlStr || '');
+    if (/-short-[0-9a-f]{24,}/i.test(u)) return 'power';
+    if (/-full-[0-9a-f]{24,}/i.test(u)) return 'full';
+    return null;
   }
   function resolveCustomerPortalUrl(resp) {
     if (!resp || typeof resp !== 'object') return { path: '', absolute: '' };
@@ -2580,12 +2595,26 @@
       : (typeof resp.portalUrl === 'string' ? resp.portalUrl : '');
     return { path: path || absolute, absolute: absolute || path };
   }
-  function rememberCustomerPortalUrl(proposalId, tokenId, absoluteUrl) {
+  function rememberCustomerPortalUrl(proposalId, tokenId, absoluteUrl, formatHint, versionId) {
     if (!absoluteUrl) return;
+    const fmt = formatHint === 'power' ? 'power' : (formatHint === 'full' ? 'full' : inferDashLinkFormat(null, absoluteUrl));
     if (proposalId) {
       const portals = readJsonStorageMap(PORTAL_MAP_LS_KEY);
-      portals[proposalId] = absoluteUrl;
-      writeJsonStorageMap(PORTAL_MAP_LS_KEY, portals);
+      if (fmt !== 'power' || !portals[proposalId]) {
+        portals[proposalId] = absoluteUrl;
+        writeJsonStorageMap(PORTAL_MAP_LS_KEY, portals);
+      }
+      if (fmt === 'full' || fmt === 'power') {
+        const byProposal = readJsonStorageMap(FORMAT_PORTALS_LS_KEY);
+        if (!byProposal[proposalId] || typeof byProposal[proposalId] !== 'object') byProposal[proposalId] = {};
+        byProposal[proposalId][fmt] = {
+          tokenId: tokenId || '',
+          versionId: versionId || '',
+          url: absoluteUrl,
+          updatedAt: Date.now()
+        };
+        writeJsonStorageMap(FORMAT_PORTALS_LS_KEY, byProposal);
+      }
     }
     if (tokenId) {
       const links = readJsonStorageMap(LINK_URLS_LS_KEY);
@@ -2600,11 +2629,25 @@
       delete links[tokenId];
       writeJsonStorageMap(LINK_URLS_LS_KEY, links);
     }
-    if (proposalId && revokedUrl) {
-      const portals = readJsonStorageMap(PORTAL_MAP_LS_KEY);
-      if (portals[proposalId] === revokedUrl) {
-        delete portals[proposalId];
-        writeJsonStorageMap(PORTAL_MAP_LS_KEY, portals);
+    if (proposalId) {
+      if (revokedUrl) {
+        const portals = readJsonStorageMap(PORTAL_MAP_LS_KEY);
+        if (portals[proposalId] === revokedUrl) {
+          delete portals[proposalId];
+          writeJsonStorageMap(PORTAL_MAP_LS_KEY, portals);
+        }
+      }
+      const byProposal = readJsonStorageMap(FORMAT_PORTALS_LS_KEY);
+      const entry = byProposal[proposalId];
+      if (entry && typeof entry === 'object') {
+        let changed = false;
+        ['full', 'power'].forEach((fmt) => {
+          if (entry[fmt] && ((tokenId && entry[fmt].tokenId === tokenId) || (revokedUrl && entry[fmt].url === revokedUrl))) {
+            delete entry[fmt];
+            changed = true;
+          }
+        });
+        if (changed) writeJsonStorageMap(FORMAT_PORTALS_LS_KEY, byProposal);
       }
     }
   }
@@ -2648,6 +2691,7 @@
     fillPublishSelect();
     const id = $('publishSelect') && $('publishSelect').value;
     if ($('btnCreateExtraLink')) $('btnCreateExtraLink').hidden = !id || !canExportShare();
+    if ($('btnCreateShortLink')) $('btnCreateShortLink').hidden = !id || !canExportShare();
     if (!id) {
       if ($('versionsBody')) $('versionsBody').innerHTML = '<tr><td colspan="3" class="empty">Select a proposal to view published versions.</td></tr>';
       if ($('linksBody')) $('linksBody').innerHTML = '<tr><td colspan="6" class="empty">Select a proposal to view links.</td></tr>';
@@ -2673,8 +2717,9 @@
           }
         }
       });
-      renderVersions((vers && vers.versions) || []);
-      renderLinks((links && links.links) || [], sendsByToken, id);
+      const verRows = (vers && vers.versions) || [];
+      renderVersions(verRows);
+      renderLinks((links && links.links) || [], sendsByToken, id, verRows);
       renderEvents((events && events.events) || []);
     } catch (err) {
       banner('err', err.message || 'Could not load publish data');
@@ -2697,14 +2742,22 @@
     )).join('');
   }
 
-  function renderLinks(rows, sendsByToken, proposalId) {
+  function renderLinks(rows, sendsByToken, proposalId, verRows) {
     const body = $('linksBody');
     if (!body) return;
     if (!rows.length) {
       body.innerHTML = '<tr><td colspan="6" class="empty">No customer links yet. Click "Publish & create link" above to generate one.</td></tr>';
       return;
     }
+    const verMap = {};
+    (verRows || []).forEach((v) => { if (v && v.id) verMap[v.id] = v.versionLabel || '1.0'; });
     const localLinks = readJsonStorageMap(LINK_URLS_LS_KEY);
+    const fmtShortDate = (iso) => {
+      if (!iso) return '—';
+      const d = new Date(iso);
+      if (Number.isNaN(d.getTime())) return String(iso);
+      return d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: '2-digit' });
+    };
     body.innerHTML = rows.map((t) => {
       let status = 'Active';
       let badgeCls = 'accepted';
@@ -2712,16 +2765,30 @@
       if (t.revokedAt) { status = 'Revoked'; badgeCls = 'rejected'; }
       else if (t.expiresAt && Date.parse(t.expiresAt) <= Date.now()) { status = 'Expired'; badgeCls = 'expired'; }
       const knownUrl = !isInactive ? (localLinks[t.id] || (sendsByToken && sendsByToken[t.id]) || '') : '';
+      const fmt = inferDashLinkFormat(t, knownUrl);
+      const verTag = t.versionId && verMap[t.versionId]
+        ? '<span class="dash-link-ver">v' + escapeHtml(String(verMap[t.versionId]).replace(/^v/i, '')) + '</span>'
+        : '';
+      const rawLabel = t.label || 'Customer link';
+      const isDefaultFmtLabel = (fmt === 'power' && rawLabel === 'Short Proposal (9-Page)') ||
+        (fmt === 'full' && rawLabel === 'Full Proposal (Detailed)');
+      const fmtBadge = fmt === 'power'
+        ? '<span class="dash-link-fmt is-short" title="Short Proposal (9-Page)">Short · 9p</span>'
+        : (fmt === 'full' ? '<span class="dash-link-fmt is-full" title="Full Proposal (Detailed)">Full · Detailed</span>' : '');
+      const titleHtml = isDefaultFmtLabel
+        ? '<span class="dash-sr-only">' + escapeHtml(rawLabel) + '</span>'
+        : '<span>' + escapeHtml(rawLabel) + '</span>';
       return '<tr>' +
-        '<td>' + escapeHtml(t.label || 'Customer link') +
+        '<td class="dash-link-cell"><div class="dash-link-title-row">' + fmtBadge + verTag + titleHtml + '</div>' +
           (knownUrl ? '<span class="link-slug-hint" title="' + escapeHtml(knownUrl) + '">' + escapeHtml(knownUrl) + '</span>' : '') +
         '</td>' +
-        '<td class="muted">' + escapeHtml(fmtDate(t.createdAt)) + '</td>' +
-        '<td class="muted">' + escapeHtml(t.expiresAt ? fmtDate(t.expiresAt) : '—') + '</td>' +
+        '<td class="muted dash-date-cell" title="' + escapeHtml(fmtDate(t.createdAt)) + '">' + escapeHtml(fmtShortDate(t.createdAt)) + '</td>' +
+        '<td class="muted dash-date-cell" title="' + escapeHtml(t.expiresAt ? fmtDate(t.expiresAt) : '') + '">' + escapeHtml(t.expiresAt ? fmtShortDate(t.expiresAt) : '—') + '</td>' +
         '<td class="mono">' + escapeHtml(String(t.openCount || 0)) + '</td>' +
         '<td><span class="badge ' + badgeCls + '">' + escapeHtml(status) + '</span></td>' +
         '<td><div class="row-actions">' +
           (knownUrl ? '<button type="button" class="btn btn-secondary btn-sm" data-act="copy-known-link" data-url="' + escapeHtml(knownUrl) + '">Copy</button>' : '') +
+          (knownUrl ? '<a class="btn btn-secondary btn-sm" href="' + escapeHtml(knownUrl) + '" target="_blank" rel="noopener">Open ↗</a>' : '') +
           (t.revokedAt || !canEdit() ? '' :
             '<button type="button" class="btn btn-danger-soft btn-sm" data-act="revoke" data-id="' + escapeHtml(t.id) + '">Revoke</button>') +
         '</div></td></tr>';
@@ -2791,21 +2858,22 @@
       toast('Select a proposal first', 'err');
       return;
     }
+    const fmt = ($('publishFormatSelect') && $('publishFormatSelect').value) || 'full';
     const btn = $('btnPublish');
     if (btn) btn.disabled = true;
     try {
       const r = await api.publishProposal(id, {
-        label: 'Customer link',
+        proposalFormat: fmt,
         expiresInDays: 30,
         note: 'Published from dashboard'
       });
       const resolved = resolveCustomerPortalUrl(r);
       const tokenObj = (r && (r.access || r.link)) || null;
       if (resolved.absolute) {
-        rememberCustomerPortalUrl(id, tokenObj && tokenObj.id, resolved.absolute);
+        rememberCustomerPortalUrl(id, tokenObj && tokenObj.id, resolved.absolute, fmt, r && r.version && r.version.id);
       }
       showPublishedLinkBanner(resolved);
-      toast('Version published & customer link created', 'ok');
+      toast('Version published & ' + (fmt === 'power' ? 'Short (9p)' : 'Full') + ' link created', 'ok');
       await refreshAll();
       fillPublishSelect(id);
       await refreshPublishPanel();
@@ -2816,21 +2884,22 @@
     }
   }
 
-  async function createExtraCustomerLink() {
+  async function createExtraCustomerLink(requestedFormat) {
     const id = $('publishSelect') && $('publishSelect').value;
     if (!id) {
       toast('Select a proposal first', 'err');
       return;
     }
-    const btn = $('btnCreateExtraLink');
+    const fmt = requestedFormat === 'power' ? 'power' : 'full';
+    const btn = fmt === 'power' ? $('btnCreateShortLink') : $('btnCreateExtraLink');
     if (btn) btn.disabled = true;
     try {
       let r = null;
       try {
-        r = await api.createLink(id, { label: 'Customer link', expiresInDays: 30 });
+        r = await api.createLink(id, { proposalFormat: fmt, expiresInDays: 30 });
       } catch (err) {
         if (err && err.status === 400) {
-          r = await api.publishProposal(id, { label: 'Customer link', expiresInDays: 30, note: 'Published for customer link' });
+          r = await api.publishProposal(id, { proposalFormat: fmt, expiresInDays: 30, note: 'Published for customer link' });
         } else {
           throw err;
         }
@@ -2838,11 +2907,11 @@
       const resolved = resolveCustomerPortalUrl(r);
       const tokenObj = (r && (r.access || r.link)) || null;
       if (resolved.absolute) {
-        rememberCustomerPortalUrl(id, tokenObj && tokenObj.id, resolved.absolute);
+        rememberCustomerPortalUrl(id, tokenObj && tokenObj.id, resolved.absolute, fmt, tokenObj && tokenObj.versionId);
         try { await navigator.clipboard.writeText(resolved.absolute); } catch (_) {}
       }
       showPublishedLinkBanner(resolved);
-      toast('New customer link created & copied', 'ok');
+      toast('New ' + (fmt === 'power' ? 'Short (9-Page)' : 'Full Proposal') + ' link created & copied', 'ok');
       await refreshAll();
       fillPublishSelect(id);
       await refreshPublishPanel();
@@ -4466,15 +4535,17 @@
     $('quotePrev')?.addEventListener('click', () => turnQuotePage(-1));
     $('quoteNext')?.addEventListener('click', () => turnQuotePage(1));
     if ($('btnPublish')) $('btnPublish').addEventListener('click', publishSelected);
-    if ($('btnCreateExtraLink')) $('btnCreateExtraLink').addEventListener('click', createExtraCustomerLink);
+    if ($('btnCreateExtraLink')) $('btnCreateExtraLink').addEventListener('click', () => createExtraCustomerLink('full'));
+    if ($('btnCreateShortLink')) $('btnCreateShortLink').addEventListener('click', () => createExtraCustomerLink('power'));
     if ($('publishSelect')) {
       $('publishSelect').addEventListener('change', () => { refreshPublishPanel(); });
     }
     if ($('btnSendPrepare')) $('btnSendPrepare').addEventListener('click', prepareSend);
     if ($('btnSendLaunch')) $('btnSendLaunch').addEventListener('click', launchChannel);
     if ($('btnSendCopy')) $('btnSendCopy').addEventListener('click', copySendMessage);
-    ['sendMessage', 'sendRecipientName', 'sendRecipientTo'].forEach(id => {
+    ['sendMessage', 'sendRecipientName', 'sendRecipientTo', 'sendLinkFormat'].forEach(id => {
       if ($(id)) $(id).addEventListener('input', invalidatePreparedSend);
+      if ($(id) && $(id).tagName === 'SELECT') $(id).addEventListener('change', invalidatePreparedSend);
     });
     if ($('sendSelect')) {
       $('sendSelect').addEventListener('change', () => {

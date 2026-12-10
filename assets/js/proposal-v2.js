@@ -147,25 +147,339 @@
      numbers, and a raster can never be text-sharp at every zoom. His drawings
      still supply the seven equipment photos the nodes use. */
 
+  /* Derive dynamic inverter, optimizer, storage, module-warranty and customer-sector
+     terminology from live quotation inputs without mutating saved CONTENT defaults.
+     "Hybrid" is strictly reserved for quotations that include Battery Storage (BESS). */
+  function equipmentContext(s, f) {
+    const st = s || {};
+    const fin = f || (root.Finance && root.Finance.compute ? (() => { try { return root.Finance.compute(st); } catch (_) { return null; } })() : null) || {};
+    const hasBattery = Boolean(root.Bess && typeof root.Bess.included === 'function' && root.Bess.included(st));
+    const acCoupled = hasBattery && String(st.bessCoupling || '').toLowerCase() === 'ac';
+    const isHybrid = hasBattery && !acCoupled;
+    const optMode = String(st.optimizerSystem || 'none').toLowerCase();
+    const hasOptimizer = optMode === 'auto' || optMode === 'manual' || /\boptimizer/i.test(String(st.coverSystemType || ''));
+
+    const cat = (root.EquipmentStore && typeof root.EquipmentStore.cat === 'function')
+      ? root.EquipmentStore.cat() : (root.CATALOGUE_DATA || {});
+    let mixed = null;
+    try {
+      if (st.inverterMixed && root.Engineering && typeof root.Engineering.inverterBankPlan === 'function') {
+        const bp = root.Engineering.inverterBankPlan(st);
+        if (bp && bp.ok) mixed = bp;
+      }
+    } catch (_) { mixed = null; }
+
+    let invRow = null;
+    if (!mixed) {
+      try {
+        const rows = (cat.inverters || []).filter((r) => r && String(r.make || '') === String(st.inverterMake || ''));
+        invRow = rows.find((r) => String(r.model || '') === String(st.inverterModel || '')) || null;
+        if (!invRow && st.inverterMake && fin.inverterUnitKw > 0) {
+          if (st.inverterModel || !rows.length) {
+            invRow = (root.EquipmentStore && root.EquipmentStore.datasheetRow)
+              ? root.EquipmentStore.datasheetRow('inverters', st.inverterMake, st.inverterModel, fin.inverterUnitKw) : null;
+          } else {
+            let best = null, bestD = Infinity;
+            rows.forEach((r) => {
+              const k = Number(r.kw);
+              if (isFinite(k)) { const d = Math.abs(k - fin.inverterUnitKw); if (d < bestD) { bestD = d; best = r; } }
+            });
+            if (best && bestD <= 1) invRow = best;
+          }
+        }
+      } catch (_) { invRow = null; }
+    }
+
+    let optModelName = '';
+    if (hasOptimizer) {
+      try {
+        const strPlan = (root.Engineering && typeof root.Engineering.string === 'function')
+          ? root.Engineering.string(st, fin.moduleCount ? { moduleCount: fin.moduleCount } : undefined) : null;
+        if (strPlan && strPlan.optimizer && strPlan.optimizer.model) optModelName = String(strPlan.optimizer.model).trim();
+      } catch (_) {}
+      if (!optModelName && optMode === 'manual' && st.optimizerModel) optModelName = String(st.optimizerModel).trim();
+      if (!optModelName && optMode === 'auto' && invRow && invRow.optModel) optModelName = String(invRow.optModel).trim();
+    }
+
+    let bankRows = [];
+    if (st.inverterMixed && st.inverterBank) {
+      try { const p = JSON.parse(st.inverterBank); if (Array.isArray(p)) bankRows = p; } catch (_) {}
+    }
+    const invCorpus = [st.inverterMake, st.inverterModel, ...bankRows.map((u) => [u && u.make, u && u.model].join(' '))].join(' ');
+    const hasMicro = !hasOptimizer && !hasBattery && /\bmicro[\s-]*inverter\b|\benphase\b|\bhoymiles\b/i.test(invCorpus);
+
+    const uniq = (arr) => [...new Set(arr.filter((v) => v !== null && v !== undefined && v !== ''))];
+    let phaseLabel = '';
+    if (mixed) {
+      const phases = uniq(mixed.units.map((u) => u.row && u.row.phase));
+      phaseLabel = phases.length === 1
+        ? (phases[0] === 3 ? 'Three-phase' : phases[0] === 1 ? 'Single-phase' : String(phases[0]))
+        : (phases.length > 1 ? 'Three-phase / Single-phase' : '');
+    } else if (invRow && invRow.phase) {
+      phaseLabel = invRow.phase === 3 ? 'Three-phase' : invRow.phase === 1 ? 'Single-phase' : String(invRow.phase);
+    }
+
+    const isPlural = Boolean(mixed || (fin.inverterUnits && fin.inverterUnits > 1));
+    const invTitle = hasMicro ? 'Microinverter System'
+      : (isHybrid && hasOptimizer) ? 'Hybrid Inverter (Optimizer-Based)'
+      : isHybrid ? 'Hybrid Inverter'
+      : (acCoupled && hasOptimizer) ? 'String Inverter (Optimizer + AC BESS)'
+      : acCoupled ? 'String + Storage Inverter'
+      : hasOptimizer ? 'String Inverter (Optimizer-Based)'
+      : 'String Inverter';
+
+    const kW = fin.inverterKw || st.inverterKw || '';
+    const invFlowTitle = hasMicro ? 'Microinverters' : (isHybrid ? 'Hybrid Inverter' : 'String Inverter');
+    const invFlowSub = kW
+      ? (kW + ' kW' + (hasOptimizer ? ' · Optimizers' : (acCoupled ? ' · AC BESS' : '')))
+      : (hasOptimizer ? 'Optimizers' : '');
+
+    const specBase = hasMicro ? 'Grid-tied microinverter system'
+      : (isHybrid && hasOptimizer) ? ('Hybrid ' + (isPlural ? 'inverters' : 'inverter') + ' (Optimizer-Based)')
+      : isHybrid ? ('Hybrid ' + (isPlural ? 'inverters' : 'inverter'))
+      : (acCoupled && hasOptimizer) ? ('String ' + (isPlural ? 'inverters' : 'inverter') + ' (Optimizer-Based · AC BESS)')
+      : acCoupled ? ('Grid-tied string ' + (isPlural ? 'inverters' : 'inverter') + ' (AC-coupled BESS)')
+      : hasOptimizer ? ('String ' + (isPlural ? 'inverters' : 'inverter') + ' (Optimizer-Based)')
+      : ('Grid-tied string ' + (isPlural ? 'inverters' : 'inverter'));
+    const invSpecType = specBase + (phaseLabel ? ' · ' + phaseLabel : '');
+
+    const invSolDesc = hasMicro
+      ? 'Module-level microinverters with per-panel MPPT & real-time Wi-Fi monitoring'
+      : (isHybrid && hasOptimizer)
+        ? 'Hybrid inverter with module-level power optimizers, battery interface & Wi-Fi monitoring'
+        : isHybrid
+          ? 'High-efficiency hybrid inverter with battery storage interface & real-time Wi-Fi monitoring'
+          : acCoupled
+            ? 'Grid-tied string inverter paired with AC-coupled battery interface & Wi-Fi monitoring'
+            : hasOptimizer
+              ? 'High-efficiency string inverter with module-level power optimizers & Wi-Fi monitoring'
+              : 'High-efficiency string inverter with real-time Wi-Fi monitoring';
+
+    const makeClean = String(st.inverterMake || '').trim();
+    const invExecDesc = [
+      makeClean,
+      hasMicro ? 'module-level microinverters'
+        : (isHybrid && hasOptimizer) ? ('hybrid inverter with ' + (optModelName ? optModelName + ' ' : '') + 'power optimizers')
+        : isHybrid ? 'hybrid inverter with battery storage interface'
+        : acCoupled ? 'grid-tied string inverter with AC storage interface'
+        : hasOptimizer ? ('string inverter with ' + (optModelName ? optModelName + ' ' : '') + 'power optimizers')
+        : 'grid-tied string inverter'
+    ].filter(Boolean).join(' - ') + '.';
+
+    const invScopeLine = (isHybrid && hasOptimizer)
+      ? 'Supply of Solar Modules, Hybrid Inverter (Optimizer-Based), Power Optimizers, Mounting Structure & BOS'
+      : hasOptimizer
+        ? 'Supply of Solar Modules, String Inverter (Optimizer-Based), Power Optimizers, Mounting Structure & BOS'
+        : isHybrid
+          ? 'Supply of Solar Modules, Hybrid Inverter, Module Mounting Structure & Balance of System (BOS)'
+          : hasMicro
+            ? 'Supply of Solar Modules, Microinverters, Module Mounting Structure & Balance of System (BOS)'
+            : 'Supply of Solar Modules, String Inverter, Module Mounting Structure & Balance of System (BOS)';
+
+    const invShortScopeLine = (isHybrid && hasOptimizer)
+      ? 'Solar modules, hybrid inverter (optimizer-based), power optimizers, mounting structure and BOS.'
+      : hasOptimizer
+        ? 'Solar modules, string inverter (optimizer-based), power optimizers, mounting structure and BOS.'
+        : isHybrid
+          ? 'Solar modules, hybrid inverter, mounting structure and balance of system.'
+          : hasMicro
+            ? 'Solar modules, microinverters, mounting structure and balance of system.'
+            : 'Solar modules, string inverter, mounting structure and balance of system.';
+
+    let modPerfYears = 25, modProdYears = 10;
+    try {
+      const mRows = (cat.modules || []).filter((r) => r && String(r.make || '') === String(st.moduleMake || ''));
+      const mExact = (st.moduleModel && mRows.find((r) => String(r.model || '') === String(st.moduleModel)))
+        || (fin.moduleWattage && mRows.find((r) => Number(r.wp) === Number(fin.moduleWattage)))
+        || null;
+      const wRaw = mExact && mExact.warrantyYr != null ? String(mExact.warrantyYr).trim() : '';
+      const pairMatch = /(\d+)\s*Product\s*\/\s*(\d+)\s*Power/i.exec(wRaw);
+      if (pairMatch) {
+        modProdYears = Number(pairMatch[1]) || 10;
+        modPerfYears = Number(pairMatch[2]) || 25;
+      } else {
+        const n = Number(wRaw);
+        if (Number.isFinite(n) && n >= 25) modPerfYears = n;
+        else if (Number.isFinite(n) && n >= 10 && n < 25) modProdYears = n;
+      }
+    } catch (_) {}
+
+    const custType = String(st.customerType || '').toLowerCase();
+    const nonSubsidyCommercial = (custType === 'commercial' || custType === 'industrial') && !(Number(fin.subsidy) > 0);
+    const isAluminiumMount = /\balumin/i.test(String(st.mountMake || '')) && !/\bgi\b|\bgalvan/i.test(String(st.mountMake || ''));
+
+    return {
+      hasBattery, acCoupled, isHybrid, hasOptimizer, optModelName, hasMicro,
+      invTitle, invFlowTitle, invFlowSub, invSpecType, invSolDesc, invExecDesc,
+      invScopeLine, invShortScopeLine,
+      modPerfYears, modProdYears, nonSubsidyCommercial, isAluminiumMount
+    };
+  }
+
+  function setIfDiff(el, text) {
+    if (el && text !== undefined && el.textContent !== text) el.textContent = text;
+  }
+
+  function syncDynamicCopy(s, f) {
+    const eq = equipmentContext(s, f);
+    const C = root.CONTENT || {};
+    const isDefault = (val, allowed) => allowed.includes(String(val == null ? '' : val).trim());
+
+    /* Page 2: Executive Summary — What You Are Getting */
+    const pExec = $('pageExec');
+    if (pExec && pExec.dataset.docApplied !== '1') {
+      const incItems = $('v_exIncluded') ? [...$('v_exIncluded').querySelectorAll('.inc-item')] : [];
+      const cInc1 = C.pageSolution && C.pageSolution.included && C.pageSolution.included[1];
+      if (incItems[1] && cInc1 && isDefault(cInc1.title, ['String Inverter', 'Smart Inverter', 'Inverter'])) {
+        setIfDiff(incItems[1].querySelector('.inc-t'), eq.invTitle);
+        if (cInc1.mode === 'inverter') setIfDiff(incItems[1].querySelector('.inc-d'), eq.invExecDesc);
+      }
+      if (incItems[6] && isDefault(C.shared && C.shared.warrantyLine, ['25-Year Module Performance Warranty'])) {
+        setIfDiff(incItems[6].querySelector('.inc-t'), eq.modPerfYears + '-Year Performance Warranty');
+      }
+      if (incItems[7]) {
+        if (eq.nonSubsidyCommercial) {
+          setIfDiff(incItems[7].querySelector('.inc-t'), 'Net-Metering & DISCOM Liaisoning');
+          setIfDiff(incItems[7].querySelector('.inc-d'), 'End-to-end DISCOM feasibility, net-metering approval and commissioning paperwork handled for you.');
+        } else {
+          setIfDiff(incItems[7].querySelector('.inc-t'), 'Net-Metering & Subsidy Procedure');
+          setIfDiff(incItems[7].querySelector('.inc-d'), 'DISCOM application, net-metering liaisoning and subsidy guidance (eligibility and payout per scheme rules).');
+        }
+      }
+    }
+
+    /* Page 4: Why Rooftop Solar — Benefit #6 for Commercial / Industrial */
+    const pWhy = $('pageWhySolar');
+    if (pWhy && pWhy.dataset.docApplied !== '1') {
+      const bCards = $('v_wsBenefits') ? [...$('v_wsBenefits').querySelectorAll('.benefit-card')] : [];
+      const b5 = C.pageWhySolar && C.pageWhySolar.benefits && C.pageWhySolar.benefits[5];
+      if (bCards[5] && b5 && isDefault(b5.title, ['Government Subsidy & Net Metering'])) {
+        setIfDiff(bCards[5].querySelector('.card-title'), eq.nonSubsidyCommercial ? 'Tax Depreciation & Net Metering' : b5.title);
+        setIfDiff(bCards[5].querySelector('.card-desc'), eq.nonSubsidyCommercial
+          ? 'Claim eligible Section 32 accelerated depreciation benefits and earn credits by exporting surplus power to the grid.'
+          : b5.desc);
+      }
+    }
+
+    /* Page 5: Proposed Solution — Inverter, Subsidy & Module Warranty cards */
+    const pSol = $('pageSolution');
+    if (pSol && pSol.dataset.docApplied !== '1') {
+      const sCards = $('v_soSpecs') ? [...$('v_soSpecs').querySelectorAll('.spec-card')] : [];
+      const sp = (C.pageSolution && C.pageSolution.specs) || [];
+      if (sCards[3] && sp[0] && isDefault(sp[0].title, ['String Inverter', 'Inverter', 'Hybrid/String Inverter'])) {
+        setIfDiff(sCards[3].querySelector('.spec-t'), eq.invTitle);
+      }
+      if (sCards[3] && sp[0] && isDefault(sp[0].desc, [
+        'High-efficiency string inverter with real-time Wi-Fi monitoring',
+        'High-efficiency hybrid/string inverter with real-time Wi-Fi monitoring'
+      ])) {
+        setIfDiff(sCards[3].querySelector('.card-desc'), eq.invSolDesc);
+      }
+      if (sCards[6] && sp[3] && isDefault(sp[3].title, ['Net Metering & Government Subsidy'])) {
+        setIfDiff(sCards[6].querySelector('.spec-t'), eq.nonSubsidyCommercial ? 'DISCOM Net Metering & Approvals' : sp[3].title);
+      }
+      if (sCards[7] && sp[4] && isDefault(sp[4].desc, ['25 years module performance warranty'])) {
+        setIfDiff(sCards[7].querySelector('.card-desc'), eq.modPerfYears + ' years module performance warranty');
+      }
+    }
+
+    /* Page 6: Technical Specification — #v_tsTable INVERTER Type & SOLAR MODULES Warranty */
+    const pTech = $('pageTechSpec');
+    if (pTech && pTech.dataset.docApplied !== '1') {
+      const tbl = $('v_tsTable');
+      if (tbl) {
+        let group = '';
+        [...tbl.rows].forEach((tr) => {
+          if (tr.classList.contains('spec-group')) { group = (tr.textContent || '').trim().toUpperCase(); return; }
+          const kEl = tr.querySelector('.spec-k'), vEl = tr.querySelector('.spec-v');
+          if (!kEl || !vEl) return;
+          const k = (kEl.textContent || '').trim();
+          if (group === 'INVERTER' && k === 'Type') {
+            setIfDiff(vEl, eq.invSpecType);
+          } else if (group === 'SOLAR MODULES' && k === 'Performance Warranty' &&
+                     isDefault(C.shared && C.shared.warrantyLine, ['25-Year Module Performance Warranty'])) {
+            setIfDiff(vEl, eq.modPerfYears + '-Year Module Performance Warranty');
+          } else if (group === 'ENGINEERING DESIGN BASIS' && k === 'Structure life') {
+            const cur = (vEl.textContent || '').trim();
+            if (cur === '10 years (galvanized steel mounting structure)' || cur === '10 years (structural-grade aluminium mounting structure)') {
+              setIfDiff(vEl, eq.isAluminiumMount
+                ? '10 years (structural-grade aluminium mounting structure)'
+                : '10 years (galvanized steel mounting structure)');
+            }
+          }
+        });
+      }
+    }
+
+    /* Page 7: EPC Scope — Deliverables #1 (equipment) & #5 (DISCOM vs subsidy) */
+    const pScope = $('pageScope');
+    if (pScope && pScope.dataset.docApplied !== '1') {
+      const delivs = $('v_scDeliverables') ? [...$('v_scDeliverables').querySelectorAll('.deliv-box .deliv-t')] : [];
+      const cd = (C.pageScope && C.pageScope.deliverables) || [];
+      if (delivs[0] && cd[0] && isDefault(cd[0].title, ['Supply of Solar Modules, Inverter, Module Mounting Structure & Balance of System (BOS)'])) {
+        setIfDiff(delivs[0], eq.invScopeLine);
+      }
+      if (delivs[4] && cd[4] && isDefault(cd[4].title, ['Net Metering Arrangement & Subsidy Procedure'])) {
+        setIfDiff(delivs[4], eq.nonSubsidyCommercial ? 'Net Metering Arrangement & DISCOM Liaisoning' : cd[4].title);
+      }
+    }
+
+    /* Page 10: Investment — What The Price Includes (#v_inIncludes item 2) */
+    const pInv = $('pageInvestment');
+    if (pInv && pInv.dataset.docApplied !== '1') {
+      const incs = $('v_inIncludes') ? [...$('v_inIncludes').querySelectorAll('.inc-item .inc-t')] : [];
+      const cInc1 = C.pageSolution && C.pageSolution.included && C.pageSolution.included[1];
+      if (incs[1] && cInc1 && isDefault(cInc1.title, ['String Inverter', 'Smart Inverter', 'Inverter'])) {
+        setIfDiff(incs[1], eq.invTitle);
+      }
+    }
+
+    /* Page 13: Warranty & Installation Journey — Warranties cards */
+    const pWarr = $('pageWarranty');
+    if (pWarr && pWarr.dataset.docApplied !== '1') {
+      const wCards = $('v_wrWarranties') ? [...$('v_wrWarranties').querySelectorAll('.warr-card')] : [];
+      const cw = (C.pageWarranty && C.pageWarranty.warranties) || [];
+      if (wCards[0] && cw[0] && isDefault(cw[0].b1, ['25-Year Linear Performance Warranty'])) {
+        const lis = wCards[0].querySelectorAll('li');
+        setIfDiff(lis[0], eq.modPerfYears + '-Year Linear Performance Warranty');
+        if (lis[1] && isDefault(cw[0].b2, ['10-Year Product Warranty'])) {
+          setIfDiff(lis[1], eq.modProdYears + '-Year Product Warranty');
+        }
+      }
+      if (wCards[1] && cw[1] && isDefault(cw[1].title, ['String Inverter', 'Hybrid/String Inverter', 'Inverter'])) {
+        setIfDiff(wCards[1].querySelector('.warr-t'), eq.invTitle);
+      }
+      if (wCards[2] && cw[2] && isDefault(cw[2].b2, ['Hot-dip galvanized GI'])) {
+        const lis = wCards[2].querySelectorAll('li');
+        if (lis[1]) setIfDiff(lis[1], eq.isAluminiumMount ? 'Structural-grade aluminium' : cw[2].b2);
+      }
+    }
+  }
+
   /* A caption may wrap between words but never inside one, so a hyphenated name
      like "Bi-Directional" stays whole. */
   const caption = (t) => String(t == null ? '' : t).trim().split(/\s+/).map((w) => '<span class="pv2-w">' + esc(w) + '</span>').join(' ');
   function flowDiagram(s, f) {
     const P = (root.CONTENT && root.CONTENT.pageTechSpec && root.CONTENT.pageTechSpec.diagramLabels) || {};
+    const eq = equipmentContext(s, f);
     /* The numbers come from the form, not from the artwork. That was the bug in
        showing the owner's finished render: the picture said "13 x 545 Wp" and
        "7 kW" no matter what was being quoted. These read the same fields the rest
        of the proposal reads. */
     const count = (f && f.moduleCount) || '';
     const watt  = (f && f.moduleWattage) || '';
-    const kW    = (f && f.inverterKw) || '';
+    const kW    = (f && f.inverterKw) || (s && s.inverterKw) || '';
     const panelSpec = (count && watt) ? count + ' \u00d7 ' + watt + ' Wp Modules'
       : (count ? count + ' Modules' : 'Solar Modules');
+    const customInvLabel = P.inverter && P.inverter !== 'Inverter' ? P.inverter : '';
+    const invSub = kW
+      ? (kW + ' kW' + (eq.hasOptimizer ? ' \u00b7 Optimizers' : (eq.acCoupled ? ' \u00b7 AC BESS' : '')))
+      : eq.invFlowSub;
 
     const nodes = [
       { img: 'flow-panel.webp', cls: 'is-panel', t: P.array || 'Rooftop Solar', d: panelSpec },
       { img: 'flow-db.webp', cls: 'is-box', t: P.dcdb || 'DCDB', d: 'DC Protection' },
-      { img: 'flow-inverter.webp', cls: 'is-inv', t: P.inverter || 'Inverter', d: kW ? kW + ' kW' : '' },
+      { img: 'flow-inverter.webp', cls: 'is-inv', t: customInvLabel || eq.invFlowTitle, d: invSub },
       { img: 'flow-db.webp', cls: 'is-box', t: P.acdb || 'ACDB', d: 'AC Protection' },
       { img: 'flow-house.webp', cls: 'is-house', t: P.home || 'Your Property', d: 'Load / Use' },
       { img: 'flow-meter.webp', cls: 'is-meter', t: P.meter || 'Bi-Directional Meter', d: 'Net Metering' },
@@ -563,7 +877,11 @@
     busy = true;
     try {
       let f = null; try { f = root.Finance && root.Finance.compute ? root.Finance.compute(s) : null; } catch (e) { f = null; }
+      syncDynamicCopy(s, f);
       solution(s, f); techSpec(); refreshOverflow(); watch();
+      if (root.ProposalValueFooters && typeof root.ProposalValueFooters.sync === 'function') {
+        root.ProposalValueFooters.sync();
+      }
     } finally { busy = false; }
   }
   const previous = root.Render.renderAll;
@@ -611,6 +929,6 @@
      hides it with display:none, and on documents saved after the redesign it is not
      there at all, so the report printed an empty framed box under a caption that
      said "Conceptual grid-tied flow". */
-  root.ProposalV2 = { sync, fitPage, flowDiagram, cardsFromTable, cardMarkup };
+  root.ProposalV2 = { sync, fitPage, flowDiagram, cardsFromTable, cardMarkup, equipmentContext };
   if (root.Render.lastState) schedule();
 })(window);

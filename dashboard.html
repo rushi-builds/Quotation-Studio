@@ -17,7 +17,7 @@
         document.documentElement.dataset.theme = t === "dark" ? "dark" : "light";
       })();
     </script>
-      <link rel="stylesheet" href="assets/css/dashboard.css?v=team-polish1" />
+      <link rel="stylesheet" href="assets/css/dashboard.css?v=share-links1" />
       <link rel="stylesheet" href="assets/css/dashboard-pearl.css?v=workspace7-ai4" />
       <link rel="stylesheet" href="assets/css/quotation-library.css?v=library1" />
         <link rel="stylesheet" href="assets/css/quote-summary.css" />
@@ -600,14 +600,23 @@
                   <span>02</span>
                   <h2>Pick a channel & recipient</h2>
                 </div>
-                <div class="field">
-                  <label for="sendChannel">Channel</label
-                  ><select id="sendChannel">
-                    <option value="whatsapp_manual">WhatsApp</option>
-                    <option value="email_manual">Email</option>
-                    <option value="copy_link">Copy link</option>
-                    <option value="other">Other / offline</option>
-                  </select>
+                <div class="form-grid">
+                  <div class="field">
+                    <label for="sendChannel">Channel</label
+                    ><select id="sendChannel">
+                      <option value="whatsapp_manual">WhatsApp</option>
+                      <option value="email_manual">Email</option>
+                      <option value="copy_link">Copy link</option>
+                      <option value="other">Other / offline</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label for="sendLinkFormat">Proposal link format</label
+                    ><select id="sendLinkFormat">
+                      <option value="full">Full Proposal (Detailed)</option>
+                      <option value="power">Short Proposal (9-Page)</option>
+                    </select>
+                  </div>
                 </div>
                 <div class="form-grid">
                   <div class="field">
@@ -720,6 +729,13 @@
                   id="publishSelect"
                   aria-label="Quotation to publish"
                 ></select
+                ><select
+                  id="publishFormatSelect"
+                  aria-label="Proposal link format"
+                >
+                  <option value="full">Full Proposal (Detailed)</option>
+                  <option value="power">Short Proposal (9-Page)</option>
+                </select
                 ><button type="button" id="btnPublish" class="btn btn-primary">
                   Publish & create link
                 </button>
@@ -733,7 +749,10 @@
               <section class="card">
                 <div class="card-head" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
                   <h2>Customer links</h2>
-                  <button type="button" id="btnCreateExtraLink" class="btn btn-secondary btn-sm">+ New link</button>
+                  <div class="row-actions">
+                    <button type="button" id="btnCreateExtraLink" class="btn btn-secondary btn-sm">+ Full link</button>
+                    <button type="button" id="btnCreateShortLink" class="btn btn-secondary btn-sm">+ Short (9p) link</button>
+                  </div>
                 </div>
                 <div class="table-wrap">
                   <table class="data">
@@ -3184,7 +3203,7 @@
 
     <div id="toast" role="status"></div>
       <script defer src="assets/js/platform-api.js?v=https-guard1"></script>
-      <script defer src="assets/js/dashboard.js?v=team-polish1"></script>
+      <script defer src="assets/js/dashboard.js?v=share-links1"></script>
       <script defer src="assets/js/dashboard-home.js?v=clean-fast2"></script>
     <script defer src="assets/js/finance.js?v=finance-fixes1"></script>
     <script defer src="assets/js/equipment.js?v=workspace7-ai4"></script>
