@@ -90,6 +90,18 @@ const MSEDCL_TARIFF_PATHS = new Set([
   'assets/js/tariff-model.js'
 ]);
 
+/* Excel catalogue sync that works on Cloudflare's Workers Free plan
+   (2026-12-10). The Worker has 10 ms of CPU per request there and reading the
+   1.5 MB workbook needs several times that, so the owner/admin's browser reads
+   it instead. The reader is one new file that both the browser and the Worker
+   load, moved out of platform/cloudflare/src/catalogue.mjs without changing
+   what it extracts (qa/catalogue-browser-sync.test.mjs holds the two together).
+   Exact path only - no assets/js wildcard; every other file this touches is
+   already covered by ALLOWED_SCOPE_RE or the presentation allowances. */
+const CATALOGUE_READER_PATHS = new Set([
+  'assets/js/catalogue-reader.js'
+]);
+
 /* Owner-requested feedback loop (2026-11-03): one inbox that reads both the
    quotation ratings and the gallery notes, plus the two thank-you screens
    they land on. The list is exact paths only - a new backend module, a new
@@ -460,7 +472,7 @@ function deployConfigTouches(files) {
 function newAccessMigration(file,status){return file==='platform/migrations/011-workspace-access.sql'&&status==='A';}
 
 function scopeOffenders(files) {
-  return files.filter((f) => !ALLOWED_SCOPE_RE.test(f) && !WORKSPACE_PRESENTATION_PATHS.has(f) && !WORKSPACE_ACCESS_PATHS.has(f) && !OWNER_IMAGE_PATHS.has(f) && !REENCODED_IMAGE_PATHS.has(f) && !EQUIPMENT_PHOTO_PATHS.test(f) && !EQUIPMENT_CARD_PATHS.test(f) && !BRAND_LOGO_PATHS.test(f) && !PAGE56_PATHS.has(f) && !FROZEN_EDIT_ALLOWANCE.has(f) && !GALLERY_PAGE_PATHS.has(f) && !FEEDBACK_LOOP_PATHS.has(f) && !CALCULATOR_FILES.has(f) && !FIELD_APP_PATHS.has(f) && !MSEDCL_TARIFF_PATHS.has(f));
+  return files.filter((f) => !ALLOWED_SCOPE_RE.test(f) && !WORKSPACE_PRESENTATION_PATHS.has(f) && !WORKSPACE_ACCESS_PATHS.has(f) && !OWNER_IMAGE_PATHS.has(f) && !REENCODED_IMAGE_PATHS.has(f) && !EQUIPMENT_PHOTO_PATHS.test(f) && !EQUIPMENT_CARD_PATHS.test(f) && !BRAND_LOGO_PATHS.test(f) && !PAGE56_PATHS.has(f) && !FROZEN_EDIT_ALLOWANCE.has(f) && !GALLERY_PAGE_PATHS.has(f) && !FEEDBACK_LOOP_PATHS.has(f) && !CALCULATOR_FILES.has(f) && !FIELD_APP_PATHS.has(f) && !MSEDCL_TARIFF_PATHS.has(f) && !CATALOGUE_READER_PATHS.has(f));
 }
 
 /* The explicit golden baseline: HEAD's blob for every frozen file must
