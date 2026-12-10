@@ -104,48 +104,6 @@ jobs:
             echo "and API token to be right. See docs/cloudflare-deploy.md."
           } >> "$GITHUB_STEP_SUMMARY"
 
-  # TEMPORARY (verification, this branch only): read-only GETs of public
-  # endpoints after PR 158 went to main. Metadata only; no secrets, no rows.
-  post-merge-probe:
-    name: TEMP read-only production probe after merge
-    if: github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - name: What production serves now
-        run: |
-          cat > "$RUNNER_TEMP/probe.mjs" <<'JS'
-          import { readFileSync } from 'node:fs';
-          import { createHash } from 'node:crypto';
-          const repo = process.env.GITHUB_WORKSPACE;
-          const sha = (b) => createHash('sha256').update(b).digest('hex').slice(0, 12);
-          const esc = (t) => String(t).replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
-          const get = async (u) => { try { const r = await fetch(u, { redirect: 'manual', headers: { 'cache-control': 'no-cache' }, signal: AbortSignal.timeout(25000) }); const buf = Buffer.from(await r.arrayBuffer()); return { status: r.status, type: r.headers.get('content-type') || '', buf, text: buf.toString('utf8') }; } catch (e) { return { status: 0, type: '', buf: Buffer.alloc(0), text: String(e && e.message || e) }; } };
-          for (const o of ['https://cloud.ktmenergyexperts.co.in', 'https://quotation-studio-two.vercel.app']) {
-            const out = [];
-            const h = await get(o + '/api/health'); let hj = null; try { hj = JSON.parse(h.text); } catch {}
-            out.push('health: HTTP ' + h.status + (hj ? ' | release ' + JSON.stringify(hj.release && hj.release.label) + ' | warnings ' + JSON.stringify(hj.warnings || []) : ' | ' + h.text.slice(0, 80)));
-            const w = await get(o + '/api/catalogue/workbook');
-            out.push('GET /api/catalogue/workbook without sign-in: HTTP ' + w.status + ' ' + w.text.slice(0, 110).replace(/\s+/g, ' '));
-            for (const [file, tag] of [['assets/js/catalogue-reader.js', 'catalogue-reader1'], ['assets/js/excel-catalogue.js', 'excel-sync3'], ['assets/js/platform-api.js', 'catalogue-relay1'], ['assets/css/control-panel.css', 'catalogue-detail1']]) {
-              const local = readFileSync(repo + '/' + file); const r = await get(o + '/' + file + '?v=' + tag);
-              out.push(file + ': HTTP ' + r.status + ' ' + r.type + ' | ' + r.buf.length + ' bytes | same bytes as the merged commit: ' + (sha(r.buf) === sha(local)));
-            }
-            const q = await get(o + '/quotation.html'); const local = readFileSync(repo + '/quotation.html');
-            out.push('quotation.html: HTTP ' + q.status + ' | same bytes as the merged commit: ' + (sha(q.buf) === sha(local)) + ' | loads excel-sync3: ' + q.text.includes('excel-catalogue.js?v=excel-sync3') + ' | has the reason line: ' + q.text.includes('id="catalogueSyncDetail"'));
-            const c = await get(o + '/api/catalogue'); let cj = null; try { cj = JSON.parse(c.text); } catch {}
-            out.push('saved catalogue: HTTP ' + c.status + (cj && cj.catalogue ? ' | syncedAt ' + cj.catalogue.syncedAt + ' | counts ' + JSON.stringify(cj.catalogue.counts) + ' | optimizers returned ' + (cj.catalogue.optimizers || []).length : ''));
-            out.push('at ' + new Date().toISOString());
-            console.log(out.join('\n'));
-            console.log('::notice title=AFTER MERGE ' + new URL(o).host + '::' + esc(out.join('\n')));
-          }
-          JS
-          node "$RUNNER_TEMP/probe.mjs"
-
   live-freshness:
     name: Production serves this commit (cloud.ktmenergyexperts.co.in)
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
