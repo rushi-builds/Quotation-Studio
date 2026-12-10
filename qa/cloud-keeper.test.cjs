@@ -35,6 +35,7 @@ const { chromium } = require('playwright');
 const ROOT = path.resolve(__dirname, '..');
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 let pass = 0, fail = 0;
+let diagnosis = '';
 const check = (name, condition, detail) => {
   if (condition) { pass += 1; console.log('  ok   ' + name); }
   else { fail += 1; console.error('  FAIL ' + name + (detail === undefined ? '' : ' -> ' + JSON.stringify(detail).slice(0, 500))); }
@@ -220,8 +221,14 @@ function freePort() {
     q = await quotation('Slow Two');
     await q.page.evaluate(() => {          /* a slow connection: every save takes 2.2 s longer to leave */
       const send = window.fetch;
-      window.fetch = (url, options) => (options && options.method === 'PUT' && /\/api\/proposals\//.test(String(url))
-        ? new Promise((resolve) => setTimeout(resolve, 2200)).then(() => send(url, options)) : send(url, options));
+      window.__qaPuts = [];
+      window.fetch = (url, options) => {
+        if (!(options && options.method === 'PUT' && /\/api\/proposals\//.test(String(url)))) return send(url, options);
+        const entry = { at: Math.round(performance.now()), end: '' };
+        window.__qaPuts.push(entry);
+        return new Promise((resolve) => setTimeout(resolve, 2200)).then(() => send(url, options)).then(
+          (res) => { entry.end = String(res.status); return res; }, (err) => { entry.end = 'x' + String(err && err.message).slice(0, 12); throw err; });
+      };
     });
     q.writes.length = 0;
     await eightYears(q.page);
@@ -230,7 +237,18 @@ function freePort() {
     check('while a save is travelling the label reads "Saving to cloud"', travelling && s.cloud === 'pending', s);
     await reword(q.page, 'Extendable to 10 Years', 'Extendable to 12 Years');
     const both = await until(() => cloud(q.id).wording.includes('8-Year Standard Warranty') && cloud(q.id).wording.includes('Extendable to 12 Years'), 30000);
-    await phaseIs(q.page, 'saved');
+    await phaseIs(q.page, 'saved', both ? 30000 : 1000);
+    if (!both) {
+      /* Say what the Studio was doing, in one short line a CI annotation can carry. */
+      diagnosis = await q.page.evaluate(() => {
+        const k = window.CloudKeeper.state();
+        return 'DIAG ph=' + k.phase + ' d=' + String(k.detail).slice(0, 18) + ' f=' + k.failures + ' in=' + (k.signedIn ? 1 : 0) + ' w=' + (k.canWrite ? 1 : 0) +
+          ' owed=' + (k.owed ? 1 : 0) + ' un=' + (window.CloudBridge.hasUnsavedChanges() ? 1 : 0) + ' lab=' + document.getElementById('saveIndicator').textContent.slice(0, 16) +
+          ' chip=' + document.getElementById('cloudChip').textContent.slice(0, 14) + ' st=' + document.getElementById('statusMsg').textContent.slice(0, 22) +
+          ' puts=' + (window.__qaPuts || []).map((x) => x.at + ':' + x.end).join(',') + ' now=' + Math.round(performance.now()) +
+          ' vis=' + document.visibilityState + ' tok=' + (localStorage.getItem('qs.sessionToken') ? 1 : 0);
+      }).catch((e) => 'DIAG failed ' + e.message.slice(0, 60));
+    }
     check('a second change made during the first save reaches the cloud as well', both && SAVED.test((await shown(q.page)).label), cloud(q.id));
     const sent = q.writes.filter((w) => w.method === 'PUT').length;
     await q.page.waitForTimeout(2500);
@@ -349,6 +367,17 @@ function freePort() {
     check('and the status the cloud had moved to is kept', cloud(q.id).status === 'viewed', cloud(q.id));
     await q.context.close();
 
+    q = await quotation('Reload Nine-B');
+    await q.page.evaluate(async () => {
+      window.__qsLoadActive();                      /* the Studio loads the quotation again (it does after numbering a new one) ... */
+      await Promise.resolve(); await Promise.resolve();
+      const item = DocumentStudio.scan(pageWarranty, 'pageWarranty').texts.find((t) => t.label === '5-Year Standard Warranty');
+      DocumentStudio.setText('pageWarranty', item.key, '8-Year Standard Warranty');   /* ... and the next keystroke is handled before any timer */
+    });
+    check('a change made the instant a quotation has been loaded is not mistaken for its loaded state',
+      await until(() => cloud(q.id).wording.includes('8-Year Standard Warranty')), { cloud: cloud(q.id), s: await shown(q.page) });
+    await q.context.close();
+
     q = await quotation('Switch Ten');
     const other = await q.page.evaluate(() => Proposals.list().find((p) => p.id !== Proposals.activeId()).id);
     await eightYears(q.page);
@@ -458,5 +487,6 @@ function freePort() {
     fs.rmSync(dataDir, { recursive: true, force: true });
   }
   console.log('\n' + pass + ' passed, ' + fail + ' failed');
+  if (diagnosis) console.error(diagnosis);
   process.exitCode = fail ? 1 : 0;
 })();

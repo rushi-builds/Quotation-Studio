@@ -539,11 +539,15 @@
   }
 
   /* ---------- hooks the Studio calls ---------- */
+  /* Note the state a quotation was loaded in, so that only a change made from
+     then on is sent. It is taken while the Studio is still loading it - in the
+     same uninterrupted run of script, where no keystroke can come between -
+     and never later: a mark taken a moment afterwards could already contain
+     the user's first change and would then call that change "saved". */
   function captureMark() {
     if (!markFor) return;
     const localId = markFor;
-    markFor = '';
-    if (localId !== activeId()) return;
+    if (localId !== activeId()) { markFor = ''; return; }
     try {
       const rec = recordOf(localId);
       if (rec && rec.d === 1) cleanSig.delete(localId);     /* a change from an earlier visit is still owed */
@@ -568,8 +572,13 @@
         bootOpen = false;
       }
       if (conflict && conflict.localId !== localId) conflict = null;
+      /* Now, and once more when the script that is loading the quotation has
+         finished (it may still settle a few values); a save made within that
+         same run - the one at the end of start-up - takes it too. */
       markFor = localId;
-      setTimeout(() => { captureMark(); kick(); }, 0);
+      captureMark();
+      Promise.resolve().then(() => { captureMark(); markFor = ''; });
+      setTimeout(kick, 0);
     } catch (_) {}
   }
   /* A local save just ran. */
