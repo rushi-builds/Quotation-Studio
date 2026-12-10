@@ -104,6 +104,90 @@ jobs:
             echo "and API token to be right. See docs/cloudflare-deploy.md."
           } >> "$GITHUB_STEP_SUMMARY"
 
+  # TEMPORARY (verification, this branch only — removed before the PR is opened).
+  # Runs the workbook the catalogue sync reads through the reader as it is on
+  # main and as it is on this branch. Reports counts / equality / timings only:
+  # no cell values, no secrets, nothing touches production.
+  real-workbook-parity:
+    name: TEMP real workbook - moved reader vs main
+    if: github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Paths on the runner
+        run: |
+          echo "WORKBOOK=$RUNNER_TEMP/wb.xlsm" >> "$GITHUB_ENV"
+          echo "OLD_PARSER=$RUNNER_TEMP/old-catalogue.mjs" >> "$GITHUB_ENV"
+          echo "PAYLOAD=$RUNNER_TEMP/payload.json" >> "$GITHUB_ENV"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Fetch the workbook
+        run: |
+          ID=1BaCB5Lwslopl1P4sHahtkw-8Fltk3pyc
+          curl -sSL --max-time 90 -o "$WORKBOOK" "https://drive.google.com/uc?export=download&id=$ID" || true
+          if [ "$(head -c 2 "$WORKBOOK" 2>/dev/null)" != "PK" ]; then
+            curl -sSL --max-time 90 -o "$WORKBOOK" "https://drive.usercontent.google.com/download?id=$ID&export=download&confirm=t" || true
+          fi
+          if [ "$(head -c 2 "$WORKBOOK" 2>/dev/null)" != "PK" ]; then
+            echo "::notice title=REAL WORKBOOK::not downloadable without sign-in (link sharing is restricted) - nothing compared"
+            rm -f "$WORKBOOK"
+          fi
+      - name: Reader on main vs reader on this branch
+        run: |
+          if [ ! -f "$WORKBOOK" ]; then exit 0; fi
+          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          git show origin/main:platform/cloudflare/src/catalogue.mjs > "$OLD_PARSER"
+          cat > "$RUNNER_TEMP/check.mjs" <<'JS'
+          import { readFileSync, writeFileSync } from 'node:fs';
+          import { createRequire } from 'node:module';
+          import { createHash } from 'node:crypto';
+          const repo = process.env.GITHUB_WORKSPACE, mode = process.argv[2];
+          const esc = (t) => String(t).replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
+          const note = (title, lines) => { console.log(lines.join('\n')); console.log('::notice title=' + title + '::' + esc(lines.join('\n'))); };
+          const bytes = readFileSync(process.env.WORKBOOK);
+          const { extractCatalogue, storeCatalogue } = await import(repo + '/platform/cloudflare/src/catalogue.mjs');
+          const reader = createRequire(import.meta.url)(repo + '/assets/js/catalogue-reader.js');
+          const noopDb = () => ({ prepare(sql) { const mk = (p = []) => ({ sql, p, bind: (...v) => mk(v) }); return mk(); }, async batch(items) { JSON.stringify(items.map((i) => ({ sql: i.sql, params: i.p }))); } });
+          const med = (a) => { const s = a.slice(3).sort((x, y) => x - y); return s[s.length >> 1].toFixed(1); };
+          if (mode === 'parity') {
+            const { extractCatalogue: oldExtract } = await import(process.env.OLD_PARSER);
+            const md5 = createHash('md5').update(bytes).digest('hex');
+            const o = await oldExtract(bytes, 'Software Engine.xlsm');
+            const n = await extractCatalogue(bytes, 'Software Engine.xlsm');
+            const t0 = performance.now(); const b = await reader.extractCatalogue(new Uint8Array(bytes), 'Software Engine.xlsm'); const tb = performance.now() - t0;
+            const wire = JSON.stringify({ v: reader.PAYLOAD_VERSION, fileId: 'f', revision: 'r', sha: b.sha, modules: b.modules, inverters: b.inverters, cables: b.cables, optimizers: b.optimizers });
+            writeFileSync(process.env.PAYLOAD, wire);
+            let valid = 'accepted'; try { reader.validateCatalogue(JSON.parse(wire)); } catch (e) { valid = 'REJECTED: ' + e.message; }
+            note('REAL WORKBOOK parity', [
+              'workbook: ' + bytes.length + ' bytes, md5 ' + md5 + ' (reader md5 equal: ' + (reader.md5Hex(bytes) === md5) + ')',
+              'rows main: ' + [o.modules.length, o.inverters.length, o.cables.length, o.optimizers.length].join('/'),
+              'reader on main == this branch, server path (node:zlib): ' + (JSON.stringify(n) === JSON.stringify(o)),
+              'reader on main == this branch, browser path (DecompressionStream + WebCrypto): ' + (JSON.stringify(b) === JSON.stringify(o)) + ' (' + tb.toFixed(0) + ' ms)',
+              'sha256 equal to node: ' + (b.sha === createHash('sha256').update(bytes).digest('hex')),
+              'import payload: ' + (wire.length / 1024).toFixed(0) + ' KB; validateCatalogue: ' + valid,
+              'at ' + new Date().toISOString()
+            ]);
+          } else if (mode === 'cpu-import') {
+            const wire = readFileSync(process.env.PAYLOAD, 'utf8'); const runs = [];
+            for (let i = 0; i < 14; i++) { const t0 = performance.now(); const c = reader.validateCatalogue(JSON.parse(wire)); await storeCatalogue(noopDb(), { ...c, fileName: 'x' }, { fileId: 'f', revision: 'r', syncedAt: 'now' }); JSON.stringify({ ok: true }); runs.push(performance.now() - t0); }
+            note('REAL WORKBOOK cpu - NEW import request', ['JS work of POST /api/catalogue/import (parse + check + build D1 batch): cold ' + runs[0].toFixed(1) + ' ms, warm median ' + med(runs) + ' ms']);
+          } else {
+            const runs = [];
+            for (let i = 0; i < 14; i++) { const t0 = performance.now(); createHash('md5').update(bytes).digest('hex'); const c = await extractCatalogue(bytes, 'x.xlsm'); await storeCatalogue(noopDb(), c, { fileId: 'f', revision: 'r', syncedAt: 'now' }); JSON.stringify({ ok: true, catalogue: c }); runs.push(performance.now() - t0); }
+            note('REAL WORKBOOK cpu - one-request sync (today)', ['JS work of POST /api/catalogue/sync (md5 + sha256 + unzip + scan + D1 batch + reply): cold ' + runs[0].toFixed(1) + ' ms, warm median ' + med(runs) + ' ms', 'Workers Free allows 10 ms of CPU per request.']);
+          }
+          JS
+          node "$RUNNER_TEMP/check.mjs" parity
+          node "$RUNNER_TEMP/check.mjs" cpu-import
+          node "$RUNNER_TEMP/check.mjs" cpu-legacy
+      - name: Remove the workbook
+        if: always()
+        run: rm -f "$WORKBOOK" "$PAYLOAD"
+
   live-freshness:
     name: Production serves this commit (cloud.ktmenergyexperts.co.in)
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
