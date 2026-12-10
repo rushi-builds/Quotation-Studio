@@ -360,6 +360,37 @@ This environment **cannot** run `wrangler login` against your personal account.
 You run steps 0–5 on your laptop (or any machine where you can log into Cloudflare).  
 After deploy, paste the `workers.dev` URL in chat if you want help testing.
 
+## Excel catalogue sync and the Workers Free CPU limit
+
+The Workers Free plan gives each request **10 ms of CPU**. Reading the catalogue
+workbook inside the Worker (download, MD5, SHA-256, unzip, scan about 7 MB of
+XML) needs about 13 ms when that code is already warm and 30-100 ms when it is
+not, so `POST /api/catalogue/sync` is stopped by Cloudflare (error `1102`,
+`Exceeded CPU Time Limits` under **Metrics > Errors**) and the Studio showed
+"Retry sync".
+
+The Studio therefore reads the workbook **in the owner/admin's browser**:
+
+| Step | Request | Worker CPU |
+| --- | --- | --- |
+| 1 | `GET /api/catalogue/workbook` - relays the exact Drive file as a stream; the file is never buffered, hashed or unpacked in the Worker | about 1.5 ms (3-5 ms when it first has to sign a Drive token, as the status check already does) |
+| 2 | the browser checks the MD5 Drive announced and reads the workbook with `assets/js/catalogue-reader.js` | none |
+| 3 | `POST /api/catalogue/import` - checks the rows and saves them in one D1 batch, only if Drive still serves that revision | about 4 ms cold |
+
+These figures are the JavaScript work measured in V8 outside Cloudflare (D1 and
+Drive waits are not CPU); Cloudflare's own number is the **CPU Time** column in
+the Worker's logs.
+
+- `assets/js/catalogue-reader.js` is the **only** workbook reader. The Worker
+  imports the same file for the one-request sync, which stays available for
+  hosts without the limit (local server, Workers Paid) and as the fallback when
+  a browser is too old (`DecompressionStream`) or the back end predates step 1.
+- Both new routes use the same owner / elevated-admin gate as the old sync.
+- Keep step 3 light. Anything that reads a workbook belongs in the browser, not
+  in `importCatalogueRows`; `qa/catalogue-browser-sync.test.mjs` fails if it
+  starts to.
+- A failed sync states its reason on the card and in the JSON reply (`detail`).
+
 ## Gallery photos live in D1 (no R2, no card)
 
 Site-photo uploads are auto-compressed in the browser (max ~1400px, under ~900 KB)
