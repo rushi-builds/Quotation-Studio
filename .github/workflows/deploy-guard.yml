@@ -119,27 +119,31 @@ jobs:
       - name: Ask production what it knows (public endpoints only)
         run: |
           cat > probe.mjs <<'JS'
+          // Results are emitted as ::notice annotations (readable through the checks API).
           const origins = ['https://cloud.ktmenergyexperts.co.in', 'https://qs-studio-rushi.ktmenergyexperts.workers.dev', 'https://quotation-studio-rushi-builds.vercel.app'];
           const get = async (u) => { const t0 = Date.now(); try { const r = await fetch(u, { redirect: 'manual', headers: { 'cache-control': 'no-cache' }, signal: AbortSignal.timeout(25000) }); const text = await r.text(); let j = null; try { j = JSON.parse(text); } catch {} return { status: r.status, ms: Date.now() - t0, j, text, loc: r.headers.get('location') || '' }; } catch (e) { return { status: 0, ms: Date.now() - t0, j: null, text: String(e && e.message || e), loc: '' }; } };
           const flat = (o) => Object.fromEntries(Object.entries(o || {}).filter(([, v]) => ['boolean', 'number'].includes(typeof v) || v === null));
+          const esc = (t) => String(t).replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
           for (const o of origins) {
-            console.log('\n================ ' + o);
+            const out = [];
             const h = await get(o + '/api/health?driveProbe=1');
-            console.log('health            : HTTP ' + h.status + ' in ' + h.ms + ' ms' + (h.loc ? ' → ' + h.loc : ''));
+            out.push('health: HTTP ' + h.status + ' in ' + h.ms + ' ms' + (h.loc ? ' -> ' + h.loc : ''));
             if (h.j) {
-              console.log('  codeVersion     : ' + h.j.codeVersion + ' | release: ' + JSON.stringify(h.j.release));
-              console.log('  bindings        : ' + JSON.stringify(h.j.bindings));
-              console.log('  warnings        : ' + JSON.stringify(h.j.warnings));
-              console.log('  driveProbe      : ' + JSON.stringify(flat(h.j.proposalsDriveProbe)));
-            } else console.log('  body            : ' + h.text.slice(0, 200).replace(/\s+/g, ' '));
+              out.push('codeVersion: ' + h.j.codeVersion + ' | release: ' + JSON.stringify(h.j.release));
+              out.push('bindings: ' + JSON.stringify(h.j.bindings));
+              out.push('warnings: ' + JSON.stringify(h.j.warnings));
+              out.push('driveProbe: ' + JSON.stringify(flat(h.j.proposalsDriveProbe)));
+            } else out.push('body: ' + h.text.slice(0, 200).replace(/\s+/g, ' '));
             const c = await get(o + '/api/catalogue');
-            console.log('GET /api/catalogue: HTTP ' + c.status + ' in ' + c.ms + ' ms, ' + c.text.length + ' bytes');
-            if (c.j && c.j.catalogue) { const k = c.j.catalogue; console.log('  syncedAt        : ' + k.syncedAt + '\n  source          : ' + k.source + '\n  sha             : ' + String(k.sha).slice(0, 12) + '…\n  counts (meta)   : ' + JSON.stringify(k.counts) + '\n  rows returned   : ' + ['modules', 'inverters', 'cables', 'optimizers'].map((n) => n + '=' + (Array.isArray(k[n]) ? k[n].length : '?')).join(' ')); }
-            else console.log('  body            : ' + c.text.slice(0, 220).replace(/\s+/g, ' '));
+            out.push('GET /api/catalogue: HTTP ' + c.status + ' in ' + c.ms + ' ms, ' + c.text.length + ' bytes');
+            if (c.j && c.j.catalogue) { const k = c.j.catalogue; out.push('syncedAt: ' + k.syncedAt, 'source: ' + k.source, 'sha: ' + String(k.sha).slice(0, 12), 'counts(meta): ' + JSON.stringify(k.counts), 'rows returned: ' + ['modules', 'inverters', 'cables', 'optimizers'].map((n) => n + '=' + (Array.isArray(k[n]) ? k[n].length : '?')).join(' ')); }
+            else out.push('body: ' + c.text.slice(0, 220).replace(/\s+/g, ' '));
             const s = await get(o + '/api/catalogue/status');
-            console.log('status (anon)     : HTTP ' + s.status + ' ' + s.text.slice(0, 120).replace(/\s+/g, ' '));
+            out.push('status (anon): HTTP ' + s.status + ' ' + s.text.slice(0, 120).replace(/\s+/g, ' '));
+            out.push('at ' + new Date().toISOString());
+            console.log(out.join('\n'));
+            console.log('::notice title=PROBE ' + new URL(o).host + '::' + esc(out.join('\n')));
           }
-          console.log('\nprobe finished ' + new Date().toISOString());
           JS
           node probe.mjs
 
