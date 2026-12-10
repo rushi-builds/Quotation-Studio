@@ -145,7 +145,7 @@
    narrower, they paint shorter than the other five and the row is no longer level. */
 .pv2 .pv2-node.is-panel{width:100px;}
 .pv2 .pv2-node.is-box{width:64px;}
-.pv2 .pv2-node.is-inv{width:64px;}
+.pv2 .pv2-node.is-inv{width:74px;}
 .pv2 .pv2-node.is-house{width:90px;}
 .pv2 .pv2-node.is-meter{width:82px;}
 .pv2 .pv2-node.is-grid{width:68px;}

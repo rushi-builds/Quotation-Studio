@@ -1021,3 +1021,35 @@ body.portal-mode .portal-privacy{
   .feedback-reply-buttons{flex-direction:column;}
 }
 
+/* Dedicated Full vs Short customer portal link lock */
+body.portal-mode .pdf-format-label.is-format-locked{
+  position:absolute;
+  width:1px;
+  height:1px;
+  padding:0;
+  margin:-1px;
+  overflow:hidden;
+  clip:rect(0,0,0,0);
+  white-space:nowrap;
+  border:0;
+  pointer-events:none;
+}
+body.portal-mode .sb-view-toggle[hidden],
+body.portal-mode .portal-format-pill[hidden]{
+  display:none !important;
+}
+body.portal-mode .portal-format-pill{
+  display:inline-flex;
+  align-items:center;
+  gap:6px;
+  padding:5px 12px;
+  border-radius:999px;
+  background:rgba(255,255,255,.11);
+  border:1px solid rgba(255,255,255,.22);
+  color:#f8fafc;
+  font:600 11px/1.2 'Inter',sans-serif;
+  letter-spacing:.2px;
+  white-space:nowrap;
+}
+
+

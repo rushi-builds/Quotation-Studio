@@ -290,7 +290,9 @@
     }
     if (snapshot.content && window.CONTENT) {
       try {
-        const incoming = snapshot.content;
+        const incoming = typeof window.upgradeProposalContent === 'function'
+          ? window.upgradeProposalContent(snapshot.content)
+          : snapshot.content;
         Object.keys(incoming).forEach((k) => {
           const inc = incoming[k];
           const base = window.CONTENT[k];
@@ -620,9 +622,45 @@
     }
 
     try {
+      const access = (data && data.access) || {};
+      const urlFmtRaw = String(param('format') || param('view') || '').trim().toLowerCase();
+      const urlFmt = (urlFmtRaw === 'power' || urlFmtRaw === 'short') ? 'power'
+        : ((urlFmtRaw === 'full' || urlFmtRaw === 'detailed') ? 'full' : '');
+      const slugFmt = /-short-[0-9a-f]{24,}$/i.test(token) ? 'power'
+        : (/-full-[0-9a-f]{24,}$/i.test(token) ? 'full' : '');
+      const accessFmt = (access.proposalFormat === 'power' || access.proposalFormat === 'full')
+        ? access.proposalFormat : '';
+      const initialFormat = accessFmt || urlFmt || slugFmt || 'full';
+      const isFormatLocked = !!(access.formatLocked || accessFmt || slugFmt);
+
       await injectPages();
       const state = applySnapshot(data.snapshot || {});
-      await wireCustomerActions(data.snapshot || {}, token, data.access?.feedbackAvailable);
+      await wireCustomerActions(data.snapshot || {}, token, access.feedbackAvailable);
+
+      const fmtSelect = $('pdfFormat');
+      if (fmtSelect && [...fmtSelect.options].some((o) => o.value === initialFormat)) {
+        fmtSelect.value = initialFormat;
+      }
+      if (isFormatLocked) {
+        document.body.classList.add('portal-format-locked');
+        const fmtLabelWrap = fmtSelect && fmtSelect.closest('.pdf-format-label');
+        if (fmtLabelWrap) fmtLabelWrap.classList.add('is-format-locked');
+        const viewToggle = document.querySelector('.sb-view-toggle');
+        if (viewToggle) {
+          viewToggle.hidden = true;
+          let pill = document.getElementById('portalLockedFormatBadge');
+          if (!pill && viewToggle.parentNode) {
+            pill = document.createElement('span');
+            pill.id = 'portalLockedFormatBadge';
+            pill.className = 'portal-format-pill';
+            viewToggle.parentNode.appendChild(pill);
+          }
+          if (pill) {
+            pill.textContent = initialFormat === 'power' ? 'Short Proposal · 9 Pages' : 'Detailed Proposal';
+          }
+        }
+      }
+
       showMain();
       fitPages();
       /* applySnapshot ran while #portalMain was hidden (client box 0x0). Re-run
@@ -630,18 +668,22 @@
       if (window.Render && window.Render.renderAll) window.Render.renderAll(state);
       else if (window.ProposalV2 && typeof window.ProposalV2.sync === 'function') window.ProposalV2.sync();
       updateKpiStrip(state);
-      refreshPageNavigator();
+      if (initialFormat !== 'full') {
+        syncProposalFormatView(initialFormat);
+      } else {
+        refreshPageNavigator();
+      }
       window.addEventListener('resize', fitPages);
       window.addEventListener('scroll', updateScrollTracker, { passive: true });
       document.addEventListener('qs:rendered', () => {
         updateKpiStrip(window.Render && window.Render.lastState);
-        const curFmt = $('pdfFormat')?.value || 'full';
+        const curFmt = $('pdfFormat')?.value || initialFormat || 'full';
         if (curFmt !== 'full') syncProposalFormatView(curFmt);
         else refreshPageNavigator();
       });
       if (document.fonts && document.fonts.ready) {
         document.fonts.ready.then(() => {
-          const curFmt = $('pdfFormat')?.value || 'full';
+          const curFmt = $('pdfFormat')?.value || initialFormat || 'full';
           clearPortalFormatOverrides();
           if (window.Render && window.Render.renderAll) window.Render.renderAll(window.Render.lastState || state);
           syncProposalFormatView(curFmt);
