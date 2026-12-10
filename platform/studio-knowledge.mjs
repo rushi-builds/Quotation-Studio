@@ -12388,8 +12388,8 @@ export default {
       "para": "This proposal is an initial estimate based on the inputs shown. Roof measurements, shading, structural suitability and electricity data still need engineering verification. Detailed design and yield assessment follow the site review; supplied report links are listed under Technical Specification.",
       "specs": [
         {
-          "title": "Inverter",
-          "desc": "High-efficiency hybrid/string inverter with real-time Wi-Fi monitoring"
+          "title": "String Inverter",
+          "desc": "High-efficiency string inverter with real-time Wi-Fi monitoring"
         },
         {
           "title": "Module Mounting Structure",
@@ -12419,7 +12419,7 @@ export default {
         {
           "icon": "bolt",
           "img": "inc-inverter.png",
-          "title": "Smart Inverter",
+          "title": "String Inverter",
           "mode": "inverter"
         },
         {
@@ -12844,7 +12844,7 @@ export default {
         },
         {
           "icon": "bolt",
-          "title": "Hybrid/String Inverter",
+          "title": "String Inverter",
           "b1": "5-Year Standard Warranty",
           "b2": "Extendable to 10 Years"
         },

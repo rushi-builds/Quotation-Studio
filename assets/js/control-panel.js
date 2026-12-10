@@ -42,6 +42,84 @@
     const manager = form.querySelector('.prop-manager');
     form.prepend(manager);
     const footer = panel.querySelector('.form-actions');
+    const primaryActions = element('div', 'studio-primary-actions');
+    const shareMenu = element('details', 'studio-share');
+    shareMenu.id = 'studioShareMenu';
+    const shareSummary = element('summary', 'studio-share-btn');
+    shareSummary.id = 'studioShareBtn';
+    shareSummary.innerHTML =
+      '<svg class="studio-share-ico" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.5 10.5a3.5 3.5 0 0 0 5 0l2-2a3.5 3.5 0 0 0-5-5l-1.1 1.1"/><path d="M10.5 7.5a3.5 3.5 0 0 0-5 0l-2 2a3.5 3.5 0 0 0 5 5l1.1-1.1"/></svg>' +
+      '<span class="studio-share-lbl">Share link</span>' +
+      '<span class="studio-share-dot" id="studioShareDot" hidden aria-hidden="true"></span>';
+    const sharePopover = element('div', 'studio-share-popover');
+    sharePopover.id = 'studioSharePopover';
+    sharePopover.setAttribute('role', 'region');
+    sharePopover.setAttribute('aria-label', 'Share quotation links');
+    sharePopover.innerHTML =
+      '<div class="studio-share-head">' +
+        '<div class="studio-share-title-wrap">' +
+          '<strong>Share Quotation Links</strong>' +
+          '<span class="studio-share-sync-pill" id="studioShareSyncPill">Draft</span>' +
+        '</div>' +
+        '<button type="button" class="studio-share-close" id="studioShareClose" aria-label="Close share menu" title="Close">×</button>' +
+      '</div>' +
+      '<div class="studio-share-stale" id="studioShareStaleBar" hidden>' +
+        '<span id="studioShareStaleText">Edited since last published link.</span>' +
+        '<button type="button" class="studio-share-update-btn" id="studioSharePublishLatest">Publish latest ↻</button>' +
+      '</div>' +
+      '<div class="studio-share-auth" id="studioShareAuthBar" hidden>' +
+        '<p id="studioShareAuthMsg">Sign in on the Dashboard to generate live cloud-tracked customer links.</p>' +
+        '<a class="studio-share-dash-cta" href="dashboard.html">Sign in on Dashboard ↗</a>' +
+      '</div>' +
+      '<div class="studio-share-cards" id="studioShareCards">' +
+        '<div class="studio-share-card" data-share-card="full">' +
+          '<div class="studio-share-card-top">' +
+            '<span class="studio-share-badge is-full">Full Proposal</span>' +
+            '<span class="studio-share-pages" id="studioShareFullPages">Detailed · All pages</span>' +
+            '<span class="studio-share-opens" id="studioShareFullOpens" hidden></span>' +
+          '</div>' +
+          '<div class="studio-share-ready" id="studioShareFullReady" hidden>' +
+            '<input type="text" readonly class="studio-share-url" id="studioShareFullInput" aria-label="Full proposal customer link">' +
+            '<div class="studio-share-actions">' +
+              '<button type="button" class="studio-share-act is-primary" data-share-act="copy" data-format="full">Copy Link</button>' +
+              '<button type="button" class="studio-share-act is-wa" data-share-act="whatsapp" data-format="full">WhatsApp</button>' +
+              '<a class="studio-share-act" id="studioShareFullOpen" href="#" target="_blank" rel="noopener">Open ↗</a>' +
+            '</div>' +
+          '</div>' +
+          '<div class="studio-share-empty" id="studioShareFullEmpty">' +
+            '<button type="button" class="studio-share-gen" data-share-act="generate" data-format="full">Generate &amp; Copy Full Link</button>' +
+          '</div>' +
+        '</div>' +
+        '<div class="studio-share-card" data-share-card="power">' +
+          '<div class="studio-share-card-top">' +
+            '<span class="studio-share-badge is-short">Short Proposal</span>' +
+            '<span class="studio-share-pages">Power Report · 9 pages</span>' +
+            '<span class="studio-share-opens" id="studioShareShortOpens" hidden></span>' +
+          '</div>' +
+          '<div class="studio-share-ready" id="studioShareShortReady" hidden>' +
+            '<input type="text" readonly class="studio-share-url" id="studioShareShortInput" aria-label="Short 9-page proposal customer link">' +
+            '<div class="studio-share-actions">' +
+              '<button type="button" class="studio-share-act is-primary" data-share-act="copy" data-format="power">Copy Link</button>' +
+              '<button type="button" class="studio-share-act is-wa" data-share-act="whatsapp" data-format="power">WhatsApp</button>' +
+              '<a class="studio-share-act" id="studioShareShortOpen" href="#" target="_blank" rel="noopener">Open ↗</a>' +
+            '</div>' +
+          '</div>' +
+          '<div class="studio-share-empty" id="studioShareShortEmpty">' +
+            '<button type="button" class="studio-share-gen is-short" data-share-act="generate" data-format="power">Generate &amp; Copy Short Link (9p)</button>' +
+          '</div>' +
+        '</div>' +
+      '</div>' +
+      '<p class="studio-share-feedback" id="studioShareFeedback" role="status" aria-live="polite" hidden></p>' +
+      '<div class="studio-share-foot">' +
+        '<a class="studio-share-dash-link" id="studioShareDashLink" href="dashboard.html?panel=publish">Manage versions, expiry &amp; analytics in Dashboard ↗</a>' +
+      '</div>';
+    shareMenu.append(shareSummary, sharePopover);
+    const downloadBtn = $('downloadBtn');
+    const pdfFormatSel = $('pdfFormat');
+    if (pdfFormatSel && downloadBtn) {
+      pdfFormatSel.after(primaryActions);
+      primaryActions.append(downloadBtn, shareMenu);
+    }
     const tools = element('details', 'studio-tools'); tools.append(element('summary', '', 'Save, backup & reset'));
     tools.append(footer.querySelector('.form-links'));
     const secondary = element('div', 'studio-secondary');
@@ -55,6 +133,35 @@
       label.addEventListener('keydown', event => {
         if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); $(label.htmlFor).click(); }
       });
+    });
+
+    // Dismiss footer popovers (.studio-tools & .studio-share) on outside click, Escape, or mutual toggle.
+    shareMenu.addEventListener('toggle', () => {
+      if (shareMenu.open) tools.open = false;
+    });
+    tools.addEventListener('toggle', () => {
+      if (tools.open) shareMenu.open = false;
+    });
+    ['saveNowBtn', 'exportBtn', 'resetBtn'].forEach(btnId => {
+      $(btnId)?.addEventListener('click', () => { tools.open = false; });
+    });
+    $('importFile')?.addEventListener('change', () => { tools.open = false; });
+    document.addEventListener('pointerdown', event => {
+      const target = event.target;
+      if (tools.open && (!target || !tools.contains(target))) tools.open = false;
+      if (shareMenu.open && (!target || !shareMenu.contains(target))) shareMenu.open = false;
+    }, true);
+    document.addEventListener('keydown', event => {
+      if (event.key !== 'Escape') return;
+      if (tools.open) {
+        event.stopPropagation();
+        tools.open = false;
+        tools.querySelector('summary')?.focus({ preventScroll: true });
+      } else if (shareMenu.open) {
+        event.stopPropagation();
+        shareMenu.open = false;
+        shareSummary.focus({ preventScroll: true });
+      }
     });
 
     // Separate payment / loan fields from financial assumptions without changing IDs.
@@ -705,7 +812,8 @@
         galleryUrl: 'QR code qrcode link', tariff: 'electricity unit rate blended tariff saved',
         syncCatalogueBtn: 'equipment library Excel workbook catalogue sync refresh',
         openCatalogueExcel: 'equipment library add update module inverter cable Excel workbook',
-        catalogueStatusLink: 'equipment library Excel workbook catalogue status sync'
+        catalogueStatusLink: 'equipment library Excel workbook catalogue status sync',
+        studioShareBtn: 'share link customer portal whatsapp copy url full short 9 page'
       };
       const aliases = (fieldAliases[input.id] || '') + (input.closest('[data-section="systemEnabled"]') ? ' additional systems additionals additions add-ons addons battery storage' : '');
       const keywords = [aliases, input.id, input.id.replace(/([a-z])([A-Z])/g, '$1 $2'), input.name, input.title, input.placeholder,
@@ -714,7 +822,7 @@
     }
     function searchEntries() {
       const native = [...panel.querySelectorAll('input,select,textarea,button,a[href],a[aria-disabled],summary')].filter(input =>
-        !input.closest('.studio-search,.studio-overview,.studio-feedback,#legacyProposalManagement,.qs-dd-menu') &&
+        !input.closest('.studio-search,.studio-overview,.studio-feedback,#legacyProposalManagement,.qs-dd-menu,.studio-share-popover') &&
         !input.matches('[type="hidden"],#systemEnabled,#bessEnabled,#systemTemplate,[data-bess-choice],[data-system-choice],.qs-dd-trigger,.qs-dd-item')
       ).map(entryFor).filter(Boolean);
       const documentText = (window.DocumentStudio?.searchEntries?.() || []).map(item=>({...item,options:[],text:normalize(item.label+' '+item.section),primary:normalize(item.label)}));
@@ -1074,7 +1182,708 @@
     }
     upgradeEquipmentSelects();
 
-    document.addEventListener('qs:rendered', () => { update(); syncAllTriggers(); });
+    /* ---------- Footer Share Links (Full Detailed + Short 9-Page, Cloud & Dashboard Synced) ---------- */
+    const PORTAL_MAP_LS_KEY = 'qstudio.portalMap';
+    const LINK_URLS_LS_KEY = 'qstudio.linkUrls';
+    const FORMAT_PORTALS_LS_KEY = 'qstudio.portalFormats';
+    const PUB_SIG_LS_KEY = 'qstudio.pubSignatures';
+    const CLOUD_REV_LS_KEY = 'qstudio.cloudRev';
+    const sameTabShareRevMap = new Map(); /* cloudId -> { staleRev, latestRev, status } */
+
+    if (window.PlatformAPI && typeof window.PlatformAPI.updateProposal === 'function' && !window.PlatformAPI.__qsShareRevWrapped) {
+      const origUpdateProposal = window.PlatformAPI.updateProposal.bind(window.PlatformAPI);
+      window.PlatformAPI.updateProposal = async function (id, payload) {
+        const tracked = id && sameTabShareRevMap.get(id);
+        if (tracked && payload && typeof payload === 'object') {
+          if (payload.baseRevision != null && Number(payload.baseRevision) === tracked.staleRev) {
+            payload = Object.assign({}, payload, { baseRevision: tracked.latestRev });
+          }
+          if (tracked.status && (payload.status === 'draft' || payload.status === 'ready') && tracked.status === 'sent') {
+            payload = Object.assign({}, payload, { status: tracked.status });
+          }
+        }
+        const res = await origUpdateProposal(id, payload);
+        if (id && res && res.proposal && res.proposal.revision != null) {
+          sameTabShareRevMap.delete(id);
+        }
+        return res;
+      };
+      window.PlatformAPI.__qsShareRevWrapped = true;
+    }
+
+    async function reconcileSameTabCloudRevision(cloudId, prevKnownRev) {
+      const api = window.PlatformAPI;
+      if (!api || !cloudId) return;
+      try {
+        const got = await api.getProposal(cloudId);
+        const prop = got && got.proposal;
+        if (!prop || prop.revision == null) return;
+        const latestRev = Math.floor(Number(prop.revision));
+        if (!Number.isFinite(latestRev) || latestRev < 1) return;
+        const revs = readLsJson(CLOUD_REV_LS_KEY);
+        const staleRev = Number.isFinite(Number(prevKnownRev)) && Number(prevKnownRev) > 0
+          ? Math.floor(Number(prevKnownRev))
+          : Math.floor(Number(revs[cloudId] || 0));
+        revs[cloudId] = latestRev;
+        writeLsJson(CLOUD_REV_LS_KEY, revs);
+        if (staleRev > 0 && staleRev !== latestRev) {
+          sameTabShareRevMap.set(cloudId, { staleRev, latestRev, status: prop.status || '' });
+        }
+        const activeId = window.Proposals?.activeId?.();
+        if (activeId && window.CloudBridge?.cloudIdFor?.(activeId) === cloudId && prop.status) {
+          const blob = window.Proposals.get(activeId);
+          if (blob && blob.status !== prop.status) {
+            blob.status = prop.status;
+            window.Proposals.put(blob);
+          }
+        }
+      } catch (_) {}
+    }
+
+    function readLsJson(key) {
+      try { return JSON.parse(localStorage.getItem(key) || '{}') || {}; }
+      catch (_) { return {}; }
+    }
+    function writeLsJson(key, obj) {
+      try { localStorage.setItem(key, JSON.stringify(obj)); } catch (_) {}
+    }
+    function inferLinkFormatFromMeta(linkObj, urlStr) {
+      if (linkObj && (linkObj.proposalFormat === 'power' || linkObj.proposalFormat === 'full')) {
+        return linkObj.proposalFormat;
+      }
+      const lbl = String((linkObj && linkObj.label) || '');
+      if (/\b(short\s+proposal|power\s+proposal|short\s*\(9[- ]?page\)|9[- ]page\s+report)\b/i.test(lbl) || /\[short\]/i.test(lbl)) return 'power';
+      if (/\b(full\s+proposal|detailed\s+proposal|full\s*\(detailed\))\b/i.test(lbl) || /\[full\]/i.test(lbl)) return 'full';
+      const u = String(urlStr || '');
+      if (/-short-[0-9a-f]{24,}/i.test(u) || /[?&](?:format|view)=(?:power|short)\b/i.test(u)) return 'power';
+      if (/-full-[0-9a-f]{24,}/i.test(u)) return 'full';
+      return null;
+    }
+    function normalizeAbsPortalUrl(rawUrl, resp) {
+      let path = '';
+      const acc = resp && (resp.link || resp.access);
+      if (rawUrl) {
+        try {
+          const u = new URL(rawUrl, location.origin);
+          return location.origin + u.pathname + u.search + u.hash;
+        } catch (_) {
+          path = String(rawUrl);
+        }
+      }
+      if (!path && acc && acc.portalPath && acc.portalPath !== '/portal.html?t=') path = String(acc.portalPath);
+      if (!path && resp && typeof resp.rawToken === 'string' && resp.rawToken) {
+        path = '/portal.html?t=' + encodeURIComponent(resp.rawToken);
+      }
+      if (!path && resp && typeof resp.portalUrl === 'string' && resp.portalUrl) {
+        try {
+          const u = new URL(resp.portalUrl, location.origin);
+          path = u.pathname + u.search + u.hash;
+        } catch (_) {}
+      }
+      return path ? (location.origin + path) : '';
+    }
+    function currentQuoteSignature() {
+      try {
+        const rawForm = window.StateStore?.collectForm ? window.StateStore.collectForm() : {};
+        const cleanForm = {};
+        Object.keys(rawForm).sort().forEach(k => {
+          if (k === 'shareUrl' || k === 'docTextSearch' || k.startsWith('docEdit-')) return;
+          cleanForm[k] = rawForm[k];
+        });
+        const active = window.Proposals?.active ? window.Proposals.active() : null;
+        return JSON.stringify({
+          f: cleanForm,
+          o: active?.options || [],
+          c: active?.content || null
+        });
+      } catch (_) {
+        return '';
+      }
+    }
+    function bumpMinorVersionLabel(vLabel) {
+      const s = String(vLabel || '1.0').trim().replace(/^v/i, '');
+      const m = s.match(/^(\d+)(?:\.(\d+))?$/);
+      if (!m) return '1.1';
+      return m[1] + '.' + (Number(m[2] || 0) + 1);
+    }
+    function rememberFormatLink(cloudId, format, tokenObj, absUrl) {
+      if (!cloudId || !absUrl) return;
+      const fmt = format === 'power' ? 'power' : 'full';
+      const tokenId = tokenObj && tokenObj.id ? String(tokenObj.id) : '';
+      const versionId = tokenObj && tokenObj.versionId ? String(tokenObj.versionId) : '';
+      if (tokenId) {
+        const links = readLsJson(LINK_URLS_LS_KEY);
+        links[tokenId] = absUrl;
+        writeLsJson(LINK_URLS_LS_KEY, links);
+      }
+      const byCloud = readLsJson(FORMAT_PORTALS_LS_KEY);
+      if (!byCloud[cloudId] || typeof byCloud[cloudId] !== 'object') byCloud[cloudId] = {};
+      byCloud[cloudId][fmt] = { tokenId, versionId, url: absUrl, updatedAt: Date.now() };
+      writeLsJson(FORMAT_PORTALS_LS_KEY, byCloud);
+      const portals = readLsJson(PORTAL_MAP_LS_KEY);
+      if (fmt === 'full' || !portals[cloudId]) {
+        portals[cloudId] = absUrl;
+        writeLsJson(PORTAL_MAP_LS_KEY, portals);
+      }
+      syncShareUrlField(absUrl, fmt);
+    }
+    function syncShareUrlField(absUrl, fmt) {
+      const shareInput = $('shareUrl');
+      if (!shareInput || !absUrl) return false;
+      const currentVal = String(shareInput.value || '').trim();
+      const selectedFmt = $('pdfFormat')?.value === 'power' ? 'power' : 'full';
+      const isPortalUrl = !currentVal || /\/portal\.html\?t=/i.test(currentVal);
+      if (isPortalUrl && (fmt === selectedFmt || !currentVal)) {
+        if (shareInput.value !== absUrl) {
+          shareInput.value = absUrl;
+          try { window.Render?.renderAll?.(); window.__qsSaveNow?.(); } catch (_) {}
+          return true;
+        }
+      }
+      return false;
+    }
+
+    const shareState = {
+      busy: false,
+      signedIn: null,
+      cloudId: null,
+      latestVersion: null,
+      full: null,  /* { id, url, openCount, versionId } */
+      power: null, /* { id, url, openCount, versionId } */
+      stale: false
+    };
+    let shareFeedbackTimer = null;
+
+    function showShareFeedback(msg, kind) {
+      const el = $('studioShareFeedback');
+      if (!el) return;
+      clearTimeout(shareFeedbackTimer);
+      if (!msg) { el.hidden = true; el.textContent = ''; return; }
+      el.hidden = false;
+      el.dataset.kind = kind || 'ok';
+      el.textContent = msg;
+      if (kind !== 'err') {
+        shareFeedbackTimer = setTimeout(() => { el.hidden = true; }, 3800);
+      }
+    }
+    async function copyTextSafe(text) {
+      if (!text) return false;
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(text);
+          return true;
+        }
+      } catch (_) {}
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        const ok = document.execCommand('copy');
+        ta.remove();
+        return !!ok;
+      } catch (_) {
+        return false;
+      }
+    }
+    function updateShareCardHighlight() {
+      const curFmt = $('pdfFormat')?.value === 'power' ? 'power' : 'full';
+      const fullPages = window.Render?.lastVisible?.length;
+      if ($('studioShareFullPages')) {
+        $('studioShareFullPages').textContent = fullPages ? ('Detailed · ' + fullPages + ' pages') : 'Detailed · All pages';
+      }
+      sharePopover.querySelectorAll('.studio-share-card').forEach(card => {
+        card.classList.toggle('is-selected-format', card.dataset.shareCard === curFmt);
+      });
+    }
+    function renderSharePopoverUI() {
+      updateShareCardHighlight();
+      const activeLocalId = window.Proposals?.activeId?.();
+      const cloudId = window.CloudBridge?.cloudIdFor?.(activeLocalId) || shareState.cloudId || null;
+      const dashLink = $('studioShareDashLink');
+      if (dashLink) {
+        dashLink.href = cloudId
+          ? ('dashboard.html?panel=publish&proposal=' + encodeURIComponent(cloudId))
+          : 'dashboard.html?panel=publish';
+      }
+      const cachedFormats = cloudId ? (readLsJson(FORMAT_PORTALS_LS_KEY)[cloudId] || {}) : {};
+      const fullInfo = shareState.full || (cachedFormats.full?.url ? { id: cachedFormats.full.tokenId || '', url: cachedFormats.full.url, openCount: null } : null);
+      const shortInfo = shareState.power || (cachedFormats.power?.url ? { id: cachedFormats.power.tokenId || '', url: cachedFormats.power.url, openCount: null } : null);
+
+      const dot = $('studioShareDot');
+      if (dot) dot.hidden = !(fullInfo?.url || shortInfo?.url);
+
+      const pill = $('studioShareSyncPill');
+      if (pill) {
+        if (shareState.busy) {
+          pill.textContent = 'Syncing…';
+          pill.dataset.tone = 'busy';
+        } else if (shareState.signedIn === false) {
+          pill.textContent = 'Sign in required';
+          pill.dataset.tone = 'warn';
+        } else if (shareState.latestVersion) {
+          pill.textContent = 'Synced · v' + String(shareState.latestVersion.versionLabel || '1.0').replace(/^v/i, '');
+          pill.dataset.tone = shareState.stale ? 'warn' : 'ok';
+        } else if (cloudId) {
+          pill.textContent = 'Cloud draft';
+          pill.dataset.tone = 'neutral';
+        } else {
+          pill.textContent = 'Local draft';
+          pill.dataset.tone = 'neutral';
+        }
+      }
+
+      const authBar = $('studioShareAuthBar');
+      if (authBar) authBar.hidden = shareState.signedIn !== false;
+
+      const staleBar = $('studioShareStaleBar');
+      if (staleBar) {
+        staleBar.hidden = !(shareState.signedIn !== false && shareState.stale && (fullInfo?.url || shortInfo?.url));
+      }
+
+      [
+        ['full', fullInfo, 'studioShareFullReady', 'studioShareFullEmpty', 'studioShareFullInput', 'studioShareFullOpen', 'studioShareFullOpens'],
+        ['power', shortInfo, 'studioShareShortReady', 'studioShareShortEmpty', 'studioShareShortInput', 'studioShareShortOpen', 'studioShareShortOpens']
+      ].forEach(([, info, readyId, emptyId, inputId, openId, opensId]) => {
+        const hasUrl = !!(info && info.url);
+        if ($(readyId)) $(readyId).hidden = !hasUrl;
+        if ($(emptyId)) $(emptyId).hidden = hasUrl;
+        if (hasUrl) {
+          if ($(inputId)) $(inputId).value = info.url;
+          if ($(openId)) $(openId).href = info.url;
+        }
+        const opensEl = $(opensId);
+        if (opensEl) {
+          if (hasUrl && typeof info.openCount === 'number') {
+            opensEl.hidden = false;
+            opensEl.textContent = info.openCount === 1 ? '1 open' : (info.openCount + ' opens');
+          } else {
+            opensEl.hidden = true;
+          }
+        }
+      });
+
+      sharePopover.querySelectorAll('button').forEach(btn => {
+        if (btn.id === 'studioShareClose') return;
+        btn.disabled = !!shareState.busy;
+      });
+    }
+
+    async function refreshShareStateFromCloud() {
+      const api = window.PlatformAPI;
+      const activeLocalId = window.Proposals?.activeId?.();
+      const cloudId = window.CloudBridge?.cloudIdFor?.(activeLocalId) || null;
+      if (shareState.cloudId !== cloudId) {
+        shareState.cloudId = cloudId;
+        shareState.full = null;
+        shareState.power = null;
+        shareState.latestVersion = null;
+        shareState.stale = false;
+      }
+      renderSharePopoverUI();
+
+      if (!api || typeof api.currentUser !== 'function') {
+        shareState.signedIn = false;
+        renderSharePopoverUI();
+        return;
+      }
+      let user = null;
+      try {
+        user = await api.currentUser();
+      } catch (_) {
+        user = null;
+      }
+      if (!user) {
+        shareState.signedIn = false;
+        renderSharePopoverUI();
+        return;
+      }
+      shareState.signedIn = true;
+      if (!cloudId) {
+        renderSharePopoverUI();
+        return;
+      }
+      try {
+        const [versRes, linksRes, sendsRes] = await Promise.all([
+          api.listVersions(cloudId).catch(() => ({ versions: [] })),
+          api.listLinks(cloudId).catch(() => ({ links: [] })),
+          api.listSends(cloudId).catch(() => ({ sends: [] }))
+        ]);
+        if ((window.CloudBridge?.cloudIdFor?.(window.Proposals?.activeId?.()) || null) !== cloudId) return;
+        const versions = (versRes && versRes.versions) || [];
+        const links = (linksRes && linksRes.links) || [];
+        const sends = (sendsRes && sendsRes.sends) || [];
+        const latestVersion = versions[0] || null;
+        shareState.latestVersion = latestVersion;
+
+        const localLinks = readLsJson(LINK_URLS_LS_KEY);
+        let localLinksChanged = false;
+        const sendsByToken = {};
+        sends.forEach(s => {
+          if (s && s.tokenId && s.portalUrl && !sendsByToken[s.tokenId]) {
+            const abs = normalizeAbsPortalUrl(s.portalUrl);
+            if (abs) {
+              sendsByToken[s.tokenId] = abs;
+              if (!localLinks[s.tokenId]) {
+                localLinks[s.tokenId] = abs;
+                localLinksChanged = true;
+              }
+            }
+          }
+        });
+
+        // Clean any revoked/expired links from local caches so Studio matches Dashboard 1:1.
+        const formatMapAll = readLsJson(FORMAT_PORTALS_LS_KEY);
+        const formatMap = formatMapAll[cloudId] && typeof formatMapAll[cloudId] === 'object' ? formatMapAll[cloudId] : {};
+        let formatMapChanged = false;
+        links.forEach(t => {
+          if (!t.active) {
+            if (localLinks[t.id]) { delete localLinks[t.id]; localLinksChanged = true; }
+            ['full', 'power'].forEach(fmt => {
+              if (formatMap[fmt] && formatMap[fmt].tokenId === t.id) {
+                delete formatMap[fmt];
+                formatMapChanged = true;
+              }
+            });
+          }
+        });
+        if (localLinksChanged) writeLsJson(LINK_URLS_LS_KEY, localLinks);
+
+        const activeLinks = links.filter(t => t && t.active && (!latestVersion || t.versionId === latestVersion.id));
+        let foundFull = null;
+        let foundPower = null;
+        let genericFallback = null;
+        activeLinks.forEach(t => {
+          const url = localLinks[t.id] || sendsByToken[t.id] || '';
+          if (!url) return;
+          const fmt = inferLinkFormatFromMeta(t, url);
+          const item = { id: t.id, url, openCount: Number(t.openCount || 0), versionId: t.versionId };
+          if (fmt === 'power' && !foundPower) foundPower = item;
+          else if (fmt === 'full' && !foundFull) foundFull = item;
+          else if (!fmt && !genericFallback) genericFallback = item;
+        });
+        if (!foundFull && genericFallback) foundFull = genericFallback;
+
+        if (foundFull) {
+          formatMap.full = { tokenId: foundFull.id, versionId: foundFull.versionId, url: foundFull.url, updatedAt: Date.now() };
+          formatMapChanged = true;
+        } else if (formatMap.full && links.some(t => t.id === formatMap.full.tokenId && (!t.active || (latestVersion && t.versionId !== latestVersion.id)))) {
+          delete formatMap.full;
+          formatMapChanged = true;
+        }
+        if (foundPower) {
+          formatMap.power = { tokenId: foundPower.id, versionId: foundPower.versionId, url: foundPower.url, updatedAt: Date.now() };
+          formatMapChanged = true;
+        } else if (formatMap.power && links.some(t => t.id === formatMap.power.tokenId && (!t.active || (latestVersion && t.versionId !== latestVersion.id)))) {
+          delete formatMap.power;
+          formatMapChanged = true;
+        }
+        if (formatMapChanged) {
+          formatMapAll[cloudId] = formatMap;
+          writeLsJson(FORMAT_PORTALS_LS_KEY, formatMapAll);
+        }
+
+        shareState.full = foundFull;
+        shareState.power = foundPower;
+
+        const pubSigs = readLsJson(PUB_SIG_LS_KEY);
+        const savedSig = latestVersion ? pubSigs[cloudId + ':' + latestVersion.id] : '';
+        const hasUnsaved = !!(window.CloudBridge?.hasUnsavedChanges?.());
+        shareState.stale = !!(latestVersion && (hasUnsaved || (savedSig && savedSig !== currentQuoteSignature())));
+      } catch (_) {}
+      renderSharePopoverUI();
+    }
+
+    function whatsappDigitsFromForm(val) {
+      const raw = String(val || '').trim();
+      if (!raw) return '';
+      let digits = raw.replace(/\D/g, '');
+      if (/^[6-9]\d{9}$/.test(digits)) digits = '91' + digits;
+      return /^[1-9]\d{10,14}$/.test(digits) ? digits : '';
+    }
+    function buildShareMessage(format, portalUrl) {
+      const st = window.Render?.lastState || window.StateStore?.collectForm?.() || {};
+      const cust = String(st.custName || '').trim();
+      const cap = String(st.capacity || '').trim();
+      const ref = String(st.propRef || '').trim();
+      const company = String(st.companyName || 'KTM Energy Experts').trim();
+      const docKind = format === 'power' ? '9-Page Solar Proposal Summary' : 'Detailed Solar Proposal';
+      const meta = [cap ? (cap + ' kWp') : '', ref ? ('Ref ' + ref) : ''].filter(Boolean).join(' · ');
+      return (cust ? ('Hello ' + cust + ',\n\n') : 'Hello,\n\n') +
+        'Please find your ' + docKind + (meta ? (' (' + meta + ')') : '') + ' prepared by ' + company + ':\n' +
+        portalUrl;
+    }
+    async function syncSendWithDashboard(cloudId, format, tokenInfo, actionKind) {
+      const api = window.PlatformAPI;
+      if (!api || !cloudId || !tokenInfo || !tokenInfo.id || !tokenInfo.url) return;
+      try {
+        const st = window.Render?.lastState || window.StateStore?.collectForm?.() || {};
+        const custName = String(st.custName || '').trim();
+        const rawPhone = String(st.custPhone || st.customerPhone || '').trim();
+        const waDigits = whatsappDigitsFromForm(rawPhone);
+        const isWa = actionKind === 'whatsapp';
+        const channel = isWa ? (waDigits ? 'whatsapp_manual' : 'other') : 'copy_link';
+        const fmtTag = format === 'power' ? 'Short Proposal (9-Page)' : 'Full Proposal (Detailed)';
+
+        const existingSendsRes = await api.listSends(cloudId).catch(() => ({ sends: [] }));
+        const existingSend = ((existingSendsRes && existingSendsRes.sends) || []).find(
+          s => s && s.tokenId === tokenInfo.id && s.channel === channel
+        );
+        let sendId = existingSend ? existingSend.id : '';
+        if (!sendId) {
+          const created = await api.createSend(cloudId, {
+            channel,
+            proposalFormat: format,
+            linkLabel: fmtTag,
+            existingTokenId: tokenInfo.id,
+            existingPortalUrl: tokenInfo.url,
+            recipientName: custName || undefined,
+            recipientTo: (channel === 'whatsapp_manual' ? rawPhone : '') || undefined,
+            messageBody: isWa ? buildShareMessage(format, tokenInfo.url) : tokenInfo.url,
+            note: (isWa ? 'Shared via WhatsApp from Studio (' : 'Copied link from Studio (') + fmtTag + ')'
+          });
+          sendId = created && created.send ? created.send.id : '';
+        }
+        if (sendId) {
+          const prevRev = readLsJson(CLOUD_REV_LS_KEY)[cloudId];
+          await api.updateSendState(
+            sendId,
+            'share_clicked',
+            (isWa ? 'WhatsApp opened from Studio · ' : 'Link copied in Studio · ') + fmtTag
+          ).catch(() => {});
+          await reconcileSameTabCloudRevision(cloudId, prevRev);
+        }
+      } catch (_) {}
+    }
+
+    async function ensureStudioFormatLink(format, opts) {
+      const options = opts || {};
+      const fmt = format === 'power' ? 'power' : 'full';
+      const api = window.PlatformAPI;
+      const bridge = window.CloudBridge;
+      if (!api || !bridge) throw new Error('Cloud connection is not ready.');
+      const user = await api.currentUser().catch(() => null);
+      if (!user) {
+        shareState.signedIn = false;
+        renderSharePopoverUI();
+        throw new Error('Sign in on the Dashboard first to generate customer links.');
+      }
+      shareState.signedIn = true;
+
+      const activeLocalId = window.Proposals?.activeId?.();
+      let cloudId = bridge.cloudIdFor?.(activeLocalId) || null;
+      if (!cloudId || bridge.hasUnsavedChanges?.() || options.forcePublish) {
+        if (options.forcePublish && shareState.latestVersion && $('propVersion')) {
+          $('propVersion').value = bumpMinorVersionLabel(shareState.latestVersion.versionLabel || $('propVersion').value);
+          try { window.Render?.renderAll?.(); window.__qsSaveNow?.(); } catch (_) {}
+        }
+        const saveRes = await bridge.saveToCloud();
+        if (!saveRes || saveRes.ok === false) {
+          throw new Error((saveRes && saveRes.error) || 'Sign in on the Dashboard and save to cloud first.');
+        }
+        cloudId = (saveRes.proposal && saveRes.proposal.id) || bridge.cloudIdFor?.(activeLocalId) || null;
+        if (!cloudId) throw new Error('Could not resolve cloud quotation ID.');
+      }
+      shareState.cloudId = cloudId;
+
+      const [versRes, linksRes, sendsRes] = await Promise.all([
+        api.listVersions(cloudId).catch(() => ({ versions: [] })),
+        api.listLinks(cloudId).catch(() => ({ links: [] })),
+        api.listSends(cloudId).catch(() => ({ sends: [] }))
+      ]);
+      const versions = (versRes && versRes.versions) || [];
+      const links = (linksRes && linksRes.links) || [];
+      const sends = (sendsRes && sendsRes.sends) || [];
+      let latestVersion = versions[0] || null;
+
+      if (!options.forcePublish && latestVersion) {
+        const localLinks = readLsJson(LINK_URLS_LS_KEY);
+        const sendsByToken = {};
+        sends.forEach(s => {
+          if (s && s.tokenId && s.portalUrl && !sendsByToken[s.tokenId]) {
+            sendsByToken[s.tokenId] = normalizeAbsPortalUrl(s.portalUrl);
+          }
+        });
+        const existing = links.find(t =>
+          t && t.active && t.versionId === latestVersion.id &&
+          inferLinkFormatFromMeta(t, localLinks[t.id] || sendsByToken[t.id]) === fmt &&
+          (localLinks[t.id] || sendsByToken[t.id])
+        );
+        if (existing) {
+          const url = localLinks[existing.id] || sendsByToken[existing.id];
+          const info = { id: existing.id, url, openCount: Number(existing.openCount || 0), versionId: existing.versionId };
+          rememberFormatLink(cloudId, fmt, existing, url);
+          shareState[fmt] = info;
+          return { cloudId, info };
+        }
+      }
+
+      const hadOtherFormat = options.forcePublish
+        ? (fmt === 'full' ? !!(shareState.power && shareState.power.url) : !!(shareState.full && shareState.full.url))
+        : false;
+
+      let createdResp = null;
+      const prevRevBeforePub = readLsJson(CLOUD_REV_LS_KEY)[cloudId];
+      if (!latestVersion || options.forcePublish) {
+        const vLabel = ($('propVersion') && $('propVersion').value) || (latestVersion && latestVersion.versionLabel) || '1.0';
+        createdResp = await api.publishProposal(cloudId, {
+          versionLabel: vLabel,
+          proposalFormat: fmt,
+          expiresInDays: 30,
+          note: 'Published from Quotation Studio'
+        });
+        await reconcileSameTabCloudRevision(cloudId, prevRevBeforePub);
+        latestVersion = (createdResp && createdResp.version) || latestVersion;
+        shareState.latestVersion = latestVersion;
+        if (latestVersion && latestVersion.id) {
+          const pubSigs = readLsJson(PUB_SIG_LS_KEY);
+          pubSigs[cloudId + ':' + latestVersion.id] = currentQuoteSignature();
+          writeLsJson(PUB_SIG_LS_KEY, pubSigs);
+        }
+        shareState.stale = false;
+      } else {
+        createdResp = await api.createLink(cloudId, {
+          versionId: latestVersion.id,
+          proposalFormat: fmt,
+          expiresInDays: 30
+        });
+      }
+
+      const tokObj = createdResp && (createdResp.link || createdResp.access);
+      const absUrl = normalizeAbsPortalUrl('', createdResp);
+      if (!absUrl) throw new Error('Server did not return a customer portal URL.');
+      const shareUrlBefore = String(($('shareUrl') && $('shareUrl').value) || '');
+      rememberFormatLink(cloudId, fmt, tokObj, absUrl);
+      const info = {
+        id: (tokObj && tokObj.id) || '',
+        url: absUrl,
+        openCount: 0,
+        versionId: (latestVersion && latestVersion.id) || ''
+      };
+      shareState[fmt] = info;
+
+      // If publishing latest version while both Full & Short links were in use, mint the companion format link on the new version too.
+      if (hadOtherFormat && latestVersion && latestVersion.id) {
+        const otherFmt = fmt === 'full' ? 'power' : 'full';
+        try {
+          const otherResp = await api.createLink(cloudId, {
+            versionId: latestVersion.id,
+            proposalFormat: otherFmt,
+            expiresInDays: 30
+          });
+          const otherTok = otherResp && (otherResp.link || otherResp.access);
+          const otherUrl = normalizeAbsPortalUrl('', otherResp);
+          if (otherUrl) {
+            rememberFormatLink(cloudId, otherFmt, otherTok, otherUrl);
+            shareState[otherFmt] = {
+              id: (otherTok && otherTok.id) || '',
+              url: otherUrl,
+              openCount: 0,
+              versionId: latestVersion.id
+            };
+          }
+        } catch (_) {}
+      }
+
+      if (String(($('shareUrl') && $('shareUrl').value) || '') !== shareUrlBefore) {
+        await bridge.saveToCloud({ quiet: true }).catch(() => null);
+      }
+
+      return { cloudId, info };
+    }
+
+    async function handleShareAction(act, format) {
+      if (shareState.busy) return;
+      const fmt = format === 'power' ? 'power' : 'full';
+      const fmtLabel = fmt === 'power' ? 'Short (9-Page)' : 'Full Proposal';
+      shareState.busy = true;
+      showShareFeedback('', 'ok');
+      renderSharePopoverUI();
+      try {
+        if (act === 'publish-latest') {
+          const primaryFmt = $('pdfFormat')?.value === 'power' ? 'power' : 'full';
+          const { cloudId, info } = await ensureStudioFormatLink(primaryFmt, { forcePublish: true });
+          const copied = await copyTextSafe(info.url);
+          await syncSendWithDashboard(cloudId, primaryFmt, info, 'copy');
+          if (shareState[primaryFmt === 'full' ? 'power' : 'full']?.id) {
+            const otherFmt = primaryFmt === 'full' ? 'power' : 'full';
+            await syncSendWithDashboard(cloudId, otherFmt, shareState[otherFmt], 'copy');
+          }
+          await refreshShareStateFromCloud();
+          showShareFeedback(copied ? 'Published latest quotation & copied updated link!' : 'Published latest quotation links!', 'ok');
+          return;
+        }
+        const { cloudId, info } = await ensureStudioFormatLink(fmt, { forcePublish: false });
+        if (act === 'whatsapp') {
+          const msg = buildShareMessage(fmt, info.url);
+          const st = window.Render?.lastState || window.StateStore?.collectForm?.() || {};
+          const digits = whatsappDigitsFromForm(st.custPhone || st.customerPhone || '');
+          const waHref = 'https://wa.me/' + (digits ? digits : '') + '?text=' + encodeURIComponent(msg);
+          window.open(waHref, '_blank', 'noopener,noreferrer');
+          await syncSendWithDashboard(cloudId, fmt, info, 'whatsapp');
+          showShareFeedback(fmtLabel + ' link opened in WhatsApp & synced to Dashboard.', 'ok');
+        } else {
+          const copied = await copyTextSafe(info.url);
+          await syncSendWithDashboard(cloudId, fmt, info, 'copy');
+          showShareFeedback(
+            copied ? ('✓ ' + fmtLabel + ' link copied & synced to Dashboard!') : (fmtLabel + ' link ready — select URL to copy.'),
+            copied ? 'ok' : 'info'
+          );
+        }
+        await refreshShareStateFromCloud();
+      } catch (err) {
+        showShareFeedback((err && err.message) || 'Could not prepare customer link.', 'err');
+      } finally {
+        shareState.busy = false;
+        renderSharePopoverUI();
+      }
+    }
+
+    $('studioShareClose')?.addEventListener('click', () => {
+      shareMenu.open = false;
+      shareSummary.focus({ preventScroll: true });
+    });
+    $('studioSharePublishLatest')?.addEventListener('click', () => handleShareAction('publish-latest', 'full'));
+    sharePopover.querySelectorAll('[data-share-act]').forEach(btn => {
+      btn.addEventListener('click', () => handleShareAction(btn.dataset.shareAct, btn.dataset.format));
+    });
+    ['studioShareFullInput', 'studioShareShortInput'].forEach(inputId => {
+      const inp = $(inputId);
+      if (inp) {
+        inp.addEventListener('focus', () => inp.select());
+        inp.addEventListener('click', () => inp.select());
+      }
+    });
+    shareMenu.addEventListener('toggle', () => {
+      if (shareMenu.open) {
+        showShareFeedback('', 'ok');
+        refreshShareStateFromCloud();
+      }
+    });
+    $('pdfFormat')?.addEventListener('change', () => {
+      updateShareCardHighlight();
+      const activeLocalId = window.Proposals?.activeId?.();
+      const cloudId = window.CloudBridge?.cloudIdFor?.(activeLocalId) || shareState.cloudId;
+      if (cloudId) {
+        const cached = readLsJson(FORMAT_PORTALS_LS_KEY)[cloudId] || {};
+        const curFmt = $('pdfFormat').value === 'power' ? 'power' : 'full';
+        if (cached[curFmt]?.url) syncShareUrlField(cached[curFmt].url, curFmt);
+      }
+    });
+    $('proposalSelect')?.addEventListener('change', () => {
+      shareState.cloudId = null;
+      shareState.full = null;
+      shareState.power = null;
+      shareState.latestVersion = null;
+      shareState.stale = false;
+      renderSharePopoverUI();
+      if (shareMenu.open) refreshShareStateFromCloud();
+    });
+    renderSharePopoverUI();
+
+    document.addEventListener('qs:rendered', () => { update(); syncAllTriggers(); updateShareCardHighlight(); });
     window.AdditionalSystems.sync(window.Render.lastState||window.Render.readState());update();syncAllTriggers();
   }
   document.addEventListener('DOMContentLoaded', boot);

@@ -151,9 +151,13 @@
   const POWER_BASE_PAGES=['pageCover','pageSolution','pageTechSpec','pageScope','pageSavings','pageInvestment','pageWhyKtm','pageProjects','pageClosing'];
   const POWER_STYLE_PAGES=[...POWER_BASE_PAGES];
   function powerSourcePages(){return [...POWER_BASE_PAGES];}
-  function prepareScopeWarrantySheet(copy){
+  function prepareScopeWarrantySheet(copy, s){
     const body=copy.querySelector('.pg-body'),intro=body?.querySelector('.intro-col');
     if(!body||!intro)throw new Error('Scope, Warranty & Handover source sheet is incomplete.');
+    const st=s||(root.Render&&root.Render.lastState)||null;
+    const eq=(root.ProposalV2&&typeof root.ProposalV2.equipmentContext==='function')
+      ?root.ProposalV2.equipmentContext(st):null;
+    const isDefault=(val,allowed)=>allowed.includes(String(val==null?'':val).trim());
     copy.classList.add('power-scope-warranty');
     /* The source-page value band repeats scope/handover language and occupies the
        lower content area. Drop it only from this composed clone to make room for
@@ -166,21 +170,41 @@
     const make=(tag,className,text)=>{const node=document.createElement(tag);if(className)node.className=className;if(text!==undefined)node.textContent=text;return node;};
     const section=(label,className,gridClass)=>{const wrap=make('section','sw-section '+className),heading=make('div','sec-label sw-section-label',label),grid=make('div',gridClass);wrap.append(heading,grid);body.appendChild(wrap);return grid;};
     const scopeCards=[
-      ['Equipment supply','Solar modules, inverter, mounting structure and balance of system.'],
+      ['Equipment supply',eq?eq.invShortScopeLine:'Solar modules, string inverter, mounting structure and balance of system.'],
       ['Engineering & installation','Site engineering, system design and rooftop installation.'],
       ['Electrical safety','Electrical works, earthing and lightning protection.'],
       ['Testing & commissioning','System checks, grid synchronisation and commissioning.'],
-      ['Net metering & subsidy process','Application assistance; approvals and benefits remain subject to the DISCOM and applicable scheme.'],
+      eq&&eq.nonSubsidyCommercial
+        ?['Net metering & DISCOM approvals','Feasibility & net-metering liaisoning; statutory approvals remain subject to DISCOM norms.']
+        :['Net metering & subsidy process','Application assistance; approvals and benefits remain subject to the DISCOM and applicable scheme.'],
       ['Handover & customer training','System handover, operating guidance and customer training.']
     ];
     const scope=section('TURNKEY EPC SCOPE','sw-scope-section','sw-scope-grid');
     scopeCards.forEach(([title,detail],i)=>{const card=make('article','sw-card sw-scope-card'),number=make('span','sw-number',String(i+1).padStart(2,'0')),copyText=make('div','sw-card-copy');copyText.append(make('h3','sw-card-title',title),make('p','sw-card-detail',detail));card.append(number,copyText);scope.appendChild(card);});
     const warranties=section('WARRANTY COVERAGE','sw-warranty-section','sw-warranty-grid');
-    CONTENT.pageWarranty.warranties.forEach((item,i)=>{const card=make('article','sw-card sw-warranty-card'),number=make('span','sw-warranty-icon',String(i+1).padStart(2,'0')),copyText=make('div','sw-card-copy');copyText.append(make('h3','sw-card-title',item.title),make('p','sw-card-detail',item.b1),make('p','sw-card-detail sw-muted',item.b2));card.append(number,copyText);warranties.appendChild(card);});
+    CONTENT.pageWarranty.warranties.forEach((item,i)=>{
+      let title=item.title, b1=item.b1, b2=item.b2;
+      if(eq){
+        if(i===0&&isDefault(b1,['25-Year Linear Performance Warranty'])){
+          b1=eq.modPerfYears+'-Year Linear Performance Warranty';
+          if(isDefault(b2,['10-Year Product Warranty']))b2=eq.modProdYears+'-Year Product Warranty';
+        }else if(i===1&&isDefault(title,['String Inverter','Hybrid/String Inverter','Inverter'])){
+          title=eq.invTitle;
+        }else if(i===2&&eq.isAluminiumMount&&isDefault(b2,['Hot-dip galvanized GI'])){
+          b2='Structural-grade aluminium';
+        }
+      }
+      const card=make('article','sw-card sw-warranty-card'),number=make('span','sw-warranty-icon',String(i+1).padStart(2,'0')),copyText=make('div','sw-card-copy');
+      copyText.append(make('h3','sw-card-title',title),make('p','sw-card-detail',b1),make('p','sw-card-detail sw-muted',b2));
+      card.append(number,copyText);warranties.appendChild(card);
+    });
+    const deliveryLine=eq
+      ?(eq.hasOptimizer?'Modules · inverter & optimizers · BOS':eq.isHybrid?'Modules · hybrid inverter · battery & BOS':eq.hasMicro?'Modules · microinverters · balance of system':'Modules · string inverter · balance of system')
+      :'Modules · string inverter · balance of system';
     const milestones=[
       ['Order & site survey','Agreement · access · project kickoff'],
       ['Engineering & approvals','Survey · drawings · DISCOM process'],
-      ['Material delivery','Modules · inverter · balance of system'],
+      ['Material delivery',deliveryLine],
       ['Installation','Structure · modules · electrical works'],
       ['Testing & commissioning','Safety checks · grid synchronisation'],
       ['Metering & handover','Metering process · walkthrough · training']
@@ -269,7 +293,7 @@
         const original=source.querySelectorAll('canvas')[i];
         if(original?.width&&original?.height)try{canvas.getContext('2d').drawImage(original,0,0);}catch(e){}
       });
-      if(sourceId==='pageScope')prepareScopeWarrantySheet(copy);
+      if(sourceId==='pageScope')prepareScopeWarrantySheet(copy, s);
       const number=copy.querySelector('.pf-right');
       if(number)number.textContent='Page '+(index+1)+' of '+POWER_PAGE_COUNT;
       host.appendChild(copy);

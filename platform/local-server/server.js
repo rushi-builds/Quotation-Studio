@@ -876,8 +876,40 @@ function proposalPortalSlug(row) {
   if (slug.length < 3) slug = 'solar-proposal';
   return slug;
 }
-function newAccessTokenRaw(row) {
-  return proposalPortalSlug(row) + '-' + crypto.randomBytes(20).toString('hex');
+function normalizeLinkFormat(value, label) {
+  const v = String(value || '').trim().toLowerCase();
+  if (v === 'power' || v === 'short') return 'power';
+  if (v === 'full' || v === 'detailed') return 'full';
+  const lbl = String(label || '').trim();
+  if (/\b(short\s+proposal|power\s+proposal|short\s*\(9[- ]?page\)|9[- ]page\s+report)\b/i.test(lbl) || /\[short\]/i.test(lbl)) return 'power';
+  if (/\b(full\s+proposal|detailed\s+proposal|full\s*\(detailed\))\b/i.test(lbl) || /\[full\]/i.test(lbl)) return 'full';
+  return null;
+}
+function formatLinkLabel(rawLabel, format, fallback) {
+  const trimmed = String(rawLabel || '').trim();
+  if (format === 'power') {
+    if (!trimmed) return 'Short Proposal (9-Page)';
+    return normalizeLinkFormat('', trimmed) === 'power' ? trimmed.slice(0, 120) : (trimmed + ' · Short (9-Page)').slice(0, 120);
+  }
+  if (format === 'full') {
+    if (!trimmed) return 'Full Proposal (Detailed)';
+    return normalizeLinkFormat('', trimmed) === 'full' ? trimmed.slice(0, 120) : (trimmed + ' · Full (Detailed)').slice(0, 120);
+  }
+  return (trimmed || (fallback != null ? fallback : '')).slice(0, 120);
+}
+function extractPortalRawToken(portalUrl) {
+  const s = String(portalUrl || '').trim();
+  if (!s) return '';
+  try {
+    const u = new URL(s, 'https://portal.local');
+    return String(u.searchParams.get('t') || '').trim();
+  } catch (_) {
+    return '';
+  }
+}
+function newAccessTokenRaw(row, format) {
+  const tag = format === 'power' ? '-short' : (format === 'full' ? '-full' : '');
+  return proposalPortalSlug(row) + tag + '-' + crypto.randomBytes(20).toString('hex');
 }
 function publicVersion(v) {
   return {
@@ -891,11 +923,13 @@ function publicVersion(v) {
   };
 }
 function publicToken(t, rawToken) {
+  const proposalFormat = normalizeLinkFormat('', t.label || '');
   const out = {
     id: t.id,
     versionId: t.version_id,
     proposalId: t.proposal_id,
     label: t.label || '',
+    proposalFormat,
     expiresAt: t.expires_at || null,
     revokedAt: t.revoked_at || null,
     createdAt: t.created_at,
@@ -4907,6 +4941,7 @@ async function handleApi(req, res, url) {
         }
       }
       saveDb(db);
+      const tokenFormat = normalizeLinkFormat('', tok.label || '');
       return sendJson(res, 200, {
         version: publicVersion(version),
         snapshot,
@@ -4914,6 +4949,9 @@ async function handleApi(req, res, url) {
           expiresAt: tok.expires_at || null,
           openCount: tok.open_count || 0,
           feedbackAvailable: true,
+          label: tok.label || '',
+          proposalFormat: tokenFormat,
+          formatLocked: tokenFormat === 'full' || tokenFormat === 'power',
           privacyNote: 'Opening this link may be recorded so the sender can follow up. No payment data is collected here.'
         }
       });
@@ -7402,7 +7440,8 @@ async function handleApi(req, res, url) {
       };
       db.versions.push(version);
 
-      const rawToken = newAccessTokenRaw(row);
+      const pubFormat = normalizeLinkFormat(body.proposalFormat || body.format, body.label);
+      const rawToken = newAccessTokenRaw(row, pubFormat);
       const expiresAt = parseExpiryDays(body);
       const tokenRow = {
         id: uid('tok'),
@@ -7410,7 +7449,7 @@ async function handleApi(req, res, url) {
         version_id: version.id,
         proposal_id: row.id,
         owner_id: user.id,
-        label: String(body.label || 'Customer link').slice(0, 120),
+        label: formatLinkLabel(body.label, pubFormat, 'Customer link'),
         expires_at: expiresAt,
         revoked_at: null,
         created_at: nowISO(),
@@ -7492,14 +7531,15 @@ async function handleApi(req, res, url) {
           error: 'Publish a version first, then create additional customer links.'
         });
       }
-      const rawToken = newAccessTokenRaw(row);
+      const linkFormat = normalizeLinkFormat(body.proposalFormat || body.format, body.label);
+      const rawToken = newAccessTokenRaw(row, linkFormat);
       const tokenRow = {
         id: uid('tok'),
         token_hash: hashToken(rawToken),
         version_id: version.id,
         proposal_id: row.id,
         owner_id: user.id,
-        label: String(body.label || 'Customer link').slice(0, 120),
+        label: formatLinkLabel(body.label, linkFormat, 'Customer link'),
         expires_at: parseExpiryDays(body),
         revoked_at: null,
         created_at: nowISO(),
@@ -7678,22 +7718,41 @@ async function handleApi(req, res, url) {
         });
       }
 
-      const rawToken = newAccessTokenRaw(row);
-      const tokenRow = {
-        id: uid('tok'),
-        token_hash: hashToken(rawToken),
-        version_id: version.id,
-        proposal_id: row.id,
-        owner_id: user.id,
-        label: String(body.linkLabel || 'Send link').slice(0, 120),
-        expires_at: parseExpiryDays(body),
-        revoked_at: null,
-        created_at: nowISO(),
-        first_opened_at: null,
-        last_opened_at: null,
-        open_count: 0
-      };
-      db.tokens.push(tokenRow);
+      const sendFormat = normalizeLinkFormat(body.proposalFormat || body.format, body.linkLabel);
+      let rawToken = '';
+      let tokenRow = null;
+      if (body.existingTokenId && body.existingPortalUrl) {
+        const candidateRaw = extractPortalRawToken(body.existingPortalUrl);
+        if (candidateRaw) {
+          const existingTok = (db.tokens || []).find(
+            (t) => t.id === String(body.existingTokenId) && t.proposal_id === row.id && inScope(scope, t)
+          );
+          if (existingTok && tokenIsActive(existingTok) && existingTok.token_hash === hashToken(candidateRaw)) {
+            tokenRow = existingTok;
+            rawToken = candidateRaw;
+            const tokVer = (db.versions || []).find((v) => v.id === existingTok.version_id);
+            if (tokVer) version = tokVer;
+          }
+        }
+      }
+      if (!tokenRow) {
+        rawToken = newAccessTokenRaw(row, sendFormat);
+        tokenRow = {
+          id: uid('tok'),
+          token_hash: hashToken(rawToken),
+          version_id: version.id,
+          proposal_id: row.id,
+          owner_id: user.id,
+          label: formatLinkLabel(body.linkLabel, sendFormat, 'Send link'),
+          expires_at: parseExpiryDays(body),
+          revoked_at: null,
+          created_at: nowISO(),
+          first_opened_at: null,
+          last_opened_at: null,
+          open_count: 0
+        };
+        db.tokens.push(tokenRow);
+      }
 
       const host = req.headers.host || ('localhost:' + PORT);
       const proto = (req.headers['x-forwarded-proto'] || 'http').split(',')[0].trim() || 'http';

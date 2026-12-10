@@ -110,7 +110,7 @@ const CONTENT = {
     para: 'This proposal is an initial estimate based on the inputs shown. Roof measurements, shading, structural suitability and electricity data still need engineering verification. Detailed design and yield assessment follow the site review; supplied report links are listed under Technical Specification.',
     /* First spec cards (capacity, generation, modules) are generated automatically */
     specs: [
-      { title: 'Inverter', desc: 'High-efficiency hybrid/string inverter with real-time Wi-Fi monitoring' },
+      { title: 'String Inverter', desc: 'High-efficiency string inverter with real-time Wi-Fi monitoring' },
       { title: 'Module Mounting Structure', desc: 'Hot-dip galvanized steel or aluminium - designed for the site wind load to IS 875 (Part 3):2015; the calculation sheet is shared before execution' },
       { title: 'Balance of System', desc: 'DC/AC protection, earthing and lightning arrestor included' },
       { title: 'Net Metering & Government Subsidy', desc: 'DISCOM-approved, end-to-end liaisoning included' },
@@ -120,7 +120,7 @@ const CONTENT = {
     /* mode:* descriptions follow the System Specification dropdowns in the form */
     included: [
       { icon: 'panel',  img: 'inc-modules.png', title: 'Premium Solar Modules', mode: 'module' },
-      { icon: 'bolt',   img: 'inc-inverter.png', title: 'Smart Inverter', mode: 'inverter' },
+      { icon: 'bolt',   img: 'inc-inverter.png', title: 'String Inverter', mode: 'inverter' },
       { icon: 'gear',   img: 'inc-mount.png', title: 'Durable Mounting Structure', mode: 'mount' },
       { icon: 'cable',  img: 'inc-cables.png', title: 'Cables & Protection', mode: 'cable' },
       { icon: 'wrench', img: 'inc-install.png', title: 'Professional Installation', desc: 'Certified engineers, leakproof roof penetration and clean cable management.' },
@@ -366,7 +366,7 @@ const CONTENT = {
     warrLabel: 'INDUSTRY-LEADING WARRANTY',
     warranties: [
       { icon: 'panel',  title: 'Solar Modules', b1: '25-Year Linear Performance Warranty', b2: '10-Year Product Warranty' },
-      { icon: 'bolt',   title: 'Hybrid/String Inverter', b1: '5-Year Standard Warranty', b2: 'Extendable to 10 Years' },
+      { icon: 'bolt',   title: 'String Inverter', b1: '5-Year Standard Warranty', b2: 'Extendable to 10 Years' },
       { icon: 'gear',   title: 'Mounting Structure', b1: '10-Year Structural Warranty', b2: 'Hot-dip galvanized GI' },
       { icon: 'shield', title: 'Installation Workmanship', b1: '1-Year KTM Workmanship Warranty', b2: 'Certified installation' }
     ],
@@ -560,12 +560,21 @@ const CONTENT_COPY_UPDATES = Object.freeze({
   "2. Confirm interest": "Roof & site information",
   "Discuss site readiness with the team. The online next-step panel prepares one request for the selected engineering services.": "Roof dimensions, photos, shading and access constraints support the feasibility review.",
   "3. Agree the final scope": "Scope confirmation",
-  "The team confirms feasibility, engineering scope, any fees and timelines before you approve the final order.": "Design assumptions, deliverables, any fees and dates are agreed before engineering proceeds."
+  "The team confirms feasibility, engineering scope, any fees and timelines before you approve the final order.": "Design assumptions, deliverables, any fees and dates are agreed before engineering proceeds.",
+  "High-efficiency hybrid/string inverter with real-time Wi-Fi monitoring": "High-efficiency string inverter with real-time Wi-Fi monitoring",
+  "Hybrid/String Inverter": "String Inverter",
+  "Smart Inverter": "String Inverter"
 });
 function upgradeProposalContent(value) {
   const out = JSON.parse(JSON.stringify(value), (key, entry) =>
     typeof entry === 'string' && Object.prototype.hasOwnProperty.call(CONTENT_COPY_UPDATES, entry)
       ? CONTENT_COPY_UPDATES[entry] : entry);
+  if (out.pageSolution && Array.isArray(out.pageSolution.specs) && out.pageSolution.specs[0]) {
+    const s0 = out.pageSolution.specs[0];
+    if (s0.title === 'Inverter' && s0.desc === 'High-efficiency string inverter with real-time Wi-Fi monitoring') {
+      s0.title = 'String Inverter';
+    }
+  }
   if (out.pageInvestment && out.pageInvestment.rateChip === 'Effective Rate') out.pageInvestment.rateChip = 'Quoted Rate';
   const investmentCards = out.pageInvestment && out.pageInvestment.cards;
   if (investmentCards) {
