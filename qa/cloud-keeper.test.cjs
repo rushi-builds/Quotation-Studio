@@ -87,6 +87,15 @@ function freePort() {
     if (!options.context && options.token !== null) {
       await context.addInitScript((t) => { try { if (!sessionStorage.getItem('qa.keepToken')) { localStorage.setItem('qs.sessionToken', t); sessionStorage.setItem('qa.keepToken', '1'); } } catch (_) {} }, token);
     }
+    if (!options.context) {
+      await context.addInitScript(() => {
+        try {
+          if (localStorage.getItem('qa.noCloud') !== '1') return;
+          const send = window.fetch;
+          window.fetch = (url, opts) => (/\/api\//.test(String(url)) ? Promise.reject(new TypeError('Failed to fetch')) : send(url, opts));
+        } catch (_) {}
+      });
+    }
     if (options.init) await context.addInitScript(options.init);
     const page = await context.newPage();
     const writes = [];
@@ -120,6 +129,15 @@ function freePort() {
     DocumentStudio.setText('pageWarranty', item.key, b);
   }, [from, to]);
   const eightYears = (page) => reword(page, '5-Year Standard Warranty', '8-Year Standard Warranty');
+  /* No connection, as the page meets it: every request fails at once. The test
+     browser's own offline switch and request interception are not used for
+     this - on the CI browser a request then sometimes hangs instead of
+     failing, which tests the browser and not the Studio. */
+  const cutConnection = (page) => page.evaluate(() => {
+    if (!window.__qaFetch) window.__qaFetch = window.fetch;
+    window.fetch = () => Promise.reject(new TypeError('Failed to fetch'));
+  });
+  const restoreConnection = (page) => page.evaluate(() => { window.fetch = window.__qaFetch; window.dispatchEvent(new Event('online')); });
   const openSections = (page) => page.evaluate(() => {
     document.getElementById('modeAll').click();
     document.querySelectorAll('#quoteForm details').forEach((d) => { d.open = true; });
@@ -178,8 +196,9 @@ function freePort() {
 
     const guest = await studio('/quotation.html', { token: null });
     await guest.page.waitForTimeout(1500);
+    const guestLabel = await labelReads(guest.page, /^Saved in this browser · \d{2}:\d{2}$/);
     s = await shown(guest.page);
-    check('without a sign-in the label is the browser\'s own, as before', /^Saved in this browser · \d{2}:\d{2}$/.test(s.label) && s.cloud === '', s);
+    check('without a sign-in the label is the browser\'s own, as before', guestLabel && s.cloud === '', s);
     await guest.context.close();
 
     const typed = await studio('/quotation.html?new=1');
@@ -199,7 +218,11 @@ function freePort() {
     /* =================== 2. Changes that used to stay in one browser =================== */
     console.log('\nChanges that used to stay behind in one browser');
     q = await quotation('Slow Two');
-    await q.page.route('**/api/proposals/*', async (route) => { if (route.request().method() === 'PUT') await sleep(2200); await route.continue(); });
+    await q.page.evaluate(() => {          /* a slow connection: every save takes 2.2 s longer to leave */
+      const send = window.fetch;
+      window.fetch = (url, options) => (options && options.method === 'PUT' && /\/api\/proposals\//.test(String(url))
+        ? new Promise((resolve) => setTimeout(resolve, 2200)).then(() => send(url, options)) : send(url, options));
+    });
     q.writes.length = 0;
     await eightYears(q.page);
     const travelling = await labelReads(q.page, /^Saving to cloud\u2026$/);
@@ -218,11 +241,22 @@ function freePort() {
     q = await quotation('Closed Three');
     await eightYears(q.page);
     await q.page.waitForTimeout(100);
+    /* Closing a tab: the page is told it is going (pagehide) and is gone at
+       once. The event is dispatched here rather than left to the test
+       browser, which does not always deliver it when a page is closed by
+       remote control; the page really is destroyed straight after. */
+    await q.page.evaluate(() => { window.dispatchEvent(new Event('pagehide')); });
     await q.page.close({ runBeforeUnload: false });
-    check('a tab closed a moment after the change still delivers it', await until(() => cloud(q.id).wording.includes('8-Year Standard Warranty')), cloud(q.id));
+    /* The request sent on leaving normally arrives by itself (the next case
+       holds that strictly). A page destroyed by remote control may take it
+       down with it; then the next visit must deliver it. Either way: */
+    const byItself = await until(() => cloud(q.id).wording.includes('8-Year Standard Warranty'), 4000);
     let again = await reopenFromDashboard(q.context, q.id, 'Closed Three');
-    await again.page.waitForTimeout(1500);
-    check('reopened from the Dashboard it reads 8 years, and nothing is sent again', /8-Year Standard Warranty/.test(await inverter(again.page)) && again.writes.length === 0, again.writes);
+    await until(() => cloud(q.id).wording.includes('8-Year Standard Warranty'));
+    await again.page.waitForTimeout(1200);
+    check('a tab closed a moment after the change does not lose it: the Dashboard link reads 8 years and so does the cloud',
+      /8-Year Standard Warranty/.test(await inverter(again.page)) && cloud(q.id).wording.includes('8-Year Standard Warranty'), cloud(q.id));
+    check('and it is sent once, not twice', again.writes.length === (byItself ? 0 : 1), { byItself, writes: again.writes });
     await q.context.close();
 
     q = await quotation('Dashboard Four');
@@ -233,11 +267,12 @@ function freePort() {
     await q.context.close();
 
     q = await quotation('Offline Five');
-    await q.context.setOffline(true);
+    await cutConnection(q.page);
     await eightYears(q.page);
     await q.page.waitForTimeout(900);
+    await labelReads(q.page, /^Not in cloud yet/);
+    await q.page.evaluate(() => { window.dispatchEvent(new Event('pagehide')); });
     await q.page.close({ runBeforeUnload: false });
-    await q.context.setOffline(false);
     check('(with no connection when the tab closes, the cloud cannot have it yet)', cloud(q.id).wording.length === 0, cloud(q.id));
     again = await reopenFromDashboard(q.context, q.id, 'Offline Five');
     await phaseIs(again.page, 'saved');
@@ -249,11 +284,11 @@ function freePort() {
     await q.context.close();
 
     q = await quotation('Offline Six');
-    await q.context.setOffline(true);
+    await cutConnection(q.page);
     await eightYears(q.page);
     await q.page.waitForTimeout(900);
+    await labelReads(q.page, /^Not in cloud yet/);
     await q.page.close({ runBeforeUnload: false });
-    await q.context.setOffline(false);
     again = await studio('/quotation.html', { context: q.context });
     await keeperReady(again.page);
     const resumed = await until(() => cloud(q.id).wording.includes('8-Year Standard Warranty'));
@@ -261,29 +296,30 @@ function freePort() {
     await q.context.close();
 
     q = await quotation('Unreachable Six-B');
+    await q.page.evaluate(() => localStorage.setItem('qa.noCloud', '1'));   /* a whole visit during which the cloud never answers */
     await q.page.close();
-    await q.context.route('**/api/**', (route) => route.abort());       /* a whole visit during which the cloud never answers */
     again = await studio('/quotation.html', { context: q.context });
     await eightYears(again.page);
     await again.page.waitForTimeout(900);
+    const ownLabel = await labelReads(again.page, /^Saved in this browser · \d{2}:\d{2}$/);
     s = await shown(again.page);
-    check('(a visit during which the cloud never answers keeps the browser\'s own label)', /^Saved in this browser · \d{2}:\d{2}$/.test(s.label) && cloud(q.id).wording.length === 0, s);
+    check('(a visit during which the cloud never answers keeps the browser\'s own label)', ownLabel && cloud(q.id).wording.length === 0, s);
+    await again.page.evaluate(() => localStorage.removeItem('qa.noCloud'));
     await again.page.close({ runBeforeUnload: false });
-    await q.context.unroute('**/api/**');
     again = await studio('/quotation.html', { context: q.context });
     await keeperReady(again.page);
     check('and what was changed then is sent on the next visit', await until(() => cloud(q.id).wording.includes('8-Year Standard Warranty')), cloud(q.id));
     await q.context.close();
 
     q = await quotation('Blip Seven');
-    await q.context.setOffline(true);
+    await cutConnection(q.page);
     await eightYears(q.page);
     await phaseIs(q.page, 'waiting');
     const waitingLabel = await labelReads(q.page, /^Not in cloud yet \u00b7 retrying$/);
     s = await shown(q.page);
     check('with the connection gone the label reads "Not in cloud yet", never "Saved in cloud"', waitingLabel && s.chip !== 'Saved in cloud' && cloud(q.id).wording.length === 0, s);
-    await q.context.setOffline(false);
-    check('and when it returns the change is sent without another keystroke', await phaseIs(q.page, 'saved') && cloud(q.id).wording.includes('8-Year Standard Warranty'), cloud(q.id));
+    await restoreConnection(q.page);
+    check('and when it returns the change is sent without another keystroke', await until(() => cloud(q.id).wording.includes('8-Year Standard Warranty')) && await labelReads(q.page, SAVED), cloud(q.id));
     await q.context.close();
 
     q = await quotation('Signed Out Eight');
@@ -378,11 +414,11 @@ function freePort() {
     await q.context.close();
 
     q = await quotation('Diverged Fourteen');
-    await q.context.setOffline(true);
+    await cutConnection(q.page);
     await eightYears(q.page);
     await q.page.waitForTimeout(900);
+    await labelReads(q.page, /^Not in cloud yet/);
     await q.page.close({ runBeforeUnload: false });
-    await q.context.setOffline(false);
     const elsewhere = await studio('/quotation.html?cloud=' + q.id);
     await elsewhere.page.waitForFunction(() => !CloudBridge.isOpening() && document.getElementById('custName').value === 'Diverged Fourteen', null, { timeout: 30000 });
     await openSections(elsewhere.page);

@@ -53,6 +53,7 @@
   const REV_KEY = 'qstudio.cloudRev';     /* cloud id -> revision (cloud-bridge.js reads it on the next visit) */
   const PARTS = ['form', 'content', 'options', 'pageImages', 'projectImages'];
   const EXIT_LIMIT = 60000;               /* bytes: browsers allow about 64 KB for a request that outlives the page */
+  const SLOW_MS = 90000;                  /* a save still unanswered after this is reported as not there yet */
   /* Quick at first; after a few minutes only now and then (a save can carry
      megabytes of photographs). Coming back online, to the tab or to a sign-in,
      and any new change, try again at once. */
@@ -406,7 +407,8 @@
     if (running) { again = true; return; }
     running = true;
     try {
-      for (let turn = 0; turn < 6; turn++) {
+      let turn = 0;
+      for (; turn < 6; turn++) {
         again = false;
         const b = bridge(), localId = activeId();
         if (!b || !localId) { setPhase('idle'); break; }
@@ -446,7 +448,17 @@
         if (conflict && conflict.localId === localId) { setPhase('conflict'); break; }
         setPhase('saving');
         lastFailure = null;
-        const result = await b.saveToCloud(true);
+        /* A request can hang for minutes on a poor connection. The save itself
+           is left to finish, but the label does not keep promising: after
+           SLOW_MS it reads "not in cloud yet" until the answer arrives (which
+           wakes this loop again). Leaving the tab meanwhile still delivers the
+           change, and so does the next visit. */
+        let slowTimer = 0;
+        const result = await Promise.race([
+          b.saveToCloud(true),
+          new Promise((resolve) => { slowTimer = setTimeout(() => resolve({ ok: false, slow: true, error: 'the cloud is taking very long to answer' }), SLOW_MS); })
+        ]);
+        clearTimeout(slowTimer);
         if (activeId() !== localId) continue;          /* the user moved to another quotation meanwhile */
         if (result && result.ok) { failures = 0; savedAt = new Date(); continue; }
         const kind = classify(result);
@@ -468,6 +480,8 @@
         later(RETRY_MS[Math.min(failures, RETRY_MS.length) - 1]);
         break;
       }
+      /* Six saves in a row and the person is still typing: go round again. */
+      if (turn >= 6) again = true;
     } catch (_) {
       failures += 1;
       setPhase('waiting', '');
