@@ -94,7 +94,12 @@ not shown. Nothing is invented.
 - **Capacity (kWp)** — the contracted DC size you are quoting. Type `1`, `7`,
   `10`, whatever the deal is, and watch the rest of the sheet follow.
 - **Prepared by** — optional, but the customer should know who to call back.
-- **Proposal date** — defaults to today. Change it only if you are backdating.
+- **Proposal date** — defaults to today, and follows your changes: reopen a
+  quotation on a later day, change anything, and it is dated that day ("valid
+  until" moves with it). The studio says so under the field and offers
+  *Keep <the earlier date>*. Opening, downloading or sharing a quotation never
+  moves the date. A date you pick by hand stays for the rest of that day, and a
+  date in the future is never pulled back — so backdating still works.
 - **Valid for (days)** — default 15. This becomes the printed "valid until" date.
 - **Avg. monthly bill** — optional. Fill it if you want the bill-offset figure
   (how much of their bill the system covers) instead of a generic savings claim.
