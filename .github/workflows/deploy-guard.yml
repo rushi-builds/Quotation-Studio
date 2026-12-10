@@ -113,12 +113,12 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 12
-    env:
-      WORKBOOK: ${{ runner.temp }}/wb.xlsm
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - name: Decide where the workbook lives on the runner
+        run: echo "WORKBOOK=$RUNNER_TEMP/wb.xlsm" >> "$GITHUB_ENV"
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
