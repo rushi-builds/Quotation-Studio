@@ -104,45 +104,6 @@ jobs:
             echo "and API token to be right. See docs/cloudflare-deploy.md."
           } >> "$GITHUB_STEP_SUMMARY"
 
-  # TEMPORARY (diagnostic, this branch only — never merge): read-only GETs of
-  # PUBLIC, unauthenticated endpoints. Prints metadata only; no secrets, no row data.
-  production-probe:
-    name: TEMP read-only production probe (Excel catalogue)
-    if: github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - name: Ask production what it knows (public endpoints only)
-        run: |
-          cat > probe.mjs <<'JS'
-          const origins = ['https://cloud.ktmenergyexperts.co.in', 'https://quotation-studio-two.vercel.app'];
-          const get = async (u) => { const t0 = Date.now(); try { const r = await fetch(u, { redirect: 'manual', headers: { 'cache-control': 'no-cache' }, signal: AbortSignal.timeout(25000) }); const text = await r.text(); let j = null; try { j = JSON.parse(text); } catch {} return { status: r.status, ms: Date.now() - t0, j, text, loc: r.headers.get('location') || '', server: r.headers.get('server') || '' }; } catch (e) { return { status: 0, ms: Date.now() - t0, j: null, text: String(e && e.message || e), loc: '', server: '' }; } };
-          const esc = (t) => String(t).replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
-          for (const o of origins) {
-            const out = [];
-            const h = await get(o + '/api/health');
-            out.push('health: HTTP ' + h.status + ' in ' + h.ms + ' ms (server: ' + h.server + ')' + (h.loc ? ' -> ' + h.loc : ''));
-            if (h.j) out.push('codeVersion: ' + h.j.codeVersion + ' | release: ' + JSON.stringify(h.j.release) + ' | serverTime: ' + h.j.time);
-            else out.push('body: ' + h.text.slice(0, 160).replace(/\s+/g, ' '));
-            const c = await get(o + '/api/catalogue');
-            out.push('GET /api/catalogue: HTTP ' + c.status + ' in ' + c.ms + ' ms, ' + c.text.length + ' bytes');
-            if (c.j && c.j.catalogue) { const k = c.j.catalogue; out.push('syncedAt: ' + k.syncedAt, 'source: ' + k.source, 'sha: ' + String(k.sha).slice(0, 12), 'counts(meta): ' + JSON.stringify(k.counts), 'rows returned: ' + ['modules', 'inverters', 'cables', 'optimizers'].map((n) => n + '=' + (Array.isArray(k[n]) ? k[n].length : '?')).join(' '), 'optimizer models: ' + (Array.isArray(k.optimizers) ? k.optimizers.map((x) => x.model).join(',') : '?')); }
-            else out.push('body: ' + c.text.slice(0, 200).replace(/\s+/g, ' '));
-            const q = await get(o + '/quotation.html');
-            const tags = [...q.text.matchAll(/assets\/js\/(excel-catalogue|platform-api|equipment|catalogue-data|control-panel|app)\.js\?v=([^"']+)/g)].map((m) => m[1] + '=' + m[2]);
-            out.push('quotation.html: HTTP ' + q.status + ', ' + q.text.length + ' bytes; script versions: ' + tags.join(' '));
-            const sw = await get(o + '/sw.js');
-            out.push('sw.js: HTTP ' + sw.status + ', ' + sw.text.length + ' bytes; cache name: ' + ((sw.text.match(/CACHE(?:_NAME|_VERSION)?\s*=\s*['"]([^'"]+)['"]/) || [])[1] || '?'));
-            out.push('at ' + new Date().toISOString());
-            console.log(out.join('\n'));
-            console.log('::notice title=PROBE ' + new URL(o).host + '::' + esc(out.join('\n')));
-          }
-          JS
-          node probe.mjs
-
   live-freshness:
     name: Production serves this commit (cloud.ktmenergyexperts.co.in)
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
