@@ -250,6 +250,21 @@ function freePort() {
     check('so does opening the Studio itself', cloud(q.id).wording.includes('8-Year Standard Warranty') && SAVED.test((await shown(again.page)).label), cloud(q.id));
     await q.context.close();
 
+    q = await quotation('Unreachable Six-B');
+    await q.page.close();
+    await q.context.route('**/api/**', (route) => route.abort());       /* a whole visit during which the cloud never answers */
+    again = await studio('/quotation.html', { context: q.context });
+    await eightYears(again.page);
+    await again.page.waitForTimeout(900);
+    s = await shown(again.page);
+    check('(a visit during which the cloud never answers keeps the browser\'s own label)', /^Saved in this browser · \d{2}:\d{2}$/.test(s.label) && cloud(q.id).wording.length === 0, s);
+    await again.page.close({ runBeforeUnload: false });
+    await q.context.unroute('**/api/**');
+    again = await studio('/quotation.html', { context: q.context });
+    await keeperReady(again.page);
+    check('and what was changed then is sent on the next visit', await until(() => cloud(q.id).wording.includes('8-Year Standard Warranty')), cloud(q.id));
+    await q.context.close();
+
     q = await quotation('Blip Seven');
     await q.context.setOffline(true);
     await eightYears(q.page);

@@ -252,7 +252,18 @@
   api.getProposal = async function (id) {
     const res = await rawGet(id);
     const b = bridge();
-    if (!res || !res.proposal || !b || !b.isOpening || !b.isOpening()) return res;
+    if (!res || !res.proposal || !b || !b.isOpening || !b.isOpening()) {
+      /* Read for another reason (after publishing a link, say). If only the
+         revision or status moved, note it, so the next save - and the one sent
+         when the tab is left - starts from the right revision. */
+      try {
+        const localId = activeId(), rec = res && res.proposal && cloudIdOf(localId) === id ? recordOf(localId) : null;
+        if (rec && rec.s && rec.r !== Number(res.proposal.revision) && contentSig(res.proposal) === rec.s) {
+          record(localId, { r: Number(res.proposal.revision), st: res.proposal.status || 'draft' });
+        }
+      } catch (_) {}
+      return res;
+    }
     let out = res;
     try {
       const pushed = await recoverBeforeOpen(id, res.proposal);
@@ -410,7 +421,7 @@
           let asked = true;
           if (now() - askedAt > 15000) { askedAt = now(); asked = await whoAmI(); }
           if (!user) {
-            if (needsPush(localId)) { markOwed(localId, cloudId); setPhase(asked ? 'signedout' : 'waiting'); later(20000); }
+            if (needsPush(localId)) { markOwed(localId, cloudId); setPhase(asked ? 'signedout' : 'waiting'); later(asked ? 60000 : 20000); }
             else setPhase('idle');
             break;
           }
@@ -441,7 +452,7 @@
           if (outcome === 'ok') continue;
           if (outcome === 'conflict') { setPhase('conflict'); break; }
         } else if (kind === 'signedout') {
-          user = null; setPhase('signedout'); later(20000); break;
+          user = null; setPhase('signedout'); later(60000); break;
         } else if (kind === 'busy') {
           later(700); break;
         } else if (kind === 'denied') {
@@ -548,11 +559,13 @@
   function changed() {
     try {
       captureMark();
-      if (!ready) return;
       const localId = activeId(), cloudId = cloudIdOf(localId);
+      /* Noted even before the cloud has answered at all (first seconds, no
+         connection, signed out): a change made then is still owed, and the
+         next visit sends it. */
       if (cloudId && needsPush(localId)) {
         markOwed(localId, cloudId);
-        if (phase === 'saved') setPhase('saving');     /* the label must not read "in cloud" for a change still on its way */
+        if (ready && phase === 'saved') setPhase('saving');   /* the label must not read "in cloud" for a change still on its way */
       }
       kick();
     } catch (_) {}
