@@ -292,8 +292,12 @@ export async function openCatalogueWorkbook(env) {
   let response;
   try { response = await fetch(url, { headers: source.headers, signal: controller.signal }); }
   finally { clearTimeout(timer); }
-  if (!response.ok || !response.body) throw new Error('The connected Excel workbook could not be downloaded.');
-  if (Number(response.headers.get('content-length')) > MAX_WORKBOOK_BYTES) throw new Error('Excel workbook exceeds 10 MB.');
+  const refuse = async (message) => {
+    try { if (response.body) await response.body.cancel(); } catch (_) { /* nothing left to release */ }
+    return new Error(message);
+  };
+  if (!response.ok || !response.body) throw await refuse('The connected Excel workbook could not be downloaded.');
+  if (Number(response.headers.get('content-length')) > MAX_WORKBOOK_BYTES) throw await refuse('Excel workbook exceeds 10 MB.');
   return { body: response.body, sourceMeta };
 }
 
