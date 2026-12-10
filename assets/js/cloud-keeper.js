@@ -53,7 +53,10 @@
   const REV_KEY = 'qstudio.cloudRev';     /* cloud id -> revision (cloud-bridge.js reads it on the next visit) */
   const PARTS = ['form', 'content', 'options', 'pageImages', 'projectImages'];
   const EXIT_LIMIT = 60000;               /* bytes: browsers allow about 64 KB for a request that outlives the page */
-  const RETRY_MS = [2000, 5000, 15000, 30000, 60000];
+  /* Quick at first; after a few minutes only now and then (a save can carry
+     megabytes of photographs). Coming back online, to the tab or to a sign-in,
+     and any new change, try again at once. */
+  const RETRY_MS = [2000, 5000, 15000, 30000, 60000, 60000, 300000];
   const $ = (id) => doc.getElementById(id);
   const bridge = () => root.CloudBridge;
   const store = () => root.Proposals;
@@ -753,6 +756,8 @@
   root.CloudKeeper = {
     changed, opened, leaving, label, save,
     canSave: () => !!(ready && user && canWrite),
+    /* Is the open quotation one whose changes go to the cloud workspace? */
+    inCloud: () => !!(ready && user && canWrite && cloudIdOf(activeId())),
     state: () => ({ ready, phase, detail, failures, signedIn: !!user, canWrite, conflict: !!conflict,
       owed: !!((recordOf(activeId()) || {}).d), record: recordOf(activeId()) })
   };

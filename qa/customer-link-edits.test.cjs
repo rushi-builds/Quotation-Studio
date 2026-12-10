@@ -217,15 +217,13 @@ function freePort() {
       const out = { tried: 0, lost: [] };
       for (const id of ['pageExec', 'pageWhySolar', 'pageScope', 'pageInvestment', 'pageWarranty']) {
         const items = DocumentStudio.inventory(id).texts.filter((t) => !t.locked).map((t) => ({ key: t.key, label: t.label }));
-        items.forEach((item, i) => {
-          const marker = 'Edited line ' + id + ' ' + i;
-          DocumentStudio.setText(id, item.key, marker);
-          out.tried += 1;
-          const shown = [...document.querySelectorAll('.preview-panel .page')]
-            .filter((p) => p.id === id || p.id.startsWith(id + '-continuation')).some((p) => p.textContent.includes(marker));
-          if (!shown) out.lost.push(id + ': ' + item.label.slice(0, 60));
-          DocumentStudio.restorePage(id);
-        });
+        /* Reword every line of the page, one edit after another as a person
+           would, then read the page (and any sheet it continued on) once. */
+        items.forEach((item, i) => { DocumentStudio.setText(id, item.key, 'Edited line ' + id + ' ' + i + '.'); out.tried += 1; });
+        const text = [...document.querySelectorAll('.preview-panel .page')]
+          .filter((p) => p.id === id || p.id.startsWith(id + '-continuation')).map((p) => p.textContent).join('\n');
+        items.forEach((item, i) => { if (!text.includes('Edited line ' + id + ' ' + i + '.')) out.lost.push(id + ': ' + item.label.slice(0, 60)); });
+        DocumentStudio.restorePage(id);
       }
       return out;
     });

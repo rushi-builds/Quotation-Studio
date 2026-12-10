@@ -383,6 +383,16 @@
     if (el.textContent !== text) el.textContent = text;
     el.title = title;
     el.classList.add('on');
+    /* The line in "Save, backup & reset" says the same thing as the label. */
+    const scope = $('backupScope');
+    if (scope) {
+      let inCloud = false;
+      try { inCloud = !!(window.CloudKeeper && window.CloudKeeper.inCloud()); } catch (_) { inCloud = false; }
+      const line = inCloud
+        ? 'This quotation is kept in your cloud workspace and every change is saved there. Export backs up one proposal, not the whole workspace.'
+        : 'Saves stay in this browser. Export backs up one proposal, not the whole workspace.';
+      if (scope.textContent !== line) scope.textContent = line;
+    }
   }
   /* The cloud keeper calls this when what it knows changes; the time shown stays that of the save. */
   window.__qsRepaintSave = () => { if (shownSave) showSaveState(shownSave.state, shownSave.time); };

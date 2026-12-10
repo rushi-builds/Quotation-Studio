@@ -171,6 +171,9 @@ function freePort() {
       /^This browser only · \d{2}:\d{2}$/.test(q.fresh.label) && q.fresh.cloud === 'local', q.fresh);
     let s = await shown(q.page);
     check('after "Save Quotation" it reads "Saved in cloud"', SAVED.test(s.label) && s.cloud === 'saved', s);
+    const menuLine = await q.page.evaluate(() => document.getElementById('backupScope').textContent);
+    check('and the line in "Save, backup & reset" no longer says "Saves stay in this browser"',
+      /kept in your cloud workspace/.test(menuLine) && !/stay in this browser/.test(menuLine) && /not the whole workspace/.test(menuLine), menuLine);
     await q.context.close();
 
     const guest = await studio('/quotation.html', { token: null });
