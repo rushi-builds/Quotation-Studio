@@ -241,14 +241,13 @@ function freePort() {
     if (!both) {
       /* Say what the Studio was doing, in one short line a CI annotation can carry. */
       diagnosis = await q.page.evaluate(() => {
-        const k = window.CloudKeeper.state();
-        return 'DIAG ph=' + k.phase + ' d=' + String(k.detail).slice(0, 18) + ' f=' + k.failures + ' in=' + (k.signedIn ? 1 : 0) + ' w=' + (k.canWrite ? 1 : 0) +
-          ' owed=' + (k.owed ? 1 : 0) + ' un=' + (window.CloudBridge.hasUnsavedChanges() ? 1 : 0) + ' lab=' + document.getElementById('saveIndicator').textContent.slice(0, 16) +
-          ' chip=' + document.getElementById('cloudChip').textContent.slice(0, 14) + ' st=' + document.getElementById('statusMsg').textContent.slice(0, 22) +
-          ' puts=' + (window.__qaPuts || []).map((x) => x.at + ':' + x.end).join(',') + ' now=' + Math.round(performance.now()) +
-          ' vis=' + document.visibilityState + ' tok=' + (localStorage.getItem('qs.sessionToken') ? 1 : 0);
+        const k = window.CloudKeeper.state(), rec = k.record || {};
+        return 'DIAG ph=' + k.phase + ' rec=' + rec.r + ' d=' + (rec.d || 0) + ' un=' + (window.CloudBridge.hasUnsavedChanges() ? 1 : 0) +
+          ' vis=' + document.visibilityState + ' n=' + window.Proposals.list().length +
+          ' puts=' + (window.__qaPuts || []).map((x) => x.at + ':' + x.end).join(',') + ' tr=' + k.trace;
       }).catch((e) => 'DIAG failed ' + e.message.slice(0, 60));
     }
+    if (diagnosis) diagnosis += ' srv=' + cloud(q.id).revision;
     check('a second change made during the first save reaches the cloud as well', both && SAVED.test((await shown(q.page)).label), cloud(q.id));
     const sent = q.writes.filter((w) => w.method === 'PUT').length;
     await q.page.waitForTimeout(2500);

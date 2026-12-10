@@ -174,6 +174,19 @@
     } catch (_) {}
   })();
 
+  /* A short record of what happened to the saves in this tab, for the question
+     "why is this not in the cloud?" - CloudKeeper.state().trace in the console.
+     C create, U update (base>revision, or !status), X sent on leaving, P stored
+     copy sent, O quotation loaded (Oc from the cloud), R rebase (ok / cf conflict,
+     with the parts that differ: f form, c wording, o options, i/g photographs). */
+  const trace = [];
+  function note(event) { trace.push(event); if (trace.length > 40) trace.shift(); }
+  const PART_LETTERS = ['f', 'c', 'o', 'i', 'g'];
+  function partsThatDiffer(a, b) {
+    const x = String(a || '').split('|'), y = String(b || '').split('|');
+    return PART_LETTERS.filter((letter, i) => x[i] !== y[i]).join('') || '=';
+  }
+
   /* ---------- state of this tab ---------- */
   let ready = false, user = null, canWrite = false;
   let phase = 'idle', detail = '', savedAt = null, failures = 0;
@@ -215,8 +228,11 @@
     }
     const mark = stateSig(body);
     try { notePending(body.localId, id, mark.split('#')[0]); } catch (_) {}
+    const sentBase = body.baseRevision == null ? '-' : String(body.baseRevision);
+    const basing = String(payload.baseRevision) === sentBase ? sentBase : String(payload.baseRevision) + '~' + sentBase;
     try {
       const res = await rawUpdate(id, body);
+      note('U' + basing + '>' + ((res && res.proposal && res.proposal.revision) || '?'));
       revFix.delete(id);
       syncedHere.add(body.localId);
       try {
@@ -227,6 +243,7 @@
       } catch (_) {}
       return res;
     } catch (err) {
+      note('U' + basing + '!' + ((err && (err.status || err.code)) || 'x'));
       lastFailure = { id, status: err && err.status, code: err && err.code, message: err && err.message,
         proposal: (err && err.data && err.data.proposal) || null };
       throw err;
@@ -239,6 +256,7 @@
       const res = await rawCreate(payload);
       try {
         if (res && res.proposal && res.proposal.id) {
+          note('C>' + res.proposal.revision);
           syncedHere.add(payload.localId);
           confirmed(payload.localId, res.proposal.id, res.proposal);
           cleanSig.set(payload.localId, mark);
@@ -289,13 +307,14 @@
       record(localId, { r: Number(server.revision), s: theirs, st: server.status || 'draft', p: [], d: 0 });
       return null;
     }
-    if (![rec.s].concat(rec.p || []).includes(theirs)) return { diverged: true, at: blob.updatedAt };
+    if (![rec.s].concat(rec.p || []).includes(theirs)) { note('Pd' + server.revision + ':' + partsThatDiffer(theirs, rec.s)); return { diverged: true, at: blob.updatedAt }; }
     const body = { baseRevision: Number(server.revision), localId };
     const a = mine.split('|'), b = theirs.split('|');
     PARTS.forEach((name, i) => { if (a[i] !== b[i]) body[name] = partValue(blob, name); });
     if (rec.st !== undefined && (blob.status || 'draft') !== rec.st) body.status = blob.status || 'draft';
     const res = await rawUpdate(cloudId, body);
     if (!res || !res.proposal) return null;
+    note('P' + server.revision + '>' + res.proposal.revision);
     record(localId, { r: Number(res.proposal.revision), s: contentSig(res.proposal), st: res.proposal.status || 'draft', p: [], d: 0 });
     learnRevision(cloudId, res.proposal.revision);
     return { pushed: res };
@@ -359,9 +378,11 @@
     const known = [rec.s, loadSig.get(localId)].concat(rec.p || []).filter(Boolean);
     const mine = contentSig(live());
     if (theirs !== mine && !known.includes(theirs)) {
+      note('Rcf' + server.revision + ':' + partsThatDiffer(theirs, rec.s) + '/' + partsThatDiffer(theirs, mine));
       conflict = { localId, cloudId, revision: Number(server.revision), status: server.status, at: server.updatedAt, server };
       return 'conflict';
     }
+    note('Rok' + server.revision);
     /* Only its status or revision moved (a customer opened the link, a link was
        created, the last request did arrive): keep those and save on top. */
     adoptWorkflow(localId, server, rec);
@@ -519,6 +540,7 @@
       const text = JSON.stringify(body);
       if (byteLength(text) > EXIT_LIMIT) { kick(); return; }
       notePending(localId, cloudId, content);
+      note('X' + body.baseRevision);
       exitHold = { sig, until: now() + 8000 };
       root.fetch('/api/proposals/' + encodeURIComponent(cloudId), {
         method: 'PUT', keepalive: true, credentials: 'same-origin', cache: 'no-store',
@@ -526,6 +548,7 @@
         body: text
       }).then((res) => (res.ok ? res.json() : Promise.reject(new Error(String(res.status))))).then((data) => {
         if (!data || !data.proposal) throw new Error('empty');
+        note('Xa' + data.proposal.revision);
         confirmed(localId, cloudId, data.proposal);
         learnRevision(cloudId, data.proposal.revision);
         syncedHere.add(localId);
@@ -534,7 +557,7 @@
         exitHold = null;
         try { if (api.sync && api.sync.emit) api.sync.emit('proposals'); } catch (_) {}
         kick();
-      }).catch(() => { exitHold = null; kick(); });
+      }).catch((err) => { note('Xf' + String((err && err.message) || '').slice(0, 3)); exitHold = null; kick(); });
     } catch (_) { /* leaving must never throw into the page */ }
   }
 
@@ -564,6 +587,7 @@
       if (b && b.isOpening && b.isOpening() && fetched && cloudIdOf(localId) === fetched.cloudId && now() - fetched.at < 60000) {
         /* This copy is the cloud copy that was just read. */
         const p = fetched.proposal;
+        note('Oc' + p.revision);
         record(localId, { c: fetched.cloudId, r: Number(p.revision), s: contentSig(p), st: p.status || 'draft', p: [], d: 0, x: 0 });
         syncedHere.add(localId);
         revFix.delete(fetched.cloudId);
@@ -575,6 +599,7 @@
       /* Now, and once more when the script that is loading the quotation has
          finished (it may still settle a few values); a save made within that
          same run - the one at the end of start-up - takes it too. */
+      note('O');
       markFor = localId;
       captureMark();
       Promise.resolve().then(() => { captureMark(); markFor = ''; });
@@ -782,6 +807,6 @@
     /* Is the open quotation one whose changes go to the cloud workspace? */
     inCloud: () => !!(ready && user && canWrite && cloudIdOf(activeId())),
     state: () => ({ ready, phase, detail, failures, signedIn: !!user, canWrite, conflict: !!conflict,
-      owed: !!((recordOf(activeId()) || {}).d), record: recordOf(activeId()) })
+      owed: !!((recordOf(activeId()) || {}).d), record: recordOf(activeId()), trace: trace.join(' ') })
   };
 })(typeof self !== 'undefined' ? self : this);
