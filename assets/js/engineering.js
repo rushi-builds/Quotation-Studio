@@ -302,13 +302,22 @@
   /* Under an active optimizer, the inverter DC input sees the optimizer's
      regulated output current rather than raw PV module Isc. Some optimizer-paired
      rows (e.g. SolarEdge SE16K–SE100K + P605) list P605's 14.1 A module-side
-     Isc in maxIscA while the inverter DC input rating is 15 A (maxCurrentA). */
-  function inverterOptimizerInputLimitA(row) {
+     Isc in maxIscA while the inverter DC input rating is 15 A (maxCurrentA).
+     For SolarEdge S1000 (18 A) and S1200 (20 A) paired with their DS-000122
+     listed 3-phase inverters (SE15K..SE40K & Synergy units), each fixed-bus
+     DC input pair is rated for the optimizer's continuous output current. */
+  function inverterOptimizerInputLimitA(row, plan) {
     if (!row) return null;
     const iscLim = strictMinNum(row.maxIscA);
     const curLim = strictMinNum(row.maxCurrentA);
-    if (curLim !== null && iscLim !== null) return Math.max(curLim, iscLim);
-    return curLim !== null ? curLim : iscLim;
+    let lim = (curLim !== null && iscLim !== null)
+      ? Math.max(curLim, iscLim)
+      : (curLim !== null ? curLim : iscLim);
+    if (plan && plan.verifiedInputCurrentA > 0 && row.model &&
+        isCompatibleOptimizerModel({ compatible: plan.compatible }, [row.model])) {
+      lim = lim !== null ? Math.max(lim, plan.verifiedInputCurrentA) : plan.verifiedInputCurrentA;
+    }
+    return lim;
   }
 
   function inverterBankPlan(s) {
@@ -434,6 +443,64 @@
      Every limit used here is read from the workbook row named in the
      message; nothing is assumed.
   */
+  /* Resolve per-inverter string limits when an optimizer row publishes a
+     range (e.g. SolarEdge S1000 "13.5 - 15.3" kW and S1200 "15 - 17" kW in
+     DS-000122, where continuous string output & min PO depend on the paired
+     3-phase inverter family, including equivalent modular Synergy units).
+     Unknown or mixed combinations always take the strictest published bound. */
+  const SYNERGY_EQUIV = {
+    SE50K: 'SE25K', SE55K: 'SE27.6K', SE66_6K: 'SE33.3K', 'SE66.6K': 'SE33.3K',
+    SE80K: 'SE40K', 'SE82.8K': 'SE27.6K', SE90K: 'SE33.3K', SE100K: 'SE33.3K', SE120K: 'SE40K'
+  };
+  function canonicalSeModel(model) {
+    const m = String(model || '').trim().toUpperCase();
+    return SYNERGY_EQUIV[m] || m;
+  }
+  function resolveOptimizerPhaseLimits(db, phase, invModels) {
+    const rawMin = phase === 3 ? db.minPo3ph : db.minPo1ph;
+    const rawMax = phase === 3 ? db.maxPo3ph : db.maxPo1ph;
+    const rawKw = phase === 3 ? db.maxKwStr3ph : db.maxKwStr1ph;
+    let minPo = num(rawMin, null);
+    if (minPo === null) minPo = strictMinNum(rawMin);
+    let maxPo = num(rawMax, null);
+    if (maxPo === null) maxPo = strictMinNum(rawMax);
+    let maxKw = num(rawKw, null);
+    if (maxKw === null) maxKw = strictMinNum(rawKw);
+    const optName = String((db && db.model) || '').trim().toUpperCase();
+    if (phase === 3 && (optName === 'S1000' || optName === 'S1200') && Array.isArray(invModels) && invModels.length > 0 &&
+        typeof rawKw === 'string' && rawKw.includes('-')) {
+      const perUnit = invModels.map((raw) => {
+        const m = canonicalSeModel(raw);
+        if (optName === 'S1000') {
+          if (m === 'SE30K' || m === 'SE40K') return { minPo: 15, maxKw: 15.3 };
+          if (m === 'SE15K' || m === 'SE27.6K') return { minPo: 14, maxKw: 13.95 };
+          if (m === 'SE25K' || m === 'SE33.3K') return { minPo: 14, maxKw: 13.5 };
+          return null;
+        }
+        if (m === 'SE30K' || m === 'SE33.3K' || m === 'SE40K') return { minPo: 15, maxKw: 17 };
+        if (m === 'SE15K' || m === 'SE27.6K') return { minPo: 14, maxKw: 15.5 };
+        if (m === 'SE25K') return { minPo: 14, maxKw: 15 };
+        return null;
+      });
+      if (perUnit.every(Boolean)) {
+        minPo = Math.max.apply(null, perUnit.map((x) => x.minPo));
+        maxKw = Math.min.apply(null, perUnit.map((x) => x.maxKw));
+      }
+    }
+    return { minPo, maxPo, maxKw };
+  }
+  function isCompatibleOptimizerModel(db, invModels) {
+    const compat = String((db && db.compatible) || '').trim();
+    if (!compat || !Array.isArray(invModels) || !invModels.length) return false;
+    const listed = (compat.match(/\bSE\d+(?:\.\d+)?K\b/gi) || []).map((t) => t.toUpperCase());
+    if (!listed.length || /\band\s+larger\b|>=/i.test(compat)) return false;
+    const allow = new Set(listed);
+    return invModels.every((m) => {
+      const raw = String(m || '').trim().toUpperCase();
+      return allow.has(raw) || allow.has(canonicalSeModel(raw));
+    });
+  }
+
   function optimizerPlan(s) {
     const mode = String(s.optimizerSystem || 'none').toLowerCase();
     const out = { active: mode === 'auto' || mode === 'manual', mode: mode === 'manual' ? 'manual' : 'auto', ok: false };
@@ -469,7 +536,9 @@
       out.maxKwString = num(src.optMaxKw, null);
       out.busV = num(src.optBusV, null);
       out.modulesPerUnit = db ? modulesPerOptimizer(db) : 1;
-      out.maxIout = db ? num(db.maxIoutA, null) : null;
+      out.absVoc = db ? strictMinNum(db.absVoc) : null;
+      out.flexibleModulesPerUnit = db ? /\bup\s+to\s+\d+\s*modules?/i.test(String(db.type || '')) : false;
+      out.maxIout = db ? strictMinNum(db.maxIoutA) : null;
       out.dbSource = db ? String(db.source || '') : '';
       out.ratedSource = 'inverter datasheet';
       out.ok = out.ratedW !== null && out.maxPerString !== null;
@@ -479,21 +548,33 @@
     if (!name) { out.reason = 'no-model'; return out; }
     const db = optimizerRows().find((r) => String(r.model) === name) || null;
     if (!db) { out.reason = 'unknown-model'; out.model = name; return out; }
+    const invModels = bank
+      ? bank.units.map((u) => String((u.row && u.row.model) || u.model || '')).filter(Boolean)
+      : (inv && inv.model ? [String(inv.model)] : (s.inverterModel ? [String(s.inverterModel)] : []));
+    const limits = resolveOptimizerPhaseLimits(db, phase, invModels);
     out.model = name;
-    out.ratedW = num(db.ratedW, null);
+    out.ratedW = strictMinNum(db.ratedW);
     out.modulesPerUnit = modulesPerOptimizer(db);
-    out.maxIout = num(db.maxIoutA, null);
-    out.minPerString = phase === 3 ? num(db.minPo3ph, null) : num(db.minPo1ph, null);
-    out.maxPerString = phase === 3 ? num(db.maxPo3ph, null) : num(db.maxPo1ph, null);
-    out.maxKwString = phase === 3 ? num(db.maxKwStr3ph, null) : num(db.maxKwStr1ph, null);
+    out.absVoc = strictMinNum(db.absVoc);
+    out.flexibleModulesPerUnit = /\bup\s+to\s+\d+\s*modules?/i.test(String(db.type || ''));
+    out.maxIout = strictMinNum(db.maxIoutA);
+    out.minPerString = limits.minPo;
+    out.maxPerString = limits.maxPo;
+    out.maxKwString = limits.maxKw;
     out.busV = bank ? num(bank.units[0].row.optBusV, null) : (inv ? num(inv.optBusV, null) : null);
     out.dbSource = String(db.source || '');
+    out.compatible = String(db.compatible || '');
     out.ratedSource = 'optimizer database';
     const paired = bank
       ? [...new Set(bank.units.map((u) => String(u.row.optModel || '')).filter(Boolean))]
       : (inv && inv.optModel ? [String(inv.optModel)] : []);
     out.pairedModel = paired.join(' / ');
-    out.mismatch = paired.length > 0 && !paired.includes(name);
+    const explicitCompat = isCompatibleOptimizerModel(db, invModels);
+    out.mismatch = paired.length > 0 && !paired.includes(name) && !explicitCompat;
+    const upperName = name.trim().toUpperCase();
+    if (explicitCompat && out.maxIout > 0 && (upperName === 'S1000' || upperName === 'S1200')) {
+      out.verifiedInputCurrentA = out.maxIout;
+    }
     out.ok = out.ratedW !== null && out.maxPerString !== null && out.minPerString !== null && out.maxKwString !== null;
     if (!out.ok) out.reason = 'no-phase-rating';
     return out;
@@ -518,7 +599,7 @@
   function optimizerPlanCounts(st) {
     const plan = st && st.optimizer;
     if (!st || !st.ok || !plan || !plan.active || !plan.ok) return null;
-    const perUnit = plan.modulesPerUnit || 1;
+    const perUnit = st.effectiveModulesPerOptimizer || plan.modulesPerUnit || 1;
     const perString = st.optimizerCountPerString || 0;
     const strings = st.strings || 0;
     const total = perString * strings;
@@ -568,12 +649,22 @@
     out.maxSeriesByMppt = maxSeriesMppt;
     /* With optimizers the string is a series chain of optimizers on a fixed
        bus, so the published optimizer count and per-string kW cap replace the
-       raw voltage walls - exactly as the Excel engine does (seMin/seMax/sePw). */
+       raw voltage walls - exactly as the Excel engine does (seMin/seMax/sePw).
+       For "up to 2 modules" series optimizers (SolarEdge S1000/S1200, DS-000122),
+       2 modules connect in series per optimizer when combined power <= ratedW
+       and combined cold Voc <= absVoc; otherwise 1 module per optimizer is used
+       across the string. */
     const usesOpt = plan.active && plan.ok;
+    let effPerUnit = plan.modulesPerUnit || 1;
+    if (usesOpt && effPerUnit > 1 && plan.flexibleModulesPerUnit) {
+      const exceedsPower = plan.ratedW !== null && moduleWp > 0 && (effPerUnit * moduleWp) > plan.ratedW + 1e-9;
+      const exceedsVoc = plan.absVoc !== null && vocPerModuleCold > 0 && (effPerUnit * vocPerModuleCold) > plan.absVoc + 1e-9;
+      if (exceedsPower || exceedsVoc) effPerUnit = 1;
+    }
+    out.effectiveModulesPerOptimizer = effPerUnit;
     let ceiling;
     if (usesOpt) {
-      const perUnit = plan.modulesPerUnit || 1;
-      const byCount = plan.maxPerString > 0 ? plan.maxPerString * perUnit : Infinity;
+      const byCount = plan.maxPerString > 0 ? plan.maxPerString * effPerUnit : Infinity;
       const byPower = (plan.maxKwString > 0 && moduleWp > 0)
         ? Math.floor((plan.maxKwString * 1000) / moduleWp) : Infinity;
       ceiling = Math.min(byCount, byPower);
@@ -594,8 +685,7 @@
       out.vocColdString = out.seriesPerString * vocPerModuleCold;
       out.vmpHotString = out.seriesPerString * vmpPerModuleHot;
       if (usesOpt) {
-        const perUnit = plan.modulesPerUnit || 1;
-        out.optimizerCountPerString = out.seriesPerString > 0 ? Math.ceil(out.seriesPerString / perUnit) : 0;
+        out.optimizerCountPerString = out.seriesPerString > 0 ? Math.ceil(out.seriesPerString / effPerUnit) : 0;
         out.stringKwp = (out.seriesPerString * moduleWp) / 1000;
         out.busVoltageV = plan.busV;
         /* The inverter regulates the bus, so the cold-Voc wall is not the
@@ -642,7 +732,7 @@
           const cap = num(u.row.maxDcKw, 0);
           const uMppt = Math.max(1, num(u.row.mppt, 1));
           const uMaxIsc = (usesOpt && plan.maxIout > 0)
-            ? inverterOptimizerInputLimitA(u.row)
+            ? inverterOptimizerInputLimitA(u.row, plan)
             : strictMinNum(u.row.maxIscA);
           for (let i = 0; i < u.qty; i += 1) {
             pool.push({
@@ -703,8 +793,7 @@
         for (let k = sMin + 1; k <= capTry; k += 1) {
           const minSub = Math.floor(modules / k);
           if (usesOpt) {
-            const perUnit = plan.modulesPerUnit || 1;
-            const optCount = Math.ceil(minSub / perUnit);
+            const optCount = Math.ceil(minSub / effPerUnit);
             if (plan.minPerString !== null && optCount < plan.minPerString) break;
           } else if (minSub < minSeries) {
             break;
@@ -783,9 +872,17 @@
       if (usesOpt && plan.maxIout > 0 && inv && String(inv.model || '') === String(s.inverterModel || '')) {
         const rowIsc = strictMinNum(inv.maxIscA);
         const rowCur = strictMinNum(inv.maxCurrentA);
+        const matchesCatalogueDefault = formMaxIsc === null ||
+          (rowIsc !== null && Math.abs(formMaxIsc - rowIsc) < 1e-9) ||
+          (rowCur !== null && Math.abs(formMaxIsc - rowCur) < 1e-9);
         if (rowCur !== null && rowIsc !== null && rowCur > rowIsc &&
             (formMaxIsc === null || Math.abs(formMaxIsc - rowIsc) < 1e-9)) {
           effMaxCurrentA = rowCur;
+        }
+        if (plan.verifiedInputCurrentA > 0 && matchesCatalogueDefault) {
+          effMaxCurrentA = effMaxCurrentA !== null
+            ? Math.max(effMaxCurrentA, plan.verifiedInputCurrentA)
+            : plan.verifiedInputCurrentA;
         }
       }
       out.inverterMaxCurrentA = effMaxCurrentA;

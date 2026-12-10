@@ -39,7 +39,7 @@ import {
 
 import { handleAssistant, boundedJson, quotaWindows } from '../../gemini.mjs';
 
-import { syncCatalogue, readCatalogue, catalogueStatus } from './catalogue.mjs';
+import { syncCatalogue, readCatalogue, catalogueStatus, clearCatalogueStatusCache } from './catalogue.mjs';
 import { resolveLocation, fetchSiteResource } from './site-geo.mjs';
 
 import { scryptSync, randomBytes, createHash, timingSafeEqual } from 'node:crypto';
@@ -5077,7 +5077,7 @@ async function getExcelProductCatalog(db, env, force) {
   await ensureExcelProductCatalogSchema(db);
   let cached = await one(db, 'SELECT * FROM excel_product_catalog_cache WHERE catalog_key = ?', 'products');
   const now = Date.now();
-  const configured = !!((env.GOOGLE_DRIVE_PRODUCT_CATALOG_FILE_ID || env.GOOGLE_DRIVE_MODULE_CATALOG_FILE_ID) && env.GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON);
+  const configured = !!((env.GOOGLE_DRIVE_PRODUCT_CATALOG_FILE_ID || env.GOOGLE_DRIVE_MODULE_CATALOG_FILE_ID || env.GOOGLE_DRIVE_CATALOGUE_FILE_ID) && env.GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON);
   const configuredTtl = Number(env.EXCEL_CATALOG_SYNC_TTL_SECONDS);
   const ttlSeconds = Number.isFinite(configuredTtl) ? Math.min(3600, Math.max(30, configuredTtl)) : 300;
   const checked = cached ? Date.parse(cached.checked_at || '') : NaN;
@@ -7000,12 +7000,13 @@ async function handleApi(request, env, url, ctx) {
         const current = await requireUser(request, db, env);
         if (!current) return json({ error: 'Sign in to check the connected Excel workbook.' }, 401);
         try {
-          const canSync = current.role === 'owner' || !!isAdminRow(current);
+          const canSync = canManagePower(current, env);
           // Returning from an explicit Excel edit can bypass metadata cache,
           // never the existing sync permission or the manual data-sync step.
           const status = await catalogueStatus(env, db, canSync && url.searchParams.get('fresh') === '1');
           return json({ ok: true, ...status, canSync });
         } catch (e) {
+          console.error('[catalogue/status]', e && e.message ? e.message : e);
           return json({ error: e && e.code === 'NOT_CONFIGURED' ? 'The Excel catalogue connection is not configured.' : 'Workbook status could not be checked. The last saved catalogue is unchanged.',
             code: e && e.code === 'NOT_CONFIGURED' ? 'NOT_CONFIGURED' : 'CATALOGUE_STATUS_UNAVAILABLE' }, e && e.code === 'NOT_CONFIGURED' ? 503 : 502);
         }
@@ -7017,13 +7018,15 @@ async function handleApi(request, env, url, ctx) {
       }
       if (method === 'POST' && (parts.length === 1 || (parts.length === 2 && parts[1] === 'sync'))) {
         const current = await requireUser(request, db, env);
-        if (!current || (current.role !== 'owner' && !isAdminRow(current))) {
+        if (!current || !canManagePower(current, env)) {
           return json({ error: 'Only the owner (or an elevated admin) can sync the equipment catalogue.' }, 403);
         }
         try {
           const result = await syncCatalogue(env, db);
+          try { await run(db, 'DELETE FROM excel_product_catalog_cache WHERE catalog_key = ?', 'products'); } catch (_) {}
           return json({ ok: true, ...result });
         } catch (e) {
+          console.error('[catalogue/sync]', e && e.message ? e.message : e);
           if (e && e.code === 'NOT_CONFIGURED') return json({ error: 'The Excel catalogue connection is not configured.', code: 'NOT_CONFIGURED' }, 503);
           return json({ error: 'Catalogue sync failed. Save the workbook and retry; the last saved catalogue is unchanged.', code: 'CATALOGUE_SYNC_FAILED' }, 502);
         }
@@ -7669,6 +7672,7 @@ async function handleApi(request, env, url, ctx) {
     }
     if (parts[0] === 'catalog' && ['products', 'modules'].includes(parts[1]) && parts[2] === 'sync' && parts.length === 3 && method === 'POST') {
       if (!canAdmin) return json({ error: 'Only the workspace owner can sync the connected Excel catalogue.' }, 403);
+      clearCatalogueStatusCache();
       const result = await getExcelProductCatalog(db, env, true);
       return json(result.body, result.status);
     }

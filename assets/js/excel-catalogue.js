@@ -163,13 +163,13 @@
       if (error && (error.status === 401 || error.status === 403)) {
         display('error', error.status === 403 ? 'Only the workspace owner or an elevated admin can sync the catalogue.' :
           'Sign in to sync the catalogue.');
-      } else if (error && error.code === 'TIMEOUT' && await confirmServerSync(beforeSyncedAt)) {
+      } else if (error && (error.code === 'TIMEOUT' || error.code === 'NETWORK') && await confirmServerSync(beforeSyncedAt)) {
         success = true;
       } else {
         display('error', 'Sync could not be confirmed. Your last browser catalogue is still available. Save the workbook, check the connection and retry.');
       }
     } finally { busy = false; controls(); }
-    if (success) await refresh();
+    if (success) await refresh(true);
   }
   function init() {
     if (started || !$('excelCataloguePanel')) return;
@@ -192,11 +192,11 @@
         event.currentTarget.click();
       }
     });
-    root.addEventListener('focus', refresh);
-    document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+    root.addEventListener('focus', () => refresh(canSync));
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(canSync); });
     timer = root.setInterval(() => { if (!document.hidden) refresh(); }, 60000);
     root.addEventListener('pagehide', () => { root.clearInterval(timer); timer = null; });
-    root.addEventListener('pageshow', () => { if (!timer) { timer = root.setInterval(() => { if (!document.hidden) refresh(); }, 60000); refresh(); } });
+    root.addEventListener('pageshow', () => { if (!timer) { timer = root.setInterval(() => { if (!document.hidden) refresh(); }, 60000); refresh(canSync); } });
     refresh();
   }
   root.ExcelCatalogue = { refresh, navigate, sync };

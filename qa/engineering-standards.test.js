@@ -554,6 +554,69 @@ check('optimizers requested without a published pairing are reported, never sile
   } finally { globalThis.EquipmentStore = had; }
 });
 
+check('SolarEdge S1000 & S1200 commercial S-Series (DS-000122) resolve range kW, 2:1/1:1 series sizing, and compatible inverters', () => {
+  const had = globalThis.EquipmentStore;
+  const invByModel = {
+    SE5000H: { make: 'SolarEdge', model: 'SE5000H', kw: 5, phase: 1, mppt: 1, maxDcKw: 7.75, vmaxDc: 480, mpptMin: 380, mpptMax: 480, maxCurrentA: '13.5', maxIscA: '15', optModel: 'S500B', optBusV: 380 },
+    SE25K: { make: 'SolarEdge', model: 'SE25K', kw: 25, phase: 3, mppt: 3, maxDcKw: 33.75, vmaxDc: 900, mpptMin: 750, mpptMax: 900, maxCurrentA: '20', maxIscA: '20', optModel: 'P605', optBusV: 750 },
+    'SE27.6K': { make: 'SolarEdge', model: 'SE27.6K', kw: 27.6, phase: 3, mppt: 4, maxDcKw: 48.3, vmaxDc: 1000, mpptMin: 680, mpptMax: 1000, maxCurrentA: '20', maxIscA: '20', optModel: 'P605', optBusV: 750 },
+    'SE33.3K': { make: 'SolarEdge', model: 'SE33.3K', kw: 33.3, phase: 3, mppt: 4, maxDcKw: 58.275, vmaxDc: 1000, mpptMin: 680, mpptMax: 1000, maxCurrentA: '20', maxIscA: '20', optModel: 'P605', optBusV: 750 }
+  };
+  const opts = [
+    { model: 'S1000', type: 'S-Series (up to 2 modules)', ratedW: 1100, absVoc: 125, maxIscA: 20, maxIinA: 15, maxIoutA: 18, outV: '80', systemV: 1000, minPo1ph: null, maxPo1ph: null, minPo3ph: 14, maxPo3ph: 30, maxKwStr1ph: null, maxKwStr3ph: '13.5 - 15.3', compatible: 'SE15K, SE25K, SE27.6K, SE30K, SE33.3K, SE40K', source: 'DS-000122' },
+    { model: 'S1200', type: 'S-Series (up to 2 modules)', ratedW: 1300, absVoc: 125, maxIscA: 20, maxIinA: 15, maxIoutA: 20, outV: '80', systemV: 1000, minPo1ph: null, maxPo1ph: null, minPo3ph: 14, maxPo3ph: 30, maxKwStr1ph: null, maxKwStr3ph: '15 - 17', compatible: 'SE15K, SE25K, SE27.6K, SE30K, SE33.3K, SE40K', source: 'DS-000122' }
+  ];
+  globalThis.EquipmentStore = {
+    datasheetRow: (kind, _mk, model) => kind === 'inverters' ? (invByModel[model] || null) : null,
+    optimizerRows: () => opts
+  };
+  try {
+    // 1-phase inverter rejects 3-phase-only S1000 cleanly
+    const onePh = E.optimizerPlan({ ...MOD, optimizerSystem: 'manual', optimizerModel: 'S1000', inverterMake: 'SolarEdge', inverterModel: 'SE5000H' });
+    assert.equal(onePh.ok, false);
+    assert.equal(onePh.reason, 'no-phase-rating');
+
+    // S1000 per-inverter DS-000122 3ph limits & compatible suppression of mismatch
+    const s1000Se25 = E.optimizerPlan({ ...MOD, optimizerSystem: 'manual', optimizerModel: 'S1000', inverterMake: 'SolarEdge', inverterModel: 'SE25K' });
+    assert.equal(s1000Se25.ok, true);
+    assert.equal(s1000Se25.maxKwString, 13.5);
+    assert.equal(s1000Se25.minPerString, 14);
+    assert.equal(s1000Se25.mismatch, false, 'SE25K is explicitly listed in S1000 compatible inverters');
+
+    const s1000Se276 = E.optimizerPlan({ ...MOD, optimizerSystem: 'manual', optimizerModel: 'S1000', inverterMake: 'SolarEdge', inverterModel: 'SE27.6K' });
+    assert.equal(s1000Se276.maxKwString, 13.95);
+
+    // S1200 + SE33.3K: 17 kW max string, 15 min PO, 2:1 series with 545 Wp modules (60 modules -> 2 strings × 30 modules = 15 × S1200/str = 30 total)
+    const s1200Site = {
+      ...MOD, moduleWattage: '545', moduleVoc: '49.76', moduleVmp: '41.9', moduleIsc: '13.9', moduleImp: '13.02',
+      optimizerSystem: 'manual', optimizerModel: 'S1200',
+      inverterMake: 'SolarEdge', inverterModel: 'SE33.3K', inverterKw: '33.3',
+      inverterVmaxDc: '1000', mpptMinV: '680', mpptMaxV: '1000', inverterMaxCurrentA: '20', inverterCount: '1'
+    };
+    const st60 = E.string(s1200Site, { moduleCount: 60 });
+    assert.equal(st60.optimizer.ok, true);
+    assert.equal(st60.optimizer.maxKwString, 17);
+    assert.equal(st60.optimizer.minPerString, 15);
+    assert.equal(st60.effectiveModulesPerOptimizer, 2);
+    assert.equal(st60.strings, 2);
+    assert.equal(st60.seriesPerString, 30);
+    assert.equal(st60.optimizerCountPerString, 15);
+    assert.equal(st60.optimizerCounts.total, 30);
+    assert.equal(st60.optimizerTooShort, false);
+    assert.equal(st60.optimizerOverPower, false);
+
+    // S1000 with 600 Wp modules (2 × 600 = 1200 W > 1100 W ratedW) steps down cleanly to 1 module per optimizer ("up to 2 modules")
+    const st1to1 = E.string({
+      ...s1200Site, moduleWattage: '600', optimizerModel: 'S1000', inverterModel: 'SE25K', inverterKw: '25', inverterVmaxDc: '900', mpptMinV: '750', mpptMaxV: '900'
+    }, { moduleCount: 40 });
+    assert.equal(st1to1.effectiveModulesPerOptimizer, 1, '600 Wp steps S1000 from 2:1 down to 1:1 across the string');
+    assert.equal(st1to1.optimizerUnderRated, false);
+    assert.equal(st1to1.strings, 2);
+    assert.equal(st1to1.optimizerCountPerString, 20);
+    assert.equal(st1to1.optimizerCounts.total, 40);
+  } finally { globalThis.EquipmentStore = had; }
+});
+
 /* ==========================================================================
    IEC/IS 62305 and the MNRE/UPNEDA roof-load benchmark
    ========================================================================== */
