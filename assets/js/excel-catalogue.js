@@ -6,6 +6,12 @@
   const labels = { 'up-to-date': 'System up to date', outdated: 'Excel updated · Sync now',
     'not-synced': 'Sync needed', unknown: 'Not verified', checking: 'Checking…', syncing: 'Syncing…', error: 'Retry sync' };
   let started = false, checking = false, busy = false, canSync = false, current = null, timer = null, workbookReturnPending = false;
+  /* The workbook reader is only needed by an owner/admin who presses Sync, so
+     it is fetched at that moment, next to this file, not on every Studio open. */
+  const READER_VERSION = 'catalogue-reader1';
+  const ownSrc = (document.currentScript && document.currentScript.src) || '';
+  const READER_SRC = ownSrc ? new URL('catalogue-reader.js?v=' + READER_VERSION, ownSrc).href : 'assets/js/catalogue-reader.js?v=' + READER_VERSION;
+  let readerLoad = null, browserSyncSkipped = '';
   function display(state, message, compact) {
     const label = compact || labels[state] || labels.unknown;
     $('catalogueStatusLink').dataset.state = state;
@@ -15,6 +21,30 @@
     $('catalogueSyncStatus').textContent = label;
     $('catalogueSyncStatus').dataset.state = state;
     $('catalogueSyncStatus').title = [message, $('catalogueLastSync').textContent].filter(Boolean).join('\n');
+    if (state === 'up-to-date' || state === 'syncing') explain('');
+  }
+  /* Why the last sync attempt failed, in words, on the card itself. A bare
+     "Retry sync" (reason only in a hover title) left nothing to act on. */
+  function explain(reason) {
+    const line = $('catalogueSyncDetail');
+    if (!line) return;
+    line.textContent = reason || '';
+    line.hidden = !reason;
+  }
+  function failureReason(error) {
+    const data = (error && error.data) || {};
+    const raw = typeof data.raw === 'string' ? data.raw : '';
+    if (error && error.status === 403) return 'Only the workspace owner or an elevated admin can sync the catalogue.';
+    if (error && error.status === 401) return 'Your session has ended. Sign in again, then sync.';
+    if (/\b1102\b|exceeded resource limits/i.test(raw)) {
+      return 'The server ran out of processing time for this sync (Cloudflare error 1102: the plan’s CPU limit per request).' +
+        (browserSyncSkipped === 'browser' ? ' This browser cannot read the workbook itself; use a current Chrome, Edge, Safari or Firefox.'
+          : browserSyncSkipped ? ' The update that lets this browser read the workbook is not live on the server yet; retry in a few minutes.' : '');
+    }
+    if (error && error.code === 'TIMEOUT') return 'The server did not answer in time. Check the connection and retry.';
+    if (error && error.code === 'NETWORK') return 'The server could not be reached. Check the connection and retry.';
+    const said = data.detail || data.error || (error && error.message) || '';
+    return String(said).slice(0, 240) || 'The sync did not complete.';
   }
   function date(value) {
     const stamp = new Date(value);
@@ -147,6 +177,49 @@
       return true;
     } catch (_) { return false; }
   }
+  function loadReader() {
+    if (root.CatalogueReader) return Promise.resolve(root.CatalogueReader);
+    if (!readerLoad) {
+      readerLoad = new Promise((resolve, reject) => {
+        const script = document.createElement('script');
+        script.src = READER_SRC; script.async = true;
+        script.onload = () => (root.CatalogueReader ? resolve(root.CatalogueReader) : reject(new Error('Catalogue reader did not load.')));
+        script.onerror = () => reject(new Error('Catalogue reader did not load.'));
+        document.head.appendChild(script);
+      }).catch(error => { readerLoad = null; throw error; });
+    }
+    return readerLoad;
+  }
+  /* Reads the workbook in THIS browser; the server only relays the file and
+     saves the rows. Reading it needs tens of milliseconds of CPU, which a
+     Cloudflare Workers Free request (10 ms) does not have. Returns false when
+     this browser or the connected back end cannot do it, and the caller then
+     uses the original one-request server sync. */
+  async function syncInBrowser() {
+    const platform = api();
+    browserSyncSkipped = '';
+    if (typeof platform.catalogueWorkbook !== 'function' || typeof platform.importCatalogueRows !== 'function') { browserSyncSkipped = 'server'; return false; }
+    if (typeof root.DecompressionStream !== 'function' || !root.crypto || !root.crypto.subtle) { browserSyncSkipped = 'browser'; return false; }
+    let reader, file;
+    try { reader = await loadReader(); } catch (_) { browserSyncSkipped = 'server'; return false; }
+    try { file = await platform.catalogueWorkbook(); }
+    catch (error) {
+      if (error && (error.status === 404 || error.status === 405 || error.status === 501)) { browserSyncSkipped = 'server'; return false; }
+      throw error;
+    }
+    const source = file && file.source;
+    if (!file || !file.bytes || !source || !source.fileId || !source.revision) { browserSyncSkipped = 'server'; return false; }
+    if (source.checksum && reader.md5Hex(file.bytes) !== source.checksum) {
+      throw new Error('Excel changed while it was being downloaded. Save the workbook and sync again. The previous catalogue has been kept.');
+    }
+    const read = await reader.extractCatalogue(file.bytes, source.fileName);
+    const saved = await platform.importCatalogueRows({ v: reader.PAYLOAD_VERSION, fileId: source.fileId, revision: source.revision,
+      sha: read.sha, modules: read.modules, inverters: read.inverters, cables: read.cables, optimizers: read.optimizers });
+    if (!saved || !saved.ok || saved.sha !== read.sha) throw new Error('The catalogue was not saved.');
+    root.EquipmentStore.importCloud({ syncedAt: saved.syncedAt, source: saved.source, sha: read.sha,
+      modules: read.modules, inverters: read.inverters, cables: read.cables, optimizers: read.optimizers });
+    return true;
+  }
   async function sync() {
     if (!canSync) { explainPermission(); return; }
     if (busy || checking) return;
@@ -154,9 +227,11 @@
     busy = true; display('syncing', 'Syncing the connected Excel catalogue. Saved quotation values will not be changed.'); controls();
     let success = false;
     try {
-      const result = await api().syncEquipmentCatalogue();
-      if (!result || !result.ok || !result.catalogue) throw new Error('The catalogue was not returned.');
-      root.EquipmentStore.importCloud(result.catalogue);
+      if (!(await syncInBrowser())) {
+        const result = await api().syncEquipmentCatalogue();
+        if (!result || !result.ok || !result.catalogue) throw new Error('The catalogue was not returned.');
+        root.EquipmentStore.importCloud(result.catalogue);
+      }
       success = true;
     } catch (error) {
       if (error && (error.status === 401 || error.status === 403)) canSync = false;
@@ -168,6 +243,7 @@
       } else {
         display('error', 'Sync could not be confirmed. Your last browser catalogue is still available. Save the workbook, check the connection and retry.');
       }
+      if (!success) explain(failureReason(error));
     } finally { busy = false; controls(); }
     if (success) await refresh(true);
   }
