@@ -340,10 +340,10 @@
       if (incItems[7]) {
         if (eq.nonSubsidyCommercial) {
           setIfDiff(incItems[7].querySelector('.inc-t'), 'Net-Metering & DISCOM Liaisoning');
-          setIfDiff(incItems[7].querySelector('.inc-d'), 'End-to-end DISCOM feasibility, net-metering approval and commissioning paperwork handled for you.');
+          setIfDiff(incItems[7].querySelector('.inc-d'), 'End-to-end DISCOM feasibility, net-metering and commissioning paperwork.');
         } else {
           setIfDiff(incItems[7].querySelector('.inc-t'), 'Net-Metering & Subsidy Procedure');
-          setIfDiff(incItems[7].querySelector('.inc-d'), 'DISCOM application, net-metering liaisoning and subsidy guidance (eligibility and payout per scheme rules).');
+          setIfDiff(incItems[7].querySelector('.inc-d'), 'End-to-end DISCOM application and PM Surya Ghar paperwork handled for you.');
         }
       }
     }
