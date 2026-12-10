@@ -104,6 +104,45 @@ jobs:
             echo "and API token to be right. See docs/cloudflare-deploy.md."
           } >> "$GITHUB_STEP_SUMMARY"
 
+  # TEMPORARY (diagnostic, this branch only — never merge): read-only GETs of
+  # PUBLIC, unauthenticated endpoints, to see what production itself reports
+  # about the Excel catalogue. Prints metadata only; no secrets, no row data.
+  production-probe:
+    name: TEMP read-only production probe (Excel catalogue)
+    if: github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Ask production what it knows (public endpoints only)
+        run: |
+          cat > probe.mjs <<'JS'
+          const origins = ['https://cloud.ktmenergyexperts.co.in', 'https://qs-studio-rushi.ktmenergyexperts.workers.dev', 'https://quotation-studio-rushi-builds.vercel.app'];
+          const get = async (u) => { const t0 = Date.now(); try { const r = await fetch(u, { redirect: 'manual', headers: { 'cache-control': 'no-cache' }, signal: AbortSignal.timeout(25000) }); const text = await r.text(); let j = null; try { j = JSON.parse(text); } catch {} return { status: r.status, ms: Date.now() - t0, j, text, loc: r.headers.get('location') || '' }; } catch (e) { return { status: 0, ms: Date.now() - t0, j: null, text: String(e && e.message || e), loc: '' }; } };
+          const flat = (o) => Object.fromEntries(Object.entries(o || {}).filter(([, v]) => ['boolean', 'number'].includes(typeof v) || v === null));
+          for (const o of origins) {
+            console.log('\n================ ' + o);
+            const h = await get(o + '/api/health?driveProbe=1');
+            console.log('health            : HTTP ' + h.status + ' in ' + h.ms + ' ms' + (h.loc ? ' → ' + h.loc : ''));
+            if (h.j) {
+              console.log('  codeVersion     : ' + h.j.codeVersion + ' | release: ' + JSON.stringify(h.j.release));
+              console.log('  bindings        : ' + JSON.stringify(h.j.bindings));
+              console.log('  warnings        : ' + JSON.stringify(h.j.warnings));
+              console.log('  driveProbe      : ' + JSON.stringify(flat(h.j.proposalsDriveProbe)));
+            } else console.log('  body            : ' + h.text.slice(0, 200).replace(/\s+/g, ' '));
+            const c = await get(o + '/api/catalogue');
+            console.log('GET /api/catalogue: HTTP ' + c.status + ' in ' + c.ms + ' ms, ' + c.text.length + ' bytes');
+            if (c.j && c.j.catalogue) { const k = c.j.catalogue; console.log('  syncedAt        : ' + k.syncedAt + '\n  source          : ' + k.source + '\n  sha             : ' + String(k.sha).slice(0, 12) + '…\n  counts (meta)   : ' + JSON.stringify(k.counts) + '\n  rows returned   : ' + ['modules', 'inverters', 'cables', 'optimizers'].map((n) => n + '=' + (Array.isArray(k[n]) ? k[n].length : '?')).join(' ')); }
+            else console.log('  body            : ' + c.text.slice(0, 220).replace(/\s+/g, ' '));
+            const s = await get(o + '/api/catalogue/status');
+            console.log('status (anon)     : HTTP ' + s.status + ' ' + s.text.slice(0, 120).replace(/\s+/g, ' '));
+          }
+          console.log('\nprobe finished ' + new Date().toISOString());
+          JS
+          node probe.mjs
+
   live-freshness:
     name: Production serves this commit (cloud.ktmenergyexperts.co.in)
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
