@@ -104,66 +104,6 @@ jobs:
             echo "and API token to be right. See docs/cloudflare-deploy.md."
           } >> "$GITHUB_STEP_SUMMARY"
 
-  # TEMPORARY (diagnostic, this branch only — never merge). Takes the workbook the
-  # Excel catalogue sync reads and runs it through the parser and through the
-  # production Worker bundle in workerd. Reports counts / errors / timing only;
-  # no cell values and no secrets. Nothing here touches production.
-  real-workbook-check:
-    name: TEMP real workbook vs catalogue sync
-    if: github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main'
-    runs-on: ubuntu-latest
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - name: Decide where the workbook lives on the runner
-        run: echo "WORKBOOK=$RUNNER_TEMP/wb.xlsm" >> "$GITHUB_ENV"
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - name: Fetch the workbook
-        run: |
-          ID=1BaCB5Lwslopl1P4sHahtkw-8Fltk3pyc
-          curl -sSL --max-time 90 -o "$WORKBOOK" "https://drive.google.com/uc?export=download&id=$ID" || true
-          if [ "$(head -c 2 "$WORKBOOK" 2>/dev/null)" != "PK" ]; then
-            curl -sSL --max-time 90 -o "$WORKBOOK" "https://drive.usercontent.google.com/download?id=$ID&export=download&confirm=t" || true
-          fi
-          SIG=$(head -c 2 "$WORKBOOK" 2>/dev/null | od -An -c | tr -s ' ')
-          echo "::notice title=workbook download::bytes=$(stat -c %s "$WORKBOOK" 2>/dev/null) md5=$(md5sum "$WORKBOOK" | cut -d' ' -f1) first2=$SIG (Drive says bytes=1466836 md5=7326e676a43879cb8776a7fdb7f6486c)"
-      - name: Shape of the workbook
-        continue-on-error: true
-        run: python3 .github/tmp-diagnostic/structure.py "$WORKBOOK"
-      - name: Parser on main vs parser before PR 155
-        continue-on-error: true
-        run: |
-          git show 8e5d622:platform/cloudflare/src/catalogue.mjs > "$RUNNER_TEMP/old-catalogue.mjs"
-          NEW_PARSER="$PWD/platform/cloudflare/src/catalogue.mjs" OLD_PARSER="$RUNNER_TEMP/old-catalogue.mjs" node .github/tmp-diagnostic/real-workbook-check.mjs
-      - name: Production bundle of main in workerd (real D1, mocked Google)
-        continue-on-error: true
-        run: |
-          python3 - <<'PY'
-          import sqlite3, json, os
-          src = open('platform/schema.sql', encoding='utf8').read().replace('\r', ''); stmts = []; buf = ''
-          for line in src.split('\n'):
-              buf += line + '\n'
-              if sqlite3.complete_statement(buf):
-                  if buf.strip(): stmts.append(buf.strip())
-                  buf = ''
-          json.dump(stmts, open(os.environ['RUNNER_TEMP'] + '/schema.json', 'w'))
-          PY
-          ( cd platform/cloudflare && npm install --no-audit --no-fund >/dev/null 2>&1 && npx wrangler deploy -c wrangler.git.toml --dry-run --outdir "$RUNNER_TEMP/bundle-main" >/dev/null 2>&1 )
-          REPO="$PWD" BUNDLE="$RUNNER_TEMP/bundle-main/worker.js" SCHEMA_JSON="$RUNNER_TEMP/schema.json" LABEL="REAL workbook - bundle of main (8340810) in workerd" node .github/tmp-diagnostic/e2e-real.mjs
-      - name: Production bundle from before PR 155 in workerd (same workbook)
-        continue-on-error: true
-        run: |
-          git worktree add -q "$RUNNER_TEMP/old" 8e5d622
-          ( cd "$RUNNER_TEMP/old/platform/cloudflare" && npm install --no-audit --no-fund >/dev/null 2>&1 && npx wrangler deploy -c wrangler.git.toml --dry-run --outdir "$RUNNER_TEMP/bundle-old" >/dev/null 2>&1 )
-          REPO="$PWD" BUNDLE="$RUNNER_TEMP/bundle-old/worker.js" SCHEMA_JSON="$RUNNER_TEMP/schema.json" LABEL="REAL workbook - bundle before PR 155 (8e5d622) in workerd" node .github/tmp-diagnostic/e2e-real.mjs
-      - name: Remove the workbook
-        if: always()
-        run: rm -f "$WORKBOOK"
-
   live-freshness:
     name: Production serves this commit (cloud.ktmenergyexperts.co.in)
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
