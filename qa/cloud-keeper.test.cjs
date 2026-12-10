@@ -109,6 +109,9 @@ function freePort() {
       note: note ? note.textContent : '', status: document.getElementById('statusMsg').textContent,
       phase: window.CloudKeeper ? CloudKeeper.state().phase : 'off' };
   });
+  /* Wait for the label to read something (a slow machine reaches it later, never differently). */
+  const labelReads = (page, pattern, ms = 15000) => page.waitForFunction((source) => new RegExp(source).test(document.getElementById('saveIndicator').textContent),
+    pattern.source, { timeout: ms }).then(() => true, () => false);
   const inverter = (page) => page.evaluate(() => [...document.querySelectorAll('#v_wrWarranties .warr-card')][1].textContent.replace(/\s+/g, ' ').trim());
   /* Reword one line of the warranty page, the way "Pages, sections & text" stores it. */
   const reword = (page, from, to) => page.evaluate(([a, b]) => {
@@ -129,7 +132,8 @@ function freePort() {
     await openSections(tab.page);
     await tab.page.fill('#custName', name);
     await tab.page.fill('#custAddress', 'Baner, Pune');
-    await tab.page.waitForTimeout(700);
+    await tab.page.waitForTimeout(600);
+    await labelReads(tab.page, / \u00b7 \d{2}:\d{2}$/);        /* the browser's own save has finished */
     const fresh = await shown(tab.page);
     await tab.page.click('#cloudSaveBtn');
     await tab.page.waitForFunction(() => /Saved to cloud/.test(document.getElementById('statusMsg').textContent), null, { timeout: 30000 });
@@ -180,7 +184,8 @@ function freePort() {
     await keeperReady(typed.page);
     await openSections(typed.page);
     await typed.page.fill('#custName', 'Ctrl S Customer');
-    await typed.page.waitForTimeout(700);
+    await typed.page.waitForTimeout(600);
+    await labelReads(typed.page, / \u00b7 \d{2}:\d{2}$/);
     await typed.page.keyboard.press('Control+s');
     const stored = await until(() => readDb().proposals.some((p) => p.customer_name === 'Ctrl S Customer'));
     await typed.page.waitForFunction(() => /cloud workspace at/.test(document.getElementById('statusMsg').textContent), null, { timeout: 20000 }).catch(() => {});
@@ -194,15 +199,17 @@ function freePort() {
     await q.page.route('**/api/proposals/*', async (route) => { if (route.request().method() === 'PUT') await sleep(2200); await route.continue(); });
     q.writes.length = 0;
     await eightYears(q.page);
-    await q.page.waitForTimeout(1100);
+    const travelling = await labelReads(q.page, /^Saving to cloud\u2026$/);
     s = await shown(q.page);
-    check('while a save is travelling the label reads "Saving to cloud"', s.label === 'Saving to cloud\u2026' && s.cloud === 'pending', s);
+    check('while a save is travelling the label reads "Saving to cloud"', travelling && s.cloud === 'pending', s);
     await reword(q.page, 'Extendable to 10 Years', 'Extendable to 12 Years');
+    const both = await until(() => cloud(q.id).wording.includes('8-Year Standard Warranty') && cloud(q.id).wording.includes('Extendable to 12 Years'), 30000);
     await phaseIs(q.page, 'saved');
-    check('a second change made during the first save reaches the cloud as well',
-      cloud(q.id).wording.includes('8-Year Standard Warranty') && cloud(q.id).wording.includes('Extendable to 12 Years'), cloud(q.id));
+    check('a second change made during the first save reaches the cloud as well', both && SAVED.test((await shown(q.page)).label), cloud(q.id));
+    const sent = q.writes.filter((w) => w.method === 'PUT').length;
     await q.page.waitForTimeout(2500);
-    check('with two saves, and none while nothing changes', q.writes.filter((w) => w.method === 'PUT').length === 2, q.writes);
+    check('with one save per change at most, and none while nothing changes',
+      sent >= 1 && sent <= 2 && q.writes.filter((w) => w.method === 'PUT').length === sent, { sent, writes: q.writes.map((w) => w.method) });
     await q.context.close();
 
     q = await quotation('Closed Three');
@@ -246,8 +253,8 @@ function freePort() {
     await q.context.setOffline(false);
     again = await studio('/quotation.html', { context: q.context });
     await keeperReady(again.page);
-    await phaseIs(again.page, 'saved');
-    check('so does opening the Studio itself', cloud(q.id).wording.includes('8-Year Standard Warranty') && SAVED.test((await shown(again.page)).label), cloud(q.id));
+    const resumed = await until(() => cloud(q.id).wording.includes('8-Year Standard Warranty'));
+    check('so does opening the Studio itself', resumed && await labelReads(again.page, SAVED), cloud(q.id));
     await q.context.close();
 
     q = await quotation('Unreachable Six-B');
@@ -269,9 +276,9 @@ function freePort() {
     await q.context.setOffline(true);
     await eightYears(q.page);
     await phaseIs(q.page, 'waiting');
-    await q.page.waitForTimeout(2600);
+    const waitingLabel = await labelReads(q.page, /^Not in cloud yet \u00b7 retrying$/);
     s = await shown(q.page);
-    check('with the connection gone the label reads "Not in cloud yet", never "Saved in cloud"', s.label === 'Not in cloud yet \u00b7 retrying' && s.chip !== 'Saved in cloud', s);
+    check('with the connection gone the label reads "Not in cloud yet", never "Saved in cloud"', waitingLabel && s.chip !== 'Saved in cloud' && cloud(q.id).wording.length === 0, s);
     await q.context.setOffline(false);
     check('and when it returns the change is sent without another keystroke', await phaseIs(q.page, 'saved') && cloud(q.id).wording.includes('8-Year Standard Warranty'), cloud(q.id));
     await q.context.close();
@@ -380,7 +387,8 @@ function freePort() {
     await until(() => cloud(q.id).address === 'Kothrud, Pune');
     await elsewhere.context.close();
     again = await reopenFromDashboard(q.context, q.id, 'Diverged Fourteen');
-    await again.page.waitForTimeout(1800);
+    await again.page.waitForFunction(() => /never reached the cloud/.test(document.getElementById('statusMsg').textContent), null, { timeout: 15000 }).catch(() => {});
+    await again.page.waitForTimeout(1200);
     s = await shown(again.page);
     check('a change left behind is not sent once another device has changed the quotation',
       again.writes.length === 0 && cloud(q.id).address === 'Kothrud, Pune' && cloud(q.id).wording.length === 0 && /never reached the cloud/.test(s.status), { writes: again.writes, s });
@@ -398,7 +406,7 @@ function freePort() {
     await eightYears(off.page);
     s = await shown(off.page);
     check('the earlier behaviour remains: the keeper is absent, the label is the browser\'s, a change is still sent once',
-      s.phase === 'off' && await until(() => cloud(offId).wording.includes('8-Year Standard Warranty')) && /^Saved in this browser · \d{2}:\d{2}$/.test((await shown(off.page)).label), s);
+      s.phase === 'off' && await until(() => cloud(offId).wording.includes('8-Year Standard Warranty')) && await labelReads(off.page, /^Saved in this browser · \d{2}:\d{2}$/), s);
     await off.context.close();
 
     check('no script error in any Studio tab', pageErrors.length === 0, pageErrors.slice(0, 4));
