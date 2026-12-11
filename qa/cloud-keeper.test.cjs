@@ -365,6 +365,28 @@ function freePort() {
     check('and the status the cloud had moved to is kept', cloud(q.id).status === 'viewed', cloud(q.id));
     await q.context.close();
 
+    /* The same, when the change is delivered late: by the next visit instead of by this tab. */
+    for (const way of ['the Dashboard link', 'the Studio']) {
+      q = await quotation('Viewed Late ' + way.split(' ').pop());
+      live = readDb();
+      const seenByCustomer = live.proposals.find((p) => p.id === q.id);
+      seenByCustomer.status = 'viewed'; seenByCustomer.revision = (seenByCustomer.revision || 1) + 1; seenByCustomer.updated_at = new Date().toISOString();
+      writeDb(live);
+      await cutConnection(q.page);
+      await eightYears(q.page);
+      await q.page.waitForTimeout(900);
+      await labelReads(q.page, /^Not in cloud yet/);
+      await q.page.close({ runBeforeUnload: false });
+      again = way === 'the Studio' ? await studio('/quotation.html', { context: q.context }) : await reopenFromDashboard(q.context, q.id, 'Viewed Late ' + way.split(' ').pop());
+      await keeperReady(again.page);
+      const late = await until(() => cloud(q.id).wording.includes('8-Year Standard Warranty'));
+      await reword(again.page, 'Extendable to 10 Years', 'Extendable to 12 Years');
+      const later = await until(() => cloud(q.id).wording.includes('Extendable to 12 Years'));
+      check('sent by the next visit through ' + way + ', the status "viewed" is still kept - also by the save after it',
+        late && later && cloud(q.id).status === 'viewed', cloud(q.id));
+      await q.context.close();
+    }
+
     q = await quotation('Reload Nine-B');
     await q.page.evaluate(async () => {
       window.__qsLoadActive();                      /* the Studio loads the quotation again (it does after numbering a new one) ... */

@@ -281,6 +281,9 @@
       try {
         const localId = activeId(), rec = res && res.proposal && cloudIdOf(localId) === id ? recordOf(localId) : null;
         if (rec && rec.s && rec.r !== Number(res.proposal.revision) && contentSig(res.proposal) === rec.s) {
+          /* The status first: a save based on the new revision carries this
+             copy's status, and must not put an older one back. */
+          adoptWorkflow(localId, res.proposal, rec);
           record(localId, { r: Number(res.proposal.revision), st: res.proposal.status || 'draft' });
         }
       } catch (_) {}
@@ -303,20 +306,27 @@
     const P = store(), blob = P && P.get(localId), rec = recordOf(localId);
     if (!blob || !rec || rec.c !== cloudId || rec.d !== 1 || rec.x) return null;
     const theirs = contentSig(server), mine = contentSig(blob);
+    const local = blob.status || 'draft';
+    /* The cloud's revision becomes this copy's base only when their statuses
+       agree. If the cloud's status has moved on (a customer opened the link),
+       the base is left as it was: the next save from this copy is then refused
+       once and rebase() takes the newer status over before saving again -
+       instead of an older status being written back. */
+    const based = (proposal) => ((proposal.status || 'draft') === local ? { r: Number(proposal.revision), st: local } : {});
     if (theirs === mine) {
-      record(localId, { r: Number(server.revision), s: theirs, st: server.status || 'draft', p: [], d: 0 });
+      record(localId, Object.assign({ s: theirs, p: [], d: 0 }, based(server)));
       return null;
     }
     if (![rec.s].concat(rec.p || []).includes(theirs)) { note('Pd' + server.revision + ':' + partsThatDiffer(theirs, rec.s)); return { diverged: true, at: blob.updatedAt }; }
     const body = { baseRevision: Number(server.revision), localId };
     const a = mine.split('|'), b = theirs.split('|');
     PARTS.forEach((name, i) => { if (a[i] !== b[i]) body[name] = partValue(blob, name); });
-    if (rec.st !== undefined && (blob.status || 'draft') !== rec.st) body.status = blob.status || 'draft';
+    if (rec.st !== undefined && local !== rec.st) body.status = local;
     const res = await rawUpdate(cloudId, body);
     if (!res || !res.proposal) return null;
     note('P' + server.revision + '>' + res.proposal.revision);
-    record(localId, { r: Number(res.proposal.revision), s: contentSig(res.proposal), st: res.proposal.status || 'draft', p: [], d: 0 });
-    learnRevision(cloudId, res.proposal.revision);
+    record(localId, Object.assign({ s: contentSig(res.proposal), p: [], d: 0 }, based(res.proposal)));
+    if ((res.proposal.status || 'draft') === local) learnRevision(cloudId, res.proposal.revision);
     return { pushed: res };
   }
   function owing(cloudId, except) {
@@ -549,6 +559,7 @@
       }).then((res) => (res.ok ? res.json() : Promise.reject(new Error(String(res.status))))).then((data) => {
         if (!data || !data.proposal) throw new Error('empty');
         note('Xa' + data.proposal.revision);
+        if (activeId() === localId) adoptWorkflow(localId, data.proposal, recordOf(localId));   /* a status the cloud had moved to */
         confirmed(localId, cloudId, data.proposal);
         learnRevision(cloudId, data.proposal.revision);
         syncedHere.add(localId);
