@@ -102,6 +102,20 @@ const CATALOGUE_READER_PATHS = new Set([
   'assets/js/catalogue-reader.js'
 ]);
 
+/* A saved change reaches the cloud and the customer's link (2026-12-11).
+   cloud-bridge.js is frozen, so the part of saving it leaves open - following
+   every local save until the cloud copy is the same, retrying, rebasing a save
+   that was refused only because the cloud copy's status had moved, delivering
+   the last change when the tab closes, and saying on the label where the
+   quotation is saved - lives beside it in one new file that only watches the
+   requests cloud-bridge.js makes. It is loaded by quotation.html alone.
+   Exact path only - no assets/js wildcard; the frozen file itself is untouched
+   and every other file of that change is already covered by ALLOWED_SCOPE_RE
+   or the presentation allowances. */
+const CLOUD_KEEPER_PATHS = new Set([
+  'assets/js/cloud-keeper.js'
+]);
+
 /* Owner-requested feedback loop (2026-11-03): one inbox that reads both the
    quotation ratings and the gallery notes, plus the two thank-you screens
    they land on. The list is exact paths only - a new backend module, a new
@@ -472,7 +486,7 @@ function deployConfigTouches(files) {
 function newAccessMigration(file,status){return file==='platform/migrations/011-workspace-access.sql'&&status==='A';}
 
 function scopeOffenders(files) {
-  return files.filter((f) => !ALLOWED_SCOPE_RE.test(f) && !WORKSPACE_PRESENTATION_PATHS.has(f) && !WORKSPACE_ACCESS_PATHS.has(f) && !OWNER_IMAGE_PATHS.has(f) && !REENCODED_IMAGE_PATHS.has(f) && !EQUIPMENT_PHOTO_PATHS.test(f) && !EQUIPMENT_CARD_PATHS.test(f) && !BRAND_LOGO_PATHS.test(f) && !PAGE56_PATHS.has(f) && !FROZEN_EDIT_ALLOWANCE.has(f) && !GALLERY_PAGE_PATHS.has(f) && !FEEDBACK_LOOP_PATHS.has(f) && !CALCULATOR_FILES.has(f) && !FIELD_APP_PATHS.has(f) && !MSEDCL_TARIFF_PATHS.has(f) && !CATALOGUE_READER_PATHS.has(f));
+  return files.filter((f) => !ALLOWED_SCOPE_RE.test(f) && !WORKSPACE_PRESENTATION_PATHS.has(f) && !WORKSPACE_ACCESS_PATHS.has(f) && !OWNER_IMAGE_PATHS.has(f) && !REENCODED_IMAGE_PATHS.has(f) && !EQUIPMENT_PHOTO_PATHS.test(f) && !EQUIPMENT_CARD_PATHS.test(f) && !BRAND_LOGO_PATHS.test(f) && !PAGE56_PATHS.has(f) && !FROZEN_EDIT_ALLOWANCE.has(f) && !GALLERY_PAGE_PATHS.has(f) && !FEEDBACK_LOOP_PATHS.has(f) && !CALCULATOR_FILES.has(f) && !FIELD_APP_PATHS.has(f) && !MSEDCL_TARIFF_PATHS.has(f) && !CATALOGUE_READER_PATHS.has(f) && !CLOUD_KEEPER_PATHS.has(f));
 }
 
 /* The explicit golden baseline: HEAD's blob for every frozen file must
