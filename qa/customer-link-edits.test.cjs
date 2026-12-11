@@ -96,7 +96,6 @@ function freePort() {
         document.querySelectorAll('#quoteForm details').forEach((d) => { d.open = true; });
       });
       await page.fill('#custName', name);
-      await page.fill('#custAddress', 'Baner, Pune');
       await page.fill('#prepName', 'Rushi D');
       await page.waitForTimeout(700);
       if (edit) await page.evaluate(edit);

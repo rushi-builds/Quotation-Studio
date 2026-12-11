@@ -73,7 +73,7 @@ function freePort() {
   const cloud = (id) => {
     const r = row(id), content = JSON.parse(r.content_json || 'null'), form = JSON.parse(r.form_json || '{}');
     const texts = (((((content || {}).documentStudio || {}).pages || {}).pageWarranty || {}).variants || {}).default;
-    return { revision: r.revision, status: r.status, updatedAt: r.updated_at, address: form.custAddress,
+    return { revision: r.revision, status: r.status, updatedAt: r.updated_at, preparer: form.prepName || '',
       wording: Object.values((texts && texts.texts) || {}).map((t) => t.value) };
   };
   async function until(test, ms = 15000) {
@@ -149,8 +149,7 @@ function freePort() {
     await tab.page.waitForFunction(() => !document.getElementById('cloudSaveBtn').hidden, null, { timeout: 30000 });
     await keeperReady(tab.page);
     await openSections(tab.page);
-    await tab.page.fill('#custName', name);
-    await tab.page.fill('#custAddress', 'Baner, Pune');
+    await tab.page.fill('#custName', name);          /* (no address: changing one starts a site lookup on outside services) */
     await tab.page.waitForTimeout(600);
     await labelReads(tab.page, / \u00b7 \d{2}:\d{2}$/);        /* the browser's own save has finished */
     const fresh = await shown(tab.page);
@@ -413,8 +412,8 @@ function freePort() {
       const theirs = await studio('/quotation.html?cloud=' + mine.id);
       await theirs.page.waitForFunction((n) => !CloudBridge.isOpening() && document.getElementById('custName').value === n, name, { timeout: 30000 });
       await openSections(theirs.page);
-      await theirs.page.fill('#custAddress', 'Kothrud, Pune');
-      await until(() => cloud(mine.id).address === 'Kothrud, Pune');
+      await theirs.page.fill('#prepName', 'Other Device');
+      await until(() => cloud(mine.id).preparer === 'Other Device');
       await theirs.context.close();
       await eightYears(mine.page);
       await phaseIs(mine.page, 'conflict');
@@ -422,22 +421,22 @@ function freePort() {
     }
     q = await changedElsewhere('Conflict Twelve');
     s = await shown(q.page);
-    check('changed on another device: this tab\'s version does not replace it', cloud(q.id).address === 'Kothrud, Pune' && cloud(q.id).wording.length === 0, cloud(q.id));
+    check('changed on another device: this tab\'s version does not replace it', cloud(q.id).preparer === 'Other Device' && cloud(q.id).wording.length === 0, cloud(q.id));
     check('the label and a note say so, with both choices',
       s.label === 'Not in cloud \u00b7 changed elsewhere' && /changed somewhere else/.test(s.note) && /Save my version to cloud/.test(s.note) && /Open the cloud version/.test(s.note), s);
     await q.page.click('#cloudKeepNote button:has-text("Save my version to cloud")');
     await phaseIs(q.page, 'saved');
-    check('"Save my version to cloud" puts this tab\'s version there', cloud(q.id).address === 'Baner, Pune' && cloud(q.id).wording.includes('8-Year Standard Warranty') && !(await shown(q.page)).note, cloud(q.id));
+    check('"Save my version to cloud" puts this tab\'s version there', cloud(q.id).preparer === '' && cloud(q.id).wording.includes('8-Year Standard Warranty') && !(await shown(q.page)).note, cloud(q.id));
     await q.context.close();
 
     q = await changedElsewhere('Conflict Thirteen');
     const copies = await q.page.evaluate(() => Proposals.list().length);
     await q.page.click('#cloudKeepNote button:has-text("Open the cloud version")');
-    await q.page.waitForFunction(() => document.getElementById('custAddress').value === 'Kothrud, Pune', null, { timeout: 30000 }).catch(() => {});
+    await q.page.waitForFunction(() => document.getElementById('prepName').value === 'Other Device', null, { timeout: 30000 }).catch(() => {});
     await phaseIs(q.page, 'saved');
     s = await shown(q.page);
     check('"Open the cloud version" shows the other device\'s version and leaves the cloud alone',
-      await q.page.inputValue('#custAddress') === 'Kothrud, Pune' && /5-Year Standard Warranty/.test(await inverter(q.page)) && cloud(q.id).wording.length === 0 && !s.note, { s, cloud: cloud(q.id) });
+      await q.page.inputValue('#prepName') === 'Other Device' && /5-Year Standard Warranty/.test(await inverter(q.page)) && cloud(q.id).wording.length === 0 && !s.note, { s, cloud: cloud(q.id) });
     check('this tab\'s own version is kept in the browser, not thrown away', await q.page.evaluate(() => Proposals.list().length) === copies + 1);
     await q.context.close();
 
@@ -450,15 +449,15 @@ function freePort() {
     const elsewhere = await studio('/quotation.html?cloud=' + q.id);
     await elsewhere.page.waitForFunction(() => !CloudBridge.isOpening() && document.getElementById('custName').value === 'Diverged Fourteen', null, { timeout: 30000 });
     await openSections(elsewhere.page);
-    await elsewhere.page.fill('#custAddress', 'Kothrud, Pune');
-    await until(() => cloud(q.id).address === 'Kothrud, Pune');
+    await elsewhere.page.fill('#prepName', 'Other Device');
+    await until(() => cloud(q.id).preparer === 'Other Device');
     await elsewhere.context.close();
     again = await reopenFromDashboard(q.context, q.id, 'Diverged Fourteen');
     await again.page.waitForFunction(() => /never reached the cloud/.test(document.getElementById('statusMsg').textContent), null, { timeout: 15000 }).catch(() => {});
     await again.page.waitForTimeout(1200);
     s = await shown(again.page);
     check('a change left behind is not sent once another device has changed the quotation',
-      again.writes.length === 0 && cloud(q.id).address === 'Kothrud, Pune' && cloud(q.id).wording.length === 0 && /never reached the cloud/.test(s.status), { writes: again.writes, s });
+      again.writes.length === 0 && cloud(q.id).preparer === 'Other Device' && cloud(q.id).wording.length === 0 && /never reached the cloud/.test(s.status), { writes: again.writes, s });
     await q.context.close();
 
     /* =================== 4. Switched off =================== */
