@@ -244,6 +244,52 @@ test('Worker D1 CRM endpoints: leads, webhook intake, campaigns, automations & A
   assert.equal(snehaAfter.capacityKw, 6, 'Synced updated kWp capacity from Quotation back to CRM lead');
   assert.ok(snehaAfter.timeline.some((t) => t.type === 'proposal_sync'), 'Logged bidirectional Quotation -> CRM sync on timeline');
 
+  /* 9. Connector pause (enabled === false), CORS allowlist, clearSecret, RBAC & lostReason reopen clearing */
+  const pauseMeta = await call('PUT', '/api/crm/connections', { provider: 'meta', enabled: false }, ownerToken);
+  assert.equal(pauseMeta.status, 200);
+  const metaPausedPost = await call('POST', `/api/crm/webhooks/meta?token=${encodeURIComponent(metaTok)}`, { object: 'page', entry: [] });
+  assert.equal(metaPausedPost.status, 403, 'Paused Meta connector blocks inbound webhook');
+  assert.equal(metaPausedPost.json.code, 'CONNECTOR_PAUSED');
+
+  await call('PUT', '/api/crm/connections', { provider: 'website', enabled: true, allowedOrigins: 'https://ktmenergyexperts.co.in' }, ownerToken);
+  const blockedCorsReq = new Request('https://studio.ktm.test/api/crm/public-enquiry', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: 'https://unauthorized-site.example' },
+    body: JSON.stringify({ name: 'Cors Blocked', phone: '9881100223', city: 'Pune', monthlyBill: 4000 })
+  });
+  const blockedCorsRes = await worker.fetch(blockedCorsReq, env, ctx);
+  assert.equal(blockedCorsRes.status, 403, 'Disallowed CORS origin rejected');
+  await call('PUT', '/api/crm/connections', { provider: 'website', enabled: true, allowedOrigins: '*' }, ownerToken);
+
+  const igEnq = await call('POST', '/api/crm/public-enquiry', {
+    name: 'Aarti Deshpande',
+    phone: '9823445566',
+    city: 'Kalyani Nagar, Pune',
+    monthlyBill: 8500,
+    category: 'Residential',
+    utmSource: 'instagram',
+    utmCampaign: 'pune_reels_q4'
+  });
+  assert.equal(igEnq.status, 201);
+  const bootIg = await call('GET', '/api/crm/bootstrap', null, ownerToken);
+  const aarti = bootIg.json.leads.find((l) => l.name === 'Aarti Deshpande');
+  assert.equal(aarti.source, 'Instagram', 'Instagram UTM maps to canonical Instagram source');
+  assert.equal(aarti.survey.utmCampaign, 'pune_reels_q4', 'Preserves utmCampaign in survey');
+
+  await call('PUT', '/api/crm/connections', { provider: 'indiamart', crmKey: 'im_live_secret_991122', enabled: true }, ownerToken);
+  const clearedIm = await call('PUT', '/api/crm/connections', { provider: 'indiamart', clearSecret: true, enabled: false }, ownerToken);
+  assert.equal(clearedIm.json.channelConfigs.indiamart.hasKey, false, 'clearSecret removes stored IndiaMART secret');
+
+  const markLost = await call('PUT', '/api/crm/leads/' + aarti.id, { stage: 'Lost', lostReason: 'Chose Lower-Price Local EPC' }, ownerToken);
+  assert.equal(markLost.json.lead.lostReason, 'Chose Lower-Price Local EPC');
+  const reopenLead = await call('PUT', '/api/crm/leads/' + aarti.id, { stage: 'Negotiation' }, ownerToken);
+  assert.equal(reopenLead.json.lead.lostReason, '', 'Reopening Lost lead clears stale lostReason');
+
+  const repTargets = await call('PUT', '/api/crm/targets', { monthlyRevenueTarget: 999999 }, 'tok-sales');
+  assert.equal(repTargets.status, 403, 'Sales rep cannot overwrite workspace monthly targets');
+  const repAuto = await call('POST', '/api/crm/automations', { name: 'Rep Rule' }, 'tok-sales');
+  assert.equal(repAuto.status, 403, 'Sales rep cannot create workspace automation rules');
+
   sqlite.close();
 });
 
@@ -467,6 +513,8 @@ test('Playwright Chromium E2E: AtMyTip-style CRM, Kanban, Campaigns, Channels & 
     assert.ok(await page.locator('#settingsConnections [data-service="solar-enquiry"]').count() === 1, 'Solar Enquiry (/enquiry) card present in Settings -> Connections');
     assert.ok(await page.locator('#settingsConnections [data-service="drive-reports"]').count() === 1, 'Google Drive KTM Reports card present in Settings -> Connections');
     assert.ok(await page.locator('#settingsConnections [data-service="instagram"]').count() === 1, 'Instagram card present in Settings -> Connections');
+    assert.ok(await page.locator('#settingsConnections [data-service="indiamart"]').count() === 1, 'IndiaMART card present in Settings -> Connections');
+    assert.ok(await page.locator('#settingsConnections [data-service="justdial"]').count() === 1, 'JustDial card present in Settings -> Connections');
     assert.ok(await page.locator('#settingsConnections [data-service="outlook"]').count() === 1, 'Outlook card present in Settings -> Connections');
     assert.ok(await page.locator('#settingsConnections [data-service="gmail"]').count() === 1, 'Gmail free parser card present in Settings -> Connections');
     await page.fill('#scProviderForm input[name="pageAccessToken"]', 'EAAG_live_meta_token_998877');

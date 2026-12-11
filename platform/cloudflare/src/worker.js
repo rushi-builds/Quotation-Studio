@@ -2193,7 +2193,9 @@ async function applyCrmAutomationsToLead(db, leadObj, eventName) {
     const srcCond = String(rule.condition_source || 'All').trim();
     if (srcCond && srcCond.toLowerCase() !== 'all') {
       const allowedSources = srcCond.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
-      if (allowedSources.length && !allowedSources.includes(String(leadObj.source || '').toLowerCase())) continue;
+      const leadSrc = String(leadObj.source || '').trim().toLowerCase();
+      const leadSrcNorm = leadSrc === 'instagram ads' ? 'instagram' : leadSrc;
+      if (allowedSources.length && !allowedSources.includes(leadSrc) && !allowedSources.includes(leadSrcNorm)) continue;
     }
     const catCond = String(rule.condition_category || 'All').trim();
     if (catCond && catCond.toLowerCase() !== 'all') {
@@ -2396,6 +2398,16 @@ function publicCrmChannelConfigs(cfg, isAdminUser) {
       calendarUrl: (c.outlookCalendar && c.outlookCalendar.calendarUrl) || ''
     }
   };
+}
+function resolveCrmPublicCorsOrigin(request, url, websiteCfg) {
+  const reqOrigin = String(request.headers.get('Origin') || '').trim();
+  const allowedRaw = String((websiteCfg && websiteCfg.allowedOrigins) || '*').trim() || '*';
+  if (allowedRaw === '*') return { ok: true, headerOrigin: '*' };
+  if (!reqOrigin || reqOrigin === url.origin) return { ok: true, headerOrigin: reqOrigin || url.origin };
+  const list = allowedRaw.split(',').map((s) => s.trim().replace(/\/+$/, '').toLowerCase()).filter(Boolean);
+  const normReq = reqOrigin.replace(/\/+$/, '').toLowerCase();
+  if (list.includes('*') || list.includes(normReq)) return { ok: true, headerOrigin: reqOrigin };
+  return { ok: false, headerOrigin: list[0] || url.origin };
 }
 async function notifyCrmLeadArrival(db, leadRow, titleText, bodyText) {
   try {
@@ -4696,8 +4708,8 @@ function renderPublicSolarEnquiryHtml() {
     input, select, textarea { width:100%; padding:11px 13px; border:1.5px solid #cbd5e1; border-radius:10px; font-size:14.5px; font-family:inherit; color:var(--ink); background:#fff; transition:border-color .15s, box-shadow .15s; }
     input:focus, select:focus, textarea:focus { outline:none; border-color:var(--amber); box-shadow:0 0 0 3px rgba(249,115,22,0.15); }
     .bill-slider-wrap { background:#fff7ed; border:1px solid #fed7aa; border-radius:12px; padding:14px; }
-    .bill-head { display:flex; justify-content:space-between; align-items:baseline; margin-bottom:6px; }
-    .bill-val { font-size:22px; font-weight:800; color:var(--amber-2); }
+    .bill-head { display:flex; justify-content:space-between; align-items:baseline; gap:12px; margin-bottom:6px; }
+    .bill-val { font-size:22px; font-weight:800; color:var(--amber-2); white-space:nowrap; flex-shrink:0; }
     input[type="range"] { padding:0; border:none; background:transparent; accent-color:var(--amber); cursor:pointer; }
     .btn-submit { width:100%; margin-top:16px; padding:14px 20px; border:none; border-radius:12px; background:linear-gradient(135deg, var(--amber) 0%, var(--amber-2) 100%); color:#fff; font-size:15.5px; font-weight:800; cursor:pointer; box-shadow:0 8px 20px rgba(234,88,12,0.28); transition:transform .12s; }
     .btn-submit:hover { transform:translateY(-1px); }
@@ -7475,19 +7487,31 @@ async function handleApi(request, env, url, ctx) {
 
     /* Public Solar Enquiry & Instant PM Surya Ghar Estimate endpoint (rate-safe, honeypot-guarded, no secret key in browser JS). */
     if (parts[0] === 'crm' && parts[1] === 'public-enquiry' && parts.length === 2 && method === 'OPTIONS') {
+      await ensureCrmSchema(db);
+      const preCfg = await loadCrmChannelConfigs(db);
+      const corsCheck = resolveCrmPublicCorsOrigin(request, url, preCfg.website);
       return new Response(null, {
-        status: 204,
+        status: corsCheck.ok ? 204 : 403,
         headers: {
-          'Access-Control-Allow-Origin': '*',
+          'Access-Control-Allow-Origin': corsCheck.headerOrigin,
           'Access-Control-Allow-Methods': 'POST, OPTIONS',
-          'Access-Control-Allow-Headers': 'Content-Type'
+          'Access-Control-Allow-Headers': 'Content-Type',
+          Vary: 'Origin'
         }
       });
     }
 
     if (parts[0] === 'crm' && parts[1] === 'public-enquiry' && parts.length === 2 && method === 'POST') {
       await ensureCrmSchema(db);
-      const corsHeaders = { 'Access-Control-Allow-Origin': '*' };
+      const preCfg = await loadCrmChannelConfigs(db);
+      const corsCheck = resolveCrmPublicCorsOrigin(request, url, preCfg.website);
+      const corsHeaders = { 'Access-Control-Allow-Origin': corsCheck.headerOrigin, Vary: 'Origin' };
+      if (!corsCheck.ok) {
+        return json({ error: 'Origin is not permitted by Website Form CORS allowlist.' }, 403, corsHeaders);
+      }
+      if (preCfg.website && preCfg.website.enabled === false && String(request.headers.get('Origin') || '') && String(request.headers.get('Origin') || '') !== url.origin) {
+        return json({ error: 'External website enquiry capture is currently paused.', code: 'CONNECTOR_PAUSED' }, 403, corsHeaders);
+      }
       const body = await readBody(request);
       if (String(body.website_hp || body.honeypot || '').trim()) {
         return json({ ok: true, ignored: true }, 200, corsHeaders);
@@ -7503,10 +7527,13 @@ async function handleApi(request, env, url, ctx) {
       const estimate = computeSolarInstantEstimate({ monthlyBill: bill, category, capacityKw: body.capacityKw });
       const utmSource = String(body.utmSource || '').trim().toLowerCase();
       let source = 'Solar Enquiry Page';
-      if (utmSource.includes('insta') || utmSource === 'ig') source = 'Instagram Ads';
+      if (utmSource.includes('insta') || utmSource === 'ig') source = 'Instagram';
       else if (utmSource.includes('fb') || utmSource.includes('facebook') || utmSource.includes('meta')) source = 'Facebook Ads';
       else if (utmSource.includes('google') || utmSource.includes('gads')) source = 'Google Ads';
       else if (utmSource.includes('whatsapp') || utmSource === 'wa') source = 'WhatsApp';
+      else if (utmSource.includes('linkedin')) source = 'LinkedIn';
+      else if (utmSource.includes('indiamart')) source = 'IndiaMART';
+      else if (utmSource.includes('justdial')) source = 'JustDial';
 
       let matchedCampId = '';
       const utmCamp = String(body.utmCampaign || '').trim().toLowerCase();
@@ -7567,21 +7594,30 @@ async function handleApi(request, env, url, ctx) {
 
     /* Multi-channel webhook intake & provider webhooks (Website CORS, JustDial, Meta Lead Ads, Google Ads, WhatsApp Cloud). */
     if (parts[0] === 'crm' && parts[1] === 'intake' && parts.length === 2 && method === 'OPTIONS') {
+      await ensureCrmSchema(db);
+      const preCfg = await loadCrmChannelConfigs(db);
+      const corsCheck = resolveCrmPublicCorsOrigin(request, url, preCfg.website);
       return new Response(null, {
-        status: 204,
+        status: corsCheck.ok ? 204 : 403,
         headers: {
-          'Access-Control-Allow-Origin': '*',
+          'Access-Control-Allow-Origin': corsCheck.headerOrigin,
           'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-          'Access-Control-Allow-Headers': 'Content-Type, X-CRM-Intake-Key'
+          'Access-Control-Allow-Headers': 'Content-Type, X-CRM-Intake-Key',
+          Vary: 'Origin'
         }
       });
     }
 
     if (parts[0] === 'crm' && parts[1] === 'intake' && parts.length === 2 && (method === 'POST' || method === 'GET')) {
       await ensureCrmSchema(db);
+      const cfg = await loadCrmChannelConfigs(db);
+      const corsCheck = resolveCrmPublicCorsOrigin(request, url, cfg.website);
+      const corsHeaders = { 'Access-Control-Allow-Origin': corsCheck.headerOrigin, Vary: 'Origin' };
+      if (!corsCheck.ok) {
+        return json({ error: 'Origin is not permitted by Website Form CORS allowlist.' }, 403, corsHeaders);
+      }
       const expectedKey = await getOrCreateCrmIntakeKey(db, false);
       const providedKey = String(request.headers.get('X-CRM-Intake-Key') || url.searchParams.get('key') || '').trim();
-      const corsHeaders = { 'Access-Control-Allow-Origin': '*' };
       if (!providedKey || providedKey !== expectedKey) {
         return json({ error: 'Valid CRM intake key required' }, 401, corsHeaders);
       }
@@ -7590,6 +7626,15 @@ async function handleApi(request, env, url, ctx) {
       const phone = String(body.phone || body.sender_mobile || body.mobile || body.whatsapp || '').trim().slice(0, 40);
       if (!name && !phone) return json({ error: 'Lead name or phone is required' }, 400, corsHeaders);
       const source = String(body.source || body.channel || url.searchParams.get('source') || 'Webhook').trim().slice(0, 60) || 'Webhook';
+      const srcLower = source.toLowerCase();
+      if ((srcLower.includes('justdial') && cfg.justdial && cfg.justdial.enabled === false) ||
+          (srcLower.includes('google form') && cfg.googleForms && cfg.googleForms.enabled === false) ||
+          (srcLower.includes('website') && cfg.website && cfg.website.enabled === false) ||
+          (srcLower.includes('gmail') && cfg.gmail && cfg.gmail.enabled === false) ||
+          (srcLower.includes('outlook') && cfg.outlook && cfg.outlook.enabled === false) ||
+          (srcLower.includes('linkedin') && cfg.linkedin && cfg.linkedin.enabled === false)) {
+        return json({ error: source + ' connector is currently paused in Settings -> Connections.', code: 'CONNECTOR_PAUSED' }, 403, corsHeaders);
+      }
       const extId = String(body.leadid || body.UNIQUE_QUERY_ID || body.externalId || '').trim();
       const inserted = await insertInboundCrmLead(db, {
         name,
@@ -7608,14 +7653,16 @@ async function handleApi(request, env, url, ctx) {
         message: body.message || body.subject || body.note || '',
         extTag: extId ? (source.toLowerCase().replace(/\s+/g, '') + ':' + extId) : ''
       });
-      const cfg = await loadCrmChannelConfigs(db);
-      if (source.toLowerCase().includes('justdial') && cfg.justdial) {
-        cfg.justdial.lastWebhookAt = nowISO();
-        if (!inserted.duplicate) cfg.justdial.totalCaptured = (Number(cfg.justdial.totalCaptured) || 0) + 1;
-        await saveCrmChannelConfigs(db, cfg);
-      } else if (source.toLowerCase().includes('website') && cfg.website) {
-        cfg.website.lastWebhookAt = nowISO();
-        if (!inserted.duplicate) cfg.website.totalCaptured = (Number(cfg.website.totalCaptured) || 0) + 1;
+      const hitProvider = srcLower.includes('justdial') ? 'justdial'
+        : srcLower.includes('google form') ? 'googleForms'
+        : srcLower.includes('gmail') ? 'gmail'
+        : srcLower.includes('outlook') ? 'outlook'
+        : srcLower.includes('linkedin') ? 'linkedin'
+        : srcLower.includes('website') ? 'website'
+        : '';
+      if (hitProvider && cfg[hitProvider]) {
+        cfg[hitProvider].lastWebhookAt = nowISO();
+        if (!inserted.duplicate) cfg[hitProvider].totalCaptured = (Number(cfg[hitProvider].totalCaptured) || 0) + 1;
         await saveCrmChannelConfigs(db, cfg);
       }
       return json({ ok: true, duplicate: inserted.duplicate, lead: inserted.lead }, inserted.duplicate ? 200 : 201, corsHeaders);
@@ -7636,6 +7683,9 @@ async function handleApi(request, env, url, ctx) {
         return json({ error: 'Meta webhook verify_token mismatch' }, 403);
       }
       if (method === 'POST') {
+        if (cfg.meta && cfg.meta.enabled === false) {
+          return json({ error: 'Meta Lead Ads connector is currently paused in Settings -> Connections.', code: 'CONNECTOR_PAUSED' }, 403);
+        }
         const providedTok = String(url.searchParams.get('token') || request.headers.get('X-Hub-Verify-Token') || '').trim();
         if (!verifyTok || providedTok !== verifyTok) {
           return json({ error: 'Valid Meta webhook token required' }, 401);
@@ -7693,6 +7743,9 @@ async function handleApi(request, env, url, ctx) {
     if (parts[0] === 'crm' && parts[1] === 'webhooks' && parts[2] === 'google' && parts.length === 3 && method === 'POST') {
       await ensureCrmSchema(db);
       const cfg = await loadCrmChannelConfigs(db);
+      if (cfg.googleAds && cfg.googleAds.enabled === false) {
+        return json({ error: 'Google Ads webhook is currently paused in Settings -> Connections.', code: 'CONNECTOR_PAUSED' }, 403);
+      }
       const body = await readBody(request);
       const expectedGKey = String((cfg.googleAds && cfg.googleAds.webhookKey) || '');
       const sentKey = String(body.google_key || url.searchParams.get('key') || '').trim();
@@ -7739,6 +7792,9 @@ async function handleApi(request, env, url, ctx) {
         return json({ error: 'WhatsApp webhook verify_token mismatch' }, 403);
       }
       if (method === 'POST') {
+        if (cfg.whatsapp && cfg.whatsapp.enabled === false) {
+          return json({ error: 'WhatsApp Cloud webhook is currently paused in Settings -> Connections.', code: 'CONNECTOR_PAUSED' }, 403);
+        }
         const providedTok = String(url.searchParams.get('token') || request.headers.get('X-Hub-Verify-Token') || '').trim();
         if (!verifyTok || providedTok !== verifyTok) {
           return json({ error: 'Valid WhatsApp webhook token required' }, 401);
@@ -11364,6 +11420,7 @@ async function handleApi(request, env, url, ctx) {
     /* ---- Sales CRM, Multi-Channel Leads, Digital Marketing Campaigns & Automations ---- */
     if (parts[0] === 'crm') {
       await ensureCrmSchema(db);
+      const canManageCrm = canAdmin || requireRole(user, 'manager', env);
 
       if (parts[1] === 'bootstrap' && parts.length === 2 && method === 'GET') {
         const [leadRows, campRows, autoRows, targets, memberRows, rawChannelCfg] = await Promise.all([
@@ -11375,12 +11432,13 @@ async function handleApi(request, env, url, ctx) {
           all(db, 'SELECT * FROM crm_campaigns ORDER BY updated_at DESC'),
           all(db, 'SELECT * FROM crm_automations ORDER BY created_at ASC'),
           loadCrmTargets(db),
-          all(db, 'SELECT id, name, email, role, department FROM users ORDER BY name ASC'),
+          all(db, 'SELECT id, name, email, role, department FROM users WHERE COALESCE(disabled, 0) = 0 ORDER BY name ASC'),
           loadCrmChannelConfigs(db)
         ]);
         const intakeKey = canAdmin ? await getOrCreateCrmIntakeKey(db, false) : '';
         return json({
           ok: true,
+          canManageCrm: !!canManageCrm,
           leads: leadRows.map(publicCrmLead),
           campaigns: campRows.map(publicCrmCampaign),
           automations: autoRows.map(publicCrmAutomation),
@@ -11429,6 +11487,7 @@ async function handleApi(request, env, url, ctx) {
           if (body.enabled !== undefined) cfg.googleAds.enabled = !!body.enabled;
           if (body.customerId !== undefined) cfg.googleAds.customerId = String(body.customerId || '').trim().slice(0, 60);
           if (body.webhookKey !== undefined && String(body.webhookKey).trim()) cfg.googleAds.webhookKey = String(body.webhookKey).trim().slice(0, 120);
+          if (body.clearSecret) cfg.googleAds.webhookKey = '';
         } else if (provider === 'whatsapp') {
           if (body.enabled !== undefined) cfg.whatsapp.enabled = !!body.enabled;
           if (body.phoneNumberId !== undefined) cfg.whatsapp.phoneNumberId = String(body.phoneNumberId || '').trim().slice(0, 80);
@@ -11835,7 +11894,9 @@ async function handleApi(request, env, url, ctx) {
           next_action: body.nextAction !== undefined ? String(body.nextAction || '').trim().slice(0, 200) : existing.next_action,
           linked_proposal_id: body.linkedProposalId !== undefined ? String(body.linkedProposalId || '').trim().slice(0, 80) : existing.linked_proposal_id,
           linked_amc_id: body.linkedAmcId !== undefined ? String(body.linkedAmcId || '').trim().slice(0, 80) : existing.linked_amc_id,
-          lost_reason: body.lostReason !== undefined ? String(body.lostReason || '').trim().slice(0, 200) : existing.lost_reason,
+          lost_reason: body.lostReason !== undefined
+            ? String(body.lostReason || '').trim().slice(0, 200)
+            : (nextStage !== 'Lost' ? '' : existing.lost_reason),
           survey_json: body.survey && typeof body.survey === 'object'
             ? JSON.stringify({ ...parseSafeJsonObject(existing.survey_json), ...parseSafeJsonObject(body.survey) })
             : (existing.survey_json || '{}'),
@@ -11914,6 +11975,9 @@ async function handleApi(request, env, url, ctx) {
         const existing = await one(db, 'SELECT * FROM crm_campaigns WHERE id = ?', campId);
         if (!existing) return json({ error: 'Campaign not found' }, 404);
         if (method === 'DELETE') {
+          if (!canManageCrm && existing.owner_id !== user.id) {
+            return json({ error: 'Only managers, admins, or the campaign creator can delete campaigns.' }, 403);
+          }
           await run(db, 'DELETE FROM crm_campaigns WHERE id = ?', campId);
           await touchSyncState(db, 'crm');
           return json({ ok: true, id: campId });
@@ -11954,7 +12018,7 @@ async function handleApi(request, env, url, ctx) {
       }
 
       if (parts[1] === 'automations' && parts.length === 2 && method === 'POST') {
-        if (!canWrite && !canAdmin) return json({ error: 'Your role cannot create automations.' }, 403);
+        if (!canManageCrm) return json({ error: 'Only managers, admins, or owners can create workspace automation rules.' }, 403);
         const body = await readBody(request);
         const name = String(body.name || '').trim().slice(0, 140);
         if (!name) return json({ error: 'Automation rule name is required.' }, 400);
@@ -11990,7 +12054,7 @@ async function handleApi(request, env, url, ctx) {
       }
 
       if (parts[1] === 'automations' && parts[2] && parts.length === 3 && (method === 'PUT' || method === 'DELETE')) {
-        if (!canWrite && !canAdmin) return json({ error: 'Your role cannot modify automations.' }, 403);
+        if (!canManageCrm) return json({ error: 'Only managers, admins, or owners can modify workspace automation rules.' }, 403);
         const autoId = decodeURIComponent(parts[2]);
         const existing = await one(db, 'SELECT * FROM crm_automations WHERE id = ?', autoId);
         if (!existing) return json({ error: 'Automation rule not found' }, 404);
@@ -12029,7 +12093,7 @@ async function handleApi(request, env, url, ctx) {
       }
 
       if (parts[1] === 'targets' && parts.length === 2 && method === 'PUT') {
-        if (!canAdmin && !canWrite) return json({ error: 'Insufficient access' }, 403);
+        if (!canManageCrm) return json({ error: 'Only managers, admins, or owners can update monthly sales targets.' }, 403);
         const body = await readBody(request);
         if (body.rotateIntakeKey && canAdmin) {
           const intakeKey = await getOrCreateCrmIntakeKey(db, true);

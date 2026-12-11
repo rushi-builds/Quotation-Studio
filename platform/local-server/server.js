@@ -3614,6 +3614,16 @@ function publicCrmAutomation(r) {
     updatedAt: r.updated_at || ''
   };
 }
+function resolveLocalCrmCorsOrigin(req, url, websiteCfg) {
+  const reqOrigin = String(req.headers.origin || '').trim();
+  const allowedRaw = String((websiteCfg && websiteCfg.allowedOrigins) || '*').trim() || '*';
+  if (allowedRaw === '*') return { ok: true, headerOrigin: '*' };
+  if (!reqOrigin || reqOrigin === url.origin) return { ok: true, headerOrigin: reqOrigin || url.origin };
+  const list = allowedRaw.split(',').map((s) => s.trim().replace(/\/+$/, '').toLowerCase()).filter(Boolean);
+  const normReq = reqOrigin.replace(/\/+$/, '').toLowerCase();
+  if (list.includes('*') || list.includes(normReq)) return { ok: true, headerOrigin: reqOrigin };
+  return { ok: false, headerOrigin: list[0] || url.origin };
+}
 function applyLocalCrmAutomations(db, leadObj, eventName) {
   ensureCrmStore(db);
   const stamp = nowISO();
@@ -3623,7 +3633,9 @@ function applyLocalCrmAutomations(db, leadObj, eventName) {
     const srcCond = String(rule.condition_source || 'All').trim();
     if (srcCond && srcCond.toLowerCase() !== 'all') {
       const allowedSources = srcCond.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
-      if (allowedSources.length && !allowedSources.includes(String(leadObj.source || '').toLowerCase())) continue;
+      const leadSrc = String(leadObj.source || '').trim().toLowerCase();
+      const leadSrcNorm = leadSrc === 'instagram ads' ? 'instagram' : leadSrc;
+      if (allowedSources.length && !allowedSources.includes(leadSrc) && !allowedSources.includes(leadSrcNorm)) continue;
     }
     const catCond = String(rule.condition_category || 'All').trim();
     if (catCond && catCond.toLowerCase() !== 'all') {
@@ -5217,16 +5229,28 @@ async function handleApi(req, res, url) {
 
     /* Public Solar Enquiry & Instant PM Surya Ghar Estimate endpoint */
     if (parts[0] === 'crm' && parts[1] === 'public-enquiry' && parts.length === 2 && method === 'OPTIONS') {
-      return send(res, 204, '', {
-        'Access-Control-Allow-Origin': '*',
+      ensureCrmStore(db);
+      const preCfg = (db.crm_meta && db.crm_meta.channelConfigs) || {};
+      const corsCheck = resolveLocalCrmCorsOrigin(req, url, preCfg.website);
+      return send(res, corsCheck.ok ? 204 : 403, '', {
+        'Access-Control-Allow-Origin': corsCheck.headerOrigin,
         'Access-Control-Allow-Methods': 'POST, OPTIONS',
-        'Access-Control-Allow-Headers': 'Content-Type'
+        'Access-Control-Allow-Headers': 'Content-Type',
+        Vary: 'Origin'
       });
     }
 
     if (parts[0] === 'crm' && parts[1] === 'public-enquiry' && parts.length === 2 && method === 'POST') {
       ensureCrmStore(db);
-      const corsHeaders = { 'Access-Control-Allow-Origin': '*' };
+      const preCfg = (db.crm_meta && db.crm_meta.channelConfigs) || {};
+      const corsCheck = resolveLocalCrmCorsOrigin(req, url, preCfg.website);
+      const corsHeaders = { 'Access-Control-Allow-Origin': corsCheck.headerOrigin, Vary: 'Origin' };
+      if (!corsCheck.ok) {
+        return sendJson(res, 403, { error: 'Origin is not permitted by Website Form CORS allowlist.' }, corsHeaders);
+      }
+      if (preCfg.website && preCfg.website.enabled === false && String(req.headers.origin || '') && String(req.headers.origin || '') !== url.origin) {
+        return sendJson(res, 403, { error: 'External website enquiry capture is currently paused.', code: 'CONNECTOR_PAUSED' }, corsHeaders);
+      }
       const body = await readBody(req);
       if (String(body.website_hp || body.honeypot || '').trim()) {
         return sendJson(res, 200, { ok: true, ignored: true }, corsHeaders);
@@ -5242,10 +5266,13 @@ async function handleApi(req, res, url) {
       const estimate = computeSolarInstantEstimate({ monthlyBill: bill, category, capacityKw: body.capacityKw });
       const utmSource = String(body.utmSource || '').trim().toLowerCase();
       let source = 'Solar Enquiry Page';
-      if (utmSource.includes('insta') || utmSource === 'ig') source = 'Instagram Ads';
+      if (utmSource.includes('insta') || utmSource === 'ig') source = 'Instagram';
       else if (utmSource.includes('fb') || utmSource.includes('facebook') || utmSource.includes('meta')) source = 'Facebook Ads';
       else if (utmSource.includes('google') || utmSource.includes('gads')) source = 'Google Ads';
       else if (utmSource.includes('whatsapp') || utmSource === 'wa') source = 'WhatsApp';
+      else if (utmSource.includes('linkedin')) source = 'LinkedIn';
+      else if (utmSource.includes('indiamart')) source = 'IndiaMART';
+      else if (utmSource.includes('justdial')) source = 'JustDial';
       const utmCamp = String(body.utmCampaign || '').trim().toLowerCase();
       const matchedCamp = utmCamp ? (db.crm_campaigns || []).find((c) => String(c.utm_campaign || '').toLowerCase() === utmCamp) : null;
       const roofType = String(body.roofType || '').trim().slice(0, 80);
@@ -5294,18 +5321,27 @@ async function handleApi(req, res, url) {
 
     /* Multi-channel webhook intake & provider webhooks (Website CORS, JustDial, Meta Lead Ads, Google Ads, WhatsApp Cloud). */
     if (parts[0] === 'crm' && parts[1] === 'intake' && parts.length === 2 && method === 'OPTIONS') {
-      return send(res, 204, '', {
-        'Access-Control-Allow-Origin': '*',
+      ensureCrmStore(db);
+      const preCfg = (db.crm_meta && db.crm_meta.channelConfigs) || {};
+      const corsCheck = resolveLocalCrmCorsOrigin(req, url, preCfg.website);
+      return send(res, corsCheck.ok ? 204 : 403, '', {
+        'Access-Control-Allow-Origin': corsCheck.headerOrigin,
         'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-        'Access-Control-Allow-Headers': 'Content-Type, X-CRM-Intake-Key'
+        'Access-Control-Allow-Headers': 'Content-Type, X-CRM-Intake-Key',
+        Vary: 'Origin'
       });
     }
 
     if (parts[0] === 'crm' && parts[1] === 'intake' && parts.length === 2 && (method === 'POST' || method === 'GET')) {
       ensureCrmStore(db);
+      const cfg = db.crm_meta.channelConfigs || {};
+      const corsCheck = resolveLocalCrmCorsOrigin(req, url, cfg.website);
+      const corsHeaders = { 'Access-Control-Allow-Origin': corsCheck.headerOrigin, Vary: 'Origin' };
+      if (!corsCheck.ok) {
+        return sendJson(res, 403, { error: 'Origin is not permitted by Website Form CORS allowlist.' }, corsHeaders);
+      }
       const expectedKey = String(db.crm_meta.intakeKey || '');
       const providedKey = String(req.headers['x-crm-intake-key'] || url.searchParams.get('key') || '').trim();
-      const corsHeaders = { 'Access-Control-Allow-Origin': '*' };
       if (!providedKey || providedKey !== expectedKey) {
         return sendJson(res, 401, { error: 'Valid CRM intake key required' }, corsHeaders);
       }
@@ -5314,6 +5350,15 @@ async function handleApi(req, res, url) {
       const phone = String(body.phone || body.sender_mobile || body.mobile || body.whatsapp || '').trim().slice(0, 40);
       if (!name && !phone) return sendJson(res, 400, { error: 'Lead name or phone is required' }, corsHeaders);
       const source = String(body.source || body.channel || url.searchParams.get('source') || 'Webhook').trim().slice(0, 60) || 'Webhook';
+      const srcLower = source.toLowerCase();
+      if ((srcLower.includes('justdial') && cfg.justdial && cfg.justdial.enabled === false) ||
+          (srcLower.includes('google form') && cfg.googleForms && cfg.googleForms.enabled === false) ||
+          (srcLower.includes('website') && cfg.website && cfg.website.enabled === false) ||
+          (srcLower.includes('gmail') && cfg.gmail && cfg.gmail.enabled === false) ||
+          (srcLower.includes('outlook') && cfg.outlook && cfg.outlook.enabled === false) ||
+          (srcLower.includes('linkedin') && cfg.linkedin && cfg.linkedin.enabled === false)) {
+        return sendJson(res, 403, { error: source + ' connector is currently paused in Settings -> Connections.', code: 'CONNECTOR_PAUSED' }, corsHeaders);
+      }
       const extId = String(body.leadid || body.UNIQUE_QUERY_ID || body.externalId || '').trim();
       const inserted = insertLocalInboundCrmLead(db, {
         name,
@@ -5332,13 +5377,16 @@ async function handleApi(req, res, url) {
         message: body.message || body.subject || body.note || '',
         extTag: extId ? (source.toLowerCase().replace(/\s+/g, '') + ':' + extId) : ''
       });
-      const cfg = db.crm_meta.channelConfigs;
-      if (source.toLowerCase().includes('justdial') && cfg.justdial) {
-        cfg.justdial.lastWebhookAt = nowISO();
-        if (!inserted.duplicate) cfg.justdial.totalCaptured = (Number(cfg.justdial.totalCaptured) || 0) + 1;
-      } else if (source.toLowerCase().includes('website') && cfg.website) {
-        cfg.website.lastWebhookAt = nowISO();
-        if (!inserted.duplicate) cfg.website.totalCaptured = (Number(cfg.website.totalCaptured) || 0) + 1;
+      const hitProvider = srcLower.includes('justdial') ? 'justdial'
+        : srcLower.includes('google form') ? 'googleForms'
+        : srcLower.includes('gmail') ? 'gmail'
+        : srcLower.includes('outlook') ? 'outlook'
+        : srcLower.includes('linkedin') ? 'linkedin'
+        : srcLower.includes('website') ? 'website'
+        : '';
+      if (hitProvider && cfg[hitProvider]) {
+        cfg[hitProvider].lastWebhookAt = nowISO();
+        if (!inserted.duplicate) cfg[hitProvider].totalCaptured = (Number(cfg[hitProvider].totalCaptured) || 0) + 1;
       }
       saveDb(db);
       return sendJson(res, inserted.duplicate ? 200 : 201, { ok: true, duplicate: inserted.duplicate, lead: inserted.lead }, corsHeaders);
@@ -5358,6 +5406,9 @@ async function handleApi(req, res, url) {
         return sendJson(res, 403, { error: 'Meta webhook verify_token mismatch' });
       }
       if (method === 'POST') {
+        if (cfg.meta && cfg.meta.enabled === false) {
+          return sendJson(res, 403, { error: 'Meta Lead Ads connector is currently paused in Settings -> Connections.', code: 'CONNECTOR_PAUSED' });
+        }
         const providedTok = String(url.searchParams.get('token') || req.headers['x-hub-verify-token'] || '').trim();
         if (!verifyTok || providedTok !== verifyTok) {
           return sendJson(res, 401, { error: 'Valid Meta webhook token required' });
@@ -5414,6 +5465,9 @@ async function handleApi(req, res, url) {
     if (parts[0] === 'crm' && parts[1] === 'webhooks' && parts[2] === 'google' && parts.length === 3 && method === 'POST') {
       ensureCrmStore(db);
       const cfg = db.crm_meta.channelConfigs;
+      if (cfg.googleAds && cfg.googleAds.enabled === false) {
+        return sendJson(res, 403, { error: 'Google Ads webhook is currently paused in Settings -> Connections.', code: 'CONNECTOR_PAUSED' });
+      }
       const body = await readBody(req);
       const expectedGKey = String((cfg.googleAds && cfg.googleAds.webhookKey) || '');
       const sentKey = String(body.google_key || url.searchParams.get('key') || '').trim();
@@ -5459,6 +5513,9 @@ async function handleApi(req, res, url) {
         return sendJson(res, 403, { error: 'WhatsApp webhook verify_token mismatch' });
       }
       if (method === 'POST') {
+        if (cfg.whatsapp && cfg.whatsapp.enabled === false) {
+          return sendJson(res, 403, { error: 'WhatsApp Cloud webhook is currently paused in Settings -> Connections.', code: 'CONNECTOR_PAUSED' });
+        }
         const providedTok = String(url.searchParams.get('token') || req.headers['x-hub-verify-token'] || '').trim();
         if (!verifyTok || providedTok !== verifyTok) {
           return sendJson(res, 401, { error: 'Valid WhatsApp webhook token required' });
@@ -8952,6 +9009,7 @@ async function handleApi(req, res, url) {
       /* The Worker's rule: a lead I created or one assigned to me. (inScope takes
          the row; it was handed the owner id and so never matched.) */
       const visibleLead = (r) => r && (inScope(scope, r) || String(r.assigned_to || '') === String(user.id || ''));
+      const canManageCrm = canAdmin || requireRole(user, 'manager');
 
       if (parts[1] === 'bootstrap' && parts.length === 2 && method === 'GET') {
         const leads = db.crm_leads
@@ -8964,16 +9022,19 @@ async function handleApi(req, res, url) {
           .sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')))
           .map(publicCrmCampaign);
         const automations = db.crm_automations.map(publicCrmAutomation);
-        const members = (db.users || []).map((m) => ({
-          id: m.id,
-          name: m.name || m.email || 'Member',
-          email: m.email || '',
-          role: m.role || 'sales',
-          department: m.department || ''
-        }));
+        const members = (db.users || [])
+          .filter((m) => m && !m.disabled)
+          .map((m) => ({
+            id: m.id,
+            name: m.name || m.email || 'Member',
+            email: m.email || '',
+            role: m.role || 'sales',
+            department: m.department || ''
+          }));
         saveDb(db);
         return sendJson(res, 200, {
           ok: true,
+          canManageCrm: !!canManageCrm,
           leads,
           campaigns,
           automations,
@@ -9019,6 +9080,7 @@ async function handleApi(req, res, url) {
           if (body.enabled !== undefined) cfg.googleAds.enabled = !!body.enabled;
           if (body.customerId !== undefined) cfg.googleAds.customerId = String(body.customerId || '').trim().slice(0, 60);
           if (body.webhookKey !== undefined && String(body.webhookKey).trim()) cfg.googleAds.webhookKey = String(body.webhookKey).trim().slice(0, 120);
+          if (body.clearSecret) cfg.googleAds.webhookKey = '';
         } else if (provider === 'whatsapp') {
           if (body.enabled !== undefined) cfg.whatsapp.enabled = !!body.enabled;
           if (body.phoneNumberId !== undefined) cfg.whatsapp.phoneNumberId = String(body.phoneNumberId || '').trim().slice(0, 80);
@@ -9405,7 +9467,9 @@ async function handleApi(req, res, url) {
           next_action: body.nextAction !== undefined ? String(body.nextAction || '').trim().slice(0, 200) : existing.next_action,
           linked_proposal_id: body.linkedProposalId !== undefined ? String(body.linkedProposalId || '').trim().slice(0, 80) : existing.linked_proposal_id,
           linked_amc_id: body.linkedAmcId !== undefined ? String(body.linkedAmcId || '').trim().slice(0, 80) : existing.linked_amc_id,
-          lost_reason: body.lostReason !== undefined ? String(body.lostReason || '').trim().slice(0, 200) : existing.lost_reason,
+          lost_reason: body.lostReason !== undefined
+            ? String(body.lostReason || '').trim().slice(0, 200)
+            : (nextStage !== 'Lost' ? '' : existing.lost_reason),
           survey: body.survey && typeof body.survey === 'object' ? { ...(existing.survey || {}), ...body.survey } : (existing.survey || {}),
           tags: Array.isArray(body.tags) ? body.tags.slice(0, 12) : (existing.tags || []),
           timeline: tl.slice(0, 120),
@@ -9459,13 +9523,16 @@ async function handleApi(req, res, url) {
         const campId = decodeURIComponent(parts[2]);
         const idx = db.crm_campaigns.findIndex((c) => c && c.id === campId);
         if (idx < 0) return sendJson(res, 404, { error: 'Campaign not found' });
+        const existing = db.crm_campaigns[idx];
         if (method === 'DELETE') {
+          if (!canManageCrm && existing.owner_id !== user.id) {
+            return sendJson(res, 403, { error: 'Only managers, admins, or the campaign creator can delete campaigns.' });
+          }
           db.crm_campaigns.splice(idx, 1);
           touchSyncState(db, 'crm');
           saveDb(db);
           return sendJson(res, 200, { ok: true, id: campId });
         }
-        const existing = db.crm_campaigns[idx];
         const body = await readBody(req);
         const updated = {
           ...existing,
@@ -9493,7 +9560,7 @@ async function handleApi(req, res, url) {
       }
 
       if (parts[1] === 'automations' && parts.length === 2 && method === 'POST') {
-        if (!canWrite && !canAdmin) return sendJson(res, 403, { error: 'Your role cannot create automations.' });
+        if (!canManageCrm) return sendJson(res, 403, { error: 'Only managers, admins, or owners can create workspace automation rules.' });
         const body = await readBody(req);
         const name = String(body.name || '').trim().slice(0, 140);
         if (!name) return sendJson(res, 400, { error: 'Automation rule name is required.' });
@@ -9522,7 +9589,7 @@ async function handleApi(req, res, url) {
       }
 
       if (parts[1] === 'automations' && parts[2] && parts.length === 3 && (method === 'PUT' || method === 'DELETE')) {
-        if (!canWrite && !canAdmin) return sendJson(res, 403, { error: 'Your role cannot modify automations.' });
+        if (!canManageCrm) return sendJson(res, 403, { error: 'Only managers, admins, or owners can modify workspace automation rules.' });
         const autoId = decodeURIComponent(parts[2]);
         const idx = db.crm_automations.findIndex((a) => a && a.id === autoId);
         if (idx < 0) return sendJson(res, 404, { error: 'Automation rule not found' });
@@ -9555,7 +9622,7 @@ async function handleApi(req, res, url) {
       }
 
       if (parts[1] === 'targets' && parts.length === 2 && method === 'PUT') {
-        if (!canAdmin && !canWrite) return sendJson(res, 403, { error: 'Insufficient access' });
+        if (!canManageCrm) return sendJson(res, 403, { error: 'Only managers, admins, or owners can update monthly sales targets.' });
         const body = await readBody(req);
         if (body.rotateIntakeKey && canAdmin) {
           db.crm_meta.intakeKey = 'ktm_in_' + uid('').replace(/[^a-zA-Z0-9]/g, '') + uid('').replace(/[^a-zA-Z0-9]/g, '');
@@ -10344,8 +10411,8 @@ function renderLocalPublicSolarEnquiryHtml() {
     label { display:block; font-size:12.5px; font-weight:700; color:#334155; margin-bottom:5px; }
     input,select { width:100%; padding:11px 13px; border:1.5px solid #cbd5e1; border-radius:10px; font-size:14.5px; font-family:inherit; }
     .bill-slider-wrap { background:#fff7ed; border:1px solid #fed7aa; border-radius:12px; padding:14px; }
-    .bill-head { display:flex; justify-content:space-between; align-items:baseline; margin-bottom:6px; }
-    .bill-val { font-size:22px; font-weight:800; color:var(--amber-2); }
+    .bill-head { display:flex; justify-content:space-between; align-items:baseline; gap:12px; margin-bottom:6px; }
+    .bill-val { font-size:22px; font-weight:800; color:var(--amber-2); white-space:nowrap; flex-shrink:0; }
     .btn-submit { width:100%; margin-top:16px; padding:14px 20px; border:none; border-radius:12px; background:linear-gradient(135deg,var(--amber) 0%,var(--amber-2) 100%); color:#fff; font-size:15.5px; font-weight:800; cursor:pointer; }
     .est-card { background:linear-gradient(160deg,#0b132b 0%,#172554 100%); color:#fff; border:none; }
     .est-card h2 { color:#fff; }
@@ -10502,6 +10569,9 @@ function renderLocalPublicSolarEnquiryHtml() {
           var est = data.estimate || {};
           document.getElementById('enqSuccessTitle').textContent = 'Thank you, ' + name + '! Reference: ' + (data.leadCode || 'Registered');
           document.getElementById('enqSuccessText').textContent = 'Recommended System: ' + (est.recommendedKw || '') + ' kWp · Net Investment: ' + fmt(est.netInvestment);
+          var waMsg = 'Hi KTM Energy Experts! I just checked my Rooftop Solar estimate (' + (data.leadCode || 'New Enquiry') + '). Name: ' + name + ', City: ' + city + ', Monthly Bill: ₹' + Number(billInput.value).toLocaleString('en-IN') + ', Recommended: ' + (est.recommendedKw || '') + ' kWp. Please schedule my free site survey.';
+          var waTarget = data.businessWhatsapp ? ('https://wa.me/' + data.businessWhatsapp + '?text=' + encodeURIComponent(waMsg)) : ('https://wa.me/?text=' + encodeURIComponent(waMsg));
+          document.getElementById('enqWaLink').href = waTarget;
           document.getElementById('enqSuccessBox').classList.add('on');
           btn.textContent = 'Enquiry Registered ✓';
         } catch (err) {
