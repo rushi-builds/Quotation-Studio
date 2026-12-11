@@ -3820,19 +3820,66 @@
       sessionStorage.setItem('qs.cloudOpenId', id);
       const src = seedProposal || (Array.isArray(allProposals) ? allProposals.find((x) => x && x.id === id) : null);
       const seedForm = src && ((src.payload && src.payload.form) || src.form);
+      const seedContent = src && ((src.payload && src.payload.content) || src.content);
       const hasFullForm = Boolean(seedProposal && seedForm && typeof seedForm === 'object') ||
         Boolean(seedForm && typeof seedForm === 'object' && Object.keys(seedForm).length > 0);
       if (src && hasFullForm) {
         sessionStorage.setItem('qs.cloudOpenSeed', JSON.stringify({
           id,
           ref: src.ref || '',
-          form: seedForm
+          form: seedForm,
+          content: seedContent && typeof seedContent === 'object' ? seedContent : null
         }));
       } else {
         sessionStorage.removeItem('qs.cloudOpenSeed');
       }
     } catch (_) {}
     window.location.href = 'quotation.html?cloud=' + encodeURIComponent(id);
+  }
+
+  /** Reopen the user's last-active or most recently updated cloud quotation in Studio.
+      Only creates a blank quotation when the workspace has none yet. */
+  function openLatestInStudio() {
+    const rows = Array.isArray(allProposals) ? allProposals.filter((x) => x && x.id) : [];
+    if (rows.length) {
+      let preferredCloudId = '';
+      try {
+        const cmap = Object.assign(
+          {},
+          JSON.parse(localStorage.getItem('qs.cloudMap.v1') || '{}') || {},
+          JSON.parse(localStorage.getItem('qstudio.cloudMap') || '{}') || {}
+        );
+        const ws = JSON.parse(localStorage.getItem('qstudio.workspace') || '{}') || {};
+        const candidates = [
+          sessionStorage.getItem('qstudio.tabActiveId'),
+          ws.last,
+          localStorage.getItem('qstudio.activeId')
+        ].filter(Boolean);
+        for (const lid of candidates) {
+          const cid = cmap[lid];
+          if (cid && rows.some((r) => r.id === cid)) {
+            preferredCloudId = cid;
+            break;
+          }
+        }
+      } catch (_) {}
+      if (preferredCloudId) {
+        openInStudio(preferredCloudId);
+        return;
+      }
+      const latest = rows.slice().sort((a, b) =>
+        String(b.updatedAt || b.createdAt || '').localeCompare(String(a.updatedAt || a.createdAt || ''))
+      )[0];
+      if (latest && latest.id) {
+        openInStudio(latest.id, latest);
+        return;
+      }
+    }
+    if (user && canEdit()) {
+      createBlankAndOpen();
+      return;
+    }
+    window.location.href = 'quotation.html';
   }
 
   let creatingDraft = false;
@@ -4150,6 +4197,7 @@
     },
     showSettings,
     open: (id) => openInStudio(id),
+    openStudio: () => openLatestInStudio(),
     toast,
     refreshTable: () => renderPropTable(),
     showTasks(filter, id) { focusedTaskId = id || null; if ($('taskFilter')) $('taskFilter').value = filter || 'all'; showPanel('tasks'); },
@@ -4506,9 +4554,9 @@
     if ($('sideOpenStudioLink')) {
       $('sideOpenStudioLink').addEventListener('click', (ev) => {
         if (ev.defaultPrevented || ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
-        if (currentUser && canEdit()) {
+        if (user) {
           ev.preventDefault();
-          createBlankAndOpen();
+          openLatestInStudio();
         }
       });
     }

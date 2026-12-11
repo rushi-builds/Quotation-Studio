@@ -566,9 +566,15 @@ const CONTENT_COPY_UPDATES = Object.freeze({
   "Smart Inverter": "String Inverter"
 });
 function upgradeProposalContent(value) {
+  const preservedDocStudio = value && typeof value === 'object' && value.documentStudio !== undefined
+    ? JSON.parse(JSON.stringify(value.documentStudio))
+    : undefined;
   const out = JSON.parse(JSON.stringify(value), (key, entry) =>
     typeof entry === 'string' && Object.prototype.hasOwnProperty.call(CONTENT_COPY_UPDATES, entry)
       ? CONTENT_COPY_UPDATES[entry] : entry);
+  if (preservedDocStudio !== undefined && out && typeof out === 'object') {
+    out.documentStudio = preservedDocStudio;
+  }
   if (out.pageSolution && Array.isArray(out.pageSolution.specs) && out.pageSolution.specs[0]) {
     const s0 = out.pageSolution.specs[0];
     if (s0.title === 'Inverter' && s0.desc === 'High-efficiency string inverter with real-time Wi-Fi monitoring') {

@@ -243,6 +243,36 @@
       } catch (_) {}
       return res;
     } catch (err) {
+      if (err && err.status === 409) {
+        let server = (err.data && err.data.proposal) || null;
+        if (!server) {
+          try { server = (await rawGet(id)).proposal; } catch (_) { server = null; }
+        }
+        const rec = recordOf(body.localId) || {};
+        const theirs = server ? contentSig(server) : '';
+        const known = [rec.s, loadSig.get(body.localId)].concat(rec.p || []).filter(Boolean);
+        const mine = mark.split('#')[0];
+        if (server && (theirs === mine || known.includes(theirs))) {
+          /* Only status or revision moved (e.g. a share link was published or opened):
+             keep the cloud workflow status and complete the save transparently. */
+          adoptWorkflow(body.localId, server, rec);
+          learnRevision(id, server.revision);
+          const rebasedBody = Object.assign({}, body, { baseRevision: Number(server.revision) });
+          const changedStatusHere = !!rec.st && body.status !== rec.st;
+          if (!changedStatusHere && server.status) rebasedBody.status = server.status;
+          const res2 = await rawUpdate(id, rebasedBody);
+          note('Rok' + server.revision + '>' + ((res2 && res2.proposal && res2.proposal.revision) || '?'));
+          revFix.delete(id);
+          syncedHere.add(body.localId);
+          try {
+            confirmed(body.localId, id, res2 && res2.proposal);
+            cleanSig.set(body.localId, stateSig(live()));
+            savedAt = new Date();
+            kick();
+          } catch (_) {}
+          return res2;
+        }
+      }
       note('U' + basing + '!' + ((err && (err.status || err.code)) || 'x'));
       lastFailure = { id, status: err && err.status, code: err && err.code, message: err && err.message,
         proposal: (err && err.data && err.data.proposal) || null };
@@ -539,7 +569,7 @@
       if (exitHold && exitHold.sig === sig && now() < exitHold.until) return;
       const rec = recordOf(localId);
       const token = typeof api.getStoredToken === 'function' ? api.getStoredToken() : '';
-      if (!token || !rec || rec.c !== cloudId || !(rec.r > 0) || !rec.s) { kick(); return; }
+      if (!rec || rec.c !== cloudId || !(rec.r > 0) || !rec.s) { kick(); return; }
       /* Only the parts that differ from what the cloud confirmed: photographs
          that did not change stay where they are. The revision makes it safe -
          the cloud takes this only while it still holds that confirmed state. */
@@ -552,9 +582,14 @@
       notePending(localId, cloudId, content);
       note('X' + body.baseRevision);
       exitHold = { sig, until: now() + 8000 };
+      const headers = { 'Content-Type': 'application/json' };
+      if (token) {
+        headers.Authorization = 'Bearer ' + token;
+        headers['X-QS-Session'] = token;
+      }
       root.fetch('/api/proposals/' + encodeURIComponent(cloudId), {
         method: 'PUT', keepalive: true, credentials: 'same-origin', cache: 'no-store',
-        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token, 'X-QS-Session': token },
+        headers,
         body: text
       }).then((res) => (res.ok ? res.json() : Promise.reject(new Error(String(res.status))))).then((data) => {
         if (!data || !data.proposal) throw new Error('empty');
@@ -776,10 +811,28 @@
       })();
     });
   }
+  let startPromise = null;
+  async function ensureReady() {
+    if (ready) return true;
+    if (startPromise) return startPromise;
+    const b = bridge();
+    if (!b || !store() || !root.StateStore || !root.__qsBooted) return false;
+    startPromise = (async () => {
+      let available = false;
+      try { available = await api.isAvailable(); } catch (_) { available = false; }
+      if (!available) return false;
+      await whoAmI();
+      ready = true;
+      return true;
+    })().finally(() => { startPromise = null; });
+    return startPromise;
+  }
+
   /* Ctrl+S and "Save now": the strongest save there is. Resolves with where the quotation now is. */
   async function save() {
+    if (!ready) await ensureReady();
     const b = bridge();
-    if (!ready || !b || !user || !canWrite) return { where: 'browser' };
+    if (!ready || !b || !user || !canWrite) return { where: 'local-only' };
     if (!b.isLinked()) {
       const result = await b.saveToCloud();
       kick();
@@ -790,18 +843,41 @@
     return end === 'saved' ? { where: 'cloud', at: savedAt || new Date() } : { where: 'browser', error: detail, phase: end };
   }
 
+  /* When Studio is opened directly without ?cloud=, pull newer cloud wording if
+     this linked local copy is completely clean (zero unsent local edits). */
+  async function refreshCleanDirectOpen() {
+    try {
+      const b = bridge(), localId = activeId();
+      if (!ready || !user || !b || !localId || bootOpen || b.isOpening()) return;
+      const cloudId = cloudIdOf(localId), rec = recordOf(localId);
+      if (!cloudId || !rec || rec.c !== cloudId || rec.d === 1 || rec.x || !rec.s) return;
+      if (needsPush(localId) || contentSig(live()) !== rec.s) return;
+      const got = await rawGet(cloudId);
+      const server = got && got.proposal;
+      if (!server || activeId() !== localId || b.isOpening()) return;
+      const latestRec = recordOf(localId);
+      if (!latestRec || latestRec.d === 1 || needsPush(localId) || contentSig(live()) !== rec.s) return;
+      const theirs = contentSig(server);
+      if (theirs !== rec.s && Number(server.revision) > Number(rec.r || 0)) {
+        await b.openFromCloud(cloudId);
+      } else if (theirs === rec.s && Number(server.revision) !== Number(rec.r || 0)) {
+        adoptWorkflow(localId, server, latestRec);
+        confirmed(localId, cloudId, server);
+        learnRevision(cloudId, server.revision);
+      }
+    } catch (_) {}
+  }
+
   /* ---------- start ---------- */
   async function start() {
     const b = bridge();
     /* Not before the Studio has loaded its quotation: until then the form holds
        the template's values, and those must never be mistaken for a change. */
     if (!b || !store() || !root.StateStore || !root.__qsBooted) { setTimeout(start, 60); return; }
-    let available = false;
-    try { available = await api.isAvailable(); } catch (_) { available = false; }
-    if (!available) { setTimeout(start, 30000); return; }     /* the offline Studio: look again later */
-    await whoAmI();
-    ready = true;
+    const ok = await ensureReady();
+    if (!ok) { setTimeout(start, 30000); return; }     /* the offline Studio: look again later */
     kick();
+    refreshCleanDirectOpen();
   }
   if (doc.readyState === 'loading') doc.addEventListener('DOMContentLoaded', () => setTimeout(start, 0));
   else setTimeout(start, 0);
