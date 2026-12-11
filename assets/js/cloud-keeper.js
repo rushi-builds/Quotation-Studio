@@ -260,13 +260,14 @@
           const rebasedBody = Object.assign({}, body, { baseRevision: Number(server.revision) });
           const changedStatusHere = !!rec.st && body.status !== rec.st;
           if (!changedStatusHere && server.status) rebasedBody.status = server.status;
+          const rebasedMark = stateSig(rebasedBody);
           const res2 = await rawUpdate(id, rebasedBody);
           note('Rok' + server.revision + '>' + ((res2 && res2.proposal && res2.proposal.revision) || '?'));
           revFix.delete(id);
           syncedHere.add(body.localId);
           try {
             confirmed(body.localId, id, res2 && res2.proposal);
-            cleanSig.set(body.localId, stateSig(live()));
+            cleanSig.set(body.localId, rebasedMark);
             savedAt = new Date();
             kick();
           } catch (_) {}
@@ -835,8 +836,12 @@
     if (!ready || !b || !user || !canWrite) return { where: 'local-only' };
     if (!b.isLinked()) {
       const result = await b.saveToCloud();
+      if (result && result.ok) {
+        savedAt = new Date();
+        setPhase('saved');
+      }
       kick();
-      return result && result.ok ? { where: 'cloud', at: new Date() } : { where: 'browser', error: (result && result.error) || '' };
+      return result && result.ok ? { where: 'cloud', at: savedAt } : { where: 'browser', error: (result && result.error) || '' };
     }
     await run();
     const end = await settled();

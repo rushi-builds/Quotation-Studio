@@ -548,6 +548,64 @@ for (const [name, entry] of ENTRIES) {
       h2.release.version === 'v2.0.2' && h2.release.hash !== h1.release.hash &&
       /^NODE · 0x01 · v2\.0\.2 · [0-9a-f]{7}$/.test(h2.release.label),
       JSON.stringify(h2.release));
+
+    // Real multi-surface asset builds advance seq by the exact count of changed files
+    const dbAssets = freshDb();
+    const makeAssets = (files) => ({
+      async fetch(req) {
+        const p = new URL(req.url).pathname;
+        if (Object.prototype.hasOwnProperty.call(files, p)) {
+          return new Response(files[p], { status: 200, headers: { 'Content-Type': 'text/plain' } });
+        }
+        return new Response('not found', { status: 404 });
+      }
+    });
+    const baseFiles = {
+      '/index.html': 'index-v1',
+      '/dashboard.html': 'dash-v1',
+      '/quotation.html': 'quot-v1',
+      '/portal.html': 'portal-v1',
+      '/share.html': 'share-v1',
+      '/assets/js/dashboard.js': 'dashjs-v1',
+      '/assets/css/dashboard.css': 'dashcss-v1'
+    };
+    const rBase = await (await entry.default.fetch(
+      new Request('https://studio.test/api/health', { method: 'GET' }),
+      { DB: dbAssets, APP_URL: 'https://studio.test', ASSETS: makeAssets(baseFiles) },
+      {}
+    )).json();
+    t(`[${name}] asset-tracked initial build starts at v2.0.1`,
+      rBase.release.version === 'v2.0.1' && rBase.release.seq === 1,
+      JSON.stringify(rBase.release));
+
+    // 1 changed file -> +1 (seq 1 -> 2, v2.0.2)
+    const oneChanged = { ...baseFiles, '/index.html': 'index-v2' };
+    const rOne = await (await entry.default.fetch(
+      new Request('https://studio.test/api/health', { method: 'GET' }),
+      { DB: dbAssets, APP_URL: 'https://studio.test', ASSETS: makeAssets(oneChanged) },
+      {}
+    )).json();
+    t(`[${name}] 1 changed surface increments version by +1 (v2.0.1 -> v2.0.2)`,
+      rOne.release.version === 'v2.0.2' && rOne.release.seq === 2 && rOne.release.delta === 1,
+      JSON.stringify(rOne.release));
+
+    // 5 changed files -> +5 (seq 2 -> 7, v2.0.7)
+    const fiveChanged = {
+      ...oneChanged,
+      '/index.html': 'index-v3',
+      '/dashboard.html': 'dash-v2',
+      '/quotation.html': 'quot-v2',
+      '/assets/js/dashboard.js': 'dashjs-v2',
+      '/assets/css/dashboard.css': 'dashcss-v2'
+    };
+    const rFive = await (await entry.default.fetch(
+      new Request('https://studio.test/api/health', { method: 'GET' }),
+      { DB: dbAssets, APP_URL: 'https://studio.test', ASSETS: makeAssets(fiveChanged) },
+      {}
+    )).json();
+    t(`[${name}] 5 changed surfaces increment version by +5 (v2.0.2 -> v2.0.7)`,
+      rFive.release.version === 'v2.0.7' && rFive.release.seq === 7 && rFive.release.delta === 5,
+      JSON.stringify(rFive.release));
   }
 
   /* 10. Persistent "Keep me signed in" sessions slide forward 30 days & Field surface defaults to persistent. */
