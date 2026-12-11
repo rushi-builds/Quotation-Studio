@@ -835,8 +835,12 @@
     if (!ready || !b || !user || !canWrite) return { where: 'local-only' };
     if (!b.isLinked()) {
       const result = await b.saveToCloud();
+      if (result && result.ok) {
+        savedAt = new Date();
+        setPhase('saved');
+      }
       kick();
-      return result && result.ok ? { where: 'cloud', at: new Date() } : { where: 'browser', error: (result && result.error) || '' };
+      return result && result.ok ? { where: 'cloud', at: savedAt } : { where: 'browser', error: (result && result.error) || '' };
     }
     await run();
     const end = await settled();

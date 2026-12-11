@@ -5407,7 +5407,7 @@ async function ensureAppSettings(db) {
 }
 
 const RELEASE_NODE_ID = '0x01';
-const RELEASE_LEGACY_MIGRATION_DELTA = 4;
+const RELEASE_LEGACY_MIGRATION_DELTA = 5;
 const RELEASE_ASSETS_PROBED = [
   '/dashboard.html',
   '/index.html',
