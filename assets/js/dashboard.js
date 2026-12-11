@@ -52,7 +52,7 @@
     negotiation: 'accepted'
   };
 
-  const TOAST_ERR_RE = /(\bfail(?:ed)?\b|\bcould not\b|\bunavailable\b|\berror\b|\binvalid\b|\brequired\b|\benter a\b|\bplease enter\b|\bselect (?:a |at least)\b|\bcannot be empty\b|\bnothing to copy\b|\balready\b|\bask admin\b|\bnot found\b|\blocked\b|\bmismatch\b|\bdo not match\b|\btoo large\b|\bno external launch\b|\bchanged while it was saving\b|\bwrong\b|\bincorrect\b)/i;
+  const TOAST_ERR_RE = /(\bfail(?:ed)?\b|\bcould not\b|\bunavailable\b|\berror\b|\binvalid\b|\brequired\b|\benter a\b|\bplease enter\b|\bselect (?:a |at least)\b|\bcannot be empty\b|\bnothing to copy\b|\balready\b|\bask admin\b|\b(?:ask|contact) (?:your )?administrat(?:or|ion)\b|\bnot found\b|\blocked\b|\bmismatch\b|\bdo not match\b|\btoo large\b|\bno external launch\b|\bchanged while it was saving\b|\bwrong\b|\bincorrect\b)/i;
 
   function inferToastKind(msg) {
     const s = String(msg || '');
@@ -502,8 +502,8 @@
     /* Own pencil stays visible for everyone; only the affordance changes. */
     if ($('btnRoleEdit')) {
       const mine = canManage();
-      $('btnRoleEdit').title = mine ? 'Edit role & department' : 'Ask admin to change it';
-      $('btnRoleEdit').setAttribute('aria-label', mine ? 'Edit role & department' : 'Ask admin to change it');
+      $('btnRoleEdit').title = mine ? 'Edit role & department' : 'Contact your administrator to update it';
+      $('btnRoleEdit').setAttribute('aria-label', mine ? 'Edit role & department' : 'Contact your administrator to update it');
       $('btnRoleEdit').classList.toggle('is-locked', !mine);
     }
     if ($('profileName')) $('profileName').value = user.name || '';
@@ -1320,13 +1320,13 @@
     if (deptLocked && !deptLocked.dataset.wired) {
       deptLocked.dataset.wired = '1';
       deptLocked.addEventListener('click', () => {
-        toast('Your department was set by admin. Ask admin to change it.', 'err');
+        toast('Your department is managed by your administrator. Contact your administration team to update it.', 'err');
       });
     }
     if (roleLocked && !roleLocked.dataset.wired) {
       roleLocked.dataset.wired = '1';
       roleLocked.addEventListener('click', () => {
-        toast('Your role was set when the account was created. Ask admin to change it.', 'err');
+        toast('Your role was assigned when the account was created. Contact your administration team to update it.', 'err');
       });
     }
     if (deptSel && !deptSel.dataset.wired) {
@@ -1363,8 +1363,8 @@
     btn.dataset.wired = '1';
     btn.addEventListener('click', () => {
       if (!canManage()) {
-        btn.title = 'Ask admin to change it';
-        toast('Your role & department were set by admin. Ask admin to change it.', 'err');
+        btn.title = 'Contact your administrator to update it';
+        toast('Your role and department are managed by your administrator. Contact your administration team to update them.', 'err');
         return;
       }
       if (!box.hidden) { box.hidden = true; box.replaceChildren(); return; }
@@ -1377,7 +1377,7 @@
     if (!canManage()) {
       const note = document.createElement('div');
       note.className = 'role-note';
-      note.textContent = 'Your role is set by admin. Contact admin to change it.';
+      note.textContent = 'Your role is managed by your administrator. Contact your administration team to update it.';
       box.append(note);
       return;
     }
