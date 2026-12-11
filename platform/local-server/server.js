@@ -4842,17 +4842,22 @@ async function handleApi(req, res, url) {
               return null;
             },
             async run() {
-              if (sql.includes('INSERT OR REPLACE INTO site_geo_cache')) {
-                db.site_geo_cache[bound[0]] = {
-                  lat: bound[1], lng: bound[2], display_name: bound[3], source: bound[4], created_at: bound[5]
-                };
-                saveDb(db);
-              } else if (sql.includes('INSERT OR REPLACE INTO site_resource_cache')) {
-                db.site_resource_cache[bound[0]] = {
-                  lat: bound[1], lng: bound[2], ghi_annual: bound[3], wind_ms: bound[4], days: bound[5],
-                  window_start: bound[6], window_end: bound[7], elevation_m: bound[8], created_at: bound[9]
-                };
-                saveDb(db);
+              /* The lookup waited on an outside service, and other requests have
+                 saved since this one loaded the database. Writing that older copy
+                 back would undo them (a quotation saved meanwhile went back a
+                 revision), so the cache entry goes into the database as it is now. */
+              const table = sql.includes('INSERT OR REPLACE INTO site_geo_cache') ? 'site_geo_cache'
+                : (sql.includes('INSERT OR REPLACE INTO site_resource_cache') ? 'site_resource_cache' : '');
+              if (table) {
+                const entry = table === 'site_geo_cache'
+                  ? { lat: bound[1], lng: bound[2], display_name: bound[3], source: bound[4], created_at: bound[5] }
+                  : { lat: bound[1], lng: bound[2], ghi_annual: bound[3], wind_ms: bound[4], days: bound[5],
+                      window_start: bound[6], window_end: bound[7], elevation_m: bound[8], created_at: bound[9] };
+                db[table][bound[0]] = entry;
+                const latest = loadDb();
+                if (!latest[table]) latest[table] = {};
+                latest[table][bound[0]] = entry;
+                saveDb(latest);
               }
               return { success: true };
             }

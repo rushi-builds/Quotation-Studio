@@ -8,6 +8,14 @@
 .studio-heading .save-flag:before{content:'';display:inline-block;width:5px;height:5px;border-radius:50%;background:currentColor;margin-right:6px;vertical-align:middle;}
 .studio-heading .save-flag[data-state=saving]{color:#8c661c;background:#fff1d9;}
 .studio-heading .save-flag[data-state=error]{color:#a23333;background:#fceaea;}
+/* Where the quotation is saved beyond this browser (assets/js/cloud-keeper.js). data-state stays the browser's own save. */
+.studio-heading .save-flag[data-cloud=pending],.studio-heading .save-flag[data-cloud=local]{color:#8c661c;background:#fff1d9;border-color:#f1dcb0;}
+.studio-heading .save-flag[data-cloud=problem]{color:#a23333;background:#fceaea;border-color:#f3cccc;}
+.cloud-keep-note{margin:-4px 0 12px;padding:9px 11px;border:1px solid #f1dcb0;border-radius:10px;background:#fff8e8;color:#5d4514;font-size:11px;line-height:1.5;}
+.cloud-keep-note[data-kind=conflict],.cloud-keep-note[data-kind=signedout],.cloud-keep-note[data-kind=refused]{border-color:#f3cccc;background:#fdf2f2;color:#7c2323;}
+.cloud-keep-note p{margin:0;}
+.cloud-keep-note .cloud-keep-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;}
+.cloud-keep-note .link-btn{flex:0 0 auto;padding:5px 10px;font-size:11px;text-decoration:none;}
 .studio-heading .app-title{font-size:23px;letter-spacing:-.9px;font-weight:700;display:flex;align-items:center;gap:12px;}
 .studio-edition{font-size:8px;letter-spacing:1.6px;font-weight:600;color:#8390a2;padding-top:4px;}
 .studio-heading .app-sub{font-size:11px;color:#728095;margin:6px 0 0;}

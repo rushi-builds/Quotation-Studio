@@ -183,7 +183,10 @@
   let changed=false;
   for(const item of scanResult.texts){const saved=textMap[item.key];if(!saved||item.locked||typeof saved.from!=='string'||typeof saved.value!=='string'||saved.value.length>20000)continue;
    if(saved.from.trim()!==item.from.trim()){status='Some source wording changed. Review overrides before issuing.';continue;}
-   const old=item.node.nodeValue;item.node.nodeValue=saved.value;remember(()=>item.node.nodeValue=old);if(!item.node.parentElement.textContent.trim()&&!item.node.parentElement.querySelector('img,canvas,svg'))style(item.node.parentElement,'display','none');changed=true;
+   const old=item.node.nodeValue;item.node.nodeValue=saved.value;remember(()=>item.node.nodeValue=old);
+   /* This line is now the user's wording. Mark it, so wording that other scripts
+      work out afterwards (the equipment-dependent copy in proposal-v2.js) leaves it alone. */
+   const worded=item.node.parentElement;if(worded&&!worded.hasAttribute('data-doc-edited')){worded.setAttribute('data-doc-edited','');remember(()=>worded.removeAttribute('data-doc-edited'));}if(!item.node.parentElement.textContent.trim()&&!item.node.parentElement.querySelector('img,canvas,svg'))style(item.node.parentElement,'display','none');changed=true;
   }
   scanResult.blocks.forEach(b=>{if(hidden.has(b.key)){
    style(b.node,'display','none');changed=true;
@@ -749,5 +752,5 @@
   root.__qsPreflight?.reveal?.('advancedPanel');panel.open=true;buildEditor();
   const picker=$('documentStudio').querySelector('[aria-label="Page to edit"]');picker?.scrollIntoView({block:'center',behavior:'instant'});picker?.focus({preventScroll:true});return true;
  }
- root.DocumentStudio={overview,openEditor,searchEntries,inventory:id=>ensureSample(id),setText,addTextBlock,hideBlock:(id,key)=>edit(id,v=>{v.hidden=[...new Set([...(v.hidden||[]),key])];}),excludePage:(id,excluded)=>edit(id,(v,c)=>{c.excluded=!!excluded;}),exportPdf:exportDocument,refresh:refreshEditor,hasEdits,scan,store,errors:format=>(format==='power'?powerErrors:layoutErrors).slice(),restorePage:id=>edit(id,(v,c)=>{c.excluded=false;c.variants={};}),detectSystemType:detectCoverSystemType,resolveSystemType:resolveCoverSystemType};
+ root.DocumentStudio={overview,openEditor,searchEntries,powerDocument,inventory:id=>ensureSample(id),setText,addTextBlock,hideBlock:(id,key)=>edit(id,v=>{v.hidden=[...new Set([...(v.hidden||[]),key])];}),excludePage:(id,excluded)=>edit(id,(v,c)=>{c.excluded=!!excluded;}),exportPdf:exportDocument,refresh:refreshEditor,hasEdits,scan,store,errors:format=>(format==='power'?powerErrors:layoutErrors).slice(),restorePage:id=>edit(id,(v,c)=>{c.excluded=false;c.variants={};}),detectSystemType:detectCoverSystemType,resolveSystemType:resolveCoverSystemType};
 })(window);

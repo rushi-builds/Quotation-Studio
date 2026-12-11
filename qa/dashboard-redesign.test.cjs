@@ -370,11 +370,23 @@ const { spawn } = require("child_process"),
     await p.waitForSelector('#cloudSaveBtn:not([disabled])');
     await p.evaluate(async()=>PlatformAPI.updateProposal(new URL(location.href).searchParams.get('cloud'),{status:'sent'}));
     assert.equal(await p.inputValue('#pmStatus'),'ready','An already-open Studio does not live-refresh cloud status');
+    /* Only the cloud copy's status moved (this is what a customer opening the
+       link does). The edit made here is saved on top of it and the status the
+       cloud had moved to is kept - before, every later save was refused. */
+    await p.fill('#custName','Editor sync test status kept');
+    await p.waitForFunction(async()=>{const pr=(await PlatformAPI.getProposal(new URL(location.href).searchParams.get('cloud'))).proposal;return pr.customer==='Editor sync test status kept'&&pr.status==='sent';});
+    await p.waitForFunction(() => document.querySelector('#cloudChip').textContent === 'Saved in cloud');
+    /* The quotation itself changed elsewhere: nothing is overwritten. */
+    await p.evaluate(async()=>{const id=new URL(location.href).searchParams.get('cloud'),pr=(await PlatformAPI.getProposal(id)).proposal;await PlatformAPI.updateProposal(id,{form:{...pr.form,custAddress:'Changed on another device'}});});
     await p.fill('#custName','Editor sync test local conflict copy');
     await p.waitForFunction(()=>document.querySelector('#cloudChip').textContent==='Newer in cloud');
-    assert.equal(await p.evaluate(async()=> (await PlatformAPI.getProposal(new URL(location.href).searchParams.get('cloud'))).proposal.status), 'sent', 'Conflict guard prevents stale autosave from overwriting newer cloud edits');
+    const kept=await p.evaluate(async()=> (await PlatformAPI.getProposal(new URL(location.href).searchParams.get('cloud'))).proposal);
+    assert.equal(kept.form.custAddress, 'Changed on another device', 'Conflict guard prevents stale autosave from overwriting newer cloud edits');
+    assert.equal(kept.customer, 'Editor sync test status kept', 'The conflicting edit is not written to the cloud');
+    assert.equal(kept.status, 'sent', 'The cloud status is not dragged back');
     assert.equal(await p.inputValue('#custName'),'Editor sync test local conflict copy','Conflicting local edits remain in Studio');
-    console.log('VERIFIED: signed-in Studio autosaves; local cache remains available; revision conflicts protect newer cloud edits and pause autosave.');
+    assert.match(await p.textContent('#cloudKeepNote'), /changed somewhere else/, 'The Studio says what happened and offers both ways out');
+    console.log('VERIFIED: signed-in Studio autosaves; a status change in the cloud no longer blocks saving; real conflicts protect newer cloud edits, pause autosave and are explained.');
     await p.click('.cloud-dash-link');
     await p.waitForURL('**/dashboard.html');
     await p.waitForFunction(() =>
