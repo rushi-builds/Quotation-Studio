@@ -56,7 +56,15 @@ function freePort() {
     cwd: ROOT, stdio: 'ignore', env: { ...process.env, HOST: '127.0.0.1', PORT: base.split(':').pop(), QS_DATA_DIR: dataDir }
   });
   const readDb = () => JSON.parse(fs.readFileSync(dbPath, 'utf8'));
-  const writeDb = (db) => fs.writeFileSync(dbPath, JSON.stringify(db));
+  /* Written whole and then swapped in, the way the server writes it. A plain
+     write empties the file first; a request that arrives in that instant reads
+     half a file, the local server stops on it, and every later step fails
+     with "connection refused" - about one run in seven. */
+  const writeDb = (db) => {
+    const whole = dbPath + '.qa-tmp';
+    fs.writeFileSync(whole, JSON.stringify(db));
+    fs.renameSync(whole, dbPath);
+  };
   let executablePath = process.env.CHROMIUM_PATH || process.env.QA_EXECUTABLE_PATH;
   let args = ['--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage'];
   if (!executablePath) {
