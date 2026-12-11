@@ -117,7 +117,6 @@
   }
 
   let savePending = null, saveTarget = null, opening = false;
-  try { opening = !!(new URLSearchParams(location.search).get('cloud') || sessionStorage.getItem(OPEN_KEY)); } catch (_) {}
   let signedIn = false, canWriteLocal = false;
   const savedSnapshots = new Map();
   function fingerprint(payload) {
@@ -416,14 +415,12 @@
     }
 
     if (!api) {
-      opening = false;
       setChip('off', 'Browser only');
       return;
     }
 
     const available = await api.isAvailable();
     if (!available) {
-      opening = false;
       setChip('off', 'Browser only');
       if (saveBtn) saveBtn.hidden = true;
       return;
@@ -468,11 +465,8 @@
     }
     if (openId && user) {
       await openFromCloud(openId);
-    } else {
-      opening = false;
-      if (openId && !user) {
-        setStatus('Sign in on the Dashboard, then open this proposal again.');
-      }
+    } else if (openId && !user) {
+      setStatus('Sign in on the Dashboard, then open this proposal again.');
     }
   }
 

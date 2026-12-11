@@ -260,13 +260,14 @@
           const rebasedBody = Object.assign({}, body, { baseRevision: Number(server.revision) });
           const changedStatusHere = !!rec.st && body.status !== rec.st;
           if (!changedStatusHere && server.status) rebasedBody.status = server.status;
+          const rebasedMark = stateSig(rebasedBody);
           const res2 = await rawUpdate(id, rebasedBody);
           note('Rok' + server.revision + '>' + ((res2 && res2.proposal && res2.proposal.revision) || '?'));
           revFix.delete(id);
           syncedHere.add(body.localId);
           try {
             confirmed(body.localId, id, res2 && res2.proposal);
-            cleanSig.set(body.localId, stateSig(live()));
+            cleanSig.set(body.localId, rebasedMark);
             savedAt = new Date();
             kick();
           } catch (_) {}
