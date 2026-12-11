@@ -246,6 +246,10 @@ html[data-theme="dark"] .sc-status.is-live { color: #34d399; }
 .sc-status.is-ready { color: #d97706; font-weight: 600; }
 html[data-theme="dark"] .sc-status.is-ready { color: #fbbf24; }
 .sc-status.is-ready i { background: #f59e0b; border-color: #f59e0b; }
+.sc-status.is-paused { color: #64748b; font-weight: 600; }
+html[data-theme="dark"] .sc-status.is-paused { color: #94a3b8; }
+.sc-status.is-paused i { background: #94a3b8; border-color: #94a3b8; }
+.sc-dialog-actions { flex-wrap: wrap; row-gap: 8px; }
 .sc-service-actions .sc-connect-live { background: color-mix(in srgb, var(--blue) 12%, var(--surface)); color: var(--blue); border: 1px solid color-mix(in srgb, var(--blue) 28%, var(--line)); padding: 7px 11px; border-radius: 8px; font-weight: 600; opacity: 1; cursor: pointer; }
 .sc-service-actions .sc-connect-live:hover { background: var(--blue); color: #fff; }
 .sc-dialog-wide { width: min(560px, calc(100vw - 28px)); }

@@ -9375,7 +9375,7 @@
         return;
       }
       const changed = [];
-      ['proposals', 'tasks', 'amc', 'feedback', 'gallery', 'activity', 'team', 'notifications'].forEach((k) => {
+      ['proposals', 'tasks', 'amc', 'feedback', 'gallery', 'activity', 'team', 'notifications', 'crm', 'finance'].forEach((k) => {
         if (tokens[k] && tokens[k] !== lastSyncTokens[k]) changed.push(k);
       });
       lastSyncTokens = Object.assign({}, tokens);
@@ -9482,6 +9482,8 @@
     { key: 'Facebook Ads', provider: 'meta', name: 'Facebook Lead Ads (Meta)', tag: 'Official Meta Leadgen Webhook', desc: 'Verified Meta hub.challenge webhook + Graph API v20.0 leadgen_id field pull.', color: '#2563eb' },
     { key: 'Instagram', provider: 'meta', name: 'Instagram Reels & DM Lead Ads', tag: 'Meta Graph API + Bio Link', desc: 'Automatic capture from Instagram Lead Forms, solar reel ad campaigns & bio /enquiry link.', color: '#db2777' },
     { key: 'Google Ads', provider: 'googleAds', name: 'Google Ads Lead Form Webhook', tag: 'Official google_key Webhook', desc: 'Direct Google Ads Lead Form Extension webhook mapping FULL_NAME, PHONE_NUMBER & CITY.', color: '#d97706' },
+    { key: 'IndiaMART', provider: 'indiamart', name: 'IndiaMART Lead Manager API v2', tag: 'Server-to-Server Pull Sync', desc: '1-click pull from IndiaMART Seller CRM API v2 with UNIQUE_QUERY_ID & 10-digit mobile deduplication.', color: '#b91c1c' },
+    { key: 'JustDial', provider: 'justdial', name: 'JustDial Solar Marketplace', tag: 'HTTP GET / POST Push Webhook', desc: 'Captures JustDial solar rooftop enquiries with leadid & 10-digit phone deduplication.', color: '#c2410c' },
     { key: 'Website', provider: 'website', name: 'Website & Portfolio Form', tag: 'CORS Public Enquiry API', desc: 'Ready-to-embed HTML solar enquiry form & public portfolio conversion capture.', color: '#4f46e5' },
     { key: 'Google Forms', provider: 'googleForms', name: 'Google Forms & Sheets Bridge', tag: '1-Second Apps Script Sync', desc: 'Streams housing society survey forms & field spreadsheet rows directly into CRM.', color: '#7c3aed' },
     { key: 'Society Camp', provider: '', name: 'Housing Society / RWA Camps', tag: 'Common-Meter Solar Pipeline', desc: 'Dedicated society AGM sessions, ₹18,000/kW RWA subsidy proposals & committee follow-ups.', color: '#0891b2' },
@@ -9533,9 +9535,35 @@
     studioActivity: [],
     calMonth: '',
     calDay: '',
+    canManageCrm: true,
     targets: { monthlyRevenueTarget: 2500000, monthlyKwTarget: 45, monthlyDealsTarget: 8, memberTargets: {} }
   };
   let crmEventsBound = false;
+
+  function crmCanManageConfig() {
+    if (typeof crmState.canManageCrm === 'boolean') return crmState.canManageCrm;
+    const r = String((user && user.role) || '').toLowerCase();
+    return canManage() || r === 'owner' || r === 'admin' || r === 'manager';
+  }
+
+  function crmCanonicalSource(raw) {
+    const s = String(raw || '').trim();
+    if (!s) return 'Website';
+    if (s.toLowerCase() === 'instagram ads') return 'Instagram';
+    return s;
+  }
+
+  function ensureCrmSelectOption(sel, value) {
+    if (!sel || !value) return;
+    const exists = Array.from(sel.options || []).some((o) => o.value === value);
+    if (!exists) {
+      const opt = document.createElement('option');
+      opt.value = value;
+      opt.textContent = value;
+      sel.appendChild(opt);
+    }
+    sel.value = value;
+  }
 
   function formatInrCompact(num) {
     const n = Number(num) || 0;
@@ -9882,6 +9910,9 @@
       const data = crmRes.value;
       if (data && data.ok) {
         crmState.fallbackLocal = false;
+        crmState.canManageCrm = data.canManageCrm !== undefined
+          ? !!data.canManageCrm
+          : (canManage() || ['owner', 'admin', 'manager'].includes(String((user && user.role) || '').toLowerCase()));
         crmState.leads = Array.isArray(data.leads) ? data.leads : [];
         crmState.campaigns = Array.isArray(data.campaigns) ? data.campaigns : [];
         crmState.automations = Array.isArray(data.automations) ? data.automations : [];
@@ -9932,7 +9963,7 @@
     const q = crmState.search.trim().toLowerCase();
     return crmState.leads.filter((l) => {
       if (crmState.stageFilter !== 'All' && l.stage !== crmState.stageFilter) return false;
-      if (crmState.sourceFilter !== 'All' && String(l.source || '').toLowerCase() !== crmState.sourceFilter.toLowerCase()) return false;
+      if (crmState.sourceFilter !== 'All' && crmCanonicalSource(l.source).toLowerCase() !== crmCanonicalSource(crmState.sourceFilter).toLowerCase()) return false;
       if (crmState.categoryFilter !== 'All' && l.category !== crmState.categoryFilter) return false;
       if (crmState.ownerFilter === '__mine' && user && l.assignedTo !== user.id) return false;
       else if (crmState.ownerFilter !== 'All' && crmState.ownerFilter !== '__mine' && l.assignedTo !== crmState.ownerFilter) return false;
@@ -10283,7 +10314,7 @@
     /* Lead Sources Donut */
     const srcMap = new Map();
     crmState.leads.forEach((l) => {
-      const s = l.source || 'Website';
+      const s = crmCanonicalSource(l.source);
       srcMap.set(s, (srcMap.get(s) || 0) + 1);
     });
     const srcEntries = Array.from(srcMap.entries()).sort((a, b) => b[1] - a[1]).slice(0, 6);
@@ -10422,7 +10453,16 @@
       '</button>'
     )).join('');
 
-    const sourceOptions = ['All', 'Solar Enquiry Page', 'WhatsApp', 'Facebook Ads', 'Instagram', 'Google Ads', 'Website', 'Google Forms', 'Society Camp', 'Referral']
+    const baseSources = ['All', 'Solar Enquiry Page', 'WhatsApp', 'Facebook Ads', 'Instagram', 'Google Ads', 'IndiaMART', 'JustDial', 'LinkedIn', 'Website', 'Google Forms', 'Gmail', 'Outlook', 'Society Camp', 'Channel Partner', 'Referral', 'Proposal Portal', 'CSV Import', 'Cold Call'];
+    const knownLower = new Set(baseSources.map((s) => s.toLowerCase()));
+    crmState.leads.forEach((l) => {
+      const cs = crmCanonicalSource(l.source);
+      if (cs && !knownLower.has(cs.toLowerCase())) {
+        baseSources.push(cs);
+        knownLower.add(cs.toLowerCase());
+      }
+    });
+    const sourceOptions = baseSources
       .map((s) => '<option value="' + escapeHtml(s) + '"' + (crmState.sourceFilter === s ? ' selected' : '') + '>' + (s === 'All' ? 'All Channels' : escapeHtml(s)) + '</option>')
       .join('');
     const catOptions = ['All', 'Residential', 'Society / RWA', 'Commercial', 'Industrial']
@@ -10591,10 +10631,37 @@
     const quoteStatus = (p) => escapeHtml(STATUS_LABEL[crmQuoteStatus(p)] || p.status || 'Draft');
 
     const t = crmState.targets || {};
+    const canEditTargets = crmCanManageConfig();
     const progress = (done, target) => {
       const goal = Math.max(0, Number(target) || 0);
       return goal > 0 ? Math.round((done / goal) * 100) + '% of target' : 'no target set';
     };
+
+    /* Lost / Drop-off breakdown */
+    const lostLeads = crmState.leads.filter((l) => l.stage === 'Lost');
+    const lostReasonsMap = new Map();
+    lostLeads.forEach((l) => {
+      const r = String(l.lostReason || '').trim() || 'Reason not recorded yet';
+      const prev = lostReasonsMap.get(r) || { count: 0, val: 0 };
+      prev.count += 1;
+      prev.val += crmLeadValue(l);
+      lostReasonsMap.set(r, prev);
+    });
+    const lostReasonRows = Array.from(lostReasonsMap.entries()).sort((a, b) => b[1].count - a[1].count);
+    const lostCardHtml = lostLeads.length
+      ? '<div class="crm-panel-card">' +
+          '<div class="crm-card-head"><div><h3>Lost / Drop-Off Analytics (' + lostLeads.length + ')</h3><p>Primary reasons recorded on lost enquiries.</p></div><button type="button" class="crm-btn-soft" data-crm-stage-jump="Lost">Review Lost Leads →</button></div>' +
+          '<div class="crm-target-list">' +
+            lostReasonRows.map(([reason, info]) => {
+              const pct = Math.round((info.count / lostLeads.length) * 100);
+              return '<div class="crm-target-row">' +
+                '<div class="crm-target-top"><span>' + escapeHtml(reason) + '</span><strong>' + info.count + ' <small>(' + pct + '% · ' + formatInrCompact(info.val) + ')</small></strong></div>' +
+                '<div class="crm-target-bar"><i style="width:' + pct + '%;background:linear-gradient(90deg,#ef4444,#f97316);"></i></div>' +
+              '</div>';
+            }).join('') +
+          '</div>' +
+        '</div>'
+      : '';
 
     return (
       '<div class="crm-flow-steps">' +
@@ -10616,13 +10683,14 @@
         '<div class="crm-panel-card">' +
           '<div class="crm-card-head"><div><h3>Monthly Targets</h3><p>Compared with what is won in the calendar month.</p></div></div>' +
           '<form id="crmTargetsForm" class="crm-targets-form">' +
-            '<label>Won revenue per month (₹)<input type="number" id="crmTargetRev" class="input" min="0" step="50000" value="' + escapeHtml(String(t.monthlyRevenueTarget || 2500000)) + '" /><small>' + escapeHtml(m.month.label) + ': ' + formatInrCompact(m.month.wonValue) + ' · ' + progress(m.month.wonValue, t.monthlyRevenueTarget) + '</small></label>' +
-            '<label>Capacity won per month (kWp)<input type="number" id="crmTargetKw" class="input" min="0" step="5" value="' + escapeHtml(String(t.monthlyKwTarget || 45)) + '" /><small>' + escapeHtml(m.month.label) + ': ' + crmKwText(m.month.wonKw) + ' kWp · ' + progress(m.month.wonKw, t.monthlyKwTarget) + '</small></label>' +
-            '<label>Deals won per month<input type="number" id="crmTargetDeals" class="input" min="0" step="1" value="' + escapeHtml(String(t.monthlyDealsTarget || 8)) + '" /><small>' + escapeHtml(m.month.label) + ': ' + m.month.wonCount + ' · ' + progress(m.month.wonCount, t.monthlyDealsTarget) + '</small></label>' +
-            '<button type="submit" class="crm-btn-orange">Save Targets</button>' +
+            '<label>Won revenue per month (₹)<input type="number" id="crmTargetRev" class="input" min="0" step="50000" value="' + escapeHtml(String(t.monthlyRevenueTarget || 2500000)) + '"' + (canEditTargets ? '' : ' disabled') + ' /><small>' + escapeHtml(m.month.label) + ': ' + formatInrCompact(m.month.wonValue) + ' · ' + progress(m.month.wonValue, t.monthlyRevenueTarget) + '</small></label>' +
+            '<label>Capacity won per month (kWp)<input type="number" id="crmTargetKw" class="input" min="0" step="5" value="' + escapeHtml(String(t.monthlyKwTarget || 45)) + '"' + (canEditTargets ? '' : ' disabled') + ' /><small>' + escapeHtml(m.month.label) + ': ' + crmKwText(m.month.wonKw) + ' kWp · ' + progress(m.month.wonKw, t.monthlyKwTarget) + '</small></label>' +
+            '<label>Deals won per month<input type="number" id="crmTargetDeals" class="input" min="0" step="1" value="' + escapeHtml(String(t.monthlyDealsTarget || 8)) + '"' + (canEditTargets ? '' : ' disabled') + ' /><small>' + escapeHtml(m.month.label) + ': ' + m.month.wonCount + ' · ' + progress(m.month.wonCount, t.monthlyDealsTarget) + '</small></label>' +
+            (canEditTargets ? '<button type="submit" class="crm-btn-orange">Save Targets</button>' : '<small class="crm-cell-sub">Only managers, admins, or owners can update workspace targets.</small>') +
           '</form>' +
         '</div>' +
       '</div>' +
+      lostCardHtml +
 
       '<div class="crm-panel-card">' +
         '<div class="crm-card-head"><div><h3>Quotation &amp; AMC Handoff</h3>' +
@@ -10744,7 +10812,7 @@
                 '<td class="crm-cell-actions"><div class="crm-mini-btns">' +
                   '<button type="button" class="crm-mini-btn" data-crm-edit-camp="' + escapeHtml(c.id) + '">Edit</button>' +
                   '<button type="button" class="crm-mini-btn" data-crm-toggle-camp="' + escapeHtml(c.id) + '">' + (c.status === 'Active' ? 'Pause' : 'Activate') + '</button>' +
-                  '<button type="button" class="crm-mini-btn" data-crm-del-camp="' + escapeHtml(c.id) + '" aria-label="Delete campaign" title="Delete campaign">×</button>' +
+                  ((crmCanManageConfig() || (user && c.ownerName && c.ownerName === user.name)) ? '<button type="button" class="crm-mini-btn" data-crm-del-camp="' + escapeHtml(c.id) + '" aria-label="Delete campaign" title="Delete campaign">×</button>' : '') +
                 '</div></td>' +
               '</tr>'
             )).join('') +
@@ -10808,6 +10876,10 @@
       if (ch.provider === 'whatsapp') {
         return c.phoneNumberId && c.hasAccessToken ? live('API connected') : { cls: 'partial', text: 'Click-to-chat only' };
       }
+      if (ch.provider === 'indiamart') {
+        if (received || c.lastSyncAt) return live('Receiving leads');
+        return c.hasKey ? live('API connected') : idle('Not connected');
+      }
       if (ch.provider === 'meta') {
         if (received) return live('Receiving leads');
         return c.hasPageToken || c.hasAccessToken ? live('Connected') : idle('Not connected');
@@ -10816,7 +10888,7 @@
     };
 
     const cards = CRM_CHANNELS_CATALOG.map((ch) => {
-      const count = crmState.leads.filter((l) => String(l.source || '').toLowerCase() === ch.key.toLowerCase()).length;
+      const count = crmState.leads.filter((l) => crmCanonicalSource(l.source).toLowerCase() === ch.key.toLowerCase()).length;
       const st = status(ch);
       return '<div class="crm-channel-card">' +
         '<div class="crm-channel-state"><span class="crm-conn-pill ' + st.cls + '">' + escapeHtml(st.text) + '</span><span class="crm-channel-count">' + crmPlural(count, 'lead') + '</span></div>' +
@@ -10824,6 +10896,7 @@
         '<p class="crm-channel-desc">' + escapeHtml(ch.desc) + '</p>' +
         '<div class="crm-channel-actions">' +
           (ch.key === 'Solar Enquiry Page' ? '<button type="button" class="crm-mini-btn is-quote" data-crm-action="share-enquiry">Share link / QR</button><a class="crm-mini-btn" href="' + escapeHtml(publicEnquiryUrl) + '" target="_blank" rel="noopener">Open page</a>' : '') +
+          (ch.key === 'IndiaMART' ? '<button type="button" class="crm-mini-btn is-wa" data-crm-sync-im="1">Sync IndiaMART</button>' : '') +
           (ch.provider && ch.key !== 'Solar Enquiry Page' ? '<button type="button" class="crm-mini-btn is-quote" data-crm-config-provider="' + escapeHtml(ch.provider) + '">' + (st.cls === 'live' ? 'Settings' : 'Connect') + '</button>' : '') +
           '<button type="button" class="crm-mini-btn" data-crm-filter-source="' + escapeHtml(ch.key) + '">View leads</button>' +
         '</div>' +
@@ -10836,7 +10909,7 @@
           '<div><h3>Lead Channels &amp; Integrations</h3><p>Connect enquiry pages, ad channels and webhooks.</p></div>' +
           '<div class="crm-head-actions">' +
             '<button type="button" class="crm-btn-soft" data-open-connections="1">Connections →</button>' +
-            (key ? '<button type="button" class="crm-btn-soft" data-crm-copy-webhook="1">Copy Webhook</button><button type="button" class="crm-btn-soft" data-crm-rotate-key="1">Rotate Key</button>' : '') +
+            (key ? '<button type="button" class="crm-btn-soft" data-crm-test-intake="1">Verify Webhook</button><button type="button" class="crm-btn-soft" data-crm-copy-webhook="1">Copy Webhook</button><button type="button" class="crm-btn-soft" data-crm-rotate-key="1">Rotate Key</button>' : '') +
           '</div>' +
         '</div>' +
         '<div class="crm-code-box">Enquiry page: ' + escapeHtml(publicEnquiryUrl) + (key ? '\nWebhook: POST ' + escapeHtml(webhookShown) : '') + '</div>' +
@@ -10850,11 +10923,12 @@
 
   function renderCrmAutomationsTab() {
     const autos = crmState.automations;
+    const canEditAutos = crmCanManageConfig();
     return (
       '<div class="crm-panel-card">' +
         '<div class="crm-card-head">' +
           '<div><h3>Automation Rules</h3></div>' +
-          '<button type="button" class="crm-btn-orange" data-crm-action="new-automation">+ New Rule</button>' +
+          (canEditAutos ? '<button type="button" class="crm-btn-orange" data-crm-action="new-automation">+ New Rule</button>' : '<small class="crm-cell-sub">Managed by Managers / Admins</small>') +
         '</div>' +
         (autos.length
           ? '<div class="crm-table-wrap"><table class="crm-table crm-stack"><thead><tr><th>Rule Name</th><th>Trigger</th><th>Conditions</th><th>Automated Action</th><th>Runs</th><th>Active</th><th></th></tr></thead><tbody>' +
@@ -10872,8 +10946,8 @@
                 '<td><small>Channel: <strong>' + escapeHtml(String(a.conditionSource || 'All').split(',').map((x) => x.trim()).filter(Boolean).join(', ') || 'All') + '</strong> · Segment: <strong>' + escapeHtml(a.conditionCategory || 'All') + '</strong>' + (a.minBill ? (' · Bill ≥ ₹' + Number(a.minBill).toLocaleString('en-IN')) : '') + '</small></td>' +
                 '<td><strong>' + escapeHtml(actDesc) + '</strong></td>' +
                 '<td>' + (a.runsCount || 0) + '</td>' +
-                '<td><input type="checkbox" data-crm-toggle-auto="' + escapeHtml(a.id) + '"' + (a.enabled ? ' checked' : '') + ' aria-label="Rule is active" /></td>' +
-                '<td class="crm-cell-actions"><button type="button" class="crm-mini-btn" data-crm-del-auto="' + escapeHtml(a.id) + '">Delete</button></td>' +
+                '<td><input type="checkbox" data-crm-toggle-auto="' + escapeHtml(a.id) + '"' + (a.enabled ? ' checked' : '') + (canEditAutos ? '' : ' disabled') + ' aria-label="Rule is active" /></td>' +
+                '<td class="crm-cell-actions">' + (canEditAutos ? '<button type="button" class="crm-mini-btn" data-crm-del-auto="' + escapeHtml(a.id) + '">Delete</button>' : '') + '</td>' +
               '</tr>';
             }).join('') +
             '</tbody></table></div>'
@@ -11022,8 +11096,8 @@
     $('crmLeadEmail').value = editLead ? (editLead.email || '') : '';
     $('crmLeadCity').value = editLead ? (editLead.city || '') : '';
     $('crmLeadAddress').value = editLead ? (editLead.address || '') : '';
-    $('crmLeadSource').value = editLead ? (editLead.source || 'WhatsApp') : 'WhatsApp';
-    $('crmLeadCategory').value = editLead ? (editLead.category || 'Residential') : 'Residential';
+    ensureCrmSelectOption($('crmLeadSource'), editLead ? crmCanonicalSource(editLead.source || 'WhatsApp') : 'WhatsApp');
+    ensureCrmSelectOption($('crmLeadCategory'), editLead ? (editLead.category || 'Residential') : 'Residential');
     $('crmLeadPriority').value = editLead ? (editLead.priority || 'Warm') : 'Warm';
     $('crmLeadKw').value = editLead && editLead.capacityKw ? String(editLead.capacityKw) : '';
     $('crmLeadBill').value = editLead && editLead.monthlyBill ? String(editLead.monthlyBill) : '';
@@ -11076,7 +11150,7 @@
     $('crmCampDlgTitle').textContent = editCamp ? 'Edit Marketing Campaign' : 'Launch Digital Marketing Campaign';
     $('crmCampId').value = editCamp ? editCamp.id : '';
     $('crmCampName').value = editCamp ? (editCamp.name || '') : '';
-    $('crmCampChannel').value = editCamp ? (editCamp.channel || 'Facebook Ads') : 'Facebook Ads';
+    ensureCrmSelectOption($('crmCampChannel'), editCamp ? crmCanonicalSource(editCamp.channel || 'Facebook Ads') : 'Facebook Ads');
     $('crmCampStatus').value = editCamp ? (editCamp.status || 'Active') : 'Active';
     $('crmCampBudget').value = editCamp && editCamp.budget ? String(editCamp.budget) : '';
     $('crmCampSpend').value = editCamp && editCamp.spend ? String(editCamp.spend) : '';
@@ -11332,6 +11406,9 @@
     if (crmState.fallbackLocal) {
       const cur = crmState.leads[idx];
       const next = Object.assign({}, cur, patch, { updatedAt: new Date().toISOString() });
+      if (patch.stage && patch.stage !== 'Lost' && patch.lostReason === undefined) {
+        next.lostReason = '';
+      }
       delete next.timelineEntry;
       const byName = (user && user.name) || 'Team';
       let timeline = Array.isArray(cur.timeline) ? cur.timeline : [];
@@ -11677,8 +11754,17 @@
       const moveBtn = e.target.closest('[data-crm-move-id]');
       if (moveBtn) {
         e.stopPropagation();
-        await saveCrmLeadUpdate(moveBtn.dataset.crmMoveId, { stage: moveBtn.dataset.crmMoveStage });
-        toast('Moved lead to ' + moveBtn.dataset.crmMoveStage, 'ok');
+        const mid = moveBtn.dataset.crmMoveId;
+        const mStage = moveBtn.dataset.crmMoveStage;
+        const curLead = crmState.leads.find((l) => l.id === mid);
+        await saveCrmLeadUpdate(mid, { stage: mStage });
+        if (mStage === 'Lost' && (!curLead || !curLead.lostReason)) {
+          renderCrm360Modal(mid);
+          setTimeout(() => $('crm360LostReasonSelect')?.focus(), 60);
+          toast('Moved to Lost — select a reason for funnel analytics', 'ok');
+        } else {
+          toast('Moved lead to ' + mStage, 'ok');
+        }
         return;
       }
 
@@ -11693,6 +11779,14 @@
       const delLeadBtn = e.target.closest('[data-crm-del-lead]');
       if (delLeadBtn) {
         const id = delLeadBtn.dataset.crmDelLead;
+        const targetLead = crmState.leads.find((l) => l.id === id);
+        const ok = await confirmDialog({
+          title: 'Delete lead?',
+          body: 'Remove "' + ((targetLead && targetLead.name) || 'this lead') + '" from Sales & CRM? Quotations linked to it will remain in Quotations.',
+          confirm: 'Delete lead',
+          cancel: 'Keep lead'
+        });
+        if (!ok) return;
         if (crmState.fallbackLocal) {
           crmState.leads = crmState.leads.filter((l) => l.id !== id);
           crmLocalSave();
@@ -11729,22 +11823,46 @@
       const delCampBtn = e.target.closest('[data-crm-del-camp]');
       if (delCampBtn) {
         const cid = delCampBtn.dataset.crmDelCamp;
-        if (!crmState.fallbackLocal) await api.deleteCrmCampaign(cid);
-        crmState.campaigns = crmState.campaigns.filter((x) => x.id !== cid);
-        crmLocalSave();
-        renderCrmWorkspace();
-        toast('Campaign deleted', 'ok');
+        const targetCamp = crmState.campaigns.find((x) => x.id === cid);
+        const ok = await confirmDialog({
+          title: 'Delete campaign?',
+          body: 'Delete campaign "' + ((targetCamp && targetCamp.name) || 'this campaign') + '"? Existing leads attributed to it will stay in CRM.',
+          confirm: 'Delete campaign',
+          cancel: 'Cancel'
+        });
+        if (!ok) return;
+        try {
+          if (!crmState.fallbackLocal) await api.deleteCrmCampaign(cid);
+          crmState.campaigns = crmState.campaigns.filter((x) => x.id !== cid);
+          crmLocalSave();
+          renderCrmWorkspace();
+          toast('Campaign deleted', 'ok');
+        } catch (err) {
+          toast((err && err.message) || 'Could not delete campaign', 'err');
+        }
         return;
       }
 
       const delAutoBtn = e.target.closest('[data-crm-del-auto]');
       if (delAutoBtn) {
         const aid = delAutoBtn.dataset.crmDelAuto;
-        if (!crmState.fallbackLocal) await api.deleteCrmAutomation(aid);
-        crmState.automations = crmState.automations.filter((x) => x.id !== aid);
-        crmLocalSave();
-        renderCrmWorkspace();
-        toast('Automation rule removed', 'ok');
+        const targetAuto = crmState.automations.find((x) => x.id === aid);
+        const ok = await confirmDialog({
+          title: 'Remove automation rule?',
+          body: 'Remove workflow rule "' + ((targetAuto && targetAuto.name) || 'this rule') + '"?',
+          confirm: 'Remove rule',
+          cancel: 'Cancel'
+        });
+        if (!ok) return;
+        try {
+          if (!crmState.fallbackLocal) await api.deleteCrmAutomation(aid);
+          crmState.automations = crmState.automations.filter((x) => x.id !== aid);
+          crmLocalSave();
+          renderCrmWorkspace();
+          toast('Automation rule removed', 'ok');
+        } catch (err) {
+          toast((err && err.message) || 'Could not delete automation rule', 'err');
+        }
         return;
       }
 
@@ -11764,8 +11882,49 @@
         return;
       }
 
+      const testIntakeBtn = e.target.closest('[data-crm-test-intake]');
+      if (testIntakeBtn) {
+        if (!crmState.intakeKey) {
+          toast('Only admins or owners can trigger webhook verification.', 'err');
+          return;
+        }
+        try {
+          const whUrl = window.location.origin + '/api/crm/intake?key=' + encodeURIComponent(crmState.intakeKey);
+          const res = await fetch(whUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              name: 'KTM Webhook Verification',
+              company: 'Connectivity Check',
+              phone: '+91 90000 12345',
+              city: 'Pune',
+              source: 'Website',
+              category: 'Residential',
+              capacityKw: 5,
+              monthlyBill: 5200,
+              message: 'Automated webhook verification ping from Channels tab',
+              externalId: 'verify_' + Date.now()
+            })
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+          await refreshCrmPanel(true);
+          toast(data.duplicate ? 'Webhook verified (merged into existing verification lead)!' : 'Webhook verified — enquiry captured!', 'ok');
+        } catch (err) {
+          toast((err && err.message) || 'Webhook verification failed', 'err');
+        }
+        return;
+      }
+
       const rotKey = e.target.closest('[data-crm-rotate-key]');
       if (rotKey) {
+        const ok = await confirmDialog({
+          title: 'Rotate webhook key?',
+          body: 'External forms or scripts using the current intake key will need the new URL.',
+          confirm: 'Rotate key',
+          cancel: 'Cancel'
+        });
+        if (!ok) return;
         if (!crmState.fallbackLocal) {
           const r = await api.saveCrmTargets({ rotateIntakeKey: true });
           if (r && r.intakeKey) crmState.intakeKey = r.intakeKey;
@@ -11887,7 +12046,13 @@
       if (!lead || lead.stage === nextStage) return;
       const patch = { stage: nextStage };
       await saveCrmLeadUpdate(lid, patch);
-      toast('Moved ' + (lead.name || 'lead') + ' → ' + nextStage, 'ok');
+      if (nextStage === 'Lost' && !lead.lostReason) {
+        renderCrm360Modal(lid);
+        setTimeout(() => $('crm360LostReasonSelect')?.focus(), 60);
+        toast('Moved ' + (lead.name || 'lead') + ' → Lost — select a reason', 'ok');
+      } else {
+        toast('Moved ' + (lead.name || 'lead') + ' → ' + nextStage, 'ok');
+      }
     });
 
     /* Filter inputs & toggles inside #crmOsRoot */
@@ -11899,18 +12064,25 @@
         const el = $('crmSearchInput');
         if (el) { el.focus(); try { el.setSelectionRange(pos, pos); } catch (_) {} }
       } else if (['crmUtmUrl', 'crmUtmSource', 'crmUtmMedium', 'crmUtmCamp'].includes(e.target.id)) {
-        crmState.utmUrl = $('crmUtmUrl')?.value || 'https://ktmenergyexperts.com/';
-        crmState.utmSource = $('crmUtmSource')?.value || 'facebook';
+        crmState.utmUrl = $('crmUtmUrl')?.value || (window.location.origin + '/enquiry');
+        crmState.utmSource = $('crmUtmSource')?.value || 'instagram';
         crmState.utmMedium = $('crmUtmMedium')?.value || 'paid_social';
-        crmState.utmCampaign = $('crmUtmCamp')?.value || 'solar';
+        crmState.utmCampaign = $('crmUtmCamp')?.value || 'solar_rooftop';
+        const built = crmState.utmUrl.replace(/\/+$/, '') +
+          '?utm_source=' + encodeURIComponent(crmState.utmSource) +
+          '&utm_medium=' + encodeURIComponent(crmState.utmMedium) +
+          '&utm_campaign=' + encodeURIComponent(crmState.utmCampaign);
+        crmState.utmResult = built;
         const prev = $('crmUtmPreview');
-        if (prev) {
-          prev.textContent = crmState.utmUrl.replace(/\/?$/, '/') +
-            '?utm_source=' + encodeURIComponent(crmState.utmSource) +
-            '&utm_medium=' + encodeURIComponent(crmState.utmMedium) +
-            '&utm_campaign=' + encodeURIComponent(crmState.utmCampaign);
-        }
+        if (prev) prev.textContent = built;
       }
+    });
+
+    document.addEventListener('qs:connections-updated', (ev) => {
+      const detail = (ev && ev.detail) || {};
+      if (detail.channelConfigs) crmState.channelConfigs = detail.channelConfigs;
+      if (detail.intakeKey) crmState.intakeKey = detail.intakeKey;
+      if ($('panel-sales')?.classList.contains('on')) renderCrmWorkspace();
     });
 
     $('crmOsRoot')?.addEventListener('change', async (e) => {
@@ -12172,53 +12344,83 @@
       }
     });
 
-    /* CSV Import */
+    /* CSV Import (RFC-4180 quoted field parser + full Export round-trip) */
     $('crmCsvFileInput')?.addEventListener('change', async (e) => {
       const file = e.target.files && e.target.files[0];
       e.target.value = '';
       if (!file) return;
       try {
-        const text = await file.text();
-        const lines = text.split(/\r?\n/).filter((ln) => ln.trim());
+        const rawText = (await file.text()).replace(/^\uFEFF/, '');
+        const lines = rawText.split(/\r?\n/).filter((ln) => ln.trim());
         if (lines.length < 2) { toast('CSV needs a header row and at least 1 lead row', 'err'); return; }
-        const splitCsv = (ln) => ln.split(',').map((s) => s.replace(/^"|"$/g, '').trim());
-        const hdr = splitCsv(lines[0]).map((h) => h.toLowerCase());
-        const idxOf = (names) => hdr.findIndex((h) => names.some((n) => h.includes(n)));
-        const iName = idxOf(['name', 'customer', 'contact']);
-        const iComp = idxOf(['company', 'society', 'org']);
-        const iPhone = idxOf(['phone', 'mobile', 'whatsapp', 'contact']);
-        const iEmail = idxOf(['email']);
+        const parseCsvLine = (ln) => {
+          const out = [];
+          let cur = '';
+          let inQuotes = false;
+          for (let i = 0; i < ln.length; i++) {
+            const ch = ln[i];
+            if (inQuotes) {
+              if (ch === '"' && ln[i + 1] === '"') { cur += '"'; i++; }
+              else if (ch === '"') { inQuotes = false; }
+              else { cur += ch; }
+            } else if (ch === '"') {
+              inQuotes = true;
+            } else if (ch === ',') {
+              out.push(cur.trim());
+              cur = '';
+            } else {
+              cur += ch;
+            }
+          }
+          out.push(cur.trim());
+          return out;
+        };
+        const hdr = parseCsvLine(lines[0]).map((h) => h.toLowerCase().replace(/[^a-z0-9]/g, ''));
+        const idxOf = (names) => hdr.findIndex((h) => names.some((n) => h === n || h.includes(n)));
+        const iName = idxOf(['name', 'customername', 'leadname', 'customer', 'fullname']);
+        const iComp = idxOf(['company', 'society', 'organization', 'org']);
+        const iPhone = idxOf(['phone', 'mobile', 'whatsapp', 'phonenumber', 'contactnumber']);
+        const iEmail = idxOf(['email', 'mail']);
         const iCity = idxOf(['city', 'location', 'area']);
         const iSrc = idxOf(['source', 'channel']);
         const iCat = idxOf(['category', 'segment', 'type']);
-        const iKw = idxOf(['kw', 'capacity']);
-        const iBill = idxOf(['bill']);
+        const iKw = idxOf(['capacitykw', 'kwp', 'kw', 'capacity']);
+        const iBill = idxOf(['monthlybill', 'bill']);
+        const iVal = idxOf(['estimatedvalue', 'dealvalue', 'value']);
+        const iStage = idxOf(['stage', 'status']);
+        const iPrio = idxOf(['priority']);
         const batch = [];
         for (let r = 1; r < lines.length; r++) {
-          const cols = splitCsv(lines[r]);
-          const nm = iName >= 0 ? cols[iName] : cols[0];
-          const ph = iPhone >= 0 ? cols[iPhone] : (cols[1] || '');
+          const cols = parseCsvLine(lines[r]);
+          const nm = iName >= 0 ? (cols[iName] || '') : (cols[0] || '');
+          const ph = iPhone >= 0 ? (cols[iPhone] || '') : (iName !== 1 ? (cols[1] || '') : '');
           if (!nm && !ph) continue;
+          const rawStage = iStage >= 0 ? (cols[iStage] || '') : '';
+          const rawPrio = iPrio >= 0 ? (cols[iPrio] || '') : '';
           batch.push({
             name: nm || 'Imported Lead',
-            company: iComp >= 0 ? cols[iComp] : '',
+            company: iComp >= 0 ? (cols[iComp] || '') : '',
             phone: ph,
-            email: iEmail >= 0 ? cols[iEmail] : '',
-            city: iCity >= 0 ? cols[iCity] : '',
-            source: (iSrc >= 0 && cols[iSrc]) ? cols[iSrc] : 'CSV Import',
+            email: iEmail >= 0 ? (cols[iEmail] || '') : '',
+            city: iCity >= 0 ? (cols[iCity] || '') : '',
+            source: (iSrc >= 0 && cols[iSrc]) ? crmCanonicalSource(cols[iSrc]) : 'CSV Import',
             category: (iCat >= 0 && cols[iCat]) ? cols[iCat] : 'Residential',
-            capacityKw: iKw >= 0 ? (parseFloat(cols[iKw]) || 0) : 0,
-            monthlyBill: iBill >= 0 ? (parseFloat(cols[iBill]) || 0) : 0
+            capacityKw: iKw >= 0 ? (parseFloat(String(cols[iKw] || '').replace(/[^0-9.]/g, '')) || 0) : 0,
+            monthlyBill: iBill >= 0 ? (parseFloat(String(cols[iBill] || '').replace(/[^0-9.]/g, '')) || 0) : 0,
+            estimatedValue: iVal >= 0 ? (parseFloat(String(cols[iVal] || '').replace(/[^0-9.]/g, '')) || 0) : 0,
+            stage: CRM_STAGE_LIST.includes(rawStage) ? rawStage : 'New',
+            priority: ['Hot', 'Warm', 'Cold'].includes(rawPrio) ? rawPrio : ''
           });
         }
         if (!batch.length) { toast('No valid lead rows found in CSV', 'err'); return; }
         if (!crmState.fallbackLocal) {
           const res = await api.importCrmLeads({ leads: batch });
           await refreshCrmPanel(true);
-          toast('Imported ' + ((res && res.imported) || batch.length) + ' leads into CRM!', 'ok');
+          const skipped = Number(res && res.skippedDuplicates) || 0;
+          toast('Imported ' + ((res && res.imported) || 0) + ' leads' + (skipped ? (' (' + skipped + ' duplicate mobiles skipped)') : '') + '!', 'ok');
         } else {
           batch.forEach((b, idx) => {
-            crmState.leads.unshift(Object.assign({ id: 'ld_' + Date.now() + '_' + idx, leadCode: 'LD-' + String(crmState.leads.length + 1).padStart(3, '0'), stage: 'New', priority: 'Warm', timeline: [], createdAt: new Date().toISOString() }, b));
+            crmState.leads.unshift(Object.assign({ id: 'ld_' + Date.now() + '_' + idx, leadCode: 'LD-' + String(crmState.leads.length + 1).padStart(3, '0'), stage: b.stage || 'New', priority: b.priority || 'Warm', timeline: [], createdAt: new Date().toISOString() }, b));
           });
           crmLocalSave();
           renderCrmWorkspace();

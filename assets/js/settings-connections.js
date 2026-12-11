@@ -13,7 +13,9 @@
     'google-ads': '<svg viewBox="0 0 24 24" width="26" height="26" fill="none" aria-hidden="true"><path d="M3.6 17.8 9.9 6.9a2.4 2.4 0 0 1 4.16 2.4L7.76 20.2A2.4 2.4 0 0 1 3.6 17.8z" fill="#FBBC04"/><path d="M14.06 6.9 20.4 17.8a2.4 2.4 0 0 1-4.16 2.4L9.9 9.3a2.4 2.4 0 0 1 4.16-2.4z" fill="#4285F4"/><circle cx="5.7" cy="19" r="2.4" fill="#34A853"/></svg>',
     'google-forms': '<svg viewBox="0 0 24 24" width="26" height="26" fill="none" aria-hidden="true"><rect x="4" y="2.5" width="16" height="19" rx="2.5" fill="#7248B9"/><circle cx="8.2" cy="10" r="1" fill="#fff"/><rect x="10.8" y="9.2" width="5.5" height="1.6" rx=".8" fill="#fff"/><circle cx="8.2" cy="13.5" r="1" fill="#fff"/><rect x="10.8" y="12.7" width="5.5" height="1.6" rx=".8" fill="#fff"/><circle cx="8.2" cy="17" r="1" fill="#fff"/><rect x="10.8" y="16.2" width="4" height="1.6" rx=".8" fill="#fff"/></svg>',
     'solar-enquiry': '<svg viewBox="0 0 24 24" width="26" height="26" fill="none" aria-hidden="true"><rect x="2.5" y="2.5" width="19" height="19" rx="5" fill="#EA580C"/><circle cx="12" cy="12" r="4.2" fill="#FFF7ED"/><path d="M12 4.6v2M12 17.4v2M4.6 12h2M17.4 12h2M6.8 6.8l1.4 1.4M15.8 15.8l1.4 1.4M17.2 6.8l-1.4 1.4M8.2 15.8l-1.4 1.4" stroke="#FFF7ED" stroke-width="1.7" stroke-linecap="round"/></svg>',
-    'drive-reports': '<svg viewBox="0 0 24 24" width="26" height="26" fill="none" aria-hidden="true"><path d="M8.5 3.5h7l5.5 9.5-3.5 6H6.5L3 13l5.5-9.5z" fill="#0F9D58" opacity=".15"/><path d="M9 4l-6 10.5 3.4 5.5L12.4 9.5 9 4z" fill="#0F9D58"/><path d="M9 4h6.2l5.8 10.5h-6.2L9 4z" fill="#FBBC04"/><path d="M6.4 20h11.4l3.2-5.5H9.6L6.4 20z" fill="#4285F4"/></svg>'
+    'drive-reports': '<svg viewBox="0 0 24 24" width="26" height="26" fill="none" aria-hidden="true"><path d="M8.5 3.5h7l5.5 9.5-3.5 6H6.5L3 13l5.5-9.5z" fill="#0F9D58" opacity=".15"/><path d="M9 4l-6 10.5 3.4 5.5L12.4 9.5 9 4z" fill="#0F9D58"/><path d="M9 4h6.2l5.8 10.5h-6.2L9 4z" fill="#FBBC04"/><path d="M6.4 20h11.4l3.2-5.5H9.6L6.4 20z" fill="#4285F4"/></svg>',
+    indiamart: '<svg viewBox="0 0 24 24" width="26" height="26" fill="none" aria-hidden="true"><rect x="2.5" y="2.5" width="19" height="19" rx="5" fill="#1D4ED8"/><circle cx="8" cy="8" r="1.4" fill="#EF4444"/><path d="M8 10.5v6.5M11.6 17v-5a1.9 1.9 0 0 1 3.8 0v5M15.4 12a1.9 1.9 0 0 1 3.6.9V17" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    justdial: '<svg viewBox="0 0 24 24" width="26" height="26" fill="none" aria-hidden="true"><rect x="2.5" y="2.5" width="19" height="19" rx="5" fill="#F97316"/><path d="M9.5 7.5v6.2a2.3 2.3 0 0 1-4.2 1.2M13 7.5h2.6a3.4 3.4 0 0 1 0 6.8H13V7.5z" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>'
   });
 
   const DEFAULT_DRIVE_REPORTS_URL = 'https://drive.google.com/drive/folders/1eU4cuu7_itvUZU-drevsKYTQ7-t_3xpe?usp=sharing';
@@ -48,6 +50,16 @@
       id: 'website', provider: 'website', sourceName: 'Website', brandName: 'Website',
       name: 'Website & Portfolio Form', category: 'Analytics', freeReady: true,
       description: '100% free CORS intake API & ready-to-paste HTML Solar Quote Form active for your website or WordPress landing page.'
+    },
+    {
+      id: 'indiamart', provider: 'indiamart', sourceName: 'IndiaMART', brandName: '',
+      name: 'IndiaMART B2B Lead Pull API', category: 'Marketplaces', freeReady: false,
+      description: 'Official IndiaMART CRM Pull API v2 connector (glusr_crm_key) with 1-click buyer sync, automatic 10-digit deduplication & Hot escalation.'
+    },
+    {
+      id: 'justdial', provider: 'justdial', sourceName: 'JustDial', brandName: '',
+      name: 'JustDial & Local Directory Push', category: 'Marketplaces', freeReady: true,
+      description: 'Instant webhook endpoint for JustDial, TradeIndia & local solar directory leads with automatic mobile deduplication.'
     },
     {
       id: 'google-forms', provider: 'googleForms', sourceName: 'Google Forms', brandName: '',
@@ -86,7 +98,7 @@
     }
   ].map((s) => Object.freeze(s)));
 
-  const categories = ['All services', 'Free Ready', 'Messaging', 'Social', 'Email', 'Analytics', 'Cloud Storage', 'Calendars'];
+  const categories = ['All services', 'Free Ready', 'Marketplaces', 'Messaging', 'Social', 'Email', 'Analytics', 'Cloud Storage', 'Calendars'];
   let category = 'All services';
   let query = '';
   let returnFocus = null;
@@ -121,11 +133,24 @@
 
   function serviceStatus(service) {
     const c = connState.configs || {};
-    if (service.id === 'solar-enquiry') {
-      return { cls: 'is-live', text: 'Live Public Page (/enquiry) Active', btn: 'Link & UTM' };
-    }
+    const prov = c[service.provider];
     if (service.id === 'drive-reports') {
       return { cls: 'is-live', text: 'Connected · KTM Reports Folder', btn: 'Drive Folder' };
+    }
+    if (service.id === 'indiamart') {
+      const im = c.indiamart || {};
+      if (im.enabled === false && im.hasKey) return { cls: 'is-paused', text: 'Paused · API Key Saved', btn: 'Configure' };
+      if (im.hasKey) {
+        const sub = im.lastError ? ' · Check API Status' : (im.lastSyncCount ? ` · Last Sync ${im.lastSyncCount}` : '');
+        return { cls: im.lastError ? 'is-ready' : 'is-live', text: 'IndiaMART API Connected' + sub, btn: 'Sync / Keys' };
+      }
+      return { cls: 'is-ready', text: 'Ready · Paste glusr_crm_key', btn: 'Add API Key' };
+    }
+    if (prov && prov.enabled === false) {
+      return { cls: 'is-paused', text: 'Paused · Click to Resume', btn: 'Configure' };
+    }
+    if (service.id === 'solar-enquiry') {
+      return { cls: 'is-live', text: 'Live Public Page (/enquiry) Active', btn: 'Link & UTM' };
     }
     if (service.id === 'whatsapp') {
       const wa = c.whatsapp || {};
@@ -140,12 +165,13 @@
     if (service.id === 'google-ads') {
       return { cls: 'is-live', text: 'Free Webhook & Key Active', btn: 'Webhook & Key' };
     }
+    if (service.id === 'justdial') {
+      const jd = c.justdial || {};
+      const cap = Number(jd.totalCaptured) || 0;
+      return { cls: 'is-live', text: cap ? `JustDial Push Active · ${cap} Captured` : 'Free Push Webhook Active', btn: 'Webhook & Key' };
+    }
     if (service.id === 'website' || service.id === 'google-forms' || service.id === 'gmail') {
       return { cls: 'is-live', text: 'Free Connected · Ready to Use', btn: 'Setup / Code' };
-    }
-    const prov = c[service.provider];
-    if (prov && prov.enabled === false) {
-      return { cls: '', text: 'Paused', btn: 'Configure' };
     }
     return { cls: 'is-live', text: 'Free Webhook Active', btn: 'Configure' };
   }
@@ -199,6 +225,7 @@
     const phase = $('connectionsPhaseBadge');
     if (phase) {
       const liveKeys = [
+        connState.configs?.indiamart?.hasKey,
         connState.configs?.whatsapp?.hasAccessToken,
         connState.configs?.meta?.hasAccessToken || connState.configs?.meta?.hasPageToken,
         !!connState.configs?.googleAds?.customerId
@@ -250,6 +277,13 @@
       return {
         label: '100% Free Google Forms / Sheets → CRM Apps Script (Paste in Extensions → Apps Script)',
         code: `function onFormSubmit(e) {\n  var r = (e && e.namedValues) || {};\n  var pick = function(k) { return (r[k] && r[k][0]) || ''; };\n  UrlFetchApp.fetch('${url}', {\n    method: 'post',\n    contentType: 'application/json',\n    payload: JSON.stringify({\n      name: pick('Name') || pick('Full Name') || 'Google Form Lead',\n      phone: pick('Phone') || pick('Mobile') || pick('WhatsApp'),\n      city: pick('City') || pick('Address'),\n      monthlyBill: Number(pick('Monthly Bill') || 0),\n      source: 'Google Forms'\n    })\n  });\n}`
+      };
+    }
+    if (serviceId === 'justdial') {
+      const url = intakeBase + '?source=JustDial&key=' + encodeURIComponent(key);
+      return {
+        label: 'JustDial / TradeIndia Lead Push Payload Format (POST or GET Query Params)',
+        code: `POST ${url}\nContent-Type: application/json\n\n{\n  "leadid": "JD-99812",\n  "name": "Vikram Shinde",\n  "mobile": "+91 98220 44110",\n  "city": "Pimpri-Chinchwad, Pune",\n  "category": "Commercial",\n  "subject": "25 kWp rooftop solar plant enquiry"\n}`
       };
     }
     if (serviceId === 'gmail') {
@@ -306,6 +340,7 @@
         <label class="sc-api-field">Permanent Cloud API Access Token ${wa.hasAccessToken ? '(' + esc(wa.maskedAccessToken) + ' saved)' : '(Optional — Click-to-Chat works free today)'}
           <input type="password" name="accessToken" placeholder="${esc(wa.maskedAccessToken || 'EAA...')}" autocomplete="off" ${disAttr} />
         </label>
+        ${wa.hasAccessToken ? `<label class="sc-api-check"><input type="checkbox" name="clearSecret" ${disAttr} /> Clear saved Cloud API Access Token</label>` : ''}
         <label class="sc-api-check"><input type="checkbox" name="enabled" ${wa.enabled !== false ? 'checked' : ''} ${disAttr} /> Keep WhatsApp Click-to-Chat &amp; Cloud Webhook Active</label>`;
     } else if (service.id === 'instagram' || service.id === 'facebook') {
       const mt = c.meta || {};
@@ -323,7 +358,24 @@
         <label class="sc-api-field">Meta Graph API Page Access Token ${mt.hasAccessToken ? '(' + esc(mt.maskedAccessToken) + ' saved)' : '(Paste when ready)'}
           <input type="password" name="pageAccessToken" placeholder="${esc(mt.maskedAccessToken || 'EAA...')}" autocomplete="off" ${disAttr} />
         </label>
+        ${mt.hasAccessToken ? `<label class="sc-api-check"><input type="checkbox" name="clearSecret" ${disAttr} /> Clear saved Meta Page Access Token</label>` : ''}
         <label class="sc-api-check"><input type="checkbox" name="enabled" ${mt.enabled !== false ? 'checked' : ''} ${disAttr} /> Enable Meta (Instagram &amp; Facebook) Lead Ads Webhook</label>`;
+    } else if (service.id === 'indiamart') {
+      const im = c.indiamart || {};
+      endpointUrl = 'https://mapi.indiamart.com/wservce/crm/crmListing/v2/';
+      fieldsHtml = `
+        <label class="sc-api-field">IndiaMART CRM Pull Key (glusr_crm_key) ${im.hasKey ? '(' + esc(im.maskedKey || im.crmKeyMasked) + ' saved)' : ''}
+          <input type="password" name="crmKey" placeholder="${esc(im.maskedKey || 'Paste glusr_crm_key from seller.indiamart.com → Lead Manager → CRM API')}" autocomplete="off" ${disAttr} />
+        </label>
+        ${im.lastSyncAt ? `<div style="font-size:11px;color:var(--muted);">Last synced: ${esc(new Date(im.lastSyncAt).toLocaleString('en-IN'))} (${Number(im.lastSyncCount) || 0} new leads)</div>` : ''}
+        ${im.lastError ? `<div style="font-size:11px;color:#dc2626;font-weight:600;">Last API message: ${esc(im.lastError)}</div>` : ''}
+        ${im.hasKey ? `<label class="sc-api-check"><input type="checkbox" name="clearSecret" ${disAttr} /> Clear saved IndiaMART API key</label>` : ''}
+        <label class="sc-api-check"><input type="checkbox" name="enabled" ${im.enabled !== false ? 'checked' : ''} ${disAttr} /> Enable IndiaMART Lead Pull Connector</label>`;
+    } else if (service.id === 'justdial') {
+      const jd = c.justdial || {};
+      endpointUrl = origin + '/api/crm/intake?source=JustDial&key=' + encodeURIComponent(key);
+      fieldsHtml = `
+        <label class="sc-api-check"><input type="checkbox" name="enabled" ${jd.enabled !== false ? 'checked' : ''} ${disAttr} /> Enable JustDial &amp; Local Directory Push Webhook</label>`;
     } else if (service.id === 'google-ads') {
       const ga = c.googleAds || {};
       endpointUrl = origin + '/api/crm/webhooks/google';
@@ -339,10 +391,10 @@
       const wb = c.website || {};
       endpointUrl = origin + '/api/crm/public-enquiry';
       fieldsHtml = `
-        <label class="sc-api-field">Allowed Website CORS Origins (* allows all your landing pages)
+        <label class="sc-api-field">Allowed Website CORS Origins (* allows all your landing pages, or comma-separated domains)
           <input type="text" name="allowedOrigins" value="${esc(wb.allowedOrigins || '*')}" ${disAttr} />
         </label>
-        <label class="sc-api-check"><input type="checkbox" name="enabled" ${wb.enabled !== false ? 'checked' : ''} ${disAttr} /> Enable Website Lead Capture</label>`;
+        <label class="sc-api-check"><input type="checkbox" name="enabled" ${wb.enabled !== false ? 'checked' : ''} ${disAttr} /> Enable Website &amp; /enquiry Lead Capture</label>`;
     } else if (service.id === 'google-forms') {
       const gf = c.googleForms || {};
       fieldsHtml = `
@@ -423,6 +475,9 @@
           <button type="button" class="btn btn-secondary" data-close-connection>Close</button>
           ${service.id === 'solar-enquiry' ? `<a class="btn btn-secondary" href="${esc(origin + '/enquiry')}" target="_blank" rel="noopener">Open Live /enquiry Page ↗</a>` : ''}
           ${service.id === 'drive-reports' ? `<a class="btn btn-secondary" href="${esc(connState.reportsDriveUrl || DEFAULT_DRIVE_REPORTS_URL)}" target="_blank" rel="noopener">Open KTM Reports in Drive ↗</a>` : ''}
+          ${service.id === 'indiamart' && canEdit ? `<button type="button" class="btn btn-secondary" data-sc-sync-indiamart>Sync IndiaMART Leads</button>` : ''}
+          ${canEdit && connState.intakeKey && ['justdial', 'website', 'google-forms', 'gmail', 'outlook', 'linkedin'].includes(service.id) ? `<button type="button" class="btn btn-secondary" data-sc-test-intake="${esc(service.sourceName)}">Send Test Enquiry</button>` : ''}
+          ${canEdit && ['justdial', 'website'].includes(service.id) ? `<button type="button" class="btn btn-secondary" data-sc-rotate-key>Rotate Key</button>` : ''}
           ${canEdit ? '<button type="submit" class="btn btn-primary">Save Settings &amp; Keys</button>' : '<button type="button" class="btn btn-primary" disabled>Owner / Admin required</button>'}
         </div>
       </form>`;
@@ -511,6 +566,79 @@
         const txt = $('scFreeScriptCode')?.textContent || '';
         navigator.clipboard?.writeText(txt).catch(() => {});
         toast('Integration snippet copied!');
+        return;
+      }
+      const syncBtn = event.target.closest('[data-sc-sync-indiamart]');
+      if (syncBtn) {
+        syncBtn.disabled = true;
+        const orig = syncBtn.textContent;
+        syncBtn.textContent = 'Syncing IndiaMART…';
+        try {
+          const r = await window.PlatformAPI.crmSyncIndiaMart();
+          if (r?.channelConfigs) connState.configs = r.channelConfigs;
+          renderCards();
+          toast(`IndiaMART synced ${r?.synced || 0} new leads (${r?.skippedDuplicates || 0} duplicates skipped)!`);
+          document.dispatchEvent(new CustomEvent('qs:workspace-sync', { detail: { scope: 'crm' } }));
+          window.dispatchEvent(new CustomEvent('qs:connections-updated'));
+        } catch (err) {
+          toast(err?.message || 'IndiaMART sync failed', 'err');
+        } finally {
+          syncBtn.disabled = false;
+          syncBtn.textContent = orig;
+        }
+        return;
+      }
+      const testBtn = event.target.closest('[data-sc-test-intake]');
+      if (testBtn && connState.intakeKey) {
+        const src = testBtn.dataset.scTestIntake || 'Webhook';
+        testBtn.disabled = true;
+        try {
+          const suffix = String(Date.now()).slice(-4);
+          const res = await fetch(`${window.location.origin}/api/crm/intake?key=${encodeURIComponent(connState.intakeKey)}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              name: `${src} Verification Enquiry`,
+              phone: `+91 982299${suffix}`,
+              city: 'Baner, Pune',
+              source: src,
+              category: 'Residential',
+              capacityKw: 5,
+              monthlyBill: 5400,
+              subject: `5 kWp rooftop solar verification via ${src}`
+            })
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok || !data.ok) throw new Error(data.error || 'Webhook verification failed');
+          await refresh();
+          toast(`${src} webhook verified → Lead ${data.lead?.leadCode || ''} captured!`);
+          document.dispatchEvent(new CustomEvent('qs:workspace-sync', { detail: { scope: 'crm' } }));
+          window.dispatchEvent(new CustomEvent('qs:connections-updated'));
+        } catch (err) {
+          toast(err?.message || 'Webhook verification failed', 'err');
+        } finally {
+          testBtn.disabled = false;
+        }
+        return;
+      }
+      const rotBtn = event.target.closest('[data-sc-rotate-key]');
+      if (rotBtn) {
+        if (!window.confirm('Rotate your CRM Intake Key? Existing external webhook scripts using the old key will need the updated URL.')) return;
+        rotBtn.disabled = true;
+        try {
+          const r = await window.PlatformAPI.request('PUT', '/api/crm/targets', { rotateIntakeKey: true });
+          if (r?.intakeKey) {
+            connState.intakeKey = r.intakeKey;
+            const svcId = dialog.querySelector('#scProviderForm')?.dataset?.serviceId;
+            if (svcId) showDetails(svcId, returnFocus);
+            toast('CRM Intake Key rotated!');
+            window.dispatchEvent(new CustomEvent('qs:connections-updated'));
+          }
+        } catch (err) {
+          toast(err?.message || 'Could not rotate intake key', 'err');
+        } finally {
+          rotBtn.disabled = false;
+        }
       }
     });
 
@@ -534,10 +662,11 @@
       }
       const payload = {
         provider: form.dataset.provider,
-        enabled: form.querySelector('input[name="enabled"]') ? !!form.querySelector('input[name="enabled"]').checked : true
+        enabled: form.querySelector('input[name="enabled"]') ? !!form.querySelector('input[name="enabled"]').checked : true,
+        clearSecret: !!form.querySelector('input[name="clearSecret"]')?.checked
       };
       for (const [k, v] of fd.entries()) {
-        if (k === 'enabled') continue;
+        if (k === 'enabled' || k === 'clearSecret') continue;
         payload[k] = String(v || '').trim();
       }
       try {
@@ -547,6 +676,7 @@
         renderCards();
         dialog.close();
         toast('Saved connection & API settings!');
+        window.dispatchEvent(new CustomEvent('qs:connections-updated'));
       } catch (err) {
         toast(err?.message || 'Could not save connection settings', 'err');
       }
