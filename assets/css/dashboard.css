@@ -2690,6 +2690,10 @@ dialog::backdrop {
     transition: none;
   }
 }
+@keyframes splashCardIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
 .splash {
   position: fixed;
   inset: 0;
@@ -2703,6 +2707,11 @@ dialog::backdrop {
   text-align: center;
   max-width: 360px;
   color: #e2eafa;
+  animation: splashCardIn 0.2s ease 0.32s both;
+}
+.splash:has(.auth-error.on) .splash-card {
+  opacity: 1;
+  animation: none;
 }
 .splash-logo {
   width: 100px;
@@ -2718,6 +2727,11 @@ dialog::backdrop {
 .splash-fallback {
   font-size: 11px;
   margin-top: 24px;
+  animation: splashCardIn 0.2s ease 2.4s both;
+}
+.splash:has(.auth-error.on) .splash-fallback {
+  opacity: 1;
+  animation: none;
 }
 .splash a {
   color: #efc277;

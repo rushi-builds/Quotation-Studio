@@ -12914,6 +12914,27 @@ async function serveCore(request, env, ctx, url) {
       const rawPath = url.pathname;
       const trimmedPath = rawPath.length > 1 ? rawPath.replace(/\/+$/, '') : rawPath;
       const lowerPath = trimmedPath.toLowerCase();
+      if (rawPath === '/' && (method === 'GET' || method === 'HEAD') &&
+          !url.searchParams.has('oauth_error') && url.searchParams.get('signin') !== '1' &&
+          env && env.DB && sessionTokenFrom(request)) {
+        try {
+          const rootUser = await requireUser(request, env.DB, env);
+          if (rootUser && rootUser._sessionPersistent) {
+            const redirectHeaders = new Headers({
+              Location: new URL('/dashboard.html' + url.search, url.origin).toString(),
+              'Cache-Control': 'no-store, private',
+              Vary: 'Cookie',
+              'Referrer-Policy': 'no-referrer',
+              'X-Content-Type-Options': 'nosniff'
+            });
+            if (rootUser._sessionToken) {
+              const extra = authHeaders(rootUser._sessionToken, request, true);
+              if (extra && extra['Set-Cookie']) redirectHeaders.set('Set-Cookie', extra['Set-Cookie']);
+            }
+            return new Response(null, { status: 302, headers: redirectHeaders });
+          }
+        } catch (_) {}
+      }
       const isCleanRoute = DASHBOARD_CLEAN_PATHS.has(lowerPath) || Object.prototype.hasOwnProperty.call(PAGE_CLEAN_PATHS, lowerPath);
       if (isCleanRoute && rawPath !== trimmedPath) {
         return Response.redirect(new URL(lowerPath + url.search, url.origin).toString(), 302);
