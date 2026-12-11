@@ -339,7 +339,7 @@
       return;
     }
     const g = e.target.closest('#homeBody [data-go],#bellDrop [data-go]'); if (g) { closeBell(); D.show(g.getAttribute('data-go')); return; }
-    const hr = e.target.closest('#homeBody [data-href]'); if (hr) { location.href = hr.getAttribute('data-href'); return; }
+    const hr = e.target.closest('#homeBody [data-href]'); if (hr) { const dest = hr.getAttribute('data-href'); if (dest === 'quotation.html' && typeof D.openStudio === 'function') D.openStudio(); else location.href = dest; return; }
     const ai = e.target.closest('#homeBody [data-ai-open]'); if (ai) { if ($('assistantPanel')?.hidden) $('assistantLauncher')?.click(); $('assistantPrompt')?.focus(); return; }
   });
   $('btnNewFollowup').addEventListener('click', () => { D.showTasks('all'); setTimeout(() => $('taskTitle') && $('taskTitle').focus(), 50); });
@@ -364,7 +364,7 @@
       {label:'Edit profile',detail:'Settings · Profile',keywords:'name account profile email',run:()=>{settings('profile');$('profileName').focus();}},
       {label:'Appearance',detail:'Light / Dark / System',keywords:'theme appearance mode light dark system glass color',run:()=>{setTimeout(()=>{const t=$('themeTrigger');if(t){t.focus();if(!$('themeMenu')?.classList.contains('open'))t.click();}else $('dashboardTheme')?.focus();},0);}},
       {label:'Ask Studio AI',detail:'Open assistant',keywords:'ai assistant artificial intelligence chatbot chat bot help pricing price cost 3kw',run:()=>{if($('assistantPanel').hidden)$('assistantLauncher').click();$('assistantPrompt').focus();}},
-      {label:'Open quotation Studio',detail:'Editor · Pricing, system settings and PDF export',keywords:'editor studio edit rate gst capacity module inverter engineering finance pdf export download save quotation',run:()=>{location.href='quotation.html';}},
+      {label:'Open quotation Studio',detail:'Editor · Pricing, system settings and PDF export',keywords:'editor studio edit rate gst capacity module inverter engineering finance pdf export download save quotation',run:()=>{if(typeof D.openStudio==='function')D.openStudio();else location.href='quotation.html';}},
       {label:'Versions & links',detail:'Sharing · Published quotation versions',keywords:'publish published versions customer links',run:()=>D.show('publish')}
     );
     if(writable) rows.unshift(
