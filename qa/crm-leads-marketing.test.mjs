@@ -247,6 +247,82 @@ test('Worker D1 CRM endpoints: leads, webhook intake, campaigns, automations & A
   sqlite.close();
 });
 
+/* One mobile number is one customer, however the number was typed. Before this
+   the Worker compared the stored text, so "+91 98220 12345" and "9822012345"
+   were two people: the website form, a second manual entry and a colleague
+   each made their own lead for the same customer. */
+test('Worker: the same mobile number never makes a second lead by accident', async () => {
+  const sqlite = new DatabaseSync(':memory:');
+  sqlite.exec(fs.readFileSync(path.join(ROOT, 'platform/schema.sql'), 'utf8'));
+  const env = { DB: makeD1(sqlite) };
+  const ctx = { waitUntil() {} };
+  const call = async (method, urlPath, body, token = 'tok-owner') => {
+    const headers = { 'Content-Type': 'application/json' };
+    if (token) headers.Authorization = 'Bearer ' + token;
+    const res = await worker.fetch(new Request('https://studio.ktm.test' + urlPath, { method, headers, body: body ? JSON.stringify(body) : undefined }), env, ctx);
+    return { status: res.status, json: await res.json().catch(() => null) };
+  };
+  const nowTs = new Date().toISOString();
+  const expTs = new Date(Date.now() + 86400000).toISOString();
+  const addUser = (id, name, role, admin, token) => {
+    sqlite.prepare(`INSERT INTO users (id, email, name, password_hash, role, is_admin, department, full_access, profile_done, created_at, updated_at) VALUES (?, ?, ?, 'x', ?, ?, 'Sales', ?, 1, ?, ?)`).run(id, id + '@ktm.solar', name, role, admin, admin, nowTs, nowTs);
+    sqlite.prepare(`INSERT INTO sessions (token, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)`).run(token, id, expTs, nowTs);
+  };
+  addUser('u-owner', 'Rushi Owner', 'owner', 1, 'tok-owner');
+  addUser('u-sales', 'Kabir Sales', 'sales', 0, 'tok-sales');
+  const leadCount = () => sqlite.prepare('SELECT COUNT(*) AS n FROM crm_leads').get().n;
+
+  const boot = await call('GET', '/api/crm/bootstrap');
+  const first = await call('POST', '/api/crm/leads', { name: 'Rajesh Kulkarni', phone: '+91 98220 12345', source: 'WhatsApp', capacityKw: 5 });
+  assert.equal(first.status, 201);
+  assert.equal(leadCount(), 1);
+
+  /* The website form, with the number typed plain: joins the lead that exists. */
+  const intake = await call('POST', '/api/crm/intake?key=' + encodeURIComponent(boot.json.intakeKey), { name: 'Rajesh K', phone: '9822012345', source: 'Website', monthlyBill: 6000 }, '');
+  assert.equal(intake.json.duplicate, true, 'A website enquiry with the same number joins the existing lead');
+  assert.equal(leadCount(), 1);
+
+  /* Added by hand again, typed a third way: refused, and the answer names the lead. */
+  const again = await call('POST', '/api/crm/leads', { name: 'R Kulkarni', phone: '98220-12345' });
+  assert.equal(again.status, 409);
+  assert.equal(again.json.code, 'duplicate_lead');
+  assert.deepEqual(
+    { id: again.json.duplicate.id, leadCode: again.json.duplicate.leadCode, name: again.json.duplicate.name, stage: again.json.duplicate.stage },
+    { id: first.json.lead.id, leadCode: 'LD-001', name: 'Rajesh Kulkarni', stage: 'New' }
+  );
+
+  /* The number in the WhatsApp box only, with a leading zero. */
+  const viaWhatsapp = await call('POST', '/api/crm/leads', { name: 'R Kulkarni', phone: '', whatsapp: '09822012345' });
+  assert.equal(viaWhatsapp.status, 409, 'The WhatsApp number is compared as well');
+
+  /* A colleague who cannot open that lead is told it exists and who holds it -
+     its code, stage and owner - and nothing about the customer. */
+  const colleague = await call('POST', '/api/crm/leads', { name: 'Mr Kulkarni', phone: '9822012345' }, 'tok-sales');
+  assert.equal(colleague.status, 409);
+  assert.equal(colleague.json.duplicate.leadCode, 'LD-001');
+  assert.equal(colleague.json.duplicate.id, '', 'No id of a lead the caller may not open');
+  assert.equal(colleague.json.duplicate.name, '', 'No customer name of a lead the caller may not open');
+  assert.equal(leadCount(), 1, 'Nothing was saved by any refused request');
+
+  /* A second lead is still possible - a different person on a shared phone -
+     but only as a decision, and the timeline says so. */
+  const separate = await call('POST', '/api/crm/leads', { name: 'Mr Kulkarni', phone: '9822012345', allowDuplicate: true }, 'tok-sales');
+  assert.equal(separate.status, 201);
+  assert.ok(separate.json.lead.timeline.some((t) => /separate lead: LD-001/.test(t.text)), 'The timeline records that a second lead was chosen');
+  assert.equal(leadCount(), 2);
+
+  /* Import: the known number is skipped, the new one is taken. */
+  const imported = await call('POST', '/api/crm/leads/import', { leads: [{ name: 'R Kulkarni', phone: '+91-98220-12345' }, { name: 'New Person', phone: '9000011111' }] });
+  assert.equal(imported.json.imported, 1);
+  assert.equal(imported.json.skippedDuplicates, 1);
+
+  /* Numbers too short to be a mobile are never "the same". */
+  assert.equal((await call('POST', '/api/crm/leads', { name: 'Landline', phone: '020 2567' })).status, 201);
+  assert.equal((await call('POST', '/api/crm/leads', { name: 'Landline again', phone: '0202567' })).status, 201);
+
+  sqlite.close();
+});
+
 test('Playwright Chromium E2E: AtMyTip-style CRM, Kanban, Campaigns, Channels & Lead->Quote conversion', async (t) => {
   let chromium;
   let launchOpts = { headless: true };
@@ -325,10 +401,15 @@ test('Playwright Chromium E2E: AtMyTip-style CRM, Kanban, Campaigns, Channels & 
     await page.click('#navSales');
     await page.waitForSelector('#panel-sales.on #crmOsRoot .crm-solid-kpi');
 
-    /* Verify AtMyTip 4 solid KPI cards, 4 micro cards, 4 quick actions & zero overflow */
+    /* Four summary cards that say what they count, four status chips, and no
+       second row of shortcuts repeating the buttons in the page header. */
     assert.equal(await page.locator('#crmOsRoot .crm-solid-kpi').count(), 4);
+    assert.deepEqual(
+      await page.locator('#crmOsRoot .crm-solid-kpi .crm-solid-kpi-label').allTextContents(),
+      ['Total Leads', 'Open Deals', 'Won', 'Lost']
+    );
     assert.equal(await page.locator('#crmOsRoot .crm-micro-card').count(), 4);
-    assert.equal(await page.locator('#crmOsRoot .crm-quick-tile').count(), 4);
+    assert.equal(await page.locator('#crmOsRoot .crm-quick-tile').count(), 0);
     const noOverflowDesktop = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
     assert.equal(noOverflowDesktop, true, 'Zero horizontal overflow on 1440x900');
 

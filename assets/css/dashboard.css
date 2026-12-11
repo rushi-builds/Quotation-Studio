@@ -8733,55 +8733,6 @@ html[data-theme="dark"] .qs-insights .qs-sample.is-live {
   color: var(--muted, #64748b);
 }
 
-/* Row 3: 4 Quick Action Cards */
-.crm-quick-grid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
-}
-.crm-quick-tile {
-  background: var(--surface, #ffffff);
-  border: 1px solid var(--line, #e2e8f0);
-  border-radius: 13px;
-  padding: 13px 15px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  cursor: pointer;
-  text-align: left;
-  transition: border-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
-}
-.crm-quick-tile:hover {
-  border-color: #f97316;
-  transform: translateY(-1px);
-  box-shadow: 0 6px 16px rgba(249, 115, 22, 0.08);
-}
-.crm-quick-tile strong {
-  display: block;
-  font-size: 13.5px;
-  font-weight: 700;
-  color: var(--ink, #0f172a);
-}
-.crm-quick-tile small {
-  display: block;
-  font-size: 11.5px;
-  color: var(--muted, #64748b);
-  margin-top: 2px;
-}
-.crm-quick-arrow {
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
-  background: rgba(249, 115, 22, 0.1);
-  color: #ea580c;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-weight: 800;
-  flex-shrink: 0;
-}
-
 /* Row 4: Charts Split (Leads Performance Bar + Lead Sources Donut) */
 .crm-charts-split {
   display: grid;
@@ -9338,8 +9289,7 @@ html[data-theme="dark"] .qs-insights .qs-sample.is-live {
 
 @media (max-width: 1100px) {
   .crm-solid-kpis,
-  .crm-micro-grid,
-  .crm-quick-grid {
+  .crm-micro-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .crm-charts-split,
@@ -9351,9 +9301,6 @@ html[data-theme="dark"] .qs-insights .qs-sample.is-live {
   }
 }
 @media (max-width: 640px) {
-  .crm-solid-kpis,
-  .crm-micro-grid,
-  .crm-quick-grid,
   .crm-form-grid,
   .crm-flow-steps {
     grid-template-columns: minmax(0, 1fr);
@@ -9390,24 +9337,7 @@ html[data-theme="dark"] .qs-insights .qs-sample.is-live {
   display: none !important;
 }
 
-/* Native Sales & CRM Interactive Calendar + Portal Engagement Row */
-.crm-cal-portal-split {
-  display: grid;
-  grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr);
-  gap: 16px;
-}
-.crm-cal-portal-split .crm-card-head {
-  flex-wrap: nowrap;
-  align-items: flex-start;
-}
-.crm-cal-portal-split .crm-card-head > div:first-child {
-  flex: 1 1 0;
-  min-width: 0;
-}
-.crm-cal-portal-split .crm-btn-soft {
-  flex-shrink: 0;
-  white-space: nowrap;
-}
+/* Sales & CRM follow-up calendar */
 .crm-cal-body-split {
   display: grid;
   grid-template-columns: minmax(250px, 1.05fr) minmax(230px, 1fr);
@@ -9596,40 +9526,6 @@ html[data-theme="dark"] .qs-insights .qs-sample.is-live {
   font-size: 11px;
   color: var(--muted, #64748b);
   margin-top: 2px;
-}
-.crm-portal-sig-list {
-  display: flex;
-  flex-direction: column;
-  gap: 13px;
-  margin-top: 8px;
-}
-.crm-portal-sig-row {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-}
-.crm-portal-sig-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-size: 12.5px;
-}
-.crm-portal-sig-top strong {
-  font-size: 14px;
-  font-weight: 800;
-  font-variant-numeric: tabular-nums;
-  color: var(--ink, #0f172a);
-}
-.crm-portal-sig-bar {
-  height: 8px;
-  border-radius: 999px;
-  background: rgba(148, 163, 184, 0.18);
-  overflow: hidden;
-}
-.crm-portal-sig-bar > i {
-  display: block;
-  height: 100%;
-  border-radius: 999px;
 }
 
 /* ==========================================================================
@@ -10223,9 +10119,6 @@ html[data-theme="dark"] .qs-insights .qs-sample.is-live {
 @media (max-width: 1120px) {
   .fin-books-top-grid,
   .fin-books-mid-grid,
-  .crm-cal-portal-split {
-    grid-template-columns: minmax(0, 1fr);
-  }
   .fin-cf-layout {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -10243,9 +10136,6 @@ html[data-theme="dark"] .qs-insights .qs-sample.is-live {
 @media (max-width: 720px) {
   .crm-cal-body-split {
     grid-template-columns: minmax(0, 1fr);
-  }
-  .crm-cal-portal-split .crm-card-head {
-    flex-wrap: wrap;
   }
   .fin-acct-topbar {
     padding: 14px 16px;
@@ -11108,7 +10998,7 @@ html[data-theme="dark"] .ktm-rpt-sheet {
 :is(:root[data-theme="dark"], html[data-appearance="dark"]) .crm-solid-kpi.is-green  .crm-solid-kpi-icon { background: rgba(52, 211, 153, 0.16); color: #6ee7b7; }
 :is(:root[data-theme="dark"], html[data-appearance="dark"]) .crm-solid-kpi.is-blue   .crm-solid-kpi-icon { background: rgba(96, 165, 250, 0.16); color: #93c5fd; }
 
-/* Compact, clean micro-status chips & quick actions */
+/* Compact, clean micro-status chips */
 .crm-micro-card {
   padding: 11px 14px;
   align-items: center;
@@ -11130,9 +11020,832 @@ html[data-theme="dark"] .ktm-rpt-sheet {
   font-size: 16px;
 }
 
-.crm-quick-tile {
-  padding: 11px 14px;
+
+/* ==========================================================================
+   Sales & CRM - one customer counted once, one look for one thing.
+   Stage colours, the month's targets, the follow-up list, the "same number"
+   question in the lead dialog, and the layout on a phone.
+   ========================================================================== */
+
+/* A stage is not a priority. "Won" used to borrow the red of a Hot lead; each
+   stage now has its own colour wherever it is shown. */
+.crm-stage-badge.is-new { background: rgba(37, 99, 235, 0.1); color: #1d4ed8; }
+.crm-stage-badge.is-contacted { background: rgba(8, 145, 178, 0.12); color: #0e7490; }
+.crm-stage-badge.is-site-survey { background: rgba(124, 58, 237, 0.12); color: #6d28d9; }
+.crm-stage-badge.is-quoted { background: rgba(234, 88, 12, 0.12); color: #c2410c; }
+.crm-stage-badge.is-negotiation { background: rgba(217, 119, 6, 0.15); color: #b45309; }
+.crm-stage-badge.is-won { background: rgba(5, 150, 105, 0.14); color: #047857; }
+.crm-stage-badge.is-lost { background: rgba(100, 116, 139, 0.16); color: #475569; }
+
+/* Summary cards */
+.crm-solid-kpi-note {
+  margin-top: 2px;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--muted, #64748b);
+}
+.crm-solid-kpi.is-static,
+.crm-solid-kpi.is-static:hover {
+  cursor: default;
+  transform: none;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.035);
+}
+
+/* A notice that asks for one action */
+.crm-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
   border-radius: 12px;
+  border: 1px solid rgba(217, 119, 6, 0.32);
+  background: rgba(245, 158, 11, 0.09);
+  color: var(--ink, #0f172a);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.crm-notice > span {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+/* Small shared pieces */
+.crm-empty-note {
+  padding: 22px 12px;
+  text-align: center;
+  color: var(--muted, #64748b);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.crm-cell-sub {
+  font-size: 11.5px;
+  color: var(--muted, #64748b);
+}
+.crm-nowrap {
+  white-space: nowrap;
+}
+.crm-narrow-only {
+  display: none;
+}
+/* A customer's name that opens the customer: a button that looks like the name. */
+.crm-lead-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+  color: #ea580c;
+}
+.crm-lead-link:hover {
+  text-decoration: underline;
+}
+.crm-lead-link:focus-visible,
+.crm-lead-name:focus-visible {
+  outline: 2px solid #ea580c;
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+.crm-won-text {
+  color: #059669;
+}
+.crm-link-btn {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #c2410c;
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 700;
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.crm-link-btn:hover {
+  color: #9a3412;
+}
+.crm-head-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+/* Finance and Reports borrow some of these class names (buttons, tabs, the
+   table, the card). Every rule here that touches a borrowed name is tied to
+   the Sales & CRM page or its own dialogs, so those pages do not move. */
+.crm-os-root .crm-mini-btn,
+#crm360Dialog .crm-mini-btn,
+#crmLeadDialog .crm-mini-btn {
+  white-space: nowrap;
+}
+.crm-os-root a.crm-mini-btn,
+#crm360Dialog a.crm-mini-btn {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}
+.crm-mini-btns {
+  flex-wrap: wrap;
+}
+/* The site survey sheet in the customer's 360. Each box sits under its label
+   and takes the width of its column; the columns can shrink, so the second
+   one no longer runs off the edge of a narrow sheet. */
+.crm-survey-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.crm-survey-head h3 {
+  margin: 0;
+  font-size: 14px;
+}
+.crm-survey-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 12px;
+}
+.crm-survey-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted, #64748b);
+}
+.crm-survey-grid .input {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 7px 9px;
+  font-size: 12.5px;
+}
+.crm-survey-grid .is-wide {
+  grid-column: 1 / -1;
+}
+.crm-mini-btn.is-link {
+  background: rgba(37, 99, 235, 0.08);
+  border-color: rgba(37, 99, 235, 0.3);
+  color: #1d4ed8;
+}
+/* The green "WhatsApp" button, as a class instead of a colour typed on each
+   link, so the dark theme can give it readable ink. */
+a.crm-btn-wa {
+  border-color: #16a34a;
+  color: #15803d;
+  text-decoration: none;
+}
+
+/* Monthly pipeline: a bar is a share of the chart's height, and a month with
+   nothing in it shows nothing. */
+.crm-bar {
+  min-height: 0;
+}
+
+/* This month against its targets */
+.crm-target-list {
+  display: flex;
+  flex-direction: column;
+  gap: 15px;
+}
+.crm-target-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--muted, #64748b);
+}
+.crm-target-top strong {
+  font-size: 15px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink, #0f172a);
+  white-space: nowrap;
+}
+.crm-target-top small {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted, #64748b);
+}
+.crm-target-bar {
+  height: 8px;
+  margin-top: 6px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.2);
+  overflow: hidden;
+}
+.crm-target-bar > i {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #fb923c, #ea580c);
+}
+.crm-target-foot {
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--muted, #64748b);
+}
+.crm-targets-form {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+.crm-targets-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink, #1e293b);
+}
+.crm-targets-form small {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--muted, #64748b);
+}
+.crm-targets-form .crm-btn-orange {
+  align-self: flex-start;
+}
+.crm-team-table tr.is-note td {
+  color: var(--muted, #64748b);
+}
+.crm-team-table tr.is-note strong {
+  font-weight: 600;
+}
+.crm-team-table tr.is-total td {
+  border-top: 2px solid var(--line, #e2e8f0);
+  border-bottom: 0;
+  font-weight: 800;
+}
+
+/* Follow-ups: the calendar and the list beside it */
+.crm-cal-card .crm-card-head {
+  flex-wrap: nowrap;
+  align-items: flex-start;
+}
+.crm-cal-card .crm-card-head > div:first-child {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.crm-cal-agenda-list {
+  max-height: 272px;
+  padding-right: 2px;
+}
+.crm-cal-agenda-item {
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 3px;
+}
+.crm-cal-agenda-item small {
+  margin-top: 0;
+}
+.crm-cal-agenda-item .crm-mini-btns {
+  margin-top: 5px;
+}
+.crm-cal-agenda-main {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.crm-cal-agenda-main strong {
+  min-width: 0;
+}
+.crm-cal-agenda-when {
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--muted, #64748b);
+  white-space: nowrap;
+}
+.crm-cal-agenda-item.is-late .crm-cal-agenda-when {
+  color: #dc2626;
+}
+.crm-cal-agenda-group {
+  margin-top: 2px;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted, #64748b);
+}
+.crm-cal-agenda-group.is-late {
+  color: #dc2626;
+}
+.crm-cal-agenda-empty {
+  padding: 34px 8px;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--muted, #64748b);
+}
+.crm-cal-agenda-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+  padding-top: 9px;
+  border-top: 1px dashed var(--line, #e2e8f0);
+}
+.crm-cal-agenda-foot small {
+  font-size: 11px;
+  color: var(--muted, #64748b);
+}
+
+/* Leads: the toolbar, the Board / List switch, a card's foot */
+.crm-leads-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+}
+.crm-seg {
+  display: inline-flex;
+  border: 1px solid var(--line, #cbd5e1);
+  border-radius: 9px;
+  background: var(--surface, #ffffff);
+  overflow: hidden;
+}
+.crm-seg-btn {
+  height: 34px;
+  padding: 0 13px;
+  border: 0;
+  background: transparent;
+  color: var(--muted, #475569);
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.crm-seg-btn + .crm-seg-btn {
+  border-left: 1px solid var(--line, #cbd5e1);
+}
+.crm-seg-btn.is-active {
+  background: rgba(249, 115, 22, 0.12);
+  color: #c2410c;
+}
+/* A card's foot: who holds the lead, then what can be done with it. The
+   column is wide enough for the three buttons to share one row. */
+.crm-kanban-scroll {
+  grid-auto-columns: minmax(268px, 1fr);
+}
+.crm-lead-card-foot {
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 7px;
+}
+.crm-lead-owner {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.crm-move-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-left: auto;
+  padding-left: 6px;
+  padding-right: 6px;
+}
+.crm-leads-table .crm-mini-btns {
+  flex-wrap: nowrap;
+}
+.crm-kanban-empty {
+  padding: 24px 8px;
+  text-align: center;
+  font-size: 11.5px;
+  color: var(--muted, #64748b);
+}
+/* One stage chosen: that stage alone, its cards side by side. */
+.crm-kanban-scroll.is-one-stage {
+  grid-auto-flow: row;
+  grid-auto-columns: auto;
+  grid-template-columns: minmax(0, 1fr);
+}
+.crm-kanban-scroll.is-one-stage .crm-kanban-col {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(268px, 1fr));
+  align-content: start;
+  min-height: 0;
+}
+.crm-kanban-scroll.is-one-stage .crm-kanban-col-head,
+.crm-kanban-scroll.is-one-stage .crm-kanban-empty {
+  grid-column: 1 / -1;
+}
+
+/* Channels: what is known about the channel first, then what it is */
+.crm-channels-grid {
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+}
+.crm-channel-state {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.crm-channel-count {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--muted, #64748b);
+  white-space: nowrap;
+}
+.crm-channel-name {
+  display: block;
+  font-size: 14px;
+  line-height: 1.3;
+  color: var(--ink, #0f172a);
+}
+.crm-channel-tag {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 3px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted, #64748b);
+}
+.crm-channel-tag i {
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+.crm-channel-desc {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--muted, #64748b);
+}
+.crm-channel-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: auto;
+  padding-top: 6px;
+}
+.crm-conn-pill {
+  white-space: nowrap;
+}
+.crm-conn-pill.partial {
+  background: rgba(37, 99, 235, 0.1);
+  color: #1d4ed8;
+}
+.crm-conn-pill.manual {
+  background: rgba(100, 116, 139, 0.14);
+  color: #475569;
+}
+.crm-webhook-help {
+  margin-top: 10px;
+}
+.crm-webhook-help summary {
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 700;
+  color: #ea580c;
+}
+.crm-webhook-help pre {
+  margin: 8px 0 0;
+}
+.crm-utm-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+.crm-utm-row .crm-code-box {
+  flex: 1;
+  min-width: 240px;
+}
+
+/* Add Lead: the same mobile number is already on a lead */
+.crm-dup-text {
+  flex: 1 1 260px;
+  min-width: 0;
+  line-height: 1.45;
+}
+.crm-dup-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.crm-dup-alert .crm-mini-btn {
+  padding: 6px 11px;
+  font-size: 12px;
+}
+.crm-dup-alert.is-deciding {
+  border-color: #ea580c;
+  background: rgba(249, 115, 22, 0.14);
+  box-shadow: 0 0 0 3px rgba(249, 115, 22, 0.16);
+}
+
+/* Dark theme: the tinted pills keep their meaning with lighter text */
+:is(:root[data-theme="dark"], html[data-appearance="dark"]) .crm-stage-badge.is-new,
+:is(:root[data-theme="dark"], html[data-appearance="dark"]) .crm-conn-pill.partial,
+:is(:root[data-theme="dark"], html[data-appearance="dark"]) .crm-mini-btn.is-link { color: #93c5fd; }
+:is(:root[data-theme="dark"], html[data-appearance="dark"]) .crm-stage-badge.is-contacted { color: #67e8f9; }
+:is(:root[data-theme="dark"], html[data-appearance="dark"]) .crm-stage-badge.is-site-survey { color: #c4b5fd; }
+:is(:root[data-theme="dark"], html[data-appearance="dark"]) .crm-stage-badge.is-quoted,
+:is(:root[data-theme="dark"], html[data-appearance="dark"]) .crm-seg-btn.is-active,
+:is(:root[data-theme="dark"], html[data-appearance="dark"]) .crm-link-btn,
+:is(:root[data-theme="dark"], html[data-appearance="dark"]) .crm-lead-link { color: #fdba74; }
+:is(:root[data-theme="dark"], html[data-appearance="dark"]) .crm-stage-badge.is-negotiation { color: #fcd34d; }
+:is(:root[data-theme="dark"], html[data-appearance="dark"]) .crm-stage-badge.is-won,
+:is(:root[data-theme="dark"], html[data-appearance="dark"]) .crm-won-text { color: #6ee7b7; }
+:is(:root[data-theme="dark"], html[data-appearance="dark"]) .crm-stage-badge.is-lost,
+:is(:root[data-theme="dark"], html[data-appearance="dark"]) .crm-conn-pill.manual { color: #cbd5e1; }
+:is(:root[data-theme="dark"], html[data-appearance="dark"]) .crm-solid-kpi.is-static,
+:is(:root[data-theme="dark"], html[data-appearance="dark"]) .crm-solid-kpi.is-static:hover { box-shadow: none; }
+/* The page gets its dark-theme ink from .main; its dialogs sit outside .main
+   and never got one, so every label in them was dark text on a dark sheet. */
+:is(:root[data-theme="dark"], html[data-appearance="dark"]) :is(#crmLeadDialog, #crm360Dialog, #crmShareEnquiryDialog, #crmCampaignDialog, #crmAutoDialog, #crmChannelDialog) {
+  --ink: #f8fafc;
+}
+/* The older pills kept their light-theme ink on a dark card and could barely
+   be read. Same tints, lighter text - on this page and its lead dialog only. */
+:is(:root[data-theme="dark"], html[data-appearance="dark"]) :is(.crm-os-root, #crmLeadDialog, #crm360Dialog, #crmShareEnquiryDialog, #crmCampaignDialog, #crmAutoDialog, #crmChannelDialog) .crm-badge.src-pill,
+:is(:root[data-theme="dark"], html[data-appearance="dark"]) .crm-os-root .crm-sync-pill.is-local { color: #93c5fd; }
+:is(:root[data-theme="dark"], html[data-appearance="dark"]) :is(.crm-os-root, #crmLeadDialog, #crm360Dialog, #crmShareEnquiryDialog, #crmCampaignDialog, #crmAutoDialog, #crmChannelDialog) .crm-badge.kw-pill,
+:is(:root[data-theme="dark"], html[data-appearance="dark"]) :is(.crm-os-root, #crmLeadDialog, #crm360Dialog, #crmShareEnquiryDialog, #crmCampaignDialog, #crmAutoDialog, #crmChannelDialog) .crm-mini-btn.is-wa,
+:is(:root[data-theme="dark"], html[data-appearance="dark"]) .crm-os-root .crm-sync-pill,
+:is(:root[data-theme="dark"], html[data-appearance="dark"]) a.crm-btn-wa { color: #6ee7b7; }
+:is(:root[data-theme="dark"], html[data-appearance="dark"]) :is(.crm-os-root, #crmLeadDialog, #crm360Dialog, #crmShareEnquiryDialog, #crmCampaignDialog, #crmAutoDialog, #crmChannelDialog) .crm-badge.prio-Hot { color: #fca5a5; }
+:is(:root[data-theme="dark"], html[data-appearance="dark"]) :is(.crm-os-root, #crmLeadDialog, #crm360Dialog, #crmShareEnquiryDialog, #crmCampaignDialog, #crmAutoDialog, #crmChannelDialog) .crm-badge.prio-Warm { color: #fcd34d; }
+:is(:root[data-theme="dark"], html[data-appearance="dark"]) :is(.crm-os-root, #crmLeadDialog, #crm360Dialog, #crmShareEnquiryDialog, #crmCampaignDialog, #crmAutoDialog, #crmChannelDialog) .crm-badge.prio-Cold { color: #cbd5e1; }
+:is(:root[data-theme="dark"], html[data-appearance="dark"]) :is(.crm-os-root, #crmLeadDialog, #crm360Dialog, #crmShareEnquiryDialog, #crmCampaignDialog, #crmAutoDialog, #crmChannelDialog) .crm-mini-btn.is-quote { color: #fdba74; }
+:is(:root[data-theme="dark"], html[data-appearance="dark"]) .crm-os-root .crm-nav-tab.is-active .crm-nav-badge { background: rgba(15, 23, 42, 0.3); }
+
+/* On a phone: two cards a row, one row of main actions, and controls that a
+   thumb can hit. */
+@media (max-width: 720px) {
+  .crm-wide-only {
+    display: none;
+  }
+  .crm-narrow-only {
+    display: block;
+  }
+  .crm-os-root .crm-hero-actions {
+    width: 100%;
+  }
+  .crm-os-root .crm-hero-actions > * {
+    flex: 1 1 0;
+    justify-content: center;
+    min-height: 40px;
+    white-space: nowrap;
+  }
+  .crm-solid-kpis,
+  .crm-micro-grid {
+    gap: 10px;
+  }
+  .crm-solid-kpi {
+    min-height: 0;
+    padding: 13px 14px;
+  }
+  .crm-solid-kpi-val {
+    font-size: 24px;
+    margin-top: 2px;
+  }
+  .crm-solid-kpi-icon {
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+  }
+  .crm-micro-card {
+    padding: 10px 11px;
+    gap: 9px;
+  }
+  .crm-micro-meta {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0;
+  }
+  .crm-micro-meta span {
+    font-size: 11px;
+  }
+  .crm-os-root .crm-panel-card {
+    padding: 15px 14px;
+  }
+  .crm-os-root .crm-card-head .crm-btn-soft,
+  .crm-os-root .crm-card-head .crm-btn-orange,
+  .crm-notice .crm-btn-soft {
+    min-height: 38px;
+  }
+  .crm-os-root .crm-nav-tab {
+    min-height: 40px;
+  }
+  .crm-bars-wrap {
+    gap: 2px;
+  }
+  .crm-bar {
+    width: 5px;
+  }
+  .crm-cal-card .crm-card-head {
+    flex-wrap: wrap;
+  }
+  .crm-cal-nav {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .crm-cal-nav-btn {
+    width: 36px;
+    height: 36px;
+  }
+  .crm-cal-today-btn {
+    min-height: 36px;
+    padding: 4px 14px;
+  }
+  .crm-cal-day,
+  .crm-cal-empty-slot {
+    height: 42px;
+  }
+  .crm-cal-agenda-box {
+    min-height: 0;
+  }
+  /* A list that scrolls inside a page that scrolls catches the thumb and cuts
+     its last item in half. On a phone the day's list is as long as the day. */
+  .crm-cal-agenda-list {
+    max-height: none;
+    overflow: visible;
+    padding-right: 0;
+  }
+  .crm-os-root .crm-mini-btn,
+  #crm360Dialog .crm-mini-btn,
+  #crmLeadDialog .crm-mini-btn {
+    min-height: 34px;
+    padding: 6px 9px;
+    font-size: 12px;
+  }
+  .crm-move-btn {
+    min-width: 34px;
+  }
+  .crm-link-btn {
+    min-height: 34px;
+  }
+  .crm-os-root .crm-stage-pill,
+  #crm360Dialog .crm-stage-pill {
+    padding: 8px 13px;
+  }
+  /* The close cross of this page's sheets: a 30 px circle is a small thing to
+     hit with a thumb. Same place, same reach to the left, a little larger. */
+  :is(#crmLeadDialog, #crm360Dialog, #crmShareEnquiryDialog, #crmCampaignDialog, #crmAutoDialog, #crmChannelDialog) .dlg-close {
+    top: 14px;
+    right: 14px;
+    width: 38px;
+    height: 38px;
+  }
+  /* One column, and 16 px in the boxes: an iPhone zooms the whole page into
+     any box whose text is smaller than that. */
+  .crm-survey-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .crm-survey-grid .input {
+    padding: 9px 10px;
+    font-size: 16px;
+  }
+  .crm-source-row {
+    padding: 10px 11px;
+  }
+  .crm-filter-group {
+    width: 100%;
+  }
+  .crm-search-input {
+    flex: 1 1 100%;
+    min-width: 0;
+    height: 40px;
+  }
+  .crm-os-root .crm-filter-select {
+    flex: 1 1 calc(50% - 4px);
+    min-width: 0;
+    height: 40px;
+  }
+  .crm-filter-actions > * {
+    flex: 1 1 auto;
+    justify-content: center;
+    min-height: 40px;
+  }
+  .crm-seg-btn {
+    flex: 1 1 0;
+    height: 38px;
+  }
+  .crm-kanban-scroll {
+    grid-auto-columns: min(84vw, 330px);
+  }
+  .crm-kanban-scroll.is-one-stage {
+    grid-auto-columns: auto;
+  }
+  .crm-channel-actions .crm-mini-btn,
+  .crm-dup-actions .crm-mini-btn {
+    flex: 1 1 auto;
+    justify-content: center;
+    text-align: center;
+  }
+  .crm-webhook-help summary {
+    padding: 9px 0;
+  }
+  .crm-os-root .crm-table input[type="checkbox"] {
+    width: 24px;
+    height: 24px;
+    margin: 0;
+    accent-color: #ea580c;
+  }
+
+  /* Tables. Nothing scrolls sideways on a phone: a table of numbers is drawn
+     tighter, and a table with buttons shows each row as a small card. */
+  .crm-os-root .crm-table th,
+  .crm-os-root .crm-table td {
+    padding: 10px 6px;
+  }
+  .crm-os-root .crm-table th:first-child,
+  .crm-os-root .crm-table td:first-child {
+    padding-left: 2px;
+  }
+  .crm-os-root .crm-table th:last-child,
+  .crm-os-root .crm-table td:last-child {
+    padding-right: 2px;
+  }
+  /* On a phone the name is the way into the customer, so it is a full tap target. */
+  .crm-os-root .crm-lead-link {
+    display: inline-flex;
+    align-items: center;
+    min-height: 32px;
+  }
+  .crm-leads-table th {
+    white-space: nowrap;
+  }
+  .crm-os-root .crm-table.crm-stack,
+  .crm-os-root .crm-table.crm-stack tbody {
+    display: block;
+  }
+  .crm-os-root .crm-table.crm-stack thead {
+    display: none;
+  }
+  .crm-os-root .crm-table.crm-stack tr {
+    display: block;
+    padding: 12px 0;
+    border-bottom: 1px solid var(--line, #e2e8f0);
+  }
+  .crm-os-root .crm-table.crm-stack tr:first-child {
+    padding-top: 2px;
+  }
+  .crm-os-root .crm-table.crm-stack tr:last-child {
+    padding-bottom: 2px;
+    border-bottom: 0;
+  }
+  .crm-os-root .crm-table.crm-stack td {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 3px 0;
+    border: 0;
+    text-align: right;
+  }
+  .crm-os-root .crm-table.crm-stack td[data-label]::before {
+    content: attr(data-label);
+    flex: 0 0 auto;
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    text-align: left;
+    color: var(--muted, #64748b);
+  }
+  .crm-os-root .crm-table.crm-stack td:first-child {
+    display: block;
+    padding-bottom: 6px;
+    font-size: 13.5px;
+    text-align: left;
+  }
+  .crm-os-root .crm-table.crm-stack td.crm-cell-actions {
+    display: block;
+    padding-top: 9px;
+    text-align: left;
+  }
+  .crm-os-root .crm-table.crm-stack td.crm-cell-actions:empty {
+    display: none;
+  }
+  .crm-os-root .crm-table.crm-stack .crm-cell-actions .crm-mini-btns {
+    justify-content: flex-start;
+  }
+  .crm-os-root .crm-table.crm-stack .crm-cell-actions .crm-mini-btn {
+    flex: 1 1 auto;
+    justify-content: center;
+    text-align: center;
+  }
 }
 
 /* Unified Pearl-White / Dark-Surface Topbar for Finance & Billing */

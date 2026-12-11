@@ -5479,7 +5479,7 @@ async function handleApi(req, res, url) {
               if (!fromPhone) continue;
               const digits10 = fromPhone.replace(/\D+/g, '').slice(-10);
               const existingLead = digits10.length === 10
-                ? db.crm_leads.find((l) => String(l.phone || '').endsWith(digits10) || String(l.whatsapp || '').endsWith(digits10))
+                ? db.crm_leads.find((l) => normalizeIndianMobile10(l.phone) === digits10 || normalizeIndianMobile10(l.whatsapp) === digits10)
                 : null;
               if (existingLead) {
                 const stamp = nowISO();
@@ -8949,7 +8949,9 @@ async function handleApi(req, res, url) {
     /* ---- Sales CRM, Multi-Channel Leads, Digital Marketing Campaigns & Automations ---- */
     if (parts[0] === 'crm') {
       ensureCrmStore(db);
-      const visibleLead = (r) => r && (inScope(scope, r.owner_id) || String(r.assigned_to || '') === String(user.id || ''));
+      /* The Worker's rule: a lead I created or one assigned to me. (inScope takes
+         the row; it was handed the owner id and so never matched.) */
+      const visibleLead = (r) => r && (inScope(scope, r) || String(r.assigned_to || '') === String(user.id || ''));
 
       if (parts[1] === 'bootstrap' && parts.length === 2 && method === 'GET') {
         const leads = db.crm_leads
@@ -9166,6 +9168,34 @@ async function handleApi(req, res, url) {
         const name = String(body.name || '').trim().slice(0, 140);
         const company = String(body.company || '').trim().slice(0, 140);
         if (!name && !company) return sendJson(res, 400, { error: 'Lead contact name or customer name is required.' });
+        /* The same mobile number twice is nearly always the same customer twice.
+           Every lead is checked, not only the ones this user can see; of a lead
+           the caller may not open, the answer gives the code, the stage and who
+           holds it. Same rule and same answer as the Cloudflare Worker. */
+        const numberKeys = Array.from(new Set([body.phone, body.whatsapp].map(normalizeIndianMobile10).filter(Boolean)));
+        const sameNumber = numberKeys.length
+          ? db.crm_leads
+            .filter((r) => r && (numberKeys.includes(normalizeIndianMobile10(r.phone)) || numberKeys.includes(normalizeIndianMobile10(r.whatsapp))))
+            .sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')))
+          : [];
+        const sameNumberLead = sameNumber.find((r) => r.stage !== 'Won' && r.stage !== 'Lost') || sameNumber[0] || null;
+        if (sameNumberLead && body.allowDuplicate !== true) {
+          const mayOpen = visibleLead(sameNumberLead);
+          return sendJson(res, 409, {
+            error: 'This mobile number is already on lead ' + (sameNumberLead.lead_code || '') +
+              (mayOpen
+                ? '. Open that lead, or save this one as a separate lead.'
+                : (sameNumberLead.assigned_name ? ', with ' + sameNumberLead.assigned_name : '') + '. Speak to them, or save this one as a separate lead.'),
+            code: 'duplicate_lead',
+            duplicate: {
+              id: mayOpen ? sameNumberLead.id : '',
+              leadCode: sameNumberLead.lead_code || '',
+              name: mayOpen ? (sameNumberLead.name || '') : '',
+              stage: sameNumberLead.stage || 'New',
+              assignedName: sameNumberLead.assigned_name || ''
+            }
+          });
+        }
         const stamp = nowISO();
         const kw = Math.max(0, Number(body.capacityKw) || 0);
         const bill = Math.max(0, Number(body.monthlyBill) || 0);
@@ -9219,6 +9249,15 @@ async function handleApi(req, res, url) {
           created_at: stamp,
           updated_at: stamp
         };
+        if (sameNumberLead) {
+          row.timeline.unshift({
+            id: uid('tl'),
+            type: 'note',
+            text: 'Saved as a separate lead: ' + (sameNumberLead.lead_code || 'another lead') + ' has the same mobile number',
+            byName: user.name || user.email || 'Team',
+            createdAt: stamp
+          });
+        }
         row = applyLocalCrmAutomations(db, row, 'lead.created');
         db.crm_leads.unshift(row);
         logActivity(db, req, user, 'crm.lead_created', 'crm_lead', row.id, row.name, row.lead_code + ' · ' + row.source);

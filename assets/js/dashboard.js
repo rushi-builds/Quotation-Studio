@@ -9492,6 +9492,7 @@
     users: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>',
     briefcase: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></svg>',
     check: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>',
+    cross: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></svg>',
     bolt: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>',
     inbox: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg>',
     compass: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>',
@@ -9530,7 +9531,6 @@
     dragLeadId: '',
     studioTasks: [],
     studioActivity: [],
-    portalReport: null,
     calMonth: '',
     calDay: '',
     targets: { monthlyRevenueTarget: 2500000, monthlyKwTarget: 45, monthlyDealsTarget: 8, memberTargets: {} }
@@ -9587,12 +9587,243 @@
     return 0;
   }
 
+  function crmParseKw(v) {
+    const n = parseFloat(String(v == null ? '' : v).replace(/[^0-9.]/g, ''));
+    return Number.isFinite(n) ? n : 0;
+  }
+
+  /* The price the quotation itself carries - the figure the Quotations page
+     lists. 0 when it has none yet, or when this user may not see prices. */
+  function crmQuotePrice(p) {
+    if (!p) return 0;
+    const snap = p.quoteSnap && typeof p.quoteSnap === 'object' ? p.quoteSnap : null;
+    return Number(snap && snap.grossPrice) || Number(p.totalPrice || p.quotedValue || p.amount || 0) || 0;
+  }
+
   function crmProposalQuoteValue(p) {
     if (!p) return 0;
-    const direct = Number(p.totalPrice || p.quotedValue || p.amount || 0);
+    /* Its own price; failing that, the per-kWp estimate a lead without a
+       typed value gets. */
+    const direct = crmQuotePrice(p);
     if (direct > 0) return direct;
-    const cap = parseFloat(String(p.capacity || '0').replace(/[^0-9.]/g, '')) || 0;
+    const cap = crmParseKw(p.capacity || (p.form && p.form.capacity));
     return cap > 0 ? Math.round(cap * 58000) : 0;
+  }
+
+  /* One figure per customer, the same on every card and in every total: the
+     price of the linked quotation once there is one (the offer on the table,
+     and what the server copies onto the lead each time that quotation is
+     saved), else the value typed on the lead, else the estimate from its size. */
+  function crmLeadValue(l) {
+    if (!l) return 0;
+    const quote = l.linkedProposalId ? (Array.isArray(allProposals) ? allProposals : []).find((p) => p && p.id === l.linkedProposalId) : null;
+    return crmQuotePrice(quote) || Number(l.estimatedValue) || crmEstimateValue(l.capacityKw, l.monthlyBill);
+  }
+
+  function crmQuoteStatus(p) {
+    return String((p && p.status) || 'draft').toLowerCase();
+  }
+
+  function crmPlural(n, one, many) {
+    return n + ' ' + (n === 1 ? one : (many || one + 's'));
+  }
+
+  function crmKwText(n) {
+    return (Math.round((Number(n) || 0) * 10) / 10).toFixed(1).replace(/\.0$/, '');
+  }
+
+  /* A stage is not a priority: "Won" in the red of a Hot lead read as a warning.
+     Every place that shows a stage uses this, so one stage has one colour. */
+  function crmStageBadge(stage) {
+    const st = CRM_STAGE_LIST.includes(stage) ? stage : 'New';
+    return '<span class="crm-badge crm-stage-badge is-' + st.toLowerCase().replace(/\s+/g, '-') + '">' + escapeHtml(st) + '</span>';
+  }
+
+  /* The company line under a name, unless it only repeats the name. */
+  function crmDistinctCompany(l) {
+    const name = String((l && l.name) || '').trim();
+    const company = String((l && l.company) || '').trim();
+    return company && company.toLowerCase() !== name.toLowerCase() ? company : '';
+  }
+
+  /* The one name the action has everywhere it appears: a lead either has no
+     quotation yet, or it has one to open. */
+  function crmQuoteActionLabel(l) {
+    return l && l.linkedProposalId ? 'Open quotation' : 'Create quotation';
+  }
+  /* Where the lead is, said once: a full address usually ends in the city, and
+     "Kothrud, Pune, Kothrud, Pune" on a quotation or an invoice is a typo the
+     customer sees. */
+  function crmLeadPlace(l) {
+    const address = String((l && l.address) || '').trim();
+    const city = String((l && l.city) || '').trim();
+    if (address && city && address.toLowerCase().includes(city.toLowerCase())) return address;
+    return [address, city].filter(Boolean).join(', ');
+  }
+
+  /* An <input type="datetime-local"> speaks the browser's wall-clock time and the
+     lead keeps UTC. Filling the box with the first 16 characters of the UTC text
+     moved a follow-up five and a half hours earlier on every save in India. */
+  function crmLocalDateTimeValue(iso) {
+    const ms = Date.parse(iso);
+    if (!Number.isFinite(ms)) return '';
+    const d = new Date(ms);
+    const pad = (n) => String(n).padStart(2, '0');
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + 'T' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+  }
+
+  /* A date and time for reading: "13 Dec 2026, 11:00 am". The reader's own
+     clock, like the follow-up box of the lead form, and no seconds. */
+  function crmWhen(iso) {
+    const ms = Date.parse(iso);
+    if (!Number.isFinite(ms)) return '';
+    try {
+      return new Date(ms).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true });
+    } catch (_) {
+      return new Date(ms).toLocaleString();
+    }
+  }
+
+  /* ---- One customer, one deal ------------------------------------------------
+     A lead and the quotation made from it are the same sale. "Create quotation"
+     writes the quotation's id on the lead (linkedProposalId), and every figure on
+     this page - the cards, the pipeline strip, the monthly chart, the month's
+     targets and the team table - is read from this one list, in which that pair
+     appears once. A quotation no lead points to was started in the Studio without
+     a lead; it is a deal of its own.
+
+     "Open" means one thing here, on Home and in the sidebar badge: not Won and
+     not Lost. A quotation without a lead uses the Quotations page's own words:
+     Accepted is won; Rejected, Expired and Archived are closed; the rest is open. */
+  const CRM_QUOTE_CLOSED_STATUSES = new Set(['rejected', 'expired', 'archived']);
+
+  /* When a lead was won. The record has no "won on" field, so the day is read
+     from what it does keep: the timeline line written when the stage moved to
+     Won, else the day its quotation was accepted, else the day it was created
+     (a lead entered as already won), else its last change. */
+  function crmLeadWonAt(lead, proposal) {
+    if (!lead || lead.stage !== 'Won') return '';
+    const timeline = Array.isArray(lead.timeline) ? lead.timeline : [];
+    const moved = timeline.find((t) => t && t.createdAt && (t.type === 'stage' || t.type === 'proposal_sync') && /\bto Won\s*$/.test(String(t.text || '')));
+    if (moved) return moved.createdAt;
+    if (proposal && proposal.acceptedAt) return proposal.acceptedAt;
+    return lead.createdAt || lead.updatedAt || '';
+  }
+
+  function crmDealBook() {
+    const leads = Array.isArray(crmState.leads) ? crmState.leads : [];
+    const quotes = (Array.isArray(allProposals) ? allProposals : []).filter((p) => p && p.id && !p.deletedAt);
+    const quoteById = new Map(quotes.map((p) => [p.id, p]));
+    const withLead = new Set();
+    const deals = [];
+    leads.forEach((l) => {
+      if (!l) return;
+      const quote = l.linkedProposalId ? (quoteById.get(l.linkedProposalId) || null) : null;
+      if (quote) withLead.add(quote.id);
+      const won = l.stage === 'Won';
+      const lost = l.stage === 'Lost';
+      deals.push({
+        lead: l,
+        proposal: quote,
+        stage: CRM_STAGE_LIST.includes(l.stage) ? l.stage : 'New',
+        open: !won && !lost,
+        won,
+        lost,
+        value: crmLeadValue(l),
+        kw: (quote && crmParseKw(quote.capacity)) || Number(l.capacityKw) || 0,
+        createdAt: l.createdAt || l.updatedAt || '',
+        wonAt: won ? crmLeadWonAt(l, quote) : ''
+      });
+    });
+    quotes.forEach((p) => {
+      if (withLead.has(p.id)) return;
+      const status = crmQuoteStatus(p);
+      const won = status === 'accepted';
+      const lost = CRM_QUOTE_CLOSED_STATUSES.has(status);
+      deals.push({
+        lead: null,
+        proposal: p,
+        stage: won ? 'Won' : (lost ? 'Lost' : (status === 'negotiation' ? 'Negotiation' : 'Quoted')),
+        open: !won && !lost,
+        won,
+        lost,
+        value: crmProposalQuoteValue(p),
+        kw: crmParseKw(p.capacity),
+        createdAt: p.createdAt || p.updatedAt || '',
+        wonAt: won ? (p.acceptedAt || p.updatedAt || p.createdAt || '') : ''
+      });
+    });
+    return deals;
+  }
+
+  /* A quotation started in the Studio for a customer who is already a lead is not
+     linked to that lead, so the two count as two deals. Nothing is merged on a
+     guess: where such a quotation carries the same customer name as one lead that
+     has no quotation yet, the page offers to link the two, and they count once
+     from then on. */
+  function crmNameKey(text) {
+    return String(text || '')
+      .toLowerCase()
+      .replace(/\b(mr|mrs|ms|miss|shri|shree|smt|dr|messrs|m\/s)\b\.?/g, ' ')
+      .replace(/[^a-z0-9\u0900-\u097f]+/g, ' ')
+      .trim();
+  }
+
+  function crmLinkSuggestions(deals) {
+    const out = new Map();
+    const byName = new Map();
+    (deals || []).forEach((d) => {
+      if (d.lead || !d.proposal) return;
+      const key = crmNameKey(d.proposal.customer || (d.proposal.quoteSnap && d.proposal.quoteSnap.customer));
+      if (key.length < 3) return;
+      if (!byName.has(key)) byName.set(key, []);
+      byName.get(key).push(d.proposal);
+    });
+    if (!byName.size) return out;
+    const taken = new Set();
+    (deals || []).forEach((d) => {
+      const l = d.lead;
+      if (!l || l.linkedProposalId) return;
+      const company = crmDistinctCompany(l);
+      const keys = [crmNameKey(l.name), crmNameKey(company), company ? crmNameKey(company + ' ' + l.name) : ''];
+      for (const key of keys) {
+        if (key.length < 3) continue;
+        const pick = (byName.get(key) || [])
+          .filter((p) => !taken.has(p.id))
+          .sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')))[0];
+        if (pick) {
+          out.set(l.id, pick);
+          taken.add(pick.id);
+          break;
+        }
+      }
+    });
+    return out;
+  }
+
+  /* The same mobile number twice is nearly always the same customer twice. The
+     two numbers of the form are compared on their last ten digits with every
+     lead this user can see; the server repeats the check over all leads. */
+  function crmMobileKey(raw) {
+    const digits = String(raw || '').replace(/\D+/g, '');
+    return digits.length >= 10 ? digits.slice(-10) : '';
+  }
+
+  function crmFindLeadByNumbers(numbers, exceptId) {
+    const keys = Array.from(new Set((numbers || []).map(crmMobileKey).filter(Boolean)));
+    if (!keys.length) return null;
+    const hits = (crmState.leads || []).filter((l) => {
+      if (!l || l.id === exceptId) return false;
+      const own = [crmMobileKey(l.phone), crmMobileKey(l.whatsapp)];
+      return keys.some((k) => own.includes(k));
+    });
+    if (!hits.length) return null;
+    /* An open lead is the one to continue; among equals, the latest touched. */
+    hits.sort((a, b) => {
+      const closed = (l) => (l.stage === 'Won' || l.stage === 'Lost' ? 1 : 0);
+      return (closed(a) - closed(b)) || String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''));
+    });
+    return hits[0];
   }
 
   function crmWhatsAppHref(lead) {
@@ -9633,11 +9864,10 @@
     crmState.loading = true;
     const needAux = !crmState._auxAt || (Date.now() - crmState._auxAt > 20000);
     try {
-      const [crmRes, tasksRes, actRes, repRes] = await Promise.allSettled([
+      const [crmRes, tasksRes, actRes] = await Promise.allSettled([
         api.crmBootstrap(),
         (needAux && api.listTasks) ? api.listTasks() : Promise.resolve(null),
-        (needAux && api.listActivity) ? api.listActivity() : Promise.resolve(null),
-        (needAux && api.reportSummary) ? api.reportSummary() : Promise.resolve(null)
+        (needAux && api.listActivity) ? api.listActivity() : Promise.resolve(null)
       ]);
       if (needAux) crmState._auxAt = Date.now();
       if (tasksRes.status === 'fulfilled' && tasksRes.value) {
@@ -9647,9 +9877,6 @@
         crmState.studioActivity = Array.isArray(actRes.value.activity)
           ? actRes.value.activity
           : (Array.isArray(actRes.value.events) ? actRes.value.events : []);
-      }
-      if (repRes.status === 'fulfilled' && repRes.value) {
-        crmState.portalReport = repRes.value;
       }
       if (crmRes.status === 'rejected') throw crmRes.reason;
       const data = crmRes.value;
@@ -9718,53 +9945,69 @@
   }
 
   function computeCrmMetrics() {
-    const leads = crmState.leads;
-    const props = Array.isArray(allProposals) ? allProposals : [];
-    const now = Date.now();
-    const weekAgo = now - 7 * 86400000;
+    const leads = Array.isArray(crmState.leads) ? crmState.leads : [];
+    const quotes = (Array.isArray(allProposals) ? allProposals : []).filter((p) => p && p.id && !p.deletedAt);
+    const deals = crmDealBook();
+    const weekAgo = Date.now() - 7 * 86400000;
     const endOfToday = new Date();
     endOfToday.setHours(23, 59, 59, 999);
+    const total = (list, pick) => list.reduce((s, item) => s + (Number(pick(item)) || 0), 0);
 
-    const totalLeads = leads.length;
-    const totalKw = leads.reduce((s, l) => s + (Number(l.capacityKw) || 0), 0);
-    const activeStages = new Set(['Contacted', 'Site Survey', 'Quoted', 'Negotiation']);
-    const activeDeals = leads.filter((l) => activeStages.has(l.stage));
-    const wonLeads = leads.filter((l) => l.stage === 'Won');
-    const acceptedProps = props.filter((p) => String(p.status || '').toLowerCase() === 'accepted');
-    const activeProps = props.filter((p) => !['accepted', 'rejected'].includes(String(p.status || '').toLowerCase()));
+    const open = deals.filter((d) => d.open);
+    const won = deals.filter((d) => d.won);
+    const lost = deals.filter((d) => d.lost);
 
-    const pipelineValue = activeDeals.reduce((s, l) => s + (Number(l.estimatedValue) || crmEstimateValue(l.capacityKw, l.monthlyBill)), 0)
-      + activeProps.reduce((s, p) => s + crmProposalQuoteValue(p), 0);
-    const wonValue = wonLeads.reduce((s, l) => s + (Number(l.estimatedValue) || crmEstimateValue(l.capacityKw, l.monthlyBill)), 0)
-      + acceptedProps.reduce((s, p) => s + crmProposalQuoteValue(p), 0);
+    /* The month's targets are compared with what was won in this calendar month
+       (India time) - not with everything ever won. */
+    const monthKey = crmIstDay(new Date().toISOString()).slice(0, 7);
+    const wonThisMonth = won.filter((d) => crmIstDay(d.wonAt).slice(0, 7) === monthKey);
 
-    const convertedCount = wonLeads.length + acceptedProps.length;
-    const inProgressCount = activeDeals.length + activeProps.length;
-    const newThisWeek = leads.filter((l) => l.createdAt && Date.parse(l.createdAt) >= weekAgo).length;
-    const surveysCount = leads.filter((l) => l.stage === 'Site Survey').length;
+    const reasons = new Map();
+    lost.forEach((d) => {
+      const reason = d.lead ? String(d.lead.lostReason || '').trim() : '';
+      if (reason) reasons.set(reason, (reasons.get(reason) || 0) + 1);
+    });
+    const topLost = Array.from(reasons.entries()).sort((a, b) => b[1] - a[1])[0];
+
     const followupsDue = leads.filter((l) => {
       if (l.stage === 'Won' || l.stage === 'Lost' || !l.nextFollowupAt) return false;
       const t = Date.parse(l.nextFollowupAt);
       return Number.isFinite(t) && t <= endOfToday.getTime();
     });
 
-    const convRate = (totalLeads + props.length) > 0
-      ? Math.round((convertedCount / Math.max(1, totalLeads || props.length)) * 100)
-      : 0;
-
     return {
-      totalLeads,
-      totalKw,
-      activeDealsCount: activeDeals.length + activeProps.length,
-      pipelineValue,
-      convertedCount,
-      wonValue,
-      convRate: Math.min(100, convRate),
-      inProgressCount,
-      newThisWeek,
-      surveysCount,
-      activePropsCount: activeProps.length,
-      followupsDue
+      deals,
+      totalLeads: leads.length,
+      totalKw: total(leads, (l) => l.capacityKw),
+      openCount: open.length,
+      openLeadCount: open.filter((d) => d.lead).length,
+      openQuoteOnlyCount: open.filter((d) => !d.lead).length,
+      pipelineValue: total(open, (d) => d.value),
+      wonCount: won.length,
+      wonQuoteOnlyCount: won.filter((d) => !d.lead).length,
+      wonValue: total(won, (d) => d.value),
+      lostCount: lost.length,
+      lostValue: total(lost, (d) => d.value),
+      topLostReason: topLost ? topLost[0] : '',
+      /* Won out of every deal on the book, open ones included. */
+      convRate: deals.length ? Math.round((won.length / deals.length) * 100) : 0,
+      newThisWeek: leads.filter((l) => l.createdAt && Date.parse(l.createdAt) >= weekAgo).length,
+      surveysCount: leads.filter((l) => l.stage === 'Site Survey').length,
+      /* Counts quotations, as the Quotations page does: not accepted, not closed. */
+      activeQuotesCount: quotes.filter((p) => {
+        const status = crmQuoteStatus(p);
+        return status !== 'accepted' && !CRM_QUOTE_CLOSED_STATUSES.has(status);
+      }).length,
+      followupsDue,
+      unscheduledCount: leads.filter((l) => l.stage !== 'Won' && l.stage !== 'Lost' && !l.nextFollowupAt).length,
+      month: {
+        key: monthKey,
+        label: new Date(monthKey + '-01T12:00:00+05:30').toLocaleDateString('en-IN', { month: 'long', year: 'numeric' }),
+        wonCount: wonThisMonth.length,
+        wonValue: total(wonThisMonth, (d) => d.value),
+        wonKw: total(wonThisMonth, (d) => d.kw)
+      },
+      linkHints: crmLinkSuggestions(deals)
     };
   }
 
@@ -9794,34 +10037,41 @@
 
   function crmBuildCalendarEvents() {
     const items = [];
+    const quoteById = new Map((Array.isArray(allProposals) ? allProposals : []).filter((p) => p && p.id).map((p) => [p.id, p]));
     (crmState.leads || []).forEach((l) => {
-      const fDay = crmIstDay(l.nextFollowupAt);
+      const closed = l.stage === 'Won' || l.stage === 'Lost';
+      /* A follow-up is work still to do, so it is listed only while the lead is
+         open - the same rule as the "Follow-ups Due" count and the Home queue. */
+      const fDay = closed ? '' : crmIstDay(l.nextFollowupAt);
       if (fDay) {
         items.push({
           id: 'lead_fu_' + l.id,
           date: fDay,
+          at: Date.parse(l.nextFollowupAt) || 0,
           time: crmIstTime(l.nextFollowupAt) || 'Follow-up',
           title: l.name + (l.capacityKw ? ' · ' + l.capacityKw + ' kWp' : ''),
-          sub: (l.stage || 'Lead') + ' · ' + (l.source || 'CRM') + (l.city ? ' · ' + l.city : ''),
-          kind: l.stage === 'Site Survey' ? 'Site Survey' : 'CRM Follow-up',
+          sub: [l.stage === 'Site Survey' ? '' : (l.stage || 'Lead'), l.source || 'CRM', l.city].filter(Boolean).join(' · '),
+          kind: l.stage === 'Site Survey' ? 'Site Survey' : 'Follow-up',
           color: '#f97316',
           leadId: l.id,
+          followup: true,
           waHref: crmWhatsAppHref(l)
         });
       }
       if (l.stage === 'Won') {
-        const wDay = crmIstDay(l.updatedAt || l.createdAt);
+        const wonAt = crmLeadWonAt(l, l.linkedProposalId ? quoteById.get(l.linkedProposalId) : null);
+        const wDay = crmIstDay(wonAt);
         if (wDay) {
           items.push({
             id: 'lead_won_' + l.id,
             date: wDay,
-            time: 'Won Order',
-            title: 'Won: ' + l.name,
-            sub: (l.capacityKw ? l.capacityKw + ' kWp · ' : '') + formatInrCompact(l.estimatedValue || crmEstimateValue(l.capacityKw, l.monthlyBill)),
-            kind: 'Order Won',
+            at: Date.parse(wonAt) || 0,
+            time: 'Order won',
+            title: l.name,
+            sub: (l.capacityKw ? l.capacityKw + ' kWp · ' : '') + formatInrCompact(crmLeadValue(l)),
+            kind: 'Order won',
             color: '#10b981',
-            leadId: l.id,
-            waHref: crmWhatsAppHref(l)
+            leadId: l.id
           });
         }
       }
@@ -9833,10 +10083,11 @@
       items.push({
         id: 'task_' + t.id,
         date: d,
-        time: crmIstTime(t.dueAt) || (t.status === 'done' ? 'Completed' : 'Task Due'),
-        title: t.title || 'Studio Task',
+        at: Date.parse(t.dueAt || t.dueDate) || 0,
+        time: crmIstTime(t.dueAt) || (t.status === 'done' ? 'Completed' : 'Task due'),
+        title: t.title || 'Studio task',
         sub: (t.customer || t.proposalTitle || 'Workspace task') + (t.status === 'done' ? ' · Done' : ''),
-        kind: 'Studio Task',
+        kind: 'Quotation task',
         color: '#2563eb'
       });
     });
@@ -9847,8 +10098,9 @@
       items.push({
         id: 'camp_' + c.id,
         date: d,
-        time: 'Campaign',
-        title: c.name || 'Marketing Campaign',
+        at: Date.parse(c.startDate || c.createdAt) || 0,
+        time: 'Campaign start',
+        title: c.name || 'Marketing campaign',
         sub: (c.channel || 'Digital') + ' · ' + (c.status || 'Active'),
         kind: 'Campaign',
         color: '#8b5cf6'
@@ -9869,18 +10121,22 @@
       items.push({
         id: 'act_' + (ev.id || Math.random()),
         date: d,
-        time: crmIstTime(ev.createdAt) || 'Portal',
+        at: Date.parse(ev.createdAt) || 0,
+        time: crmIstTime(ev.createdAt) || 'Customer link',
         title: actLabels[ev.type] || ev.title || 'Quotation event',
         sub: ev.proposalTitle || ev.customer || 'Studio activity',
-        kind: 'Quotation',
+        kind: 'Customer link',
         color: '#0d9488'
       });
     });
 
-    return items.sort((a, b) => (a.date + (a.time || '')).localeCompare(b.date + (b.time || '')));
+    return items.sort((a, b) => a.date.localeCompare(b.date) || (a.at - b.at));
   }
 
-  function renderCrmCalendarAndPortalRow() {
+  /* Follow-ups appear once on this tab: this calendar and the list beside it.
+     With today selected the list opens with what is already overdue, so it is
+     also the "call these first" list the separate table used to be. */
+  function renderCrmCalendarCard(m) {
     const todayStr = crmIstDay(new Date().toISOString());
     if (!crmState.calMonth) crmState.calMonth = todayStr.slice(0, 7);
     if (!crmState.calDay) crmState.calDay = todayStr;
@@ -9912,94 +10168,78 @@
         '</button>';
     }
 
-    const selectedEvents = byDate.get(crmState.calDay) || [];
+    const isToday = crmState.calDay === todayStr;
+    const dayEvents = byDate.get(crmState.calDay) || [];
+    const overdue = isToday ? allEvents.filter((ev) => ev.followup && ev.date < todayStr) : [];
     const selLabel = new Date(crmState.calDay + 'T12:00:00+05:30').toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+    const shortDay = (dateStr) => new Date(dateStr + 'T12:00:00+05:30').toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
 
-    const agendaHtml = selectedEvents.length
+    const itemHtml = (ev, late) => {
+      const lead = ev.leadId ? crmState.leads.find((l) => l.id === ev.leadId) : null;
+      const actions = lead
+        ? '<div class="crm-mini-btns">' +
+            (ev.waHref ? '<a class="crm-mini-btn is-wa" href="' + escapeHtml(ev.waHref) + '" target="_blank" rel="noopener">WhatsApp</a>' : '') +
+            (ev.followup ? '<button type="button" class="crm-mini-btn is-quote" data-crm-convert="' + escapeHtml(lead.id) + '">' + crmQuoteActionLabel(lead) + '</button>' : '') +
+            '<button type="button" class="crm-mini-btn" data-crm-open-360="' + escapeHtml(lead.id) + '">360°</button>' +
+          '</div>'
+        : '';
+      return '<div class="crm-cal-agenda-item' + (late ? ' is-late' : '') + '" style="border-left-color:' + (late ? '#dc2626' : ev.color) + '">' +
+        '<div class="crm-cal-agenda-main">' +
+          '<strong>' + escapeHtml(ev.title) + '</strong>' +
+          '<span class="crm-cal-agenda-when">' + escapeHtml(late ? shortDay(ev.date) : ev.time) + '</span>' +
+        '</div>' +
+        '<small>' + escapeHtml([late || ev.time !== ev.kind ? ev.kind : '', ev.sub].filter(Boolean).join(' · ')) + '</small>' +
+        actions +
+      '</div>';
+    };
+
+    const agendaHtml = (overdue.length || dayEvents.length)
       ? '<div class="crm-cal-agenda-list">' +
-          selectedEvents.map((ev) => (
-            '<div class="crm-cal-agenda-item" style="border-left-color:' + ev.color + '">' +
-              '<div>' +
-                '<strong>' + escapeHtml(ev.title) + '</strong>' +
-                '<small>' + escapeHtml(ev.kind) + ' · ' + escapeHtml(ev.time) + (ev.sub ? ' · ' + escapeHtml(ev.sub) : '') + '</small>' +
-              '</div>' +
-              '<div class="crm-mini-btns">' +
-                (ev.waHref ? '<a class="crm-mini-btn is-wa" href="' + escapeHtml(ev.waHref) + '" target="_blank" rel="noopener">WA</a>' : '') +
-                (ev.leadId ? '<button type="button" class="crm-mini-btn" data-crm-open-360="' + escapeHtml(ev.leadId) + '">360°</button>' : '') +
-              '</div>' +
-            '</div>'
-          )).join('') +
+          (overdue.length ? '<div class="crm-cal-agenda-group is-late">Overdue · ' + overdue.length + '</div>' + overdue.map((ev) => itemHtml(ev, true)).join('') : '') +
+          (overdue.length && dayEvents.length ? '<div class="crm-cal-agenda-group">Today · ' + dayEvents.length + '</div>' : '') +
+          dayEvents.map((ev) => itemHtml(ev, false)).join('') +
         '</div>'
-      : '<div style="padding:26px 10px;text-align:center;color:var(--muted);font-size:12.5px;">No events on <strong>' + escapeHtml(selLabel) + '</strong>.</div>';
+      : '<div class="crm-cal-agenda-empty">Nothing scheduled on <strong>' + escapeHtml(selLabel) + '</strong>.</div>';
 
-    // Customer Portal Signals from reportSummary + allProposals
-    const rep = crmState.portalReport || {};
-    const eng = rep.engagement || {};
-    const propsCount = Array.isArray(allProposals) ? allProposals.length : 0;
-    const portalRows = [
-      { label: 'Proposal Opens', val: Number(eng.linkOpens) || 0, color: '#2563eb' },
-      { label: 'Survey Requests', val: Number(eng.surveyRequests) || 0, color: '#f97316' },
-      { label: 'PDF Downloads', val: Number(eng.pdfDownloadRequests) || 0, color: '#10b981' },
-      { label: 'Published Quotes', val: Number(eng.versionsPublished) || propsCount, color: '#8b5cf6' }
-    ];
-    const maxSig = Math.max(1, ...portalRows.map((r) => r.val));
+    const listed = overdue.length + dayEvents.length;
 
     return (
-      '<div class="crm-cal-portal-split" id="crmCalendarSection">' +
-        '<div class="crm-panel-card crm-cal-card">' +
-          '<div class="crm-card-head">' +
-            '<div><h3>Follow-up &amp; Survey Calendar</h3></div>' +
-            '<div class="crm-cal-nav">' +
-              '<button type="button" class="crm-cal-nav-btn" data-crm-cal-step="-1" aria-label="Previous month">‹</button>' +
-              '<span class="crm-cal-month-lbl">' + escapeHtml(monthTitle) + '</span>' +
-              '<button type="button" class="crm-cal-nav-btn" data-crm-cal-step="1" aria-label="Next month">›</button>' +
-              '<button type="button" class="crm-cal-today-btn" data-crm-cal-today="1">Today</button>' +
-            '</div>' +
-          '</div>' +
-          '<div class="crm-cal-body-split">' +
-            '<div>' +
-              '<div class="crm-cal-weekdays"><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span><span>Sun</span></div>' +
-              '<div class="crm-cal-days">' + cellsHtml + '</div>' +
-              '<div class="crm-cal-legend">' +
-                '<span><i class="crm-cal-dot" style="background:#f97316"></i>CRM / Survey</span>' +
-                '<span><i class="crm-cal-dot" style="background:#2563eb"></i>Studio Task</span>' +
-                '<span><i class="crm-cal-dot" style="background:#10b981"></i>Won Deal</span>' +
-                '<span><i class="crm-cal-dot" style="background:#0d9488"></i>Portal Event</span>' +
-              '</div>' +
-            '</div>' +
-            '<div class="crm-cal-agenda-box">' +
-              '<div>' +
-                '<div class="crm-cal-agenda-head">' +
-                  '<strong>' + escapeHtml(selLabel) + '</strong>' +
-                  '<span class="crm-badge src-pill">' + selectedEvents.length + (selectedEvents.length === 1 ? ' item' : ' items') + '</span>' +
-                '</div>' +
-                agendaHtml +
-              '</div>' +
-              '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding-top:10px;margin-top:10px;border-top:1px dashed var(--line,#e2e8f0);">' +
-                '<small style="color:var(--muted);font-size:11px;">Asia/Kolkata (IST)</small>' +
-                '<button type="button" class="crm-mini-btn is-quote" data-crm-cal-schedule="' + escapeHtml(crmState.calDay) + '">+ Schedule Follow-up</button>' +
-              '</div>' +
-            '</div>' +
+      '<div class="crm-panel-card crm-cal-card">' +
+        '<div class="crm-card-head">' +
+          '<div><h3>Follow-ups &amp; Calendar</h3><p>' + crmPlural(m.followupsDue.length, 'follow-up') + ' due today or overdue</p></div>' +
+          '<div class="crm-cal-nav">' +
+            '<button type="button" class="crm-cal-nav-btn" data-crm-cal-step="-1" aria-label="Previous month">‹</button>' +
+            '<span class="crm-cal-month-lbl">' + escapeHtml(monthTitle) + '</span>' +
+            '<button type="button" class="crm-cal-nav-btn" data-crm-cal-step="1" aria-label="Next month">›</button>' +
+            '<button type="button" class="crm-cal-today-btn" data-crm-cal-today="1">Today</button>' +
           '</div>' +
         '</div>' +
-
-        '<div class="crm-panel-card">' +
-          '<div class="crm-card-head">' +
-            '<div><h3>Customer Portal Signals</h3><p>Live buyer engagement on shared solar proposals.</p></div>' +
-            '<button type="button" class="crm-btn-soft" data-go-panel="proposals">Quotations →</button>' +
+        '<div class="crm-cal-body-split">' +
+          '<div>' +
+            '<div class="crm-cal-weekdays"><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span><span>Sun</span></div>' +
+            '<div class="crm-cal-days">' + cellsHtml + '</div>' +
+            '<div class="crm-cal-legend">' +
+              '<span><i class="crm-cal-dot" style="background:#f97316"></i>Follow-up / survey</span>' +
+              '<span><i class="crm-cal-dot" style="background:#10b981"></i>Order won</span>' +
+              '<span><i class="crm-cal-dot" style="background:#2563eb"></i>Quotation task</span>' +
+              '<span><i class="crm-cal-dot" style="background:#0d9488"></i>Customer link</span>' +
+              '<span><i class="crm-cal-dot" style="background:#8b5cf6"></i>Campaign</span>' +
+            '</div>' +
           '</div>' +
-          '<div class="crm-portal-sig-list">' +
-            portalRows.map((r) => {
-              const pct = r.val > 0 ? Math.max(8, Math.round((r.val / maxSig) * 100)) : 0;
-              return '<div class="crm-portal-sig-row">' +
-                '<div class="crm-portal-sig-top"><span>' + escapeHtml(r.label) + '</span><strong>' + r.val + '</strong></div>' +
-                '<div class="crm-portal-sig-bar"><i style="width:' + pct + '%;background:' + r.color + '"></i></div>' +
-              '</div>';
-            }).join('') +
-          '</div>' +
-          '<div style="margin-top:16px;padding:11px 13px;border-radius:10px;background:var(--surface-soft,#f8fafc);border:1px solid var(--line,#e2e8f0);display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;">' +
-            '<span><strong>' + propsCount + '</strong> saved proposals in workspace</span>' +
-            '<button type="button" class="crm-mini-btn" data-go-panel="reports">Analytics ↗</button>' +
+          '<div class="crm-cal-agenda-box">' +
+            '<div>' +
+              '<div class="crm-cal-agenda-head">' +
+                '<strong>' + escapeHtml(selLabel) + '</strong>' +
+                '<span class="crm-badge src-pill">' + crmPlural(listed, 'item') + '</span>' +
+              '</div>' +
+              agendaHtml +
+            '</div>' +
+            '<div class="crm-cal-agenda-foot">' +
+              (m.unscheduledCount
+                ? '<button type="button" class="crm-link-btn" data-crm-go-tab="leads">' + crmPlural(m.unscheduledCount, 'open lead') + ' with no follow-up date</button>'
+                : '<small>Times in India time (IST)</small>') +
+              '<button type="button" class="crm-mini-btn is-quote" data-crm-cal-schedule="' + escapeHtml(crmState.calDay) + '">+ Lead for this day</button>' +
+            '</div>' +
           '</div>' +
         '</div>' +
       '</div>'
@@ -10007,42 +10247,38 @@
   }
 
   function renderCrmOverviewTab(m) {
+    /* Monthly pipeline, one deal once: when it came in, whether it is still
+       open, and the month it was won (the same month the targets count it in). */
     const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-    const curYear = new Date().getFullYear();
+    const curYear = crmIstDay(new Date().toISOString()).slice(0, 4);
     const mNew = new Array(12).fill(0);
-    const mProg = new Array(12).fill(0);
+    const mOpen = new Array(12).fill(0);
     const mWon = new Array(12).fill(0);
-
-    crmState.leads.forEach((l) => {
-      const dt = l.createdAt ? new Date(l.createdAt) : null;
-      if (!dt || isNaN(dt.getTime()) || dt.getFullYear() !== curYear) return;
-      const idx = dt.getMonth();
-      mNew[idx] += 1;
-      if (l.stage === 'Won') mWon[idx] += 1;
-      else if (l.stage !== 'Lost') mProg[idx] += 1;
+    const monthIndex = (ts) => {
+      const day = crmIstDay(ts);
+      return day && day.slice(0, 4) === curYear ? Number(day.slice(5, 7)) - 1 : -1;
+    };
+    m.deals.forEach((d) => {
+      const cameIn = monthIndex(d.createdAt);
+      if (cameIn >= 0) {
+        mNew[cameIn] += 1;
+        if (d.open) mOpen[cameIn] += 1;
+      }
+      const wonIn = d.won ? monthIndex(d.wonAt) : -1;
+      if (wonIn >= 0) mWon[wonIn] += 1;
     });
-    (Array.isArray(allProposals) ? allProposals : []).forEach((p) => {
-      const dt = (p.createdAt || p.updatedAt) ? new Date(p.createdAt || p.updatedAt) : null;
-      if (!dt || isNaN(dt.getTime()) || dt.getFullYear() !== curYear) return;
-      const idx = dt.getMonth();
-      const st = String(p.status || '').toLowerCase();
-      if (st === 'accepted') mWon[idx] += 1;
-      else if (st !== 'rejected') mProg[idx] += 1;
-    });
-    const maxBar = Math.max(4, ...mNew, ...mProg, ...mWon);
-    const barsHtml = months.map((lbl, idx) => {
-      const hNew = Math.max(4, Math.round((mNew[idx] / maxBar) * 144));
-      const hProg = Math.max(4, Math.round((mProg[idx] / maxBar) * 144));
-      const hWon = Math.max(4, Math.round((mWon[idx] / maxBar) * 144));
-      return '<div class="crm-month-col" title="' + lbl + ': ' + mNew[idx] + ' new · ' + mProg[idx] + ' active · ' + mWon[idx] + ' won">' +
+    const maxBar = Math.max(4, ...mNew, ...mOpen, ...mWon);
+    const barPct = (n) => (n > 0 ? Math.max(4, Math.round((n / maxBar) * 100)) : 0);
+    const barsHtml = months.map((lbl, idx) => (
+      '<div class="crm-month-col" title="' + lbl + ': ' + mNew[idx] + ' came in · ' + mOpen[idx] + ' of them still open · ' + mWon[idx] + ' won">' +
         '<div class="crm-month-bars">' +
-          '<span class="crm-bar is-new" style="height:' + hNew + 'px"></span>' +
-          '<span class="crm-bar is-prog" style="height:' + hProg + 'px"></span>' +
-          '<span class="crm-bar is-won" style="height:' + hWon + 'px"></span>' +
+          '<span class="crm-bar is-new" style="height:' + barPct(mNew[idx]) + '%"></span>' +
+          '<span class="crm-bar is-prog" style="height:' + barPct(mOpen[idx]) + '%"></span>' +
+          '<span class="crm-bar is-won" style="height:' + barPct(mWon[idx]) + '%"></span>' +
         '</div>' +
         '<span class="crm-month-lbl">' + lbl + '</span>' +
-      '</div>';
-    }).join('');
+      '</div>'
+    )).join('');
 
     /* Lead Sources Donut */
     const srcMap = new Map();
@@ -10055,7 +10291,7 @@
     const r = 56;
     const circ = 2 * Math.PI * r;
     let offset = 0;
-    const arcsHtml = srcTotal > 0 ? srcEntries.map(([srcName, cnt], i) => {
+    const arcsHtml = srcTotal > 0 ? srcEntries.map(([, cnt], i) => {
       const frac = cnt / srcTotal;
       const dash = frac * circ;
       const color = CRM_SOURCE_COLORS[i % CRM_SOURCE_COLORS.length];
@@ -10073,128 +10309,105 @@
             '<span>' + cnt + ' (' + pct + '%)</span>' +
           '</button>';
         }).join('')
-      : '<div style="font-size:12px;color:var(--muted);text-align:center;padding:8px 0;">Add or capture your first enquiry to see live channel share.</div>';
+      : '<div class="crm-empty-note">Add or capture your first enquiry to see where leads come from.</div>';
 
-    /* Priority Follow-up Queue */
-    const queue = crmState.leads
-      .filter((l) => l.stage !== 'Won' && l.stage !== 'Lost')
-      .slice()
-      .sort((a, b) => {
-        const ta = a.nextFollowupAt ? Date.parse(a.nextFollowupAt) : Infinity;
-        const tb = b.nextFollowupAt ? Date.parse(b.nextFollowupAt) : Infinity;
-        if (ta !== tb) return ta - tb;
-        return (a.priority === 'Hot' ? 0 : 1) - (b.priority === 'Hot' ? 0 : 1);
-      })
-      .slice(0, 5);
+    /* This month against the three targets set on Pipeline & Targets. */
+    const targetRow = (label, done, target, doneText, targetText) => {
+      const goal = Math.max(0, Number(target) || 0);
+      const pct = goal > 0 ? Math.round((done / goal) * 100) : 0;
+      return '<div class="crm-target-row">' +
+        '<div class="crm-target-top"><span>' + label + '</span><strong>' + doneText + '<small> / ' + (goal > 0 ? targetText : 'no target') + '</small></strong></div>' +
+        '<div class="crm-target-bar"><i style="width:' + Math.min(100, pct) + '%"></i></div>' +
+        '<div class="crm-target-foot">' + (goal > 0 ? pct + '% of target' : 'Set a target to track this') + '</div>' +
+      '</div>';
+    };
+    const t = crmState.targets || {};
+    const targetsHtml =
+      targetRow('Won revenue', m.month.wonValue, t.monthlyRevenueTarget, formatInrCompact(m.month.wonValue), formatInrCompact(t.monthlyRevenueTarget)) +
+      targetRow('Capacity won', m.month.wonKw, t.monthlyKwTarget, crmKwText(m.month.wonKw) + ' kWp', crmKwText(t.monthlyKwTarget) + ' kWp') +
+      targetRow('Deals won', m.month.wonCount, t.monthlyDealsTarget, String(m.month.wonCount), String(Math.round(Number(t.monthlyDealsTarget) || 0)));
 
-    const queueHtml = queue.length
-      ? '<div class="crm-table-wrap"><table class="crm-table"><thead><tr><th>Lead</th><th>Channel</th><th>Sizing</th><th>Follow-up</th><th>Quick Actions</th></tr></thead><tbody>' +
-        queue.map((l) => {
-          const wa = crmWhatsAppHref(l);
-          const dueTxt = l.nextFollowupAt ? new Date(l.nextFollowupAt).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'Set time';
-          return '<tr>' +
-            '<td><strong style="cursor:pointer;color:#ea580c" data-crm-open-360="' + escapeHtml(l.id) + '">' + escapeHtml(l.name) + '</strong><br><small style="color:var(--muted)">' + escapeHtml(l.company || l.city || l.leadCode) + '</small></td>' +
-            '<td><span class="crm-badge src-pill">' + escapeHtml(l.source) + '</span></td>' +
-            '<td>' + (l.capacityKw ? escapeHtml(String(l.capacityKw)) + ' kWp' : '—') + '</td>' +
-            '<td><small>' + escapeHtml(dueTxt) + '</small></td>' +
-            '<td><div class="crm-mini-btns">' +
-              (wa ? '<a class="crm-mini-btn is-wa" href="' + escapeHtml(wa) + '" target="_blank" rel="noopener">WhatsApp</a>' : '') +
-              '<button type="button" class="crm-mini-btn is-quote" data-crm-convert="' + escapeHtml(l.id) + '">' + (l.linkedProposalId ? 'Open Quote' : 'Quote ↗') + '</button>' +
-              '<button type="button" class="crm-mini-btn" data-crm-open-360="' + escapeHtml(l.id) + '">360°</button>' +
-            '</div></td>' +
-          '</tr>';
-        }).join('') +
-        '</tbody></table></div>'
-      : '<div style="padding:20px;text-align:center;color:var(--muted);font-size:13px;">No pending follow-ups right now.</div>';
-
-    const revTarget = Math.max(1, Number(crmState.targets.monthlyRevenueTarget) || 2500000);
-    const revPct = Math.min(100, Math.round((m.wonValue / revTarget) * 100));
-    const kwTarget = Math.max(1, Number(crmState.targets.monthlyKwTarget) || 45);
-    const kwPct = Math.min(100, Math.round((m.totalKw / kwTarget) * 100));
+    const split = (leadsN, quotesN) => (quotesN
+      ? '<div class="crm-solid-kpi-note">' + crmPlural(leadsN, 'lead') + ' + ' + crmPlural(quotesN, 'quotation') + ' with no lead</div>'
+      : '');
 
     return (
-      /* Row 1: 4 Primary KPI Cards */
+      /* Row 1: the book at a glance - every deal is in exactly one of Open, Won, Lost */
       '<div class="crm-solid-kpis">' +
         '<button type="button" class="crm-solid-kpi is-orange" data-crm-go-tab="leads">' +
           '<div class="crm-solid-kpi-top"><span class="crm-solid-kpi-label">Total Leads</span><span class="crm-solid-kpi-icon">' + CRM_ICO.users + '</span></div>' +
           '<div class="crm-solid-kpi-val">' + m.totalLeads + '</div>' +
-          '<div class="crm-solid-kpi-sub">' + (m.totalKw ? (m.totalKw.toFixed(1).replace(/\.0$/, '') + ' kWp demand') : 'Captured enquiries') + '</div>' +
+          '<div class="crm-solid-kpi-sub">' + (m.totalKw ? (crmKwText(m.totalKw) + ' kWp enquired') : 'Captured enquiries') + '</div>' +
         '</button>' +
-        '<button type="button" class="crm-solid-kpi is-slate" data-crm-go-tab="sales">' +
-          '<div class="crm-solid-kpi-top"><span class="crm-solid-kpi-label">Active Deals</span><span class="crm-solid-kpi-icon">' + CRM_ICO.briefcase + '</span></div>' +
-          '<div class="crm-solid-kpi-val">' + m.activeDealsCount + '</div>' +
+        '<button type="button" class="crm-solid-kpi is-blue" data-crm-go-tab="sales">' +
+          '<div class="crm-solid-kpi-top"><span class="crm-solid-kpi-label">Open Deals</span><span class="crm-solid-kpi-icon">' + CRM_ICO.briefcase + '</span></div>' +
+          '<div class="crm-solid-kpi-val">' + m.openCount + '</div>' +
           '<div class="crm-solid-kpi-sub">' + formatInrCompact(m.pipelineValue) + ' pipeline</div>' +
+          split(m.openLeadCount, m.openQuoteOnlyCount) +
         '</button>' +
         '<button type="button" class="crm-solid-kpi is-green" data-crm-go-tab="sales">' +
-          '<div class="crm-solid-kpi-top"><span class="crm-solid-kpi-label">Converted</span><span class="crm-solid-kpi-icon">' + CRM_ICO.check + '</span></div>' +
-          '<div class="crm-solid-kpi-val">' + m.convertedCount + '</div>' +
-          '<div class="crm-solid-kpi-sub">' + formatInrCompact(m.wonValue) + ' · ' + m.convRate + '% win rate</div>' +
+          '<div class="crm-solid-kpi-top"><span class="crm-solid-kpi-label">Won</span><span class="crm-solid-kpi-icon">' + CRM_ICO.check + '</span></div>' +
+          '<div class="crm-solid-kpi-val">' + m.wonCount + '</div>' +
+          '<div class="crm-solid-kpi-sub">' + formatInrCompact(m.wonValue) + ' · ' + m.convRate + '% of all deals</div>' +
+          split(m.wonCount - m.wonQuoteOnlyCount, m.wonQuoteOnlyCount) +
         '</button>' +
-        '<button type="button" class="crm-solid-kpi is-blue" data-crm-go-tab="leads">' +
-          '<div class="crm-solid-kpi-top"><span class="crm-solid-kpi-label">In Progress</span><span class="crm-solid-kpi-icon">' + CRM_ICO.bolt + '</span></div>' +
-          '<div class="crm-solid-kpi-val">' + m.inProgressCount + '</div>' +
-          '<div class="crm-solid-kpi-sub">Active stages</div>' +
+        '<button type="button" class="crm-solid-kpi is-slate" data-crm-stage-jump="Lost">' +
+          '<div class="crm-solid-kpi-top"><span class="crm-solid-kpi-label">Lost</span><span class="crm-solid-kpi-icon">' + CRM_ICO.cross + '</span></div>' +
+          '<div class="crm-solid-kpi-val">' + m.lostCount + '</div>' +
+          '<div class="crm-solid-kpi-sub">' + (m.lostCount
+            ? formatInrCompact(m.lostValue) + (m.topLostReason ? ' · mostly: ' + escapeHtml(m.topLostReason) : '')
+            : 'No lost deals') + '</div>' +
         '</button>' +
       '</div>' +
 
-      /* Row 2: 4 Compact Status Chips */
+      /* Row 2: 4 compact status chips */
       '<div class="crm-micro-grid">' +
         '<div class="crm-micro-card"><span class="crm-micro-ico is-orange">' + CRM_ICO.inbox + '</span><div class="crm-micro-meta"><span>New This Week</span><strong>' + m.newThisWeek + '</strong></div></div>' +
         '<div class="crm-micro-card"><span class="crm-micro-ico is-blue">' + CRM_ICO.compass + '</span><div class="crm-micro-meta"><span>Site Surveys</span><strong>' + m.surveysCount + '</strong></div></div>' +
-        '<div class="crm-micro-card"><span class="crm-micro-ico is-violet">' + CRM_ICO.doc + '</span><div class="crm-micro-meta"><span>Active Quotes</span><strong>' + m.activePropsCount + '</strong></div></div>' +
-        '<div class="crm-micro-card"><span class="crm-micro-ico is-emerald">' + CRM_ICO.clock + '</span><div class="crm-micro-meta"><span>Due Today</span><strong>' + m.followupsDue.length + '</strong></div></div>' +
+        '<div class="crm-micro-card"><span class="crm-micro-ico is-violet">' + CRM_ICO.doc + '</span><div class="crm-micro-meta"><span>Active Quotations</span><strong>' + m.activeQuotesCount + '</strong></div></div>' +
+        '<div class="crm-micro-card"><span class="crm-micro-ico is-emerald">' + CRM_ICO.clock + '</span><div class="crm-micro-meta"><span>Follow-ups Due</span><strong>' + m.followupsDue.length + '</strong></div></div>' +
       '</div>' +
 
-      /* Row 3: 4 Compact Quick Actions */
-      '<div class="crm-quick-grid">' +
-        '<button type="button" class="crm-quick-tile" data-crm-action="new-lead"><div><strong>+ Add Lead</strong></div><span class="crm-quick-arrow">+</span></button>' +
-        '<button type="button" class="crm-quick-tile" data-crm-go-tab="automations"><div><strong>Automations</strong></div><span class="crm-quick-arrow">' + CRM_ICO.bolt + '</span></button>' +
-        '<button type="button" class="crm-quick-tile" data-crm-go-tab="marketing"><div><strong>Campaigns</strong></div><span class="crm-quick-arrow">' + CRM_ICO.megaphone + '</span></button>' +
-        '<button type="button" class="crm-quick-tile" data-crm-action="share-enquiry"><div><strong>Share /enquiry</strong></div><span class="crm-quick-arrow">' + CRM_ICO.link + '</span></button>' +
-      '</div>' +
+      (m.linkHints.size
+        ? '<div class="crm-notice">' +
+            '<span><strong>' + crmPlural(m.linkHints.size, 'quotation') + '</strong> ' + (m.linkHints.size === 1 ? 'carries' : 'carry') + ' the same customer name as a lead but ' + (m.linkHints.size === 1 ? 'is' : 'are') + ' not linked to it, so ' + (m.linkHints.size === 1 ? 'that customer counts' : 'those customers count') + ' twice above.</span>' +
+            '<button type="button" class="crm-btn-soft" data-crm-go-tab="sales">Review &amp; link</button>' +
+          '</div>'
+        : '') +
 
-      /* Row 4: Leads Performance Bar Chart + Lead Sources Donut */
+      /* Row 3: the year by month + this month against its targets */
       '<div class="crm-charts-split">' +
-        '<div class="crm-panel-card">' +
+        '<div class="crm-panel-card crm-chart-card">' +
           '<div class="crm-card-head">' +
             '<div><h3>Monthly Pipeline (' + curYear + ')</h3></div>' +
             '<div class="crm-chart-legend">' +
-              '<span><i class="crm-leg-dot" style="background:#f97316"></i>New</span>' +
-              '<span><i class="crm-leg-dot" style="background:#3b82f6"></i>Active</span>' +
+              '<span><i class="crm-leg-dot" style="background:#f97316"></i>Came in</span>' +
+              '<span><i class="crm-leg-dot" style="background:#3b82f6"></i>Still open</span>' +
               '<span><i class="crm-leg-dot" style="background:#10b981"></i>Won</span>' +
             '</div>' +
           '</div>' +
           '<div class="crm-bars-wrap">' + barsHtml + '</div>' +
         '</div>' +
+        '<div class="crm-panel-card crm-targets-card">' +
+          '<div class="crm-card-head"><div><h3>Monthly Targets</h3><p>Won in ' + escapeHtml(m.month.label) + '</p></div><button type="button" class="crm-btn-soft" data-crm-go-tab="sales">Edit</button></div>' +
+          '<div class="crm-target-list">' + targetsHtml + '</div>' +
+        '</div>' +
+      '</div>' +
+
+      /* Row 4: follow-ups (calendar + the day's list) + where leads come from */
+      '<div class="crm-charts-split" id="crmCalendarSection">' +
+        renderCrmCalendarCard(m) +
         '<div class="crm-panel-card">' +
           '<div class="crm-card-head"><div><h3>Lead Channels</h3></div></div>' +
           '<div class="crm-donut-layout">' +
             '<div class="crm-donut-svg-wrap">' +
               '<svg width="154" height="154" viewBox="0 0 154 154">' + arcsHtml + '</svg>' +
-              '<div class="crm-donut-center"><strong>' + srcTotal + '</strong><span>Leads</span></div>' +
+              '<div class="crm-donut-center"><strong>' + srcTotal + '</strong><span>' + (srcTotal === 1 ? 'Lead' : 'Leads') + '</span></div>' +
             '</div>' +
             '<div class="crm-source-list">' + srcLegendHtml + '</div>' +
           '</div>' +
         '</div>' +
-      '</div>' +
-
-      /* Row 5: Priority Follow-up Desk + Monthly Target Progress */
-      '<div class="crm-charts-split">' +
-        '<div class="crm-panel-card">' +
-          '<div class="crm-card-head"><div><h3>Priority Follow-ups</h3></div><button type="button" class="crm-btn-soft" data-crm-go-tab="leads">All Leads →</button></div>' +
-          queueHtml +
-        '</div>' +
-        '<div class="crm-panel-card">' +
-          '<div class="crm-card-head"><div><h3>Monthly Targets</h3></div><button type="button" class="crm-btn-soft" data-crm-go-tab="sales">Edit</button></div>' +
-          '<div style="display:flex;flex-direction:column;gap:16px;margin-top:10px;">' +
-            '<div><div style="display:flex;justify-content:space-between;font-size:12.5px;font-weight:700;margin-bottom:6px;"><span>Won Revenue (' + formatInrCompact(m.wonValue) + ' / ' + formatInrCompact(revTarget) + ')</span><span>' + revPct + '%</span></div><div style="height:9px;border-radius:999px;background:rgba(148,163,184,0.18);overflow:hidden;"><div style="height:100%;width:' + revPct + '%;background:linear-gradient(90deg,#10b981,#059669);border-radius:999px;"></div></div></div>' +
-            '<div><div style="display:flex;justify-content:space-between;font-size:12.5px;font-weight:700;margin-bottom:6px;"><span>Capacity Demand (' + m.totalKw.toFixed(1).replace(/\.0$/, '') + ' / ' + kwTarget + ' kWp)</span><span>' + kwPct + '%</span></div><div style="height:9px;border-radius:999px;background:rgba(148,163,184,0.18);overflow:hidden;"><div style="height:100%;width:' + kwPct + '%;background:linear-gradient(90deg,#f97316,#ea580c);border-radius:999px;"></div></div></div>' +
-          '</div>' +
-        '</div>' +
-      '</div>' +
-
-      /* Row 6: Interactive Sales & Survey Calendar + Customer Portal Engagement */
-      renderCrmCalendarAndPortalRow()
+      '</div>'
     );
   }
 
@@ -10219,25 +10432,31 @@
       '<option value="__mine"' + (crmState.ownerFilter === '__mine' ? ' selected' : '') + '>Assigned to Me</option>' +
       crmState.members.map((mb) => '<option value="' + escapeHtml(mb.id) + '"' + (crmState.ownerFilter === mb.id ? ' selected' : '') + '>' + escapeHtml(mb.name) + '</option>').join('');
 
+    const moveIcon = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg>';
+
     let bodyHtml = '';
     if (crmState.leadsView === 'kanban') {
-      const cols = CRM_KANBAN_STAGES.map((st) => {
+      /* With a stage chosen the board is that stage alone, its cards side by
+         side - not seven columns of which six are empty and the one that
+         matters is off the right edge. */
+      const boardStages = crmState.stageFilter === 'All' ? CRM_KANBAN_STAGES : CRM_KANBAN_STAGES.filter((st) => st === crmState.stageFilter);
+      const cols = boardStages.map((st) => {
         const colLeads = filtered.filter((l) => l.stage === st);
-        const colVal = colLeads.reduce((s, l) => s + (Number(l.estimatedValue) || crmEstimateValue(l.capacityKw, l.monthlyBill)), 0);
+        const colVal = colLeads.reduce((s, l) => s + crmLeadValue(l), 0);
         const nextStageIdx = CRM_STAGE_LIST.indexOf(st) + 1;
         const nextStage = nextStageIdx < CRM_STAGE_LIST.length - 1 ? CRM_STAGE_LIST[nextStageIdx] : '';
 
         const cards = colLeads.length
           ? colLeads.map((l) => {
               const wa = crmWhatsAppHref(l);
-              const val = Number(l.estimatedValue) || crmEstimateValue(l.capacityKw, l.monthlyBill);
+              const val = crmLeadValue(l);
               return '<div class="crm-lead-card crm-kcard" draggable="true" data-crm-drag-id="' + escapeHtml(l.id) + '" data-crm-open-360="' + escapeHtml(l.id) + '">' +
                 '<div class="crm-lead-card-top">' +
                   '<div class="crm-lead-avatar-row">' +
                     '<span class="crm-avatar">' + escapeHtml(crmInitials(l.name)) + '</span>' +
-                    '<div><div class="crm-lead-name">' + escapeHtml(l.name) + '</div><div class="crm-lead-sub">' + escapeHtml(l.company || l.city || l.leadCode) + '</div></div>' +
+                    '<div><div class="crm-lead-name" role="link" tabindex="0">' + escapeHtml(l.name) + '</div><div class="crm-lead-sub">' + escapeHtml(crmDistinctCompany(l) || l.city || l.leadCode) + '</div></div>' +
                   '</div>' +
-                  '<span class="crm-badge prio-' + escapeHtml(l.priority || 'Warm') + '">' + escapeHtml(l.priority || 'Warm') + '</span>' +
+                  '<span class="crm-badge prio-' + escapeHtml(l.priority || 'Warm') + '" title="Priority">' + escapeHtml(l.priority || 'Warm') + '</span>' +
                 '</div>' +
                 '<div class="crm-lead-tags">' +
                   '<span class="crm-badge src-pill">' + escapeHtml(l.source) + '</span>' +
@@ -10245,66 +10464,72 @@
                   (val ? '<span class="crm-badge">' + formatInrCompact(val) + '</span>' : '') +
                 '</div>' +
                 '<div class="crm-lead-card-foot">' +
-                  '<span class="crm-lead-sub" title="Assigned owner">' + CRM_ICO.userMini + escapeHtml(l.assignedName || 'Unassigned') + '</span>' +
+                  '<span class="crm-lead-sub crm-lead-owner" title="Assigned owner">' + CRM_ICO.userMini + escapeHtml(l.assignedName || 'Unassigned') + '</span>' +
                   '<div class="crm-mini-btns" data-crm-stop="1">' +
-                    (wa ? '<a class="crm-mini-btn is-wa" href="' + escapeHtml(wa) + '" target="_blank" rel="noopener" title="WhatsApp">WA</a>' : '') +
-                    '<button type="button" class="crm-mini-btn is-quote" data-crm-convert="' + escapeHtml(l.id) + '" title="Convert or Open Solar Quotation">' + (l.linkedProposalId ? 'Quote ✓' : '+Quote') + '</button>' +
-                    (nextStage ? '<button type="button" class="crm-mini-btn" data-crm-move-id="' + escapeHtml(l.id) + '" data-crm-move-stage="' + escapeHtml(nextStage) + '" title="Move to ' + escapeHtml(nextStage) + '">→</button>' : '') +
+                    (wa ? '<a class="crm-mini-btn is-wa" href="' + escapeHtml(wa) + '" target="_blank" rel="noopener">WhatsApp</a>' : '') +
+                    '<button type="button" class="crm-mini-btn is-quote" data-crm-convert="' + escapeHtml(l.id) + '">' + crmQuoteActionLabel(l) + '</button>' +
+                    (nextStage ? '<button type="button" class="crm-mini-btn crm-move-btn" data-crm-move-id="' + escapeHtml(l.id) + '" data-crm-move-stage="' + escapeHtml(nextStage) + '" title="Move to ' + escapeHtml(nextStage) + '" aria-label="Move to ' + escapeHtml(nextStage) + '">' + moveIcon + '</button>' : '') +
                   '</div>' +
                 '</div>' +
               '</div>';
             }).join('')
-          : '<div style="font-size:11.5px;color:var(--muted);text-align:center;padding:24px 8px;">Drop lead here → ' + escapeHtml(st) + '</div>';
+          : '<div class="crm-kanban-empty">' + (boardStages.length === 1 ? 'No leads in this stage match the filters' : 'Drop a lead here') + '</div>';
 
         return '<div class="crm-kanban-col" data-crm-stage-col="' + escapeHtml(st) + '">' +
           '<div class="crm-kanban-col-head"><strong>' + escapeHtml(st) + ' (' + colLeads.length + ')</strong><span class="crm-kanban-col-meta">' + formatInrCompact(colVal) + '</span></div>' +
           cards +
         '</div>';
       }).join('');
-      bodyHtml = '<div class="crm-kanban-scroll">' + cols + '</div>';
+      bodyHtml = '<div class="crm-kanban-scroll' + (boardStages.length === 1 ? ' is-one-stage' : '') + '">' + cols + '</div>';
     } else {
       bodyHtml = filtered.length
-        ? '<div class="crm-panel-card"><div class="crm-table-wrap"><table class="crm-table"><thead><tr><th>Code</th><th>Customer</th><th>Phone</th><th>Channel</th><th>Segment &amp; kWp</th><th>Est. Value</th><th>Stage</th><th>Owner</th><th>Actions</th></tr></thead><tbody>' +
+        ? '<div class="crm-panel-card"><div class="crm-table-wrap"><table class="crm-table crm-leads-table"><thead><tr><th>Customer</th><th class="crm-wide-only">Phone</th><th class="crm-wide-only">Channel</th><th class="crm-wide-only">Segment</th><th>Est. Value</th><th>Stage</th><th class="crm-wide-only">Owner</th><th class="crm-wide-only">Actions</th></tr></thead><tbody>' +
           filtered.map((l) => {
             const wa = crmWhatsAppHref(l);
-            const val = Number(l.estimatedValue) || crmEstimateValue(l.capacityKw, l.monthlyBill);
+            const val = crmLeadValue(l);
+            const under = [l.leadCode, crmDistinctCompany(l)].filter(Boolean).join(' · ');
+            /* A phone shows three columns; what the hidden ones say sits under the name. */
+            const underNarrow = [l.capacityKw ? crmKwText(l.capacityKw) + ' kWp' : '', l.source, l.assignedName].filter(Boolean).join(' · ');
             return '<tr>' +
-              '<td><strong>' + escapeHtml(l.leadCode || '—') + '</strong></td>' +
-              '<td><strong style="cursor:pointer;color:#ea580c" data-crm-open-360="' + escapeHtml(l.id) + '">' + escapeHtml(l.name) + '</strong>' + (l.company ? '<br><small style="color:var(--muted)">' + escapeHtml(l.company) + '</small>' : '') + '</td>' +
-              '<td>' + escapeHtml(l.phone || '—') + '</td>' +
-              '<td><span class="crm-badge src-pill">' + escapeHtml(l.source) + '</span></td>' +
-              '<td>' + escapeHtml(l.category) + (l.capacityKw ? ' · <strong>' + escapeHtml(String(l.capacityKw)) + ' kWp</strong>' : '') + '</td>' +
-              '<td>' + (val ? formatInrCompact(val) : '—') + '</td>' +
-              '<td><span class="crm-badge prio-' + escapeHtml(l.priority) + '">' + escapeHtml(l.stage) + '</span></td>' +
-              '<td>' + escapeHtml(l.assignedName || '—') + '</td>' +
-              '<td><div class="crm-mini-btns">' +
-                (wa ? '<a class="crm-mini-btn is-wa" href="' + escapeHtml(wa) + '" target="_blank" rel="noopener">WA</a>' : '') +
-                '<button type="button" class="crm-mini-btn is-quote" data-crm-convert="' + escapeHtml(l.id) + '">' + (l.linkedProposalId ? 'Open Quote' : 'Create Quote') + '</button>' +
-                '<button type="button" class="crm-mini-btn" data-crm-open-360="' + escapeHtml(l.id) + '">360°</button>' +
+              '<td><button type="button" class="crm-lead-link" data-crm-open-360="' + escapeHtml(l.id) + '">' + escapeHtml(l.name) + '</button>' +
+                (under ? '<br><small class="crm-cell-sub">' + escapeHtml(under) + '</small>' : '') +
+                (underNarrow ? '<small class="crm-cell-sub crm-narrow-only">' + escapeHtml(underNarrow) + '</small>' : '') +
+              '</td>' +
+              '<td class="crm-nowrap crm-wide-only">' + escapeHtml(l.phone || l.whatsapp || '—') + '</td>' +
+              '<td class="crm-wide-only"><span class="crm-badge src-pill">' + escapeHtml(l.source) + '</span></td>' +
+              '<td class="crm-nowrap crm-wide-only">' + escapeHtml(l.category || '—') + (l.capacityKw ? '<br><small class="crm-cell-sub">' + crmKwText(l.capacityKw) + ' kWp</small>' : '') + '</td>' +
+              '<td class="crm-nowrap">' + (val ? formatInrCompact(val) : '—') + '</td>' +
+              '<td>' + crmStageBadge(l.stage) + '</td>' +
+              '<td class="crm-wide-only">' + escapeHtml(l.assignedName || '—') + '</td>' +
+              '<td class="crm-wide-only"><div class="crm-mini-btns">' +
+                (wa ? '<a class="crm-mini-btn is-wa" href="' + escapeHtml(wa) + '" target="_blank" rel="noopener">WhatsApp</a>' : '') +
+                '<button type="button" class="crm-mini-btn is-quote" data-crm-convert="' + escapeHtml(l.id) + '">' + crmQuoteActionLabel(l) + '</button>' +
               '</div></td>' +
             '</tr>';
           }).join('') +
           '</tbody></table></div></div>'
-        : '<div class="crm-panel-card" style="text-align:center;padding:32px;color:var(--muted);">No leads match your current filter. Click <strong>+ Add New Lead</strong> or clear filters.</div>';
+        : '<div class="crm-panel-card crm-empty-note">No leads match these filters. Clear a filter, or use <strong>+ Add Lead</strong>.</div>';
     }
 
     return (
-      '<div class="crm-panel-card" style="padding:14px 16px;">' +
+      '<div class="crm-panel-card crm-leads-toolbar">' +
         '<div class="crm-toolbar">' +
-          '<div class="crm-filter-group">' +
+          '<div class="crm-filter-group crm-filter-fields">' +
             '<input type="search" id="crmSearchInput" class="crm-search-input" placeholder="Search name, mobile, city, LD-code..." value="' + escapeHtml(crmState.search) + '" />' +
-            '<select id="crmFilterSource" class="crm-filter-select">' + sourceOptions + '</select>' +
-            '<select id="crmFilterCategory" class="crm-filter-select">' + catOptions + '</select>' +
-            '<select id="crmFilterOwner" class="crm-filter-select">' + ownerOptions + '</select>' +
+            '<select id="crmFilterSource" class="crm-filter-select" aria-label="Channel">' + sourceOptions + '</select>' +
+            '<select id="crmFilterCategory" class="crm-filter-select" aria-label="Segment">' + catOptions + '</select>' +
+            '<select id="crmFilterOwner" class="crm-filter-select" aria-label="Owner">' + ownerOptions + '</select>' +
           '</div>' +
-          '<div class="crm-filter-group">' +
-            '<button type="button" class="crm-btn-soft" data-crm-view="kanban"' + (crmState.leadsView === 'kanban' ? ' style="border-color:#ea580c;color:#ea580c"' : '') + '>Kanban Board</button>' +
-            '<button type="button" class="crm-btn-soft" data-crm-view="table"' + (crmState.leadsView === 'table' ? ' style="border-color:#ea580c;color:#ea580c"' : '') + '>List Table</button>' +
+          '<div class="crm-filter-group crm-filter-actions">' +
+            '<div class="crm-seg" role="group" aria-label="Lead view">' +
+              '<button type="button" class="crm-seg-btn' + (crmState.leadsView === 'kanban' ? ' is-active' : '') + '" data-crm-view="kanban" aria-pressed="' + (crmState.leadsView === 'kanban') + '">Board</button>' +
+              '<button type="button" class="crm-seg-btn' + (crmState.leadsView === 'table' ? ' is-active' : '') + '" data-crm-view="table" aria-pressed="' + (crmState.leadsView === 'table') + '">List</button>' +
+            '</div>' +
             '<button type="button" class="crm-btn-soft" data-crm-action="import-csv">Import CSV</button>' +
             '<button type="button" class="crm-btn-soft" data-crm-action="export-csv">Export CSV</button>' +
           '</div>' +
         '</div>' +
-        '<div class="crm-stage-pills" style="margin-top:12px;">' + stagePills + '</div>' +
+        '<div class="crm-stage-pills">' + stagePills + '</div>' +
       '</div>' +
       bodyHtml
     );
@@ -10313,83 +10538,147 @@
   function renderCrmSalesTab(m) {
     const props = Array.isArray(allProposals) ? allProposals : [];
     const propMap = new Map(props.map((p) => [p.id, p]));
+
+    /* The strip is the deal book by stage: steps 01-04 add up to Open Deals and
+       step 05 is the Won card, so this tab and Overview show the same deals. */
+    const inStage = (stages) => m.deals.filter((d) => d.open && stages.includes(d.stage)).length;
     const stepCounts = {
-      capture: crmState.leads.filter((l) => l.stage === 'New').length,
-      qualify: crmState.leads.filter((l) => l.stage === 'Contacted').length,
-      survey: crmState.leads.filter((l) => l.stage === 'Site Survey').length,
-      quote: crmState.leads.filter((l) => l.stage === 'Quoted' || l.stage === 'Negotiation').length + props.filter((p) => !['accepted', 'rejected'].includes(String(p.status || '').toLowerCase())).length,
-      won: m.convertedCount
+      capture: inStage(['New']),
+      qualify: inStage(['Contacted']),
+      survey: inStage(['Site Survey']),
+      quote: inStage(['Quoted', 'Negotiation']),
+      won: m.wonCount
     };
 
-    /* Team leaderboard */
+    /* Team leaderboard: leads by owner, then the quotations that have no lead,
+       then the total - which is the Open Deals and Won figures of Overview. */
     const repMap = new Map();
     crmState.members.forEach((mb) => repMap.set(mb.id, { name: mb.name, leads: 0, won: 0, pipelineVal: 0, wonVal: 0 }));
-    crmState.leads.forEach((l) => {
+    /* Only quotations that are open or won: a rejected or expired one adds
+       nothing to either column, and a row of zeros explains nothing. */
+    const quoteOnly = { count: 0, won: 0, pipelineVal: 0, wonVal: 0 };
+    m.deals.forEach((d) => {
+      if (!d.lead) {
+        if (d.won) { quoteOnly.count += 1; quoteOnly.won += 1; quoteOnly.wonVal += d.value; }
+        else if (d.open) { quoteOnly.count += 1; quoteOnly.pipelineVal += d.value; }
+        return;
+      }
+      const l = d.lead;
       const key = l.assignedTo || '__unassigned';
       if (!repMap.has(key)) repMap.set(key, { name: l.assignedName || 'Unassigned', leads: 0, won: 0, pipelineVal: 0, wonVal: 0 });
       const entry = repMap.get(key);
       entry.leads += 1;
-      const val = Number(l.estimatedValue) || crmEstimateValue(l.capacityKw, l.monthlyBill);
-      if (l.stage === 'Won') { entry.won += 1; entry.wonVal += val; }
-      else if (l.stage !== 'Lost') { entry.pipelineVal += val; }
+      if (d.won) { entry.won += 1; entry.wonVal += d.value; }
+      else if (d.open) { entry.pipelineVal += d.value; }
     });
     const repRows = Array.from(repMap.values()).sort((a, b) => (b.wonVal + b.pipelineVal) - (a.wonVal + a.pipelineVal));
+    const teamRow = (cls, name, leads, pipe, won, wonVal) => (
+      '<tr' + (cls ? ' class="' + cls + '"' : '') + '><td><strong>' + name + '</strong></td><td>' + leads + '</td><td>' + formatInrCompact(pipe) + '</td><td>' + won + '</td><td><strong>' + formatInrCompact(wonVal) + '</strong></td></tr>'
+    );
+    const teamBody = repRows.length || quoteOnly.count
+      ? repRows.map((r) => teamRow('', escapeHtml(r.name), r.leads, r.pipelineVal, r.won, r.wonVal)).join('') +
+        (quoteOnly.count ? teamRow('is-note', 'Quotations with no lead <small>(' + quoteOnly.count + ')</small>', '—', quoteOnly.pipelineVal, quoteOnly.won, quoteOnly.wonVal) : '') +
+        teamRow('is-total', 'Total', m.totalLeads, m.pipelineValue, m.wonCount, m.wonValue)
+      : '<tr><td colspan="5" class="crm-empty-note">No team data yet.</td></tr>';
 
-    /* Connected Lead <-> Proposal rows */
-    const handoffLeads = crmState.leads.filter((l) => l.linkedProposalId || ['Quoted', 'Negotiation', 'Won'].includes(l.stage)).slice(0, 12);
+    /* Connected Lead <-> Quotation rows */
+    const handoffLeads = crmState.leads
+      .filter((l) => l.linkedProposalId || m.linkHints.has(l.id) || ['Quoted', 'Negotiation', 'Won'].includes(l.stage))
+      .slice()
+      .sort((a, b) => (m.linkHints.has(b.id) ? 1 : 0) - (m.linkHints.has(a.id) ? 1 : 0))
+      .slice(0, 12);
+    const quoteLabel = (p) => escapeHtml(p.ref || p.title || 'Quotation');
+    const quoteStatus = (p) => escapeHtml(STATUS_LABEL[crmQuoteStatus(p)] || p.status || 'Draft');
+
+    const t = crmState.targets || {};
+    const progress = (done, target) => {
+      const goal = Math.max(0, Number(target) || 0);
+      return goal > 0 ? Math.round((done / goal) * 100) + '% of target' : 'no target set';
+    };
 
     return (
       '<div class="crm-flow-steps">' +
-        '<div class="crm-flow-step"><b>01 · ENQUIRY</b><strong>Capture Lead</strong><span>' + stepCounts.capture + ' new enquiries</span></div>' +
+        '<div class="crm-flow-step"><b>01 · ENQUIRY</b><strong>Capture Lead</strong><span>' + crmPlural(stepCounts.capture, 'new enquiry', 'new enquiries') + '</span></div>' +
         '<div class="crm-flow-step"><b>02 · QUALIFY</b><strong>Assign &amp; Call</strong><span>' + stepCounts.qualify + ' in contact</span></div>' +
-        '<div class="crm-flow-step"><b>03 · SURVEY</b><strong>Rooftop Check</strong><span>' + stepCounts.survey + ' site surveys</span></div>' +
-        '<div class="crm-flow-step"><b>04 · PROPOSAL</b><strong>Solar Quotation</strong><span>' + stepCounts.quote + ' active quotes</span></div>' +
-        '<div class="crm-flow-step"><b>05 · ORDER &amp; O&amp;M</b><strong>Won &amp; AMC Site</strong><span>' + stepCounts.won + ' confirmed orders</span></div>' +
+        '<div class="crm-flow-step"><b>03 · SURVEY</b><strong>Rooftop Check</strong><span>' + crmPlural(stepCounts.survey, 'site survey') + '</span></div>' +
+        '<div class="crm-flow-step"><b>04 · PROPOSAL</b><strong>Solar Quotation</strong><span>' + stepCounts.quote + ' quoted or negotiating</span></div>' +
+        '<div class="crm-flow-step"><b>05 · ORDER &amp; O&amp;M</b><strong>Won &amp; AMC Site</strong><span>' + crmPlural(stepCounts.won, 'order') + ' won</span></div>' +
       '</div>' +
 
       '<div class="crm-charts-split">' +
         '<div class="crm-panel-card">' +
-          '<div class="crm-card-head"><div><h3>Team Performance</h3></div></div>' +
-          '<div class="crm-table-wrap"><table class="crm-table"><thead><tr><th>Team Member</th><th>Leads</th><th>Pipeline</th><th>Won</th><th>Won Value</th></tr></thead><tbody>' +
-            (repRows.length ? repRows.map((r) => (
-              '<tr><td><strong>' + escapeHtml(r.name) + '</strong></td><td>' + r.leads + '</td><td>' + formatInrCompact(r.pipelineVal) + '</td><td>' + r.won + '</td><td><strong>' + formatInrCompact(r.wonVal) + '</strong></td></tr>'
-            )).join('') : '<tr><td colspan="5" style="text-align:center;color:var(--muted);">No team data yet.</td></tr>') +
+          '<div class="crm-card-head"><div><h3>Team Performance</h3><p>Pipeline is every open deal; a lead and its quotation count once.</p></div></div>' +
+          '<div class="crm-table-wrap"><table class="crm-table crm-team-table"><thead><tr><th>Team Member</th><th>Leads</th><th>Pipeline</th><th>Won</th><th>Won Value</th></tr></thead><tbody>' +
+            teamBody +
           '</tbody></table></div>' +
         '</div>' +
 
         '<div class="crm-panel-card">' +
-          '<div class="crm-card-head"><div><h3>Monthly Targets</h3></div></div>' +
-          '<form id="crmTargetsForm" style="display:flex;flex-direction:column;gap:10px;">' +
-            '<label style="font-size:12px;font-weight:700;">Monthly Won Revenue Target (₹)<input type="number" id="crmTargetRev" class="input" min="0" step="50000" value="' + escapeHtml(String(crmState.targets.monthlyRevenueTarget || 2500000)) + '" /></label>' +
-            '<label style="font-size:12px;font-weight:700;">Monthly Solar Capacity Target (kWp)<input type="number" id="crmTargetKw" class="input" min="0" step="5" value="' + escapeHtml(String(crmState.targets.monthlyKwTarget || 45)) + '" /></label>' +
-            '<label style="font-size:12px;font-weight:700;">Monthly Won Deals Target<input type="number" id="crmTargetDeals" class="input" min="0" step="1" value="' + escapeHtml(String(crmState.targets.monthlyDealsTarget || 8)) + '" /></label>' +
-            '<button type="submit" class="crm-btn-orange" style="align-self:flex-start;">Save Targets</button>' +
+          '<div class="crm-card-head"><div><h3>Monthly Targets</h3><p>Compared with what is won in the calendar month.</p></div></div>' +
+          '<form id="crmTargetsForm" class="crm-targets-form">' +
+            '<label>Won revenue per month (₹)<input type="number" id="crmTargetRev" class="input" min="0" step="50000" value="' + escapeHtml(String(t.monthlyRevenueTarget || 2500000)) + '" /><small>' + escapeHtml(m.month.label) + ': ' + formatInrCompact(m.month.wonValue) + ' · ' + progress(m.month.wonValue, t.monthlyRevenueTarget) + '</small></label>' +
+            '<label>Capacity won per month (kWp)<input type="number" id="crmTargetKw" class="input" min="0" step="5" value="' + escapeHtml(String(t.monthlyKwTarget || 45)) + '" /><small>' + escapeHtml(m.month.label) + ': ' + crmKwText(m.month.wonKw) + ' kWp · ' + progress(m.month.wonKw, t.monthlyKwTarget) + '</small></label>' +
+            '<label>Deals won per month<input type="number" id="crmTargetDeals" class="input" min="0" step="1" value="' + escapeHtml(String(t.monthlyDealsTarget || 8)) + '" /><small>' + escapeHtml(m.month.label) + ': ' + m.month.wonCount + ' · ' + progress(m.month.wonCount, t.monthlyDealsTarget) + '</small></label>' +
+            '<button type="submit" class="crm-btn-orange">Save Targets</button>' +
           '</form>' +
         '</div>' +
       '</div>' +
 
       '<div class="crm-panel-card">' +
-        '<div class="crm-card-head"><div><h3>Quotation &amp; AMC Handoff</h3></div><button type="button" class="crm-btn-soft" data-go-panel="proposals">All Quotations →</button></div>' +
+        '<div class="crm-card-head"><div><h3>Quotation &amp; AMC Handoff</h3>' +
+          (m.linkHints.size ? '<p>' + crmPlural(m.linkHints.size, 'quotation') + ' below ' + (m.linkHints.size === 1 ? 'has' : 'have') + ' the same customer name as a lead. Link ' + (m.linkHints.size === 1 ? 'it' : 'them') + ' so the customer counts once.</p>' : '') +
+        '</div><button type="button" class="crm-btn-soft" data-go-panel="proposals">All Quotations →</button></div>' +
         (handoffLeads.length
-          ? '<div class="crm-table-wrap"><table class="crm-table"><thead><tr><th>Lead</th><th>Stage</th><th>kWp</th><th>Linked Quotation</th><th>Next Step</th></tr></thead><tbody>' +
+          ? '<div class="crm-table-wrap"><table class="crm-table crm-stack"><thead><tr><th>Lead</th><th>Stage</th><th>kWp</th><th>Quotation</th><th>Next Step</th></tr></thead><tbody>' +
             handoffLeads.map((l) => {
               const p = l.linkedProposalId ? propMap.get(l.linkedProposalId) : null;
+              const hint = !l.linkedProposalId ? m.linkHints.get(l.id) : null;
+              const quoteCell = p
+                ? '<strong>' + quoteLabel(p) + '</strong> · <small>' + quoteStatus(p) + '</small>'
+                : l.linkedProposalId
+                  ? 'Linked quotation'
+                  : hint
+                    ? '<span class="crm-cell-sub">Not linked. Same name: </span><strong>' + quoteLabel(hint) + '</strong> · <small>' + quoteStatus(hint) + '</small>'
+                    : '<span class="crm-cell-sub">None yet</span>';
               return '<tr>' +
-                '<td><strong style="cursor:pointer;color:#ea580c" data-crm-open-360="' + escapeHtml(l.id) + '">' + escapeHtml(l.name) + '</strong><br><small style="color:var(--muted)">' + escapeHtml(l.company || l.city || '') + '</small></td>' +
-                '<td><span class="crm-badge prio-' + escapeHtml(l.priority) + '">' + escapeHtml(l.stage) + '</span></td>' +
+                '<td><button type="button" class="crm-lead-link" data-crm-open-360="' + escapeHtml(l.id) + '">' + escapeHtml(l.name) + '</button><br><small class="crm-cell-sub">' + escapeHtml(crmDistinctCompany(l) || l.city || '') + '</small></td>' +
+                '<td>' + crmStageBadge(l.stage) + '</td>' +
                 '<td>' + (l.capacityKw ? escapeHtml(String(l.capacityKw)) + ' kWp' : '—') + '</td>' +
-                '<td>' + (p ? ('<strong>' + escapeHtml(p.ref || p.title || 'Linked') + '</strong> · <small>' + escapeHtml(p.status || 'draft') + '</small>') : (l.linkedProposalId ? 'Linked Quote' : '<span style="color:var(--muted)">Not generated yet</span>')) + '</td>' +
-                '<td><div class="crm-mini-btns">' +
-                  '<button type="button" class="crm-mini-btn is-quote" data-crm-convert="' + escapeHtml(l.id) + '">' + (l.linkedProposalId ? 'Open Studio ↗' : 'Generate Quote') + '</button>' +
-                  (l.stage === 'Won' && !l.linkedAmcId ? '<button type="button" class="crm-mini-btn" data-crm-amc="' + escapeHtml(l.id) + '">+ Hand off to AMC</button>' : '') +
-                  (l.linkedAmcId ? '<span class="crm-badge kw-pill">AMC Linked ✓</span>' : '') +
+                '<td><span>' + quoteCell + '</span></td>' +
+                '<td class="crm-cell-actions"><div class="crm-mini-btns">' +
+                  /* One next step a row. Where a quotation with this name already
+                     exists the step is to link it; a second quotation can still be
+                     started from the lead itself if that one is somebody else's. */
+                  (hint
+                    ? '<button type="button" class="crm-mini-btn is-link" data-crm-link-lead="' + escapeHtml(l.id) + '" data-crm-link-quote="' + escapeHtml(hint.id) + '">Link this quotation</button>'
+                    : '<button type="button" class="crm-mini-btn is-quote" data-crm-convert="' + escapeHtml(l.id) + '">' + crmQuoteActionLabel(l) + '</button>') +
+                  (l.stage === 'Won' && !l.linkedAmcId ? '<button type="button" class="crm-mini-btn" data-crm-amc="' + escapeHtml(l.id) + '">Hand off to AMC</button>' : '') +
+                  (l.linkedAmcId ? '<span class="crm-badge kw-pill">AMC linked</span>' : '') +
                 '</div></td>' +
               '</tr>';
             }).join('') +
             '</tbody></table></div>'
-          : '<div style="padding:18px;text-align:center;color:var(--muted);font-size:13px;">Convert any lead in <strong>Leads &amp; Kanban</strong> to see its live Solar Quotation status here.</div>') +
+          : '<div class="crm-empty-note">A lead appears here once it is quoted. Use <strong>Create quotation</strong> on any lead in <strong>Leads &amp; Kanban</strong>.</div>') +
       '</div>'
     );
+  }
+
+  /* Each lead belongs to at most one campaign. The campaign chosen on the lead
+     wins. A lead with none goes to the campaign of its channel - and when several
+     campaigns share that channel, to the one that was running when the lead came
+     in (else the latest started before it). Counting it under every campaign of
+     the channel made the Leads and Pipeline columns add up to more than exists. */
+  function crmCampaignForLead(lead, campaigns) {
+    if (!lead) return null;
+    if (lead.campaignId) return campaigns.find((c) => c.id === lead.campaignId) || null;
+    const source = String(lead.source || '').toLowerCase();
+    const sameChannel = campaigns.filter((c) => c.channel && String(c.channel).toLowerCase() === source);
+    if (sameChannel.length <= 1) return sameChannel[0] || null;
+    const day = crmIstDay(lead.createdAt);
+    const started = (c) => crmIstDay(c.startDate || c.createdAt);
+    const running = sameChannel.filter((c) => (!started(c) || !day || started(c) <= day) && (!c.endDate || !day || crmIstDay(c.endDate) >= day));
+    const pool = running.length ? running : sameChannel;
+    return pool.slice().sort((a, b) => started(b).localeCompare(started(a)))[0];
   }
 
   function renderCrmMarketingTab() {
@@ -10397,22 +10686,28 @@
     const totalSpend = camps.reduce((s, c) => s + (Number(c.spend) || 0), 0);
     const totalBudget = camps.reduce((s, c) => s + (Number(c.budget) || 0), 0);
 
+    const byCampaign = new Map(camps.map((c) => [c.id, []]));
+    crmState.leads.forEach((l) => {
+      const c = crmCampaignForLead(l, camps);
+      if (c && byCampaign.has(c.id)) byCampaign.get(c.id).push(l);
+    });
     const campStats = camps.map((c) => {
-      const attributed = crmState.leads.filter((l) => (
-        l.campaignId === c.id ||
-        (c.channel && String(l.source || '').toLowerCase() === String(c.channel || '').toLowerCase() && !l.campaignId)
-      ));
+      const attributed = byCampaign.get(c.id) || [];
       const won = attributed.filter((l) => l.stage === 'Won');
-      const rev = won.reduce((s, l) => s + (Number(l.estimatedValue) || crmEstimateValue(l.capacityKw, l.monthlyBill)), 0);
-      const pipe = attributed.reduce((s, l) => s + (Number(l.estimatedValue) || crmEstimateValue(l.capacityKw, l.monthlyBill)), 0);
+      const open = attributed.filter((l) => l.stage !== 'Won' && l.stage !== 'Lost');
+      const pipe = open.reduce((s, l) => s + crmLeadValue(l), 0);
       const cpl = attributed.length > 0 && c.spend > 0 ? Math.round(c.spend / attributed.length) : 0;
       const ctr = c.impressions > 0 ? ((c.clicks / c.impressions) * 100).toFixed(2) : '0.00';
-      return { camp: c, leadsCount: attributed.length, wonCount: won.length, rev, pipe, cpl, ctr };
+      return { camp: c, leadsCount: attributed.length, wonCount: won.length, pipe, cpl, ctr };
     });
 
-    const mktLeadsCount = crmState.leads.filter((l) => l.campaignId || ['Solar Enquiry Page', 'Facebook Ads', 'Instagram', 'Google Ads', 'Website', 'Google Forms', 'WhatsApp'].includes(l.source)).length;
-    const avgCpl = mktLeadsCount > 0 && totalSpend > 0 ? Math.round(totalSpend / mktLeadsCount) : 0;
+    /* Average cost per lead = what was spent on campaigns ÷ the leads those
+       campaigns brought. Dividing by every lead from an ad or web channel,
+       campaign or not, made it look cheaper than any single campaign. */
+    const campaignLeads = campStats.reduce((s, x) => s + x.leadsCount, 0);
+    const avgCpl = campaignLeads > 0 && totalSpend > 0 ? Math.round(totalSpend / campaignLeads) : 0;
     const totalMktPipe = campStats.reduce((s, x) => s + x.pipe, 0);
+    const activeCamps = camps.filter((c) => c.status === 'Active').length;
 
     const builtUtm = crmState.utmResult || (
       crmState.utmUrl.replace(/\/$/, '') +
@@ -10423,50 +10718,50 @@
 
     return (
       '<div class="crm-solid-kpis">' +
-        '<div class="crm-solid-kpi is-slate" style="cursor:default;"><div class="crm-solid-kpi-top"><span class="crm-solid-kpi-label">Total Ad Spend</span><span class="crm-solid-kpi-icon">₹</span></div><div class="crm-solid-kpi-val">' + formatInrCompact(totalSpend) + '</div><div class="crm-solid-kpi-sub">Planned budget: ' + formatInrCompact(totalBudget) + '</div></div>' +
-        '<div class="crm-solid-kpi is-orange" style="cursor:default;"><div class="crm-solid-kpi-top"><span class="crm-solid-kpi-label">Marketing Leads</span><span class="crm-solid-kpi-icon">' + CRM_ICO.megaphone + '</span></div><div class="crm-solid-kpi-val">' + mktLeadsCount + '</div><div class="crm-solid-kpi-sub">Across Meta, Google, /enquiry &amp; WaBa</div></div>' +
-        '<div class="crm-solid-kpi is-blue" style="cursor:default;"><div class="crm-solid-kpi-top"><span class="crm-solid-kpi-label">Avg Cost / Lead (CPL)</span><span class="crm-solid-kpi-icon">' + CRM_ICO.target + '</span></div><div class="crm-solid-kpi-val">' + (avgCpl ? ('₹' + avgCpl.toLocaleString('en-IN')) : '—') + '</div><div class="crm-solid-kpi-sub">Real spend ÷ captured leads</div></div>' +
-        '<div class="crm-solid-kpi is-green" style="cursor:default;"><div class="crm-solid-kpi-top"><span class="crm-solid-kpi-label">Campaign Pipeline</span><span class="crm-solid-kpi-icon">' + CRM_ICO.trend + '</span></div><div class="crm-solid-kpi-val">' + formatInrCompact(totalMktPipe) + '</div><div class="crm-solid-kpi-sub">' + camps.filter((c) => c.status === 'Active').length + ' active campaigns</div></div>' +
+        '<div class="crm-solid-kpi is-slate is-static"><div class="crm-solid-kpi-top"><span class="crm-solid-kpi-label">Total Ad Spend</span><span class="crm-solid-kpi-icon">₹</span></div><div class="crm-solid-kpi-val">' + formatInrCompact(totalSpend) + '</div><div class="crm-solid-kpi-sub">Planned budget: ' + formatInrCompact(totalBudget) + '</div></div>' +
+        '<div class="crm-solid-kpi is-orange is-static"><div class="crm-solid-kpi-top"><span class="crm-solid-kpi-label">Campaign Leads</span><span class="crm-solid-kpi-icon">' + CRM_ICO.megaphone + '</span></div><div class="crm-solid-kpi-val">' + campaignLeads + '</div><div class="crm-solid-kpi-sub">of ' + crmPlural(crmState.leads.length, 'lead') + ' in all</div></div>' +
+        '<div class="crm-solid-kpi is-blue is-static"><div class="crm-solid-kpi-top"><span class="crm-solid-kpi-label">Avg Cost / Lead</span><span class="crm-solid-kpi-icon">' + CRM_ICO.target + '</span></div><div class="crm-solid-kpi-val">' + (avgCpl ? ('₹' + avgCpl.toLocaleString('en-IN')) : '—') + '</div><div class="crm-solid-kpi-sub">Ad spend ÷ campaign leads</div></div>' +
+        '<div class="crm-solid-kpi is-green is-static"><div class="crm-solid-kpi-top"><span class="crm-solid-kpi-label">Campaign Pipeline</span><span class="crm-solid-kpi-icon">' + CRM_ICO.trend + '</span></div><div class="crm-solid-kpi-val">' + formatInrCompact(totalMktPipe) + '</div><div class="crm-solid-kpi-sub">Open deals · ' + crmPlural(activeCamps, 'active campaign') + '</div></div>' +
       '</div>' +
 
       '<div class="crm-panel-card">' +
         '<div class="crm-card-head">' +
-          '<div><h3>Marketing Campaigns</h3></div>' +
+          '<div><h3>Marketing Campaigns</h3><p>A lead counts under one campaign: the one chosen on the lead, else the campaign running on its channel that day.</p></div>' +
           '<button type="button" class="crm-btn-orange" data-crm-action="new-campaign">+ Campaign</button>' +
         '</div>' +
         (campStats.length
-          ? '<div class="crm-table-wrap"><table class="crm-table"><thead><tr><th>Campaign</th><th>Channel</th><th>Status</th><th>Spend / Budget</th><th>Clicks (CTR)</th><th>Leads</th><th>CPL</th><th>Pipeline / Won</th><th>Actions</th></tr></thead><tbody>' +
+          ? '<div class="crm-table-wrap"><table class="crm-table crm-stack"><thead><tr><th>Campaign</th><th>Channel</th><th>Status</th><th>Spend / Budget</th><th>Clicks (CTR)</th><th>Leads</th><th>Cost / Lead</th><th>Open Pipeline</th><th>Actions</th></tr></thead><tbody>' +
             campStats.map(({ camp: c, leadsCount, wonCount, pipe, cpl, ctr }) => (
               '<tr>' +
-                '<td><strong>' + escapeHtml(c.name) + '</strong>' + (c.utmCampaign ? '<br><small style="color:var(--muted)">utm: ' + escapeHtml(c.utmCampaign) + '</small>' : '') + '</td>' +
+                '<td><strong>' + escapeHtml(c.name) + '</strong>' + (c.utmCampaign ? '<br><small class="crm-cell-sub">utm: ' + escapeHtml(c.utmCampaign) + '</small>' : '') + '</td>' +
                 '<td><span class="crm-badge src-pill">' + escapeHtml(c.channel) + '</span></td>' +
                 '<td><span class="crm-badge ' + (c.status === 'Active' ? 'kw-pill' : '') + '">' + escapeHtml(c.status) + '</span></td>' +
-                '<td><strong>' + formatInrCompact(c.spend) + '</strong> / <small>' + formatInrCompact(c.budget) + '</small></td>' +
-                '<td>' + (c.clicks || 0).toLocaleString('en-IN') + ' <small>(' + ctr + '%)</small></td>' +
+                '<td><span><strong>' + formatInrCompact(c.spend) + '</strong> / <small>' + formatInrCompact(c.budget) + '</small></span></td>' +
+                '<td><span>' + (c.clicks || 0).toLocaleString('en-IN') + ' <small>(' + ctr + '%)</small></span></td>' +
                 '<td><strong>' + leadsCount + '</strong></td>' +
                 '<td>' + (cpl ? ('₹' + cpl.toLocaleString('en-IN')) : '—') + '</td>' +
-                '<td>' + formatInrCompact(pipe) + (wonCount ? ' · <strong style="color:#059669">' + wonCount + ' Won</strong>' : '') + '</td>' +
-                '<td><div class="crm-mini-btns">' +
+                '<td><span>' + formatInrCompact(pipe) + (wonCount ? ' · <strong class="crm-won-text">' + wonCount + ' won</strong>' : '') + '</span></td>' +
+                '<td class="crm-cell-actions"><div class="crm-mini-btns">' +
                   '<button type="button" class="crm-mini-btn" data-crm-edit-camp="' + escapeHtml(c.id) + '">Edit</button>' +
                   '<button type="button" class="crm-mini-btn" data-crm-toggle-camp="' + escapeHtml(c.id) + '">' + (c.status === 'Active' ? 'Pause' : 'Activate') + '</button>' +
-                  '<button type="button" class="crm-mini-btn" data-crm-del-camp="' + escapeHtml(c.id) + '">×</button>' +
+                  '<button type="button" class="crm-mini-btn" data-crm-del-camp="' + escapeHtml(c.id) + '" aria-label="Delete campaign" title="Delete campaign">×</button>' +
                 '</div></td>' +
               '</tr>'
             )).join('') +
             '</tbody></table></div>'
-          : '<div style="padding:24px;text-align:center;color:var(--muted);font-size:13px;">No marketing campaigns added yet. Click <strong>+ Launch Campaign</strong> to track Meta Ads, Google Ads, Solar Enquiry Page or WhatsApp ROI.</div>') +
+          : '<div class="crm-empty-note">No campaigns yet. Use <strong>+ Campaign</strong> to track what an ad or a drive costs and what it brings.</div>') +
       '</div>' +
 
       '<div class="crm-panel-card">' +
         '<div class="crm-card-head"><div><h3>UTM Link Builder</h3></div></div>' +
-        '<div class="crm-form-grid" style="margin-top:4px;">' +
+        '<div class="crm-form-grid">' +
           '<label>Landing Page URL<input type="url" id="crmUtmUrl" class="input" value="' + escapeHtml(crmState.utmUrl) + '" /></label>' +
           '<label>UTM Source<input type="text" id="crmUtmSource" class="input" value="' + escapeHtml(crmState.utmSource) + '" placeholder="instagram, facebook, google, whatsapp" /></label>' +
           '<label>UTM Medium<input type="text" id="crmUtmMedium" class="input" value="' + escapeHtml(crmState.utmMedium) + '" placeholder="paid_social, cpc, broadcast" /></label>' +
           '<label>UTM Campaign<input type="text" id="crmUtmCamp" class="input" value="' + escapeHtml(crmState.utmCampaign) + '" placeholder="pune_suryaghar_subsidy" /></label>' +
         '</div>' +
-        '<div style="margin-top:12px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;">' +
-          '<code class="crm-code-box" style="flex:1;min-width:240px;" id="crmUtmPreview">' + escapeHtml(builtUtm) + '</code>' +
+        '<div class="crm-utm-row">' +
+          '<code class="crm-code-box" id="crmUtmPreview">' + escapeHtml(builtUtm) + '</code>' +
           '<button type="button" class="crm-btn-orange" data-crm-copy-utm="1">Copy Tracked URL</button>' +
         '</div>' +
       '</div>'
@@ -10475,9 +10770,12 @@
 
   function renderCrmChannelsTab() {
     const origin = window.location.origin;
-    const key = crmState.intakeKey || 'admin-only-key';
-    const webhookUrl = origin + '/api/crm/intake?key=' + encodeURIComponent(key);
+    const key = crmState.intakeKey || '';
     const publicEnquiryUrl = origin + '/enquiry';
+    /* The key is a password for creating leads. The page shows its two ends;
+       "Copy Webhook" still copies the whole address. */
+    const shownKey = key.length > 12 ? key.slice(0, 7) + '••••••' + key.slice(-4) : (key ? '••••••' : '');
+    const webhookShown = origin + '/api/crm/intake?key=' + shownKey;
     const cfg = crmState.channelConfigs || {};
     const examplePayload = JSON.stringify({
       name: 'Vikram Deshmukh',
@@ -10491,32 +10789,43 @@
       message: 'Common meter rooftop solar enquiry'
     }, null, 2);
 
-    const isProviderLive = (p) => {
-      if (p === 'solar-enquiry') return true;
-      if (p === 'meta') return !!(cfg.meta && (cfg.meta.enabled || cfg.meta.hasPageToken || cfg.meta.lastWebhookAt));
-      if (p === 'googleAds') return !!(cfg.googleAds && (cfg.googleAds.enabled || cfg.googleAds.lastWebhookAt));
-      if (p === 'whatsapp') return !!(cfg.whatsapp && (cfg.whatsapp.enabled !== false || cfg.whatsapp.phoneNumberId || cfg.whatsapp.hasAccessToken));
-      if (p === 'googleForms') return !!(cfg.googleForms && cfg.googleForms.enabled !== false);
-      if (p === 'website') return !!(cfg.website && cfg.website.enabled !== false);
-      return true;
+    /* The pill says what is known, not what is hoped. The server reports every
+       channel as "enabled" until someone switches it off, so that alone proves
+       nothing: a channel is "connected" when its token is saved, "receiving"
+       when a lead has actually come in through it, and otherwise it says so.
+       Referrals and society camps have nothing to connect; they are typed in. */
+    const arrivedBy = new Set(crmState.leads
+      .filter((l) => / (API|Intake|Connector)$/.test(String(l.createdByName || '')))
+      .map((l) => String(l.source || '').toLowerCase()));
+    const status = (ch) => {
+      const live = (text) => ({ cls: 'live', text });
+      const idle = (text) => ({ cls: 'ready', text });
+      if (!ch.provider) return { cls: 'manual', text: 'Entered by hand' };
+      if (ch.provider === 'solar-enquiry') return live('Page is live');
+      const c = cfg[ch.provider] || {};
+      const received = !!c.lastWebhookAt || Number(c.totalCaptured) > 0 || arrivedBy.has(ch.key.toLowerCase());
+      if (c.enabled === false) return idle('Switched off');
+      if (ch.provider === 'whatsapp') {
+        return c.phoneNumberId && c.hasAccessToken ? live('API connected') : { cls: 'partial', text: 'Click-to-chat only' };
+      }
+      if (ch.provider === 'meta') {
+        if (received) return live('Receiving leads');
+        return c.hasPageToken || c.hasAccessToken ? live('Connected') : idle('Not connected');
+      }
+      return received ? live('Receiving leads') : idle('Not receiving yet');
     };
 
     const cards = CRM_CHANNELS_CATALOG.map((ch) => {
       const count = crmState.leads.filter((l) => String(l.source || '').toLowerCase() === ch.key.toLowerCase()).length;
-      const live = ch.provider ? isProviderLive(ch.provider) : true;
-      const statusPill = ch.provider
-        ? '<span class="crm-conn-pill ' + (live ? 'live' : 'ready') + '">' + (live ? '● Active' : '○ Configure') + '</span>'
-        : '<span class="crm-conn-pill live">● Active</span>';
+      const st = status(ch);
       return '<div class="crm-channel-card">' +
-        '<div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;">' +
-          '<div><strong style="font-size:14px;color:var(--ink);">' + escapeHtml(ch.name) + '</strong><div style="font-size:11px;font-weight:700;color:' + ch.color + ';">' + escapeHtml(ch.tag) + '</div></div>' +
-          '<div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px;">' + statusPill + '<span class="crm-badge kw-pill">' + count + ' leads</span></div>' +
-        '</div>' +
-        '<p style="margin:0;font-size:12px;color:var(--muted);line-height:1.45;">' + escapeHtml(ch.desc) + '</p>' +
-        '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:auto;padding-top:6px;">' +
-          (ch.key === 'Solar Enquiry Page' ? '<button type="button" class="crm-mini-btn is-quote" data-crm-action="share-enquiry">Share Link / QR</button><a class="crm-mini-btn" style="text-decoration:none;" href="' + escapeHtml(publicEnquiryUrl) + '" target="_blank" rel="noopener">Open Page ↗</a>' : '') +
-          (ch.provider && ch.key !== 'Solar Enquiry Page' ? '<button type="button" class="crm-mini-btn is-quote" data-crm-config-provider="' + escapeHtml(ch.provider) + '">Settings / API Keys</button>' : '') +
-          '<button type="button" class="crm-mini-btn" data-crm-filter-source="' + escapeHtml(ch.key) + '">View Leads →</button>' +
+        '<div class="crm-channel-state"><span class="crm-conn-pill ' + st.cls + '">' + escapeHtml(st.text) + '</span><span class="crm-channel-count">' + crmPlural(count, 'lead') + '</span></div>' +
+        '<div><strong class="crm-channel-name">' + escapeHtml(ch.name) + '</strong><div class="crm-channel-tag"><i style="background:' + ch.color + ';"></i>' + escapeHtml(ch.tag) + '</div></div>' +
+        '<p class="crm-channel-desc">' + escapeHtml(ch.desc) + '</p>' +
+        '<div class="crm-channel-actions">' +
+          (ch.key === 'Solar Enquiry Page' ? '<button type="button" class="crm-mini-btn is-quote" data-crm-action="share-enquiry">Share link / QR</button><a class="crm-mini-btn" href="' + escapeHtml(publicEnquiryUrl) + '" target="_blank" rel="noopener">Open page</a>' : '') +
+          (ch.provider && ch.key !== 'Solar Enquiry Page' ? '<button type="button" class="crm-mini-btn is-quote" data-crm-config-provider="' + escapeHtml(ch.provider) + '">' + (st.cls === 'live' ? 'Settings' : 'Connect') + '</button>' : '') +
+          '<button type="button" class="crm-mini-btn" data-crm-filter-source="' + escapeHtml(ch.key) + '">View leads</button>' +
         '</div>' +
       '</div>';
     }).join('');
@@ -10525,15 +10834,14 @@
       '<div class="crm-panel-card">' +
         '<div class="crm-card-head">' +
           '<div><h3>Lead Channels &amp; Integrations</h3><p>Connect enquiry pages, ad channels and webhooks.</p></div>' +
-          '<div style="display:flex;gap:8px;flex-wrap:wrap;">' +
-            '<button type="button" class="crm-btn-orange" data-crm-action="share-enquiry">Share /enquiry</button>' +
+          '<div class="crm-head-actions">' +
             '<button type="button" class="crm-btn-soft" data-open-connections="1">Connections →</button>' +
-            (crmState.intakeKey ? '<button type="button" class="crm-btn-soft" data-crm-copy-webhook="1">Copy Webhook</button><button type="button" class="crm-btn-soft" data-crm-rotate-key="1">Rotate Key</button>' : '') +
+            (key ? '<button type="button" class="crm-btn-soft" data-crm-copy-webhook="1">Copy Webhook</button><button type="button" class="crm-btn-soft" data-crm-rotate-key="1">Rotate Key</button>' : '') +
           '</div>' +
         '</div>' +
-        '<div class="crm-code-box" style="margin-bottom:10px;">Enquiry URL: ' + escapeHtml(publicEnquiryUrl) + (crmState.intakeKey ? '  ·  Webhook: POST ' + escapeHtml(webhookUrl) : '') + '</div>' +
-        (crmState.intakeKey
-          ? '<details><summary style="cursor:pointer;font-size:12px;font-weight:700;color:#ea580c;">Webhook JSON format</summary><pre class="crm-code-box" style="margin-top:8px;">' + escapeHtml(examplePayload) + '</pre></details>'
+        '<div class="crm-code-box">Enquiry page: ' + escapeHtml(publicEnquiryUrl) + (key ? '\nWebhook: POST ' + escapeHtml(webhookShown) : '') + '</div>' +
+        (key
+          ? '<details class="crm-webhook-help"><summary>Webhook JSON format</summary><pre class="crm-code-box">' + escapeHtml(examplePayload) + '</pre></details>'
           : '') +
       '</div>' +
       '<div class="crm-channels-grid">' + cards + '</div>'
@@ -10549,7 +10857,7 @@
           '<button type="button" class="crm-btn-orange" data-crm-action="new-automation">+ New Rule</button>' +
         '</div>' +
         (autos.length
-          ? '<div class="crm-table-wrap"><table class="crm-table"><thead><tr><th>Rule Name</th><th>Trigger</th><th>Conditions</th><th>Automated Action</th><th>Runs</th><th>Active</th><th></th></tr></thead><tbody>' +
+          ? '<div class="crm-table-wrap"><table class="crm-table crm-stack"><thead><tr><th>Rule Name</th><th>Trigger</th><th>Conditions</th><th>Automated Action</th><th>Runs</th><th>Active</th><th></th></tr></thead><tbody>' +
             autos.map((a) => {
               const actDesc = a.actionType === 'assign_owner'
                 ? ('Assign to ' + (a.actionOwnerName || 'Rep'))
@@ -10561,11 +10869,11 @@
               return '<tr>' +
                 '<td><strong>' + escapeHtml(a.name) + '</strong></td>' +
                 '<td><span class="crm-badge src-pill">' + escapeHtml(a.triggerEvent) + '</span></td>' +
-                '<td><small>Channel: <strong>' + escapeHtml(a.conditionSource || 'All') + '</strong> · Segment: <strong>' + escapeHtml(a.conditionCategory || 'All') + '</strong>' + (a.minBill ? (' · Bill ≥ ₹' + Number(a.minBill).toLocaleString('en-IN')) : '') + '</small></td>' +
+                '<td><small>Channel: <strong>' + escapeHtml(String(a.conditionSource || 'All').split(',').map((x) => x.trim()).filter(Boolean).join(', ') || 'All') + '</strong> · Segment: <strong>' + escapeHtml(a.conditionCategory || 'All') + '</strong>' + (a.minBill ? (' · Bill ≥ ₹' + Number(a.minBill).toLocaleString('en-IN')) : '') + '</small></td>' +
                 '<td><strong>' + escapeHtml(actDesc) + '</strong></td>' +
                 '<td>' + (a.runsCount || 0) + '</td>' +
-                '<td><input type="checkbox" data-crm-toggle-auto="' + escapeHtml(a.id) + '"' + (a.enabled ? ' checked' : '') + ' /></td>' +
-                '<td><button type="button" class="crm-mini-btn" data-crm-del-auto="' + escapeHtml(a.id) + '">Delete</button></td>' +
+                '<td><input type="checkbox" data-crm-toggle-auto="' + escapeHtml(a.id) + '"' + (a.enabled ? ' checked' : '') + ' aria-label="Rule is active" /></td>' +
+                '<td class="crm-cell-actions"><button type="button" class="crm-mini-btn" data-crm-del-auto="' + escapeHtml(a.id) + '">Delete</button></td>' +
               '</tr>';
             }).join('') +
             '</tbody></table></div>'
@@ -10610,8 +10918,8 @@
         '</div>' +
         '<div class="crm-hero-actions">' +
           '<button type="button" class="crm-btn-soft" data-crm-action="share-enquiry">Share /enquiry</button>' +
-          '<button type="button" class="crm-btn-soft" data-go-panel="exec-reports">Reports ↗</button>' +
-          '<button type="button" class="crm-btn-soft" data-crm-action="new-campaign">+ Campaign</button>' +
+          '<button type="button" class="crm-btn-soft crm-wide-only" data-go-panel="exec-reports">Reports ↗</button>' +
+          '<button type="button" class="crm-btn-soft crm-wide-only" data-crm-action="new-campaign">+ Campaign</button>' +
           '<button type="button" class="crm-btn-orange" data-crm-action="new-lead">+ Add Lead</button>' +
         '</div>' +
       '</div>' +
@@ -10624,6 +10932,21 @@
         '<button type="button" class="crm-nav-tab' + (crmState.tab === 'automations' ? ' is-active' : '') + '" data-crm-tab="automations">Automations <span class="crm-nav-badge">' + crmState.automations.filter((a) => a.enabled).length + '</span></button>' +
       '</nav>' +
       tabBody;
+    crmLabelStackTables(root);
+  }
+
+  /* On a phone a "crm-stack" table shows each row as a small card of
+     "heading - value" lines. The heading comes from the table's own header
+     row, so the two can never disagree. */
+  function crmLabelStackTables(root) {
+    root.querySelectorAll('table.crm-stack').forEach((table) => {
+      const heads = Array.from(table.querySelectorAll('thead th')).map((th) => th.textContent.trim());
+      table.querySelectorAll('tbody tr').forEach((tr) => {
+        Array.from(tr.children).forEach((td, i) => {
+          if (i > 0 && heads[i] && !td.classList.contains('crm-cell-actions')) td.setAttribute('data-label', heads[i]);
+        });
+      });
+    });
   }
 
   function populateCrmDialogSelects(selectedCampId = '', selectedOwnerId = '') {
@@ -10644,11 +10967,52 @@
     }
   }
 
+  /* The number being typed is already on a lead. While typing this is only said;
+     when a new lead is saved it becomes a question - open that lead, or add a
+     second one on purpose - and nothing is saved until it is answered. */
+  const crmLeadDup = { allowedFor: '' };
+
+  function crmLeadNumbersKey() {
+    return Array.from(new Set([crmMobileKey($('crmLeadPhone')?.value), crmMobileKey($('crmLeadWhatsapp')?.value)].filter(Boolean))).sort().join('+');
+  }
+
+  function crmRenderLeadDupAlert(match, deciding) {
+    const box = $('crmLeadDupAlert');
+    if (!box) return;
+    box.classList.toggle('is-deciding', !!(match && deciding));
+    if (!match) { box.hidden = true; box.innerHTML = ''; return; }
+    const editing = !!($('crmLeadId') && $('crmLeadId').value);
+    const who = [match.leadCode, match.name].filter(Boolean).join(' · ') || 'another lead';
+    const where = [match.stage, match.assignedName ? 'with ' + match.assignedName : ''].filter(Boolean).join(', ');
+    box.hidden = false;
+    box.innerHTML =
+      '<div class="crm-dup-text"><strong>' + (editing ? 'Another lead has this mobile number.' : 'This mobile number is already on a lead.') + '</strong> ' +
+        escapeHtml(who) + (where ? ' — ' + escapeHtml(where) : '') + (match.id ? '' : ' (not one of your leads)') + '.</div>' +
+      '<div class="crm-dup-actions">' +
+        (match.id ? '<button type="button" class="crm-mini-btn is-quote" data-crm-dup-open="' + escapeHtml(match.id) + '">Open that lead</button>' : '') +
+        (deciding && !editing ? '<button type="button" class="crm-mini-btn" data-crm-dup-allow="1">Save as a separate lead</button>' : '') +
+      '</div>';
+    if (deciding) {
+      /* The keyboard lands on the safe answer; never on "save a second one". */
+      box.scrollIntoView?.({ block: 'nearest' });
+      const safe = box.querySelector('[data-crm-dup-open]');
+      if (safe) safe.focus();
+      else { box.setAttribute('tabindex', '-1'); box.focus(); }
+    }
+  }
+
+  function crmCheckLeadNumbers(deciding) {
+    const hit = crmFindLeadByNumbers([$('crmLeadPhone')?.value, $('crmLeadWhatsapp')?.value], $('crmLeadId')?.value || '');
+    crmRenderLeadDupAlert(hit ? { id: hit.id, leadCode: hit.leadCode, name: hit.name, stage: hit.stage || 'New', assignedName: hit.assignedName } : null, deciding);
+    return hit;
+  }
+
   function openCrmLeadModal(editLead = null) {
     const dlg = $('crmLeadDialog');
     if (!dlg) return;
     populateCrmDialogSelects(editLead ? editLead.campaignId : '', editLead ? editLead.assignedTo : '');
-    if ($('crmLeadDupAlert')) { $('crmLeadDupAlert').hidden = true; $('crmLeadDupAlert').innerHTML = ''; }
+    crmLeadDup.allowedFor = '';
+    crmRenderLeadDupAlert(null);
     $('crmLeadDlgTitle').textContent = editLead ? ('Edit Lead · ' + (editLead.leadCode || editLead.name)) : 'Add New Solar Lead';
     $('crmLeadId').value = editLead ? editLead.id : '';
     $('crmLeadName').value = editLead ? (editLead.name || '') : '';
@@ -10668,7 +11032,7 @@
     $('crmLeadStage').value = stVal;
     if ($('crmLeadLostWrap')) $('crmLeadLostWrap').hidden = stVal !== 'Lost';
     if ($('crmLeadLostReason')) $('crmLeadLostReason').value = (editLead && editLead.lostReason) || '';
-    $('crmLeadFollowup').value = editLead && editLead.nextFollowupAt ? String(editLead.nextFollowupAt).slice(0, 16) : '';
+    $('crmLeadFollowup').value = editLead && editLead.nextFollowupAt ? crmLocalDateTimeValue(editLead.nextFollowupAt) : '';
     $('crmLeadNote').value = editLead ? (editLead.nextAction || '') : '';
     if (typeof dlg.showModal === 'function') dlg.showModal();
     else dlg.setAttribute('open', 'open');
@@ -10698,7 +11062,7 @@
           '</div>'
         )).join('') +
         '<div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;margin-top:6px;">' +
-          '<a class="crm-btn-soft" style="text-decoration:none;border-color:#16a34a;color:#15803d;" href="https://wa.me/?text=' + encodeURIComponent(waShareMsg) + '" target="_blank" rel="noopener">Share on WhatsApp ↗</a>' +
+          '<a class="crm-btn-soft crm-btn-wa" href="https://wa.me/?text=' + encodeURIComponent(waShareMsg) + '" target="_blank" rel="noopener">Share on WhatsApp ↗</a>' +
           '<a class="crm-btn-orange" style="text-decoration:none;" href="' + escapeHtml(base) + '" target="_blank" rel="noopener">Open Live /enquiry Page ↗</a>' +
         '</div>' +
       '</div>';
@@ -10755,7 +11119,7 @@
         '<label>IndiaMART CRM Key (glusr_crm_key)<input type="password" id="crmConnImKey" class="input" placeholder="' + escapeHtml(im.crmKeyMasked || 'Paste glusr_crm_key from IndiaMART Seller Panel → Lead Manager') + '" /></label>' +
         '<label style="flex-direction:row;align-items:center;gap:8px;"><input type="checkbox" id="crmConnEnabled"' + (im.enabled || im.hasKey ? ' checked' : '') + ' /> Enable IndiaMART CRM Pull Connector</label>' +
         (im.lastError ? '<div style="font-size:11.5px;color:#dc2626;">Last sync error: ' + escapeHtml(im.lastError) + '</div>' : '') +
-        (im.lastSyncAt ? '<div style="font-size:11.5px;color:#059669;">Last synced: ' + new Date(im.lastSyncAt).toLocaleString('en-IN') + ' (' + (im.lastSyncCount || 0) + ' new leads)</div>' : '');
+        (im.lastSyncAt ? '<div style="font-size:11.5px;color:#059669;">Last synced: ' + escapeHtml(crmWhen(im.lastSyncAt)) + ' (' + (im.lastSyncCount || 0) + ' new leads)</div>' : '');
     } else if (provider === 'meta') {
       const mt = cfg.meta || {};
       const cbUrl = origin + '/api/crm/webhooks/meta?token=' + encodeURIComponent(mt.verifyToken || '');
@@ -10844,7 +11208,8 @@
     const wa = crmWhatsAppHref(lead);
     const rawDigits = String(lead.whatsapp || lead.phone || '').replace(/\D+/g, '');
     const waPhone = rawDigits.length >= 10 ? (rawDigits.length === 10 ? '91' + rawDigits : rawDigits) : '';
-    const val = Number(lead.estimatedValue) || crmEstimateValue(lead.capacityKw, lead.monthlyBill);
+    const val = crmLeadValue(lead);
+    const linkedQuote = lead.linkedProposalId ? (Array.isArray(allProposals) ? allProposals : []).find((p) => p && p.id === lead.linkedProposalId) : null;
     const sv = (lead.survey && typeof lead.survey === 'object') ? lead.survey : {};
     const stageSteps = CRM_STAGE_LIST.map((st) => (
       '<button type="button" class="crm-stage-pill' + (lead.stage === st ? ' is-active' : '') + '" data-crm-move-id="' + escapeHtml(lead.id) + '" data-crm-move-stage="' + escapeHtml(st) + '">' + escapeHtml(st) + '</button>'
@@ -10877,7 +11242,7 @@
       ? lead.timeline.map((t) => (
           '<div class="crm-tl-item">' +
             '<strong>[' + escapeHtml(String(t.type || 'note').toUpperCase()) + ']</strong> ' + escapeHtml(t.text || '') +
-            '<small>' + escapeHtml(t.byName || 'Team') + ' · ' + (t.createdAt ? new Date(t.createdAt).toLocaleString('en-IN') : '') + '</small>' +
+            '<small>' + escapeHtml([t.byName || 'Team', crmWhen(t.createdAt)].filter(Boolean).join(' · ')) + '</small>' +
           '</div>'
         )).join('')
       : '<div style="font-size:12px;color:var(--muted);">No activity logged yet.</div>';
@@ -10885,14 +11250,14 @@
     body.innerHTML =
       '<div style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;padding-right:28px;">' +
         '<div>' +
-          '<div style="display:flex;align-items:center;gap:8px;"><span class="crm-badge src-pill">' + escapeHtml(lead.leadCode || 'LEAD') + '</span><span class="crm-badge prio-' + escapeHtml(lead.priority) + '">' + escapeHtml(lead.priority) + ' Priority</span><span class="crm-badge kw-pill">' + escapeHtml(lead.source) + '</span></div>' +
-          '<h2 id="crm360Title" style="margin:6px 0 2px;">' + escapeHtml(lead.name) + (lead.company ? ' · ' + escapeHtml(lead.company) : '') + '</h2>' +
-          '<p class="sub" style="margin:0;">' + escapeHtml([lead.city, lead.address, lead.phone, lead.email].filter(Boolean).join(' · ') || 'Customer 360° Profile') + '</p>' +
+          '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;"><span class="crm-badge src-pill">' + escapeHtml(lead.leadCode || 'LEAD') + '</span>' + crmStageBadge(lead.stage) + '<span class="crm-badge prio-' + escapeHtml(lead.priority) + '">' + escapeHtml(lead.priority) + ' priority</span><span class="crm-badge kw-pill">' + escapeHtml(lead.source) + '</span></div>' +
+          '<h2 id="crm360Title" style="margin:6px 0 2px;">' + escapeHtml(lead.name) + (crmDistinctCompany(lead) ? ' · ' + escapeHtml(crmDistinctCompany(lead)) : '') + '</h2>' +
+          '<p class="sub" style="margin:0;">' + escapeHtml([crmLeadPlace(lead), lead.phone, lead.email].filter(Boolean).join(' · ') || 'Customer 360° Profile') + '</p>' +
         '</div>' +
         '<div style="display:flex;gap:7px;flex-wrap:wrap;">' +
-          (wa ? '<a class="crm-btn-soft" style="border-color:#16a34a;color:#15803d;text-decoration:none;" href="' + escapeHtml(wa) + '" target="_blank" rel="noopener">WhatsApp</a>' : '') +
+          (wa ? '<a class="crm-btn-soft crm-btn-wa" href="' + escapeHtml(wa) + '" target="_blank" rel="noopener">WhatsApp</a>' : '') +
           (lead.phone ? '<a class="crm-btn-soft" style="text-decoration:none;" href="tel:' + escapeHtml(lead.phone) + '">Call</a>' : '') +
-          '<button type="button" class="crm-btn-orange" data-crm-convert="' + escapeHtml(lead.id) + '">' + (lead.linkedProposalId ? 'Open Solar Quotation ↗' : 'Convert → Solar Quotation') + '</button>' +
+          '<button type="button" class="crm-btn-orange" data-crm-convert="' + escapeHtml(lead.id) + '">' + crmQuoteActionLabel(lead) + '</button>' +
           '<button type="button" class="crm-btn-soft" data-crm-bill-lead="' + escapeHtml(lead.id) + '">Generate GST Invoice</button>' +
           (lead.stage === 'Won' && !lead.linkedAmcId ? '<button type="button" class="crm-btn-soft" data-crm-amc="' + escapeHtml(lead.id) + '">Hand off to AMC</button>' : '') +
           '<button type="button" class="crm-btn-soft" data-crm-edit-lead="' + escapeHtml(lead.id) + '">Edit</button>' +
@@ -10909,9 +11274,11 @@
               '<div><span style="color:var(--muted)">Segment:</span><br><strong>' + escapeHtml(lead.category) + '</strong></div>' +
               '<div><span style="color:var(--muted)">Est. Capacity:</span><br><strong>' + (lead.capacityKw ? (escapeHtml(String(lead.capacityKw)) + ' kWp') : 'Not sized yet') + '</strong></div>' +
               '<div><span style="color:var(--muted)">Monthly Bill:</span><br><strong>' + (lead.monthlyBill ? ('₹' + Number(lead.monthlyBill).toLocaleString('en-IN')) : '—') + '</strong></div>' +
-              '<div><span style="color:var(--muted)">Est. Deal Value:</span><br><strong>' + (val ? formatInrCompact(val) : '—') + '</strong></div>' +
+              '<div><span style="color:var(--muted)">' + (crmQuotePrice(linkedQuote) ? 'Quoted Price:' : 'Est. Deal Value:') + '</span><br><strong>' + (val ? formatInrCompact(val) : '—') + '</strong></div>' +
+              '<div><span style="color:var(--muted)">Quotation:</span><br><strong>' + (linkedQuote ? escapeHtml((linkedQuote.ref || linkedQuote.title || 'Linked') + ' · ' + (STATUS_LABEL[crmQuoteStatus(linkedQuote)] || linkedQuote.status || 'Draft')) : (lead.linkedProposalId ? 'Linked' : 'None yet')) + '</strong>' +
+                (lead.linkedProposalId ? ' <button type="button" class="crm-link-btn" data-crm-unlink-lead="' + escapeHtml(lead.id) + '">Unlink</button>' : '') + '</div>' +
               '<div><span style="color:var(--muted)">Assigned Owner:</span><br><strong>' + escapeHtml(lead.assignedName || 'Unassigned') + '</strong></div>' +
-              '<div><span style="color:var(--muted)">Next Follow-up:</span><br><strong>' + (lead.nextFollowupAt ? new Date(lead.nextFollowupAt).toLocaleString('en-IN') : 'None scheduled') + '</strong></div>' +
+              '<div><span style="color:var(--muted)">Next Follow-up:</span><br><strong>' + (crmWhen(lead.nextFollowupAt) || 'None scheduled') + '</strong></div>' +
             '</div>' +
             waTemplatesHtml +
             '<form id="crm360NoteForm" style="margin-top:14px;padding-top:12px;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:8px;">' +
@@ -10926,24 +11293,24 @@
           '</div>' +
 
           '<form id="crm360SurveyForm" class="crm-panel-card" style="padding:14px 16px;">' +
-            '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:8px;">' +
-              '<h3 style="margin:0;font-size:14px;">Rooftop Technical Site Survey Sheet</h3>' +
+            '<div class="crm-survey-head">' +
+              '<h3>Rooftop Technical Site Survey Sheet</h3>' +
               '<button type="submit" class="crm-mini-btn is-quote">Save Survey Specs</button>' +
             '</div>' +
-            '<div style="display:grid;grid-template-columns:repeat(2,1fr);gap:8px;font-size:12px;">' +
-              '<label>Rooftop Type<select id="svRoofType" class="input" style="padding:6px 8px;font-size:12px;">' +
+            '<div class="crm-survey-grid">' +
+              '<label>Rooftop Type<select id="svRoofType" class="input">' +
                 ['RCC Flat', 'Elevated Pergola (8–10 ft)', 'Industrial Metal Shed', 'Tile / Sloped Roof'].map((o) => '<option value="' + escapeHtml(o) + '"' + (sv.roofType === o ? ' selected' : '') + '>' + escapeHtml(o) + '</option>').join('') +
               '</select></label>' +
-              '<label>DISCOM &amp; Phase<select id="svDiscom" class="input" style="padding:6px 8px;font-size:12px;">' +
+              '<label>DISCOM &amp; Phase<select id="svDiscom" class="input">' +
                 ['MSEDCL · Three Phase', 'MSEDCL · Single Phase', 'Torrent / Adani / Tata', 'Other State DISCOM'].map((o) => '<option value="' + escapeHtml(o) + '"' + (sv.discom === o ? ' selected' : '') + '>' + escapeHtml(o) + '</option>').join('') +
               '</select></label>' +
-              '<label>Shadow-Free Area (sq.ft)<input type="number" id="svArea" class="input" style="padding:6px 8px;font-size:12px;" value="' + escapeHtml(sv.shadowFreeSqft || '') + '" placeholder="e.g. 450" /></label>' +
-              '<label>Sanctioned Load (kW)<input type="number" id="svSanctioned" step="0.5" class="input" style="padding:6px 8px;font-size:12px;" value="' + escapeHtml(sv.sanctionedKw || '') + '" placeholder="e.g. 5" /></label>' +
-              '<label>Subsidy / Financing<select id="svSubsidyMode" class="input" style="padding:6px 8px;font-size:12px;">' +
+              '<label>Shadow-Free Area (sq.ft)<input type="number" id="svArea" class="input" inputmode="decimal" value="' + escapeHtml(sv.shadowFreeSqft || '') + '" placeholder="e.g. 450" /></label>' +
+              '<label>Sanctioned Load (kW)<input type="number" id="svSanctioned" step="0.5" class="input" inputmode="decimal" value="' + escapeHtml(sv.sanctionedKw || '') + '" placeholder="e.g. 5" /></label>' +
+              '<label>Subsidy / Financing<select id="svSubsidyMode" class="input">' +
                 ['PM Surya Ghar DBT (up to ₹78k)', 'Housing Society ₹18k/kW', '40% AD Tax Shield (C&I)', 'Bank Solar Loan / EMI', 'Self-Funded Direct'].map((o) => '<option value="' + escapeHtml(o) + '"' + (sv.subsidyMode === o ? ' selected' : '') + '>' + escapeHtml(o) + '</option>').join('') +
               '</select></label>' +
-              '<label>Consumer / Meter No.<input type="text" id="svConsumerNo" class="input" style="padding:6px 8px;font-size:12px;" value="' + escapeHtml(sv.consumerNo || '') + '" placeholder="12-digit MSEDCL Consumer No." /></label>' +
-              '<label style="grid-column:1 / -1;">Structure, Earthing &amp; Cable Route Notes<input type="text" id="svTechNotes" class="input" style="padding:6px 8px;font-size:12px;" value="' + escapeHtml(sv.techNotes || '') + '" placeholder="e.g. Zero shadow south-facing, 35m DC cable run, HDGI elevated structure" /></label>' +
+              '<label>Consumer / Meter No.<input type="text" id="svConsumerNo" class="input" value="' + escapeHtml(sv.consumerNo || '') + '" placeholder="12-digit MSEDCL Consumer No." /></label>' +
+              '<label class="is-wide">Structure, Earthing &amp; Cable Route Notes<input type="text" id="svTechNotes" class="input" value="' + escapeHtml(sv.techNotes || '') + '" placeholder="e.g. Zero shadow south-facing, 35m DC cable run, HDGI elevated structure" /></label>' +
             '</div>' +
           '</form>' +
         '</div>' +
@@ -10965,9 +11332,16 @@
     if (crmState.fallbackLocal) {
       const cur = crmState.leads[idx];
       const next = Object.assign({}, cur, patch, { updatedAt: new Date().toISOString() });
-      if (patch.timelineEntry) {
-        next.timeline = [{ id: 'tl_' + Date.now(), type: patch.timelineEntry.type || 'note', text: patch.timelineEntry.text, byName: (user && user.name) || 'Team', createdAt: next.updatedAt }, ...(cur.timeline || [])];
+      delete next.timelineEntry;
+      const byName = (user && user.name) || 'Team';
+      let timeline = Array.isArray(cur.timeline) ? cur.timeline : [];
+      if (patch.stage && patch.stage !== cur.stage) {
+        timeline = [{ id: 'tl_' + Date.now() + '_s', type: 'stage', text: 'Stage moved from ' + (cur.stage || 'New') + ' to ' + patch.stage, byName, createdAt: next.updatedAt }, ...timeline];
       }
+      if (patch.timelineEntry) {
+        timeline = [{ id: 'tl_' + Date.now(), type: patch.timelineEntry.type || 'note', text: patch.timelineEntry.text, byName, createdAt: next.updatedAt }, ...timeline];
+      }
+      next.timeline = timeline;
       crmState.leads[idx] = next;
       crmLocalSave();
       renderCrmWorkspace();
@@ -10995,8 +11369,9 @@
       const catMap = { 'Residential': 'residential', 'Society / RWA': 'rwa', 'Commercial': 'commercial', 'Industrial': 'industrial' };
       const custType = catMap[lead.category] || 'residential';
       const kwp = Number(lead.capacityKw) || (lead.monthlyBill ? Math.max(2, Math.round((lead.monthlyBill / 1100) * 2) / 2) : 5);
-      const custTitle = lead.company ? (lead.company + ' (' + lead.name + ')') : lead.name;
-      const addr = [lead.address, lead.city].filter(Boolean).join(', ');
+      const company = crmDistinctCompany(lead);
+      const custTitle = company ? (company + ' (' + lead.name + ')') : lead.name;
+      const addr = crmLeadPlace(lead);
       const sv = (lead.survey && typeof lead.survey === 'object') ? lead.survey : {};
       const res = await api.createProposal({
         status: 'draft',
@@ -11020,13 +11395,68 @@
           stage: ['Won', 'Negotiation'].includes(lead.stage) ? lead.stage : 'Quoted',
           capacityKw: lead.capacityKw || kwp,
           linkedProposalId: createdId,
-          timelineEntry: { type: 'quote', text: 'Converted to 15-page Solar Quotation (' + createdRef + ')' }
+          timelineEntry: { type: 'quote', text: 'Quotation created (' + createdRef + ')' }
         });
-        toast('Lead converted to Solar Quotation ' + createdRef, 'ok');
+        toast('Quotation ' + createdRef + ' created for this lead', 'ok');
         openInStudio(createdId);
       }
     } catch (err) {
       toast((err && err.message) || 'Could not create quotation from lead', 'err');
+    }
+  }
+
+  /* Link a quotation that was started in the Studio to the lead of the same
+     customer, so the two count as one deal. The stage follows the quotation
+     only forwards - an accepted quotation makes the lead Won, any other one
+     makes an early lead Quoted - and the dialog says so before anything is
+     saved. A lead that is already further on keeps its stage. */
+  function crmStageAfterLinking(lead, quote) {
+    if (crmQuoteStatus(quote) === 'accepted') return 'Won';
+    return ['New', 'Contacted', 'Site Survey'].includes(lead.stage) && !CRM_QUOTE_CLOSED_STATUSES.has(crmQuoteStatus(quote)) ? 'Quoted' : lead.stage;
+  }
+
+  async function linkCrmLeadToQuotation(leadId, quoteId) {
+    const lead = crmState.leads.find((l) => l.id === leadId);
+    const quote = (Array.isArray(allProposals) ? allProposals : []).find((p) => p && p.id === quoteId);
+    if (!lead || !quote) { toast('That quotation is no longer in the list. Refresh and try again.', 'err'); return; }
+    const label = quote.ref || quote.title || 'This quotation';
+    const stage = crmStageAfterLinking(lead, quote);
+    const yes = await confirmDialog({
+      title: 'Link this quotation to the lead?',
+      body: label + (quote.customer ? ' (' + quote.customer + ')' : '') + ' will be linked to ' + [lead.leadCode, lead.name].filter(Boolean).join(' · ') +
+        ', and the two will count as one deal.' +
+        (stage !== lead.stage ? ' The lead moves from ' + lead.stage + ' to ' + stage + '.' : ' The lead stays in ' + lead.stage + '.'),
+      confirm: 'Link',
+      cancel: 'Cancel'
+    });
+    if (!yes) return;
+    try {
+      const patch = { linkedProposalId: quote.id, timelineEntry: { type: 'quote', text: 'Linked quotation ' + label } };
+      if (stage !== lead.stage) patch.stage = stage;
+      await saveCrmLeadUpdate(lead.id, patch);
+      toast('Linked. This customer now counts once.', 'ok');
+    } catch (err) {
+      toast((err && err.message) || 'Could not link the quotation', 'err');
+    }
+  }
+
+  async function unlinkCrmLeadQuotation(leadId) {
+    const lead = crmState.leads.find((l) => l.id === leadId);
+    if (!lead || !lead.linkedProposalId) return;
+    const quote = (Array.isArray(allProposals) ? allProposals : []).find((p) => p && p.id === lead.linkedProposalId);
+    const label = (quote && (quote.ref || quote.title)) || 'the quotation';
+    const yes = await confirmDialog({
+      title: 'Unlink the quotation from this lead?',
+      body: 'The quotation ' + label + ' is not deleted. It will no longer follow this lead, and the two will count as separate deals. The lead stays in ' + lead.stage + '.',
+      confirm: 'Unlink',
+      cancel: 'Cancel'
+    });
+    if (!yes) return;
+    try {
+      await saveCrmLeadUpdate(lead.id, { linkedProposalId: '', timelineEntry: { type: 'quote', text: 'Unlinked quotation ' + label } });
+      toast('Quotation unlinked', 'ok');
+    } catch (err) {
+      toast((err && err.message) || 'Could not unlink the quotation', 'err');
     }
   }
 
@@ -11038,7 +11468,7 @@
         customerName: lead.company || lead.name,
         siteName: (lead.company || lead.name) + ' Solar Plant',
         phone: lead.phone || lead.whatsapp || '',
-        location: [lead.address, lead.city].filter(Boolean).join(', '),
+        location: crmLeadPlace(lead),
         capacityKw: String(lead.capacityKw || ''),
         subsidy: lead.category === 'Residential' ? 'Subsidy' : 'Non-subsidy',
         amcStatus: 'Active',
@@ -11103,28 +11533,20 @@
       }
     });
 
-    /* Live 10-digit duplicate phone check & Lost Reason toggle in #crmLeadDialog */
-    $('crmLeadPhone')?.addEventListener('input', (e) => {
-      const alertBox = $('crmLeadDupAlert');
-      if (!alertBox) return;
-      const digits = String(e.target.value || '').replace(/\D+/g, '');
-      const key10 = digits.length >= 10 ? digits.slice(-10) : '';
-      const editingId = $('crmLeadId')?.value || '';
-      if (!key10) { alertBox.hidden = true; alertBox.innerHTML = ''; return; }
-      const hit = (crmState.leads || []).find((l) => {
-        if (!l || l.id === editingId) return false;
-        const d = String(l.phone || l.whatsapp || '').replace(/\D+/g, '');
-        return d.length >= 10 && d.slice(-10) === key10;
-      });
-      if (hit) {
-        alertBox.hidden = false;
-        alertBox.innerHTML = '<span>Existing Solar Lead found: <strong>' + escapeHtml((hit.leadCode ? hit.leadCode + ' · ' : '') + hit.name) + '</strong> (' + escapeHtml(hit.stage || 'New') + ')</span> <button type="button" class="crm-mini-btn is-quote" data-crm-dup-open="' + escapeHtml(hit.id) + '">Open 360° →</button>';
-      } else {
-        alertBox.hidden = true;
-        alertBox.innerHTML = '';
-      }
+    /* The same mobile number on another lead: said while it is typed, asked
+       when a new lead is saved. Both number boxes are checked, against both
+       numbers of every lead on this screen. */
+    ['crmLeadPhone', 'crmLeadWhatsapp'].forEach((id) => {
+      $(id)?.addEventListener('input', () => { crmCheckLeadNumbers(false); });
     });
     $('crmLeadDupAlert')?.addEventListener('click', (e) => {
+      if (e.target.closest('[data-crm-dup-allow]')) {
+        crmLeadDup.allowedFor = crmLeadNumbersKey();
+        const form = $('crmLeadForm');
+        if (form && typeof form.requestSubmit === 'function') form.requestSubmit();
+        else if (form) form.dispatchEvent(new Event('submit', { cancelable: true }));
+        return;
+      }
       const btn = e.target.closest('[data-crm-dup-open]');
       if (!btn) return;
       const id = btn.getAttribute('data-crm-dup-open');
@@ -11143,6 +11565,20 @@
 
       const goTab = e.target.closest('[data-crm-go-tab]');
       if (goTab) { crmState.tab = goTab.dataset.crmGoTab; renderCrmWorkspace(); return; }
+
+      const stageJump = e.target.closest('[data-crm-stage-jump]');
+      if (stageJump) {
+        crmState.tab = 'leads';
+        crmState.stageFilter = stageJump.dataset.crmStageJump;
+        renderCrmWorkspace();
+        return;
+      }
+
+      const linkBtn = e.target.closest('[data-crm-link-quote]');
+      if (linkBtn) { e.stopPropagation(); await linkCrmLeadToQuotation(linkBtn.dataset.crmLinkLead, linkBtn.dataset.crmLinkQuote); return; }
+
+      const unlinkBtn = e.target.closest('[data-crm-unlink-lead]');
+      if (unlinkBtn) { e.stopPropagation(); await unlinkCrmLeadQuotation(unlinkBtn.dataset.crmUnlinkLead); return; }
 
       const goPanel = e.target.closest('[data-go-panel]');
       if (goPanel) { showPanel(goPanel.dataset.goPanel); return; }
@@ -11387,40 +11823,6 @@
         return;
       }
 
-      const testIntake = e.target.closest('[data-crm-test-intake]');
-      if (testIntake) {
-        const ch = testIntake.dataset.crmTestIntake;
-        const payload = {
-          name: ch + ' Solar Enquiry',
-          company: 'Pune Rooftop Inquiry',
-          phone: '+91 98220 00111',
-          city: 'Pune',
-          source: ch,
-          category: ch === 'TradeIndia' ? 'Industrial' : 'Residential',
-          capacityKw: ch === 'TradeIndia' ? 50 : 6,
-          monthlyBill: ch === 'TradeIndia' ? 65000 : 7200,
-          note: 'Live channel intake verification from ' + ch
-        };
-        try {
-          if (!crmState.fallbackLocal && crmState.intakeKey) {
-            await api.sendCrmIntake(crmState.intakeKey, payload);
-            await refreshCrmPanel(true);
-          } else if (!crmState.fallbackLocal) {
-            const r = await api.createCrmLead(payload);
-            if (r && r.lead) crmState.leads.unshift(r.lead);
-            renderCrmWorkspace();
-          } else {
-            crmState.leads.unshift(Object.assign({ id: 'ld_' + Date.now(), leadCode: 'LD-' + String(crmState.leads.length + 1).padStart(3, '0'), stage: 'New', priority: 'Warm', estimatedValue: crmEstimateValue(payload.capacityKw, payload.monthlyBill), timeline: [{ id: 'tl_1', type: 'intake', text: 'Captured via ' + ch, byName: ch, createdAt: new Date().toISOString() }], createdAt: new Date().toISOString() }, payload));
-            crmLocalSave();
-            renderCrmWorkspace();
-          }
-          toast('Captured live enquiry from ' + ch + '!', 'ok');
-        } catch (err) {
-          toast((err && err.message) || 'Intake test failed', 'err');
-        }
-        return;
-      }
-
       if (stopWrap) return;
       const open360 = e.target.closest('[data-crm-open-360]');
       if (open360) {
@@ -11430,6 +11832,17 @@
 
     $('crmOsRoot')?.addEventListener('click', handleCrmClick);
     $('crm360Dialog')?.addEventListener('click', handleCrmClick);
+
+    /* A board card opens its customer on a click anywhere on it; from the
+       keyboard the customer's name does the same on Enter or Space. */
+    $('crmOsRoot')?.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      const name = e.target && e.target.closest ? e.target.closest('.crm-lead-name[tabindex]') : null;
+      const card = name ? name.closest('[data-crm-open-360]') : null;
+      if (!card) return;
+      e.preventDefault();
+      renderCrm360Modal(card.getAttribute('data-crm-open-360'));
+    });
 
     /* HTML5 Kanban Drag-and-Drop across Pipeline Columns */
     $('crmOsRoot')?.addEventListener('dragstart', (e) => {
@@ -11605,6 +12018,11 @@
         nextAction: $('crmLeadNote').value.trim(),
         note: $('crmLeadNote').value.trim()
       };
+      /* A new lead whose number is already on a lead is not saved until the
+         user has chosen: open the lead that exists, or add a second one. */
+      const numbersKey = crmLeadNumbersKey();
+      const separateOk = !editId && !!numbersKey && crmLeadDup.allowedFor === numbersKey;
+      if (!editId && !separateOk && crmCheckLeadNumbers(true)) return;
       try {
         if (editId) {
           await saveCrmLeadUpdate(editId, payload);
@@ -11623,12 +12041,18 @@
           renderCrmWorkspace();
           toast('New lead added to CRM', 'ok');
         } else {
-          const r = await api.createCrmLead(payload);
+          await api.createCrmLead(separateOk ? Object.assign({ allowDuplicate: true }, payload) : payload);
           await refreshCrmPanel(true);
-          toast(r && r.mergedDuplicate ? 'Existing mobile matched — merged into Customer 360°!' : 'New lead saved & automation rules checked', 'ok');
+          toast('New lead saved', 'ok');
         }
+        crmLeadDup.allowedFor = '';
         closeDlg('crmLeadDialog');
       } catch (err) {
+        /* The server checks every lead, also those of other team members. */
+        if (!editId && err && err.status === 409 && err.data && err.data.code === 'duplicate_lead') {
+          crmRenderLeadDupAlert(err.data.duplicate || {}, true);
+          return;
+        }
         toast((err && err.message) || 'Failed to save lead', 'err');
       }
     });
@@ -13053,7 +13477,7 @@
     $('finInvCompany').value = lead.company || '';
     $('finInvPhone').value = lead.phone || '';
     $('finInvEmail').value = lead.email || '';
-    $('finInvAddress').value = [lead.address, lead.city].filter(Boolean).join(', ');
+    $('finInvAddress').value = crmLeadPlace(lead);
     const kw = Number(lead.capacityKw) || 0;
     if (kw > 0) $('finInvKw').value = String(kw);
     const estGross = Number(lead.estimatedValue) || (kw > 0 ? kw * 55000 : 0);
@@ -14089,12 +14513,15 @@
     const lostLeads = leads.filter((l) => l.stage === 'Lost');
     const hotLeads = leads.filter((l) => l.priority === 'Hot' && l.stage !== 'Won' && l.stage !== 'Lost');
     const leadKw = leads.reduce((s, l) => s + (Number(l.capacityKw) || 0), 0);
-    const leadPipeVal = leads.filter((l) => l.stage !== 'Lost').reduce((s, l) => s + (Number(l.estimatedValue) || crmEstimateValue(l.capacityKw, l.monthlyBill)), 0);
+    /* The same figures as Sales & CRM: a lead is worth its linked quotation's
+       price (else what was typed, else the size estimate), a quotation is worth
+       its own price, and "pipeline" is what is still open - not what is won. */
+    const leadPipeVal = leads.filter((l) => l.stage !== 'Lost' && l.stage !== 'Won').reduce((s, l) => s + crmLeadValue(l), 0);
 
     const acceptedProps = props.filter((p) => String(p.status || '').toLowerCase() === 'accepted');
     const quotedKw = props.reduce((s, p) => s + parseKw(p.capacity || (p.form && p.form.capacity)), 0);
     const acceptedKw = acceptedProps.reduce((s, p) => s + parseKw(p.capacity || (p.form && p.form.capacity)), 0);
-    const quotedInr = props.reduce((s, p) => s + (Number(p.totalInr || p.amount) || (parseKw(p.capacity || (p.form && p.form.capacity)) * 58000)), 0);
+    const quotedInr = props.reduce((s, p) => s + (Number(p.totalInr) || crmProposalQuoteValue(p)), 0);
 
     const activeAmc = amcs.filter((a) => String(a.amcStatus || a.status || 'Active').toLowerCase() !== 'expired');
     const amcKw = amcs.reduce((s, a) => s + parseKw(a.capacityKw), 0);
@@ -14128,7 +14555,7 @@
         bySrc[k].count += 1;
         if (l.stage === 'Won') bySrc[k].won += 1;
         bySrc[k].kw += Number(l.capacityKw) || 0;
-        bySrc[k].val += Number(l.estimatedValue) || crmEstimateValue(l.capacityKw, l.monthlyBill);
+        bySrc[k].val += crmLeadValue(l);
       });
       const srcEntries = Object.entries(bySrc).sort((a, b) => b[1].count - a[1].count);
       const maxSrc = Math.max(1, ...(srcEntries.map((e) => e[1].count)));
@@ -14146,7 +14573,7 @@
         (Number(l.capacityKw) || 0) ? (l.capacityKw + ' kWp') : '—',
         l.stage || 'New',
         l.assignedName || 'Unassigned',
-        l.stage === 'Lost' && l.lostReason ? ('Lost: ' + l.lostReason) : formatInrCompact(Number(l.estimatedValue) || crmEstimateValue(l.capacityKw, l.monthlyBill))
+        l.stage === 'Lost' && l.lostReason ? ('Lost: ' + l.lostReason) : formatInrCompact(crmLeadValue(l))
       ]);
     } else if (suiteMeta.key === 'proposals') {
       const winPct = props.length ? Math.round((acceptedProps.length / props.length) * 100) : 0;
