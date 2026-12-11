@@ -15,9 +15,29 @@
         if (!["light", "dark", "system"].includes(t)) t = "system";
         document.documentElement.dataset.appearance = t;
         document.documentElement.dataset.theme = t === "dark" ? "dark" : "light";
+        try {
+          var h = String(location.hostname || "").toLowerCase();
+          if (location.protocol === "http:" && h && h !== "localhost" && h !== "127.0.0.1" && h !== "[::1]" && h !== "::1" && !/\.(localhost|local|test|internal)$/.test(h)) return;
+          var preview = h.endsWith(".vercel.app") && h !== "quotation-studio-two.vercel.app" && h !== "quotation-studio-rushi-builds.vercel.app" && !/^quotation-studio-git-main-[a-z0-9-]+\.vercel\.app$/.test(h);
+          if (preview || typeof fetch !== "function") return;
+          var ls = "", ss = "", sc = "", handoff = "";
+          try {
+            ls = localStorage.getItem("qs.sessionToken") || "";
+            sc = localStorage.getItem("qs.sessionScope") || "";
+          } catch (_) {}
+          try {
+            ss = sessionStorage.getItem("qs.sessionToken") || "";
+            handoff = sessionStorage.getItem("qs.resumeHandoff") || "";
+          } catch (_) {}
+          if (handoff || (!ls && !ss && sc === "tab")) return;
+          var tok = ls || ss || "";
+          var hdrs = {};
+          if (tok) { hdrs["Authorization"] = "Bearer " + tok; hdrs["X-QS-Session"] = tok; }
+          window.__qsEarlyMe = { at: Date.now(), token: tok, promise: fetch("/api/auth/me", { method: "GET", credentials: "same-origin", cache: "no-store", headers: hdrs }) };
+        } catch (_) {}
       })();
     </script>
-      <link rel="stylesheet" href="assets/css/dashboard.css?v=share-links1" />
+      <link rel="stylesheet" href="assets/css/dashboard.css?v=resume-guard1" />
       <link rel="stylesheet" href="assets/css/dashboard-pearl.css?v=workspace7-ai4" />
       <link rel="stylesheet" href="assets/css/quotation-library.css?v=library1" />
         <link rel="stylesheet" href="assets/css/quote-summary.css" />
@@ -48,7 +68,7 @@
           role="status"
         ></div>
         <p class="muted splash-fallback">
-          Taking too long? <a href="index.html">Back to sign in</a>
+          Taking too long? <a href="index.html?signin=1">Back to sign in</a>
         </p>
       </div>
     </div>
@@ -122,7 +142,7 @@
           </div>
         </nav>
         <div class="sidebar-bottom">
-          <a class="studio-link" id="sideOpenStudioLink" href="quotation.html?new=1">Open quotation studio <span>↗</span></a>
+          <a class="studio-link" id="sideOpenStudioLink" href="quotation.html">Open quotation studio <span>↗</span></a>
           <div class="sidebar-build-foot" aria-label="Workspace runtime status">
             <span class="build-dot" aria-hidden="true"></span>
             <span class="build-label" id="sidebarBuildLabel">NODE · 0x01 · v2.0.1</span>
@@ -1537,7 +1557,7 @@
                       id="profileDepartmentLocked"
                       placeholder="Set when the account was created"
                       readonly
-                      title="Set when the account was created. Ask admin to change it."
+                      title="Assigned when the account was created. Contact your administrator to update it."
                       hidden
                     />
                     <select id="profileDepartment" aria-label="Your department"></select>
@@ -1563,7 +1583,7 @@
                       id="profileRoleLocked"
                       placeholder="Set when the account was created"
                       readonly
-                      title="Set when the account was created. Ask admin to change it."
+                      title="Assigned when the account was created. Contact your administrator to update it."
                       hidden
                     />
                     <select id="profileRoleSelect" aria-label="Your role" hidden></select>
@@ -3202,9 +3222,9 @@
     </dialog>
 
     <div id="toast" role="status"></div>
-      <script defer src="assets/js/platform-api.js?v=https-guard1"></script>
-      <script defer src="assets/js/dashboard.js?v=share-links1"></script>
-      <script defer src="assets/js/dashboard-home.js?v=clean-fast2"></script>
+      <script defer src="assets/js/platform-api.js?v=resume-guard1"></script>
+      <script defer src="assets/js/dashboard.js?v=studio-reopen1"></script>
+      <script defer src="assets/js/dashboard-home.js?v=studio-reopen1"></script>
     <script defer src="assets/js/finance.js?v=finance-fixes1"></script>
     <script defer src="assets/js/equipment.js?v=workspace7-ai4"></script>
     <script defer src="assets/js/assistant-actions.js?v=workspace7-ai4"></script>

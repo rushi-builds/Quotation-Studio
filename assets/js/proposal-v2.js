@@ -321,7 +321,9 @@
      must not put the standard text back over it on the next render. */
   const userWorded = (el) => !!(el.closest && (el.closest('[data-doc-edited]') || el.querySelector('[data-doc-edited]')));
   function setIfDiff(el, text) {
-    if (el && text !== undefined && el.textContent !== text && !userWorded(el)) el.textContent = text;
+    if (!el || text === undefined || userWorded(el)) return;
+    if (!el.hasAttribute('data-pv2-authored')) el.setAttribute('data-pv2-authored', el.textContent || '');
+    if (el.textContent !== text) el.textContent = text;
   }
 
   function syncDynamicCopy(s, f) {
@@ -563,6 +565,7 @@
       const desc = card.querySelector('.card-desc');
       if (desc && !desc.dataset.pv2Full && /;\s*the calculation sheet is shared before execution\.?$/i.test(desc.textContent || '')) {
         desc.dataset.pv2Full = desc.textContent;
+        desc.setAttribute('data-pv2-authored', desc.dataset.pv2Full);
         desc.textContent = desc.textContent.replace(/,?\s*designed for the site wind load to /i, ' as per ').replace(/;\s*the calculation sheet is shared before execution\.?$/i, '').replace(/\s+-\s+as per/, ' as per');
       }
     });
@@ -713,7 +716,8 @@
     [...table.rows].forEach((r) => {
       if (r.classList.contains('spec-group')) { cur = { name: (r.textContent || '').trim(), rows: [] }; groups.push(cur); return; }
       const k = r.querySelector('.spec-k'), v = r.querySelector('.spec-v');
-      if (cur && k && v) cur.rows.push([k.textContent.trim(), v.textContent.trim()]);
+      const authored = v && v.hasAttribute('data-pv2-authored') ? v.getAttribute('data-pv2-authored') : null;
+      if (cur && k && v) cur.rows.push([k.textContent.trim(), v.textContent.trim(), authored]);
     });
     return groups;
   }
@@ -758,8 +762,8 @@
          The number is quiet set type, so it orders the cards without shouting. */
       '<header class="pv2-card-head"><span class="pv2-num">' + String(i + 1).padStart(2, '0') + '</span>' +
       '<h3>' + esc(c.name.toUpperCase() === c.name ? c.name : title) + '</h3>' + brandMark(c.kind, brand) + '</header>' +
-      '<div class="pv2-card-body"><div class="pv2-rows">' + c.rows.map(([k, v]) =>
-        '<div class="pv2-row"><div class="pv2-k">' + icon(rowIcon(k), 14, 'pv2-svg', 1.6) + '<span>' + esc(k) + '</span></div><div class="pv2-v">' + esc(v) + '</div></div>').join('') +
+      '<div class="pv2-card-body"><div class="pv2-rows">' + c.rows.map(([k, v, authored]) =>
+        '<div class="pv2-row"><div class="pv2-k">' + icon(rowIcon(k), 14, 'pv2-svg', 1.6) + '<span>' + esc(k) + '</span></div><div class="pv2-v"' + (authored != null ? ' data-pv2-authored="' + esc(authored) + '"' : '') + '>' + esc(v) + '</div></div>').join('') +
       '</div><figure class="pv2-photo' + (isSupplied(photo) ? ' is-custom' : '') + '"><img src="' + esc(photo) + '" style="object-position:' + focusFor(photo) + '" alt="' + esc((brand || c.name) + ' equipment') + '" decoding="sync"></figure></div></article>';
   }
   /* The specification table is the single source of truth for both pages, so the
@@ -799,10 +803,16 @@
     const groupsLabel = $('v_tsGroupsLabel');
     if (groupsLabel) {
       groupsLabel.classList.add('pv2-eyebrow');
-      if (groupsLabel.dataset.pv2Copy !== 'spec-intro' || !groupsLabel.querySelector('em')) {
-        groupsLabel.dataset.pv2Copy = 'spec-intro';
-        groupsLabel.innerHTML = '<span>Every component below is chosen for '
-          + '<em>compatibility</em>, <em>certified performance</em> and long-term reliability.</span>';
+      const customGroupsLabel = (root.CONTENT && root.CONTENT.pageTechSpec && String(root.CONTENT.pageTechSpec.groupsLabel || '').trim()) || '';
+      const isDefaultGroupsLabel = !customGroupsLabel || customGroupsLabel.toUpperCase() === 'DETAILED SPECIFICATION';
+      if (!userWorded(groupsLabel) && isDefaultGroupsLabel) {
+        if (groupsLabel.dataset.pv2Copy !== 'spec-intro' || !groupsLabel.querySelector('em')) {
+          groupsLabel.dataset.pv2Copy = 'spec-intro';
+          groupsLabel.innerHTML = '<span>Every component below is chosen for '
+            + '<em>compatibility</em>, <em>certified performance</em> and long-term reliability.</span>';
+        }
+      } else {
+        delete groupsLabel.dataset.pv2Copy;
       }
     }
     const cards = cardsFromTable(table);

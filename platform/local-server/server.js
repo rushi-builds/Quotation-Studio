@@ -103,11 +103,45 @@ const RECOVERY_429 = 'Too many requests. Please try again in a few minutes.';
 const CODE_VERSION = 'master-upgrade-r7';
 const RELEASE_NODE_ID = '0x01';
 const RELEASE_GIT_BASE_COUNT = 927;
+const LOCAL_RELEASE_SURFACES = [
+  'dashboard.html',
+  'index.html',
+  'quotation.html',
+  'portal.html',
+  'share.html',
+  'gallery.html',
+  'field.html',
+  'oauth-complete.html',
+  'assets/js/platform-api.js',
+  'assets/js/dashboard.js',
+  'assets/js/dashboard-home.js',
+  'assets/js/document-studio.js',
+  'assets/js/proposal-v2.js',
+  'assets/js/cloud-keeper.js',
+  'assets/js/settings-connections.js',
+  'assets/js/workspace-access.js',
+  'assets/css/dashboard.css',
+  'assets/css/app.css',
+  'platform/local-server/server.js'
+];
 let cachedLocalReleaseInfo = null;
 
 function formatV2ReleaseVersion(seq) {
   const n = Math.max(1, Math.floor(Number(seq) || 1));
   return 'v2.' + Math.floor(n / 10) + '.' + (n % 10);
+}
+
+function countLocalComponentChanges(prevComponents, nextComponents) {
+  if (!prevComponents || typeof prevComponents !== 'object') return 0;
+  const prevKeys = Object.keys(prevComponents);
+  if (!prevKeys.length) return 0;
+  const next = nextComponents && typeof nextComponents === 'object' ? nextComponents : {};
+  const keys = new Set([...prevKeys, ...Object.keys(next)]);
+  let changed = 0;
+  for (const k of keys) {
+    if (String(prevComponents[k] || '') !== String(next[k] || '')) changed += 1;
+  }
+  return Math.max(1, changed);
 }
 
 function resolveLocalReleaseInfo(db) {
@@ -117,7 +151,33 @@ function resolveLocalReleaseInfo(db) {
   if (!overrideSha && cachedLocalReleaseInfo) return cachedLocalReleaseInfo;
   let hash = '';
   let seq = 0;
-  if (!overrideSha) {
+  let delta = 1;
+  let explicitDelta = 0;
+  const components = {};
+  if (overrideSha) {
+    const m = /^(.+?)#(\d+)$/.exec(overrideSha);
+    const token = m ? m[1] : overrideSha;
+    if (m) explicitDelta = Math.max(1, Math.floor(Number(m[2]) || 1));
+    const parts = token.split(',').map((s) => s.trim()).filter(Boolean);
+    if (parts.length > 1) {
+      parts.forEach((part, idx) => { components['override:' + idx] = part; });
+    } else {
+      components.override = token;
+    }
+    const h = crypto.createHash('sha256');
+    h.update('local|' + CODE_VERSION + '|override:' + overrideSha + '|');
+    hash = h.digest('hex').slice(0, 7);
+  } else {
+    const h = crypto.createHash('sha256');
+    h.update('local|' + CODE_VERSION + '|');
+    for (const rel of LOCAL_RELEASE_SURFACES) {
+      try {
+        const digest = crypto.createHash('sha256').update(fs.readFileSync(path.join(ROOT, rel))).digest('hex').slice(0, 12);
+        components[rel] = digest;
+        h.update(rel + ':' + digest + '|');
+      } catch (_) {}
+    }
+    const surfaceHash = h.digest('hex').slice(0, 7);
     try {
       const gitSha = execFileSync('git', ['rev-parse', '--short=7', 'HEAD'], {
         cwd: ROOT,
@@ -129,31 +189,46 @@ function resolveLocalReleaseInfo(db) {
         encoding: 'utf8',
         stdio: ['ignore', 'pipe', 'ignore']
       }).trim());
+      const headFiles = execFileSync('git', ['diff-tree', '--no-commit-id', '--name-only', '-r', 'HEAD'], {
+        cwd: ROOT,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore']
+      }).split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+      if (headFiles.length > 0) delta = headFiles.length;
       if (/^[0-9a-f]{7,12}$/i.test(gitSha)) hash = gitSha.slice(0, 7).toLowerCase();
-      if (Number.isFinite(gitCount) && gitCount > 0) {
+      if (Number.isFinite(gitCount) && gitCount > 0 && (!db || !db.runtimeReleaseTracker)) {
         seq = Math.max(1, gitCount - RELEASE_GIT_BASE_COUNT);
       }
     } catch (_) {}
-  }
-  if (!hash) {
-    const h = crypto.createHash('sha256');
-    h.update('local|' + CODE_VERSION + '|' + overrideSha + '|');
-    for (const rel of ['dashboard.html', 'assets/js/dashboard.js', 'assets/css/dashboard.css', 'platform/local-server/server.js']) {
-      try { h.update(rel + ':' + fs.readFileSync(path.join(ROOT, rel), 'utf8').length + '|'); } catch (_) {}
-    }
-    hash = h.digest('hex').slice(0, 7);
+    if (!hash) hash = surfaceHash;
   }
   if (!seq) {
     const tracker = (db && db.runtimeReleaseTracker && typeof db.runtimeReleaseTracker === 'object')
       ? db.runtimeReleaseTracker
-      : { seq: 0, history: {} };
+      : { seq: 0, history: {}, deltas: {}, components: {} };
     tracker.history = tracker.history && typeof tracker.history === 'object' ? tracker.history : {};
+    tracker.deltas = tracker.deltas && typeof tracker.deltas === 'object' ? tracker.deltas : {};
+    tracker.components = tracker.components && typeof tracker.components === 'object' ? tracker.components : {};
     if (tracker.history[hash]) {
       seq = Math.max(1, Math.floor(Number(tracker.history[hash]) || 1));
+      delta = Math.max(1, Math.floor(Number(tracker.deltas[hash]) || 1));
     } else {
-      seq = Math.max(1, (Math.floor(Number(tracker.seq)) || 0) + 1);
+      const prevSeq = Math.max(0, Math.floor(Number(tracker.seq) || 0));
+      if (prevSeq <= 0) {
+        delta = 1;
+        seq = 1;
+      } else if (explicitDelta > 0) {
+        delta = explicitDelta;
+        seq = prevSeq + delta;
+      } else {
+        const diffCount = countLocalComponentChanges(tracker.components, components);
+        delta = diffCount > 0 ? diffCount : Math.max(1, delta);
+        seq = prevSeq + delta;
+      }
       tracker.seq = seq;
       tracker.history[hash] = seq;
+      tracker.deltas[hash] = delta;
+      tracker.components = components;
       if (db) {
         db.runtimeReleaseTracker = tracker;
         try { saveDb(db); } catch (_) {}
@@ -166,6 +241,7 @@ function resolveLocalReleaseInfo(db) {
     version,
     hash,
     seq,
+    delta,
     label: 'NODE · ' + RELEASE_NODE_ID + ' · ' + version + ' · ' + hash
   };
   if (!overrideSha) cachedLocalReleaseInfo = info;
@@ -5456,7 +5532,7 @@ async function handleApi(req, res, url) {
     const canPower = canManagePower(user);
     const isFieldSurface = String(req.headers['x-ktm-surface'] || '').toLowerCase() === 'field' || url.searchParams.get('surface') === 'field';
     if (isFieldSurface && !canPower && !canFieldAppLogin && parts[0] !== 'auth') {
-      return sendJson(res, 403, { error: 'Field App access is disabled for your account. Contact your Admin to enable App Login in Access Control.', code: 'FIELD_APP_DISABLED' });
+      return sendJson(res, 403, { error: 'Field App access is disabled for your account. Contact your administrator to enable App Login in Access Control.', code: 'FIELD_APP_DISABLED' });
     }
     if (!canPower) {
       if (parts[0] === 'proposals' && !checkArsCustomGate(arsResolved, 'panel:proposals', true)) {
@@ -6491,7 +6567,7 @@ async function handleApi(req, res, url) {
       let assigneeName = String(body.assigneeName || body.assignedName || '').trim().slice(0, 120);
       if (!canAssignAny) {
         if (assigneeId && assigneeId !== user.id) {
-          return sendJson(res, 403, { error: 'You only have self-scheduling access. Ask your Admin to enable "App Team Schedule" in Access Control to assign others.' });
+          return sendJson(res, 403, { error: 'You only have self-scheduling access. Contact your administrator to enable "App Team Schedule" in Access Control to assign others.' });
         }
         const reqMode = String(body.visibilityMode || 'assigned').trim().toLowerCase();
         const reqVis = Array.isArray(body.visibleTo) ? body.visibleTo.filter((x) => String(x || '').trim() && String(x).trim() !== user.id) : [];
@@ -10555,6 +10631,30 @@ const server = http.createServer(async (req, res) => {
     let name;try{name=decodeURIComponent(url.pathname.slice('/platform/data/gallery/'.length));}catch{return sendJson(res,400,{error:'Invalid photo path'});}
     if(!name||name.includes('/')||name.includes('\\'))return sendJson(res,404,{error:'Not found'});
     return handleApi(req,res,new URL('/api/gallery/legacy/'+encodeURIComponent(name),url));
+  }
+  if (url.pathname === '/' && (req.method === 'GET' || req.method === 'HEAD') &&
+      !url.searchParams.has('oauth_error') && url.searchParams.get('signin') !== '1' &&
+      sessionTokenFrom(req)) {
+    try {
+      const db = loadDb();
+      const rootUser = requireUser(req, db);
+      if (rootUser && rootUser._sessionPersistent) {
+        const headers = {
+          Location: '/dashboard.html' + url.search,
+          'Cache-Control': 'no-store, private',
+          Vary: 'Cookie',
+          'Referrer-Policy': 'no-referrer',
+          'X-Content-Type-Options': 'nosniff'
+        };
+        if (rootUser._sessionToken) {
+          const extra = authSuccessHeaders(rootUser._sessionToken, req, true);
+          if (extra && extra['Set-Cookie']) headers['Set-Cookie'] = extra['Set-Cookie'];
+        }
+        res.writeHead(302, headers);
+        res.end();
+        return;
+      }
+    } catch (_) {}
   }
   return serveStatic(req, res, url.pathname);
 });

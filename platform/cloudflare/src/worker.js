@@ -5407,17 +5407,29 @@ async function ensureAppSettings(db) {
 }
 
 const RELEASE_NODE_ID = '0x01';
+const RELEASE_LEGACY_MIGRATION_DELTA = 5;
 const RELEASE_ASSETS_PROBED = [
   '/dashboard.html',
   '/index.html',
   '/quotation.html',
-  '/field.html',
+  '/portal.html',
+  '/share.html',
   '/gallery.html',
+  '/field.html',
+  '/oauth-complete.html',
+  '/assets/js/platform-api.js',
   '/assets/js/dashboard.js',
   '/assets/js/dashboard-home.js',
-  '/assets/css/dashboard.css'
+  '/assets/js/document-studio.js',
+  '/assets/js/proposal-v2.js',
+  '/assets/js/cloud-keeper.js',
+  '/assets/js/settings-connections.js',
+  '/assets/js/workspace-access.js',
+  '/assets/css/dashboard.css',
+  '/assets/css/app.css'
 ];
-let cachedWorkerBuildHash = '';
+let cachedNoAssetsSnapshot = null;
+const cachedSnapshotByAssets = new WeakMap();
 const releaseInfoByDb = new WeakMap();
 
 function formatV2ReleaseVersion(seq) {
@@ -5425,15 +5437,48 @@ function formatV2ReleaseVersion(seq) {
   return 'v2.' + Math.floor(n / 10) + '.' + (n % 10);
 }
 
-async function computeWorkerBuildHash(env, requestUrl) {
+function countReleaseComponentChanges(prevComponents, nextComponents) {
+  if (!prevComponents || typeof prevComponents !== 'object') return 0;
+  const prevKeys = Object.keys(prevComponents);
+  if (!prevKeys.length) return 0;
+  const next = nextComponents && typeof nextComponents === 'object' ? nextComponents : {};
+  const keys = new Set([...prevKeys, ...Object.keys(next)]);
+  let changed = 0;
+  for (const k of keys) {
+    if (String(prevComponents[k] || '') !== String(next[k] || '')) changed += 1;
+  }
+  return Math.max(1, changed);
+}
+
+async function computeWorkerBuildSnapshot(env, requestUrl) {
   const overrideSha = env && typeof env.BUILD_FINGERPRINT_OVERRIDE === 'string'
     ? env.BUILD_FINGERPRINT_OVERRIDE.trim()
     : '';
-  if (!overrideSha && cachedWorkerBuildHash) return cachedWorkerBuildHash;
+  const assets = getAssets(env);
+  const canProbeAssets = !!(assets && typeof assets.fetch === 'function');
+  if (!overrideSha) {
+    if (canProbeAssets) {
+      const hit = cachedSnapshotByAssets.get(assets);
+      if (hit) return hit;
+    } else if (cachedNoAssetsSnapshot) {
+      return cachedNoAssetsSnapshot;
+    }
+  }
   const h = createHash('sha256');
+  const components = {};
+  let explicitDelta = 0;
   h.update('worker|' + CODE_VERSION + '|');
   if (overrideSha) {
+    const m = /^(.+?)#(\d+)$/.exec(overrideSha);
+    const token = m ? m[1] : overrideSha;
+    if (m) explicitDelta = Math.max(1, Math.floor(Number(m[2]) || 1));
     h.update('override:' + overrideSha + '|');
+    const parts = token.split(',').map((s) => s.trim()).filter(Boolean);
+    if (parts.length > 1) {
+      parts.forEach((part, idx) => { components['override:' + idx] = part; });
+    } else {
+      components.override = token;
+    }
   } else {
     const ciSha = String(
       (env && (env.WORKERS_CI_COMMIT_SHA || env.CF_PAGES_COMMIT_SHA)) ||
@@ -5441,41 +5486,66 @@ async function computeWorkerBuildHash(env, requestUrl) {
       ''
     ).trim();
     if (ciSha) h.update('ci:' + ciSha + '|');
-    h.update(String(handleApi.length) + ':' + sha256Hex(String(handleApi) + '|' + String(serve)) + '|');
-    const assets = getAssets(env);
-    if (assets && typeof assets.fetch === 'function') {
+    components['worker:api'] = sha256Hex(String(handleApi)).slice(0, 12);
+    components['worker:router'] = sha256Hex(String(serve) + '|' + String(serveCore)).slice(0, 12);
+    components['worker:oauth'] = sha256Hex(String(handleOAuth)).slice(0, 12);
+    components['worker:assistant'] = sha256Hex(String(handleAssistant)).slice(0, 12);
+    components['worker:catalogue'] = sha256Hex(String(syncCatalogue) + '|' + String(readCatalogue)).slice(0, 12);
+    h.update(
+      components['worker:api'] + ':' +
+      components['worker:router'] + ':' +
+      components['worker:oauth'] + ':' +
+      components['worker:assistant'] + ':' +
+      components['worker:catalogue'] + '|'
+    );
+    if (canProbeAssets) {
       const origin = (requestUrl && requestUrl.origin) || 'https://studio.internal';
-      for (const p of RELEASE_ASSETS_PROBED) {
+      const probed = await Promise.all(RELEASE_ASSETS_PROBED.map(async (p) => {
         try {
           const res = await assets.fetch(new Request(new URL(p, origin).toString(), { method: 'GET' }));
           if (res && res.ok) {
             const etag = res.headers.get('ETag') || res.headers.get('etag') || '';
             if (etag) {
-              h.update(p + ':' + etag + '|');
               if (res.body && typeof res.body.cancel === 'function') await res.body.cancel().catch(() => {});
-            } else {
-              const txt = await res.text();
-              h.update(p + ':' + sha256Hex(txt) + '|');
+              return [p, sha256Hex(etag).slice(0, 12)];
             }
+            const txt = await res.text();
+            return [p, sha256Hex(txt).slice(0, 12)];
           }
         } catch (_) {}
+        return null;
+      }));
+      for (const item of probed) {
+        if (!item) continue;
+        components[item[0]] = item[1];
+        h.update(item[0] + ':' + item[1] + '|');
       }
     }
   }
-  const digest = h.digest('hex').slice(0, 7);
-  if (!overrideSha) cachedWorkerBuildHash = digest;
-  return digest;
+  const snapshot = {
+    hash: h.digest('hex').slice(0, 7),
+    components,
+    explicitDelta,
+    isOverride: !!overrideSha
+  };
+  if (!overrideSha) {
+    if (canProbeAssets) cachedSnapshotByAssets.set(assets, snapshot);
+    else cachedNoAssetsSnapshot = snapshot;
+  }
+  return snapshot;
 }
 
 async function resolveWorkerReleaseInfo(db, env, requestUrl) {
-  const hash = await computeWorkerBuildHash(env, requestUrl);
+  const snap = await computeWorkerBuildSnapshot(env, requestUrl);
+  const hash = snap.hash;
   const cached = releaseInfoByDb.get(db);
   if (cached && cached.hash === hash) return cached;
   let seq = 1;
+  let delta = 1;
   try {
     await ensureAppSettings(db);
     const row = await one(db, 'SELECT value FROM app_settings WHERE key = ?', 'runtime_release_tracker');
-    let state = { seq: 0, currentHash: '', history: {} };
+    let state = { seq: 0, currentHash: '', history: {}, deltas: {}, components: {} };
     if (row && row.value) {
       try {
         const parsed = JSON.parse(row.value);
@@ -5483,19 +5553,45 @@ async function resolveWorkerReleaseInfo(db, env, requestUrl) {
           state = {
             seq: Math.max(0, Math.floor(Number(parsed.seq) || 0)),
             currentHash: String(parsed.currentHash || ''),
-            history: parsed.history && typeof parsed.history === 'object' ? parsed.history : {}
+            history: parsed.history && typeof parsed.history === 'object' ? parsed.history : {},
+            deltas: parsed.deltas && typeof parsed.deltas === 'object' ? parsed.deltas : {},
+            components: parsed.components && typeof parsed.components === 'object' ? parsed.components : {}
           };
         }
       } catch (_) {}
     }
     if (state.history[hash] && Number.isFinite(Number(state.history[hash]))) {
       seq = Math.max(1, Math.floor(Number(state.history[hash])));
+      delta = Math.max(1, Math.floor(Number(state.deltas[hash]) || 1));
     } else {
-      seq = Math.max(1, state.seq + 1);
-      const entries = Object.entries(state.history).slice(-49);
-      const nextHistory = Object.fromEntries(entries);
+      if (state.seq <= 0) {
+        delta = 1;
+        seq = 1;
+      } else if (snap.explicitDelta > 0) {
+        delta = snap.explicitDelta;
+        seq = state.seq + delta;
+      } else {
+        const diffCount = countReleaseComponentChanges(state.components, snap.components);
+        if (diffCount > 0) {
+          delta = diffCount;
+        } else if (!snap.isOverride && Object.keys(snap.components).length > 2) {
+          delta = RELEASE_LEGACY_MIGRATION_DELTA;
+        } else {
+          delta = 1;
+        }
+        seq = Math.max(1, state.seq + delta);
+      }
+      const nextHistory = Object.fromEntries(Object.entries(state.history).slice(-49));
       nextHistory[hash] = seq;
-      const nextState = { seq, currentHash: hash, history: nextHistory };
+      const nextDeltas = Object.fromEntries(Object.entries(state.deltas).slice(-49));
+      nextDeltas[hash] = delta;
+      const nextState = {
+        seq,
+        currentHash: hash,
+        history: nextHistory,
+        deltas: nextDeltas,
+        components: snap.components
+      };
       await run(
         db,
         `INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)
@@ -5507,6 +5603,7 @@ async function resolveWorkerReleaseInfo(db, env, requestUrl) {
     }
   } catch (_) {
     seq = 1;
+    delta = 1;
   }
   const version = formatV2ReleaseVersion(seq);
   const info = {
@@ -5514,6 +5611,7 @@ async function resolveWorkerReleaseInfo(db, env, requestUrl) {
     version,
     hash,
     seq,
+    delta,
     label: 'NODE · ' + RELEASE_NODE_ID + ' · ' + version + ' · ' + hash
   };
   releaseInfoByDb.set(db, info);
@@ -6561,7 +6659,7 @@ async function handleApi(request, env, url, ctx) {
          account" only for an unknown address would let anyone test which
          addresses are registered (user enumeration). Attaching the create-account
          hint to the shared failure keeps the guidance and leaks nothing. */
-      const LOGIN_FAILED = 'Invalid email or password. Ask your admin to create an account.';
+      const LOGIN_FAILED = 'Invalid email or password. Contact your administrator or administration team for account access.';
       const body = await readBody(request);
       const email = String(body.email || '').trim().toLowerCase();
       const password = String(body.password || '');
@@ -7696,7 +7794,7 @@ async function handleApi(request, env, url, ctx) {
     const canPower = canManagePower(user, env);
     const isFieldSurface = request.headers.get('X-KTM-Surface') === 'field' || url.searchParams.get('surface') === 'field';
     if (isFieldSurface && !canPower && !canFieldAppLogin && parts[0] !== 'auth') {
-      return json({ error: 'Field App access is disabled for your account. Contact your Admin to enable App Login in Access Control.', code: 'FIELD_APP_DISABLED' }, 403);
+      return json({ error: 'Field App access is disabled for your account. Contact your administrator to enable App Login in Access Control.', code: 'FIELD_APP_DISABLED' }, 403);
     }
     if (!canPower) {
       if (parts[0] === 'proposals' && !checkArsCustomGate(arsResolved, 'panel:proposals', true)) {
@@ -8732,7 +8830,7 @@ async function handleApi(request, env, url, ctx) {
       let assigneeName = String(body.assigneeName || body.assignedName || '').trim().slice(0, 120);
       if (!canAssignAny) {
         if (assigneeId && assigneeId !== user.id) {
-          return json({ error: 'You only have self-scheduling access. Ask your Admin to enable "App Team Schedule" in Access Control to assign others.' }, 403);
+          return json({ error: 'You only have self-scheduling access. Contact your administrator to enable "App Team Schedule" in Access Control to assign others.' }, 403);
         }
         const reqMode = String(body.visibilityMode || 'assigned').trim().toLowerCase();
         const reqVis = Array.isArray(body.visibleTo) ? body.visibleTo.filter((x) => String(x || '').trim() && String(x).trim() !== user.id) : [];
@@ -12914,6 +13012,27 @@ async function serveCore(request, env, ctx, url) {
       const rawPath = url.pathname;
       const trimmedPath = rawPath.length > 1 ? rawPath.replace(/\/+$/, '') : rawPath;
       const lowerPath = trimmedPath.toLowerCase();
+      if (rawPath === '/' && (method === 'GET' || method === 'HEAD') &&
+          !url.searchParams.has('oauth_error') && url.searchParams.get('signin') !== '1' &&
+          env && env.DB && sessionTokenFrom(request)) {
+        try {
+          const rootUser = await requireUser(request, env.DB, env);
+          if (rootUser && rootUser._sessionPersistent) {
+            const redirectHeaders = new Headers({
+              Location: new URL('/dashboard.html' + url.search, url.origin).toString(),
+              'Cache-Control': 'no-store, private',
+              Vary: 'Cookie',
+              'Referrer-Policy': 'no-referrer',
+              'X-Content-Type-Options': 'nosniff'
+            });
+            if (rootUser._sessionToken) {
+              const extra = authHeaders(rootUser._sessionToken, request, true);
+              if (extra && extra['Set-Cookie']) redirectHeaders.set('Set-Cookie', extra['Set-Cookie']);
+            }
+            return new Response(null, { status: 302, headers: redirectHeaders });
+          }
+        } catch (_) {}
+      }
       const isCleanRoute = DASHBOARD_CLEAN_PATHS.has(lowerPath) || Object.prototype.hasOwnProperty.call(PAGE_CLEAN_PATHS, lowerPath);
       if (isCleanRoute && rawPath !== trimmedPath) {
         return Response.redirect(new URL(lowerPath + url.search, url.origin).toString(), 302);

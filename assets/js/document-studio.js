@@ -24,7 +24,7 @@
   const before=JSON.stringify(store());CONTENT[KEY]=store();CONTENT[KEY].customPages=customPages();fn();
   history.push(before);if(history.length>30)history.shift();future=[];
   ownEdit=true;try{root.Render.renderAll();}finally{ownEdit=false;}
-  root.__qsScheduleSave?.();updateStatus();
+  root.__qsScheduleSave?.({isTrusted:true});updateStatus();
  }
  function edit(id,fn){change(()=>{const d=CONTENT[KEY]=store();if(!plain(d.pages[id]))d.pages[id]={};if(!plain(d.pages[id].variants))d.pages[id].variants={};const v=variant(id);d.pages[id].variants[scope(id)]={...v,texts:{...v.texts},hidden:[...v.hidden],blocks:[...v.blocks]};fn(d.pages[id].variants[scope(id)],d.pages[id],d);});}
  function remember(fn){undo.push(fn);}
@@ -69,14 +69,16 @@
    const text=node.nodeValue.trim(),parent=node.parentElement,addedAnc=parent?.closest('[data-doc-added]');
    if(!text||!parent||parent.closest('script,style,noscript')||(addedAnc&&page.contains(addedAnc)))continue;
    let hidden=false;for(let n=parent;n&&n!==page;n=n.parentElement)if(n.hidden||getComputedStyle(n).display==='none'){hidden=true;break;}if(hidden)continue;
-   const chrome=!!parent.closest('.pg-head,.pg-foot,footer,.power-header,.power-head');
-   const staticKey=id+'|'+path(parent,page)+'::'+[...parent.childNodes].indexOf(node),authored=strings.has(text)||staticText.get(staticKey)===text;
+   const chrome=!!parent.closest('.pg-head,.pg-foot,footer,.power-header,.power-head,.proposal-value-footer');
+   const pv2AuthEl=parent.closest('[data-pv2-authored]');
+   const pv2From=pv2AuthEl?pv2AuthEl.getAttribute('data-pv2-authored'):null;
+   const staticKey=id+'|'+path(parent,page)+'::'+[...parent.childNodes].indexOf(node),authored=!!pv2AuthEl||strings.has(text)||staticText.get(staticKey)===text;
    const source=sources.find(([key,value])=>!['propVersion','validityDays'].includes(key)&&(value.trim()===text||!authored&&text.includes(value.trim())));
-   const numeric=/[0-9₹%]/.test(text)&&!strings.has(text)&&staticText.get(staticKey)!==text;
+   const numeric=/[0-9₹%]/.test(text)&&!authored;
    const graphic=!!parent.closest('svg,canvas');
    const live=chrome||!!source||numeric||!!parent.closest('[data-head-ref],[data-foot-company],.ht-v,.kpi-v,.sp-metric>strong,.sp-row>b,.sp-price,.metric-value,.inv-total-value,.ktm-cover__preparer,.cover-system-type');
    const key=path(parent,page)+'::'+[...parent.childNodes].indexOf(node);
-   texts.push({key,node,from:node.nodeValue,label:text,locked:live||graphic,reason:graphic?'Diagram / chart output':chrome?'Live page furniture':source?'Linked quotation input':numeric?'Live / derived value':'Calculated value',source:source?.[0]});
+   texts.push({key,node,from:node.nodeValue,pv2From,label:text,locked:live||graphic,reason:graphic?'Diagram / chart output':chrome?'Live page furniture':source?'Linked quotation input':numeric?'Live / derived value':'Calculated value',source:source?.[0]});
   }
   const images=[...page.querySelectorAll('img')].map(n=>({label:n.alt||'Page photograph',src:n.getAttribute('src')}));
   return {texts,blocks,images};
@@ -177,12 +179,22 @@
   document.querySelectorAll('.studio-page-count').forEach(e=>e.textContent=pages.length+' pages');
   if(root.Bess.included(s)){const battery=pages.map((p,i)=>({id:p.id,n:i+1})).filter(p=>belongs(p,'bess')),sub=$('v_exSub');if(sub)sub.textContent='Solar system highlights • '+(battery.length?'battery supplement on '+(battery.length===1?'page '+battery[0].n:'pages '+battery[0].n+'–'+battery.at(-1).n):'battery supplement omitted');}
  }
+ function matchesSavedFrom(saved,item){
+  if(!saved||typeof saved.from!=='string'||typeof saved.value!=='string'||saved.value.length>20000)return false;
+  const sf=saved.from.trim(),cur=item.from.trim();
+  if(sf===cur)return true;
+  if(typeof item.pv2From==='string'){
+   const base=item.pv2From.trim();
+   if(sf===base||sf.replace(/\d+/g,'#')===cur.replace(/\d+/g,'#'))return true;
+  }
+  return false;
+ }
  function apply(page,id,continuation){
   const scanResult=scan(page,id);samples.set(id,scanResult);
   const v=variant(id),textMap=v.texts||{},hidden=new Set(v.hidden||[]);
   let changed=false;
   for(const item of scanResult.texts){const saved=textMap[item.key];if(!saved||item.locked||typeof saved.from!=='string'||typeof saved.value!=='string'||saved.value.length>20000)continue;
-   if(saved.from.trim()!==item.from.trim()){status='Some source wording changed. Review overrides before issuing.';continue;}
+   if(!matchesSavedFrom(saved,item)){status='Some source wording changed. Review overrides before issuing.';continue;}
    const old=item.node.nodeValue;item.node.nodeValue=saved.value;remember(()=>item.node.nodeValue=old);
    /* This line is now the user's wording. Mark it, so wording that other scripts
       work out afterwards (the equipment-dependent copy in proposal-v2.js) leaves it alone. */
@@ -561,7 +573,7 @@
   pages.forEach(p=>picker.add(new Option(p.title+(config(p.id).excluded?' · removed':''),p.id)));picker.value=selected;
   picker.addEventListener('change',()=>{selected=picker.value;refreshEditor();});controls.append(format,picker);host.append(controls);
   const tools=el('div','doc-editor-actions');
-  tools.append(button('Undo',()=>{if(!history.length)return;future.push(JSON.stringify(store()));CONTENT[KEY]=JSON.parse(history.pop());root.Render.renderAll();root.__qsScheduleSave?.();}),button('Redo',()=>{if(!future.length)return;history.push(JSON.stringify(store()));CONTENT[KEY]=JSON.parse(future.pop());root.Render.renderAll();root.__qsScheduleSave?.();}),button('Refresh page text',refreshEditor));host.append(tools);
+  tools.append(button('Undo',()=>{if(!history.length)return;future.push(JSON.stringify(store()));CONTENT[KEY]=JSON.parse(history.pop());root.Render.renderAll();root.__qsScheduleSave?.({isTrusted:true});}),button('Redo',()=>{if(!future.length)return;history.push(JSON.stringify(store()));CONTENT[KEY]=JSON.parse(future.pop());root.Render.renderAll();root.__qsScheduleSave?.({isTrusted:true});}),button('Refresh page text',refreshEditor));host.append(tools);
   const note=el('p','hint');note.id='documentStudioStatus';host.append(note);updateStatus();
   {
    const removed=!!config(selected).excluded;
@@ -592,7 +604,7 @@
   const protectedText=el('details','doc-protected-text');protectedText.append(el('summary','','Linked / calculated entries · '+sample.texts.filter(t=>t.locked).length));
   const textMap=variant(selected).texts||{};
   sample.texts.forEach(item=>{
-   const saved=textMap[item.key],value=saved&&typeof saved.from==='string'&&typeof saved.value==='string'&&saved.value.length<=20000&&saved.from.trim()===item.from.trim()?saved.value:item.from;
+   const saved=textMap[item.key],value=matchesSavedFrom(saved,item)?saved.value:item.from;
    const t=field(item.locked?protectedText:words,item.locked?item.reason:item.label.slice(0,75),value,value=>edit(selected,v=>{v.texts||={};v.texts[item.key]={from:item.from,value};}),item.locked);
    t.parentElement.dataset.docTextKey=item.key;t.parentElement.dataset.docSearch=(item.label+' '+value).toLocaleLowerCase();
    if(item.locked){t.classList.add('doc-live-value');if(item.source&&$(item.source))t.after(button('Go to '+item.source,()=>{root.__qsPreflight?.reveal?.(item.source);}));}

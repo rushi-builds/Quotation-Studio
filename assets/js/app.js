@@ -548,6 +548,9 @@
   }
 
   function scheduleSave(formEvent) {
+    if (window.__qsBooted && formEvent && formEvent.isTrusted && cloudOpenInFlight) {
+      clearCloudOpeningHold();
+    }
     if (cloudOpenInFlight) return;
     noteUserChange(formEvent);
     clearTimeout(saveTimer);
@@ -897,6 +900,9 @@
     }
     if (window.Render && typeof window.Render.renderAll === 'function') {
       window.Render.renderAll();
+    }
+    if ($('advancedPanel')?.open && window.DocumentStudio && typeof window.DocumentStudio.refresh === 'function') {
+      window.DocumentStudio.refresh();
     }
     const st = (window.Render && window.Render.lastState) || (window.Render && window.Render.readState && window.Render.readState()) || {};
     window.Bess?.syncControls?.(st);
@@ -1304,15 +1310,20 @@
       const blob = saveNow();
       const clock = () => new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
       const keeper = window.CloudKeeper;
-      if (blob && keeper && keeper.canSave()) {
+      if (blob && keeper && typeof keeper.save === 'function') {
         /* Signed in: "save" means the cloud workspace, not only this browser. A
            quotation that was never there is stored there now; one that is, is
            brought up to date. */
-        $('statusMsg').textContent = 'Saving to your cloud workspace\u2026';
+        if (keeper.canSave()) $('statusMsg').textContent = 'Saving to your cloud workspace\u2026';
         keeper.save().then((result) => {
           if (result && result.where === 'cloud') {
             $('statusMsg').textContent = 'Saved to your cloud workspace at ' + clock() + '. It opens the same from the Dashboard and on any other device.';
             studioToast('Saved to cloud', 'ok');
+          } else if (result && result.where === 'local-only') {
+            $('statusMsg').textContent = 'Saved in this browser at '
+              + clock()
+              + '. Export a backup for a portable copy.';
+            studioToast('Saved in this browser', 'ok');
           } else {
             $('statusMsg').textContent = 'Saved in this browser at ' + clock() + ', but not in the cloud yet'
               + (result && result.error ? ': ' + result.error : '.') + ' It is sent again by itself.';
@@ -1720,6 +1731,20 @@
             }, seed.form);
             if (!seedForm.propRef && seed.ref) seedForm.propRef = seed.ref;
             window.StateStore.applyForm(seedForm);
+            if (seed.content && typeof seed.content === 'object') {
+              restoreObject(CONTENT, templateContent);
+              const seededContent = upgradeProposalContent(seed.content);
+              Object.keys(seededContent).forEach((k) => {
+                const inc = seededContent[k];
+                const base = CONTENT[k];
+                if (inc && base && typeof inc === 'object' && typeof base === 'object' &&
+                    !Array.isArray(inc) && !Array.isArray(base)) {
+                  CONTENT[k] = Object.assign({}, base, inc);
+                } else {
+                  CONTENT[k] = inc;
+                }
+              });
+            }
             seededFromDashboard = true;
           }
         }
