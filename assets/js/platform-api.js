@@ -65,6 +65,8 @@
   const TOKEN_KEY = 'qs.sessionToken';
   const KEEP_SIGNED_KEY = 'qs.keepSignedIn';
   const SESSION_SCOPE_KEY = 'qs.sessionScope';
+  const COOKIE_SESSION_KEY = 'qs.cookieSession';
+  const RESUME_HANDOFF_KEY = 'qs.resumeHandoff';
   let memoryToken = '';
   let keepSignedInPref = true;
   try {
@@ -112,7 +114,36 @@
     try {
       if (typeof document !== 'undefined' && /\bqs_client=[^;\s]+/.test(document.cookie || '')) return true;
     } catch (_) {}
+    try {
+      if (localStorage.getItem(COOKIE_SESSION_KEY) === '1') return true;
+    } catch (_) {}
     return false;
+  }
+  function stashResumeUser(userObj) {
+    if (!userObj || !userObj.id) return;
+    try {
+      sessionStorage.setItem(RESUME_HANDOFF_KEY, JSON.stringify({
+        at: Date.now(),
+        token: readToken() || '',
+        user: userObj
+      }));
+    } catch (_) {}
+  }
+  function consumeResumeUser() {
+    try {
+      const raw = sessionStorage.getItem(RESUME_HANDOFF_KEY);
+      if (!raw) return null;
+      sessionStorage.removeItem(RESUME_HANDOFF_KEY);
+      const parsed = JSON.parse(raw);
+      if (!parsed || !parsed.user || !parsed.user.id) return null;
+      if ((Date.now() - Number(parsed.at || 0)) > 6000) return null;
+      const tok = String(readToken() || '');
+      if (String(parsed.token || '') !== tok) return null;
+      bootWarmGets.set(tok + '|/api/auth/me', { at: Date.now(), data: { user: parsed.user } });
+      return parsed.user;
+    } catch (_) {
+      return null;
+    }
   }
   function writeClientCookie(token, persist) {
     try {
@@ -143,6 +174,9 @@
       if (memoryToken) localStorage.setItem(SESSION_SCOPE_KEY, persist ? 'persistent' : 'tab');
       else localStorage.removeItem(SESSION_SCOPE_KEY);
     } catch (_) {}
+    try { localStorage.removeItem(COOKIE_SESSION_KEY); } catch (_) {}
+    try { if (!memoryToken) sessionStorage.removeItem(RESUME_HANDOFF_KEY); } catch (_) {}
+    if (root && root.__qsEarlyMe) root.__qsEarlyMe = null;
     bootWarmGets.clear();
     writeClientCookie(memoryToken, persist);
   }
@@ -197,9 +231,18 @@
     const controller = timeoutMs ? new AbortController() : null;
     if (controller) opts.signal = controller.signal;
     const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+    let early = null;
+    if (method === 'GET' && path === '/api/auth/me' && body === undefined && !timeoutMs && root && root.__qsEarlyMe) {
+      const cand = root.__qsEarlyMe;
+      root.__qsEarlyMe = null;
+      if (cand && cand.promise && String(cand.token || '') === String(token || '') &&
+          (Date.now() - Number(cand.at || 0)) < 8000) {
+        early = cand.promise;
+      }
+    }
     let res, data = null;
     try {
-      res = await fetch(BASE + path, opts);
+      res = early ? await early : await fetch(BASE + path, opts);
       const text = await res.text();
       if (text) { try { data = JSON.parse(text); } catch (_) { data = { raw: text }; } }
     } catch (err) {
@@ -962,6 +1005,7 @@
     hasStoredSession,
     isEndedTabSession,
     endTabOnlySession,
+    stashResumeUser,
     getStoredToken: readToken,
     clearSession() { clearToken(); },
     /** Current session user or null (never throws for 401). */
@@ -970,11 +1014,20 @@
         await endTabOnlySession();
         return null;
       }
+      const handoff = consumeResumeUser();
+      if (handoff) return handoff;
       try {
         const r = await this.me();
-        return r && r.user ? r.user : null;
+        const u = r && r.user ? r.user : null;
+        if (u && !readToken() && shouldPersistToken()) {
+          try { localStorage.setItem(COOKIE_SESSION_KEY, '1'); } catch (_) {}
+        }
+        return u;
       } catch (err) {
-        if (err && err.status === 401) return null;
+        if (err && err.status === 401) {
+          try { localStorage.removeItem(COOKIE_SESSION_KEY); } catch (_) {}
+          return null;
+        }
         throw err;
       }
     },

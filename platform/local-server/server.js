@@ -10556,6 +10556,30 @@ const server = http.createServer(async (req, res) => {
     if(!name||name.includes('/')||name.includes('\\'))return sendJson(res,404,{error:'Not found'});
     return handleApi(req,res,new URL('/api/gallery/legacy/'+encodeURIComponent(name),url));
   }
+  if (url.pathname === '/' && (req.method === 'GET' || req.method === 'HEAD') &&
+      !url.searchParams.has('oauth_error') && url.searchParams.get('signin') !== '1' &&
+      sessionTokenFrom(req)) {
+    try {
+      const db = loadDb();
+      const rootUser = requireUser(req, db);
+      if (rootUser && rootUser._sessionPersistent) {
+        const headers = {
+          Location: '/dashboard.html' + url.search,
+          'Cache-Control': 'no-store, private',
+          Vary: 'Cookie',
+          'Referrer-Policy': 'no-referrer',
+          'X-Content-Type-Options': 'nosniff'
+        };
+        if (rootUser._sessionToken) {
+          const extra = authSuccessHeaders(rootUser._sessionToken, req, true);
+          if (extra && extra['Set-Cookie']) headers['Set-Cookie'] = extra['Set-Cookie'];
+        }
+        res.writeHead(302, headers);
+        res.end();
+        return;
+      }
+    } catch (_) {}
+  }
   return serveStatic(req, res, url.pathname);
 });
 
