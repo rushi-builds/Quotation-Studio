@@ -1653,6 +1653,27 @@ function normalizeIndianMobile10(raw) {
   const d = String(raw || '').replace(/\D+/g, '');
   return d.length >= 10 ? d.slice(-10) : '';
 }
+/* Leads that carry this mobile number in Phone or WhatsApp, however it was
+   typed: "+91 98220 12345", "098220-12345", "9822012345". Matching the stored
+   text with LIKE '%9822012345' found only numbers saved without a space, so a
+   lead typed the way the Add Lead dialog suggests was never recognised and the
+   same customer was added again. SQL narrows the rows - the ten digits in
+   order, anything between them - and the digits are then compared exactly.
+   Newest first. `skipLost` leaves out Lost leads: a customer who comes back
+   after being lost starts a new lead. */
+async function findCrmLeadsByMobile(db, numbers, opts = {}) {
+  const keys = Array.from(new Set((Array.isArray(numbers) ? numbers : [numbers]).map(normalizeIndianMobile10).filter(Boolean)));
+  const found = new Map();
+  for (const key of keys) {
+    const pattern = '%' + key.split('').join('%') + '%';
+    const rows = await all(db, 'SELECT * FROM crm_leads WHERE phone LIKE ? OR whatsapp LIKE ? ORDER BY updated_at DESC', pattern, pattern);
+    for (const r of rows) {
+      if (found.has(r.id) || (opts.skipLost && r.stage === 'Lost')) continue;
+      if (normalizeIndianMobile10(r.phone) === key || normalizeIndianMobile10(r.whatsapp) === key) found.set(r.id, r);
+    }
+  }
+  return Array.from(found.values()).sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')));
+}
 function computeSolarInstantEstimate(input = {}) {
   const bill = Math.max(500, Number(input.monthlyBill) || 0);
   const category = String(input.category || 'Residential').trim();
@@ -2406,11 +2427,7 @@ async function insertInboundCrmLead(db, item) {
 
   /* 10-digit Indian mobile deduplication: merge repeat enquiries into open lead instead of creating duplicates */
   if (mobile10 && item.dedupePhone !== false) {
-    const openMatch = await one(
-      db,
-      "SELECT * FROM crm_leads WHERE stage != 'Lost' AND (phone LIKE ? OR whatsapp LIKE ?) ORDER BY updated_at DESC LIMIT 1",
-      '%' + mobile10, '%' + mobile10
-    );
+    const openMatch = (await findCrmLeadsByMobile(db, mobile10, { skipLost: true }))[0] || null;
     if (openMatch) {
       const mergedKw = Math.max(Number(openMatch.capacity_kw) || 0, kw);
       const mergedBill = Math.max(Number(openMatch.monthly_bill) || 0, bill);
@@ -2538,7 +2555,7 @@ async function syncPortalEventToCrm(db, proposalId, eventType, meta) {
     const mobile10 = normalizeIndianMobile10(custPhone);
     let lead = await one(db, 'SELECT * FROM crm_leads WHERE linked_proposal_id = ? LIMIT 1', proposalId);
     if (!lead && mobile10) {
-      lead = await one(db, "SELECT * FROM crm_leads WHERE stage != 'Lost' AND (phone LIKE ? OR whatsapp LIKE ?) ORDER BY updated_at DESC LIMIT 1", '%' + mobile10, '%' + mobile10);
+      lead = (await findCrmLeadsByMobile(db, mobile10, { skipLost: true }))[0] || null;
     }
     const stamp = nowISO();
     const dueSoon = new Date(Date.now() + 2 * 3600000).toISOString();
@@ -7742,7 +7759,7 @@ async function handleApi(request, env, url, ctx) {
               if (!fromPhone) continue;
               const digits10 = fromPhone.replace(/\D+/g, '').slice(-10);
               const existingLead = digits10.length === 10
-                ? await one(db, "SELECT * FROM crm_leads WHERE phone LIKE ? OR whatsapp LIKE ? ORDER BY updated_at DESC LIMIT 1", '%' + digits10, '%' + digits10)
+                ? ((await findCrmLeadsByMobile(db, digits10))[0] || null)
                 : null;
               if (existingLead) {
                 const stamp = nowISO();
@@ -11558,6 +11575,31 @@ async function handleApi(request, env, url, ctx) {
         const name = String(body.name || '').trim().slice(0, 140);
         const company = String(body.company || '').trim().slice(0, 140);
         if (!name && !company) return json({ error: 'Lead contact name or customer name is required.' }, 400);
+        /* The same mobile number twice is nearly always the same customer twice.
+           Every lead is checked, not only the ones this user can see: two people
+           working one customer is the case this is here for. The answer names the
+           lead that exists; of a lead the caller may not open it gives the code,
+           the stage and who holds it, and nothing else. The caller repeats the
+           request with allowDuplicate once the user has chosen a second lead. */
+        const sameNumber = await findCrmLeadsByMobile(db, [body.phone, body.whatsapp]);
+        const sameNumberLead = sameNumber.find((r) => r.stage !== 'Won' && r.stage !== 'Lost') || sameNumber[0] || null;
+        if (sameNumberLead && body.allowDuplicate !== true) {
+          const mayOpen = scope === null || sameNumberLead.owner_id === user.id || sameNumberLead.assigned_to === user.id;
+          return json({
+            error: 'This mobile number is already on lead ' + (sameNumberLead.lead_code || '') +
+              (mayOpen
+                ? '. Open that lead, or save this one as a separate lead.'
+                : (sameNumberLead.assigned_name ? ', with ' + sameNumberLead.assigned_name : '') + '. Speak to them, or save this one as a separate lead.'),
+            code: 'duplicate_lead',
+            duplicate: {
+              id: mayOpen ? sameNumberLead.id : '',
+              leadCode: sameNumberLead.lead_code || '',
+              name: mayOpen ? (sameNumberLead.name || '') : '',
+              stage: sameNumberLead.stage || 'New',
+              assignedName: sameNumberLead.assigned_name || ''
+            }
+          }, 409);
+        }
         const stamp = nowISO();
         const kw = Math.max(0, Number(body.capacityKw) || 0);
         const bill = Math.max(0, Number(body.monthlyBill) || 0);
@@ -11579,6 +11621,15 @@ async function handleApi(request, env, url, ctx) {
           byName: user.name || user.email || 'Team',
           createdAt: stamp
         }];
+        if (sameNumberLead) {
+          initTimeline.unshift({
+            id: uid('tl'),
+            type: 'note',
+            text: 'Saved as a separate lead: ' + (sameNumberLead.lead_code || 'another lead') + ' has the same mobile number',
+            byName: user.name || user.email || 'Team',
+            createdAt: stamp
+          });
+        }
         let row = {
           id: uid('ld'),
           owner_id: user.id,
@@ -11649,7 +11700,7 @@ async function handleApi(request, env, url, ctx) {
           const mobile10 = normalizeIndianMobile10(phone || item.whatsapp);
           if (mobile10) {
             if (seenBatchPhones.has(mobile10)) { skippedDuplicates += 1; continue; }
-            const existingDup = await one(db, "SELECT id FROM crm_leads WHERE stage != 'Lost' AND (phone LIKE ? OR whatsapp LIKE ?) LIMIT 1", '%' + mobile10, '%' + mobile10);
+            const existingDup = (await findCrmLeadsByMobile(db, mobile10, { skipLost: true }))[0];
             if (existingDup) { skippedDuplicates += 1; continue; }
             seenBatchPhones.add(mobile10);
           }
