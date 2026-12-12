@@ -92,7 +92,7 @@ function check(name, condition, detail = '') {
     });
     await p.goto(origin + '/dashboard.html?panel=settings&section=connections');
     await p.waitForSelector('#panel-settings.on #settingsConnections:not([hidden])');
-    await p.waitForFunction(() => window.__businessPulseReady === true);
+    await p.waitForSelector('#settingsConnections .sc-service');
     record = true;
     const nav = await p.locator('.settings-nav [data-settings]:visible').allTextContents();
     check('Connections is in Settings navigation', nav.map(text => text.replace('→', '').trim()).join('|') === 'Profile|Security|Connections');
@@ -149,12 +149,6 @@ function check(name, condition, detail = '') {
       await p.click(`[data-settings="${name}"]`);
       check(`${name} navigation shows only one Settings section`, await p.locator('[data-settings-section]:visible').count() === 1 && await p.locator(`[data-settings-section="${name}"]`).isVisible());
     }
-    await p.click('.side-nav button[data-panel="sales"]');
-    await p.click('#ghTabs [data-bi-tab="connections"]');
-    check('Pulse exposes read-only channel status', await p.locator('.sc-pulse-status').isVisible());
-    check('Pulse has no duplicate management cards, storage form or setup controls', await p.locator('#panel-sales .bi-connections,#panel-sales .pg-add-card,#panel-sales .pulse-storage-card,#biConnectionForm').count() === 0);
-    await p.click('#panel-sales [data-open-connections]');
-    check('Pulse shortcut opens Settings and focuses Connections heading', await p.locator('#settingsConnections').isVisible() && await p.locator('#connectionsTitle').evaluate(element => element === document.activeElement));
     // Removing a disabled attribute must still not create a network write.
     await p.locator('.sc-connect').first().evaluate(button => { button.disabled = false; button.click(); button.disabled = true; });
     check('connection UI emits no mutation requests, even if a disabled button is forced', mutations.length === 0, mutations.join(', '));

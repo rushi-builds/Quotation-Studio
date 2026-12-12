@@ -116,6 +116,41 @@ const CLOUD_KEEPER_PATHS = new Set([
   'assets/js/cloud-keeper.js'
 ]);
 
+/* The old Business Pulse page is removed (2026-12-12). Sales & CRM took its
+   place in the same panel and a stylesheet rule hid the old page, but the
+   browser still loaded and ran it on every visit: eight scripts, five
+   stylesheets and ten requests to the API of its own, for a page nobody
+   could see. (Its photo was never fetched while hidden; it goes with it.)
+
+   These fourteen files are deleted, and the list works one way only: a
+   change may remove them, and verify() fails while any of them is in the
+   judged tree (see retiredStillPresent). So the list can never be used to
+   edit one of these files or to bring one back - doing that means taking the
+   path out of this list first, in a change that says why. Four of the paths
+   are also named by older allowances further down (business-pulse.js,
+   pulse-governance-ui.js, pulse-ui.js, pulse-solar-horizon.jpg); being listed
+   here is what keeps those from re-admitting the file.
+
+   The two files of the folder that other pages still load (pulse-brand.js,
+   quote-summary.js) are deliberately not here.
+   Exact paths only - no assets/js/pulse or assets/css wildcard. */
+const RETIRED_PULSE_PATHS = new Set([
+  'assets/js/pulse/business-engine.js',
+  'assets/js/pulse/business-pulse.js',
+  'assets/js/pulse/pulse-customer.js',
+  'assets/js/pulse/pulse-data.js',
+  'assets/js/pulse/pulse-governance-ui.js',
+  'assets/js/pulse/pulse-governance.js',
+  'assets/js/pulse/pulse-operations.js',
+  'assets/js/pulse/pulse-ui.js',
+  'assets/css/growth-hub.css',
+  'assets/css/business-pulse.css',
+  'assets/css/pulse-ui.css',
+  'assets/css/pulse-polish.css',
+  'assets/css/pulse-governance.css',
+  'assets/images/pulse-solar-horizon.jpg'
+]);
+
 /* Owner-requested feedback loop (2026-11-03): one inbox that reads both the
    quotation ratings and the gallery notes, plus the two thank-you screens
    they land on. The list is exact paths only - a new backend module, a new
@@ -485,8 +520,16 @@ function deployConfigTouches(files) {
 // The new ACL migration may be added, never edited/deleted as an old migration.
 function newAccessMigration(file,status){return file==='platform/migrations/011-workspace-access.sql'&&status==='A';}
 
+// The retired Pulse files that exist in the judged tree (default: HEAD). Must be none:
+// this is what makes the allowance above delete-only.
+function retiredStillPresent(repoRoot, target) {
+  return [...RETIRED_PULSE_PATHS].filter((f) => {
+    try { git(repoRoot, ['rev-parse', '--verify', '--quiet', (target || 'HEAD') + ':' + f]); return true; } catch (_) { return false; }
+  });
+}
+
 function scopeOffenders(files) {
-  return files.filter((f) => !ALLOWED_SCOPE_RE.test(f) && !WORKSPACE_PRESENTATION_PATHS.has(f) && !WORKSPACE_ACCESS_PATHS.has(f) && !OWNER_IMAGE_PATHS.has(f) && !REENCODED_IMAGE_PATHS.has(f) && !EQUIPMENT_PHOTO_PATHS.test(f) && !EQUIPMENT_CARD_PATHS.test(f) && !BRAND_LOGO_PATHS.test(f) && !PAGE56_PATHS.has(f) && !FROZEN_EDIT_ALLOWANCE.has(f) && !GALLERY_PAGE_PATHS.has(f) && !FEEDBACK_LOOP_PATHS.has(f) && !CALCULATOR_FILES.has(f) && !FIELD_APP_PATHS.has(f) && !MSEDCL_TARIFF_PATHS.has(f) && !CATALOGUE_READER_PATHS.has(f) && !CLOUD_KEEPER_PATHS.has(f));
+  return files.filter((f) => !ALLOWED_SCOPE_RE.test(f) && !WORKSPACE_PRESENTATION_PATHS.has(f) && !WORKSPACE_ACCESS_PATHS.has(f) && !OWNER_IMAGE_PATHS.has(f) && !REENCODED_IMAGE_PATHS.has(f) && !EQUIPMENT_PHOTO_PATHS.test(f) && !EQUIPMENT_CARD_PATHS.test(f) && !BRAND_LOGO_PATHS.test(f) && !PAGE56_PATHS.has(f) && !FROZEN_EDIT_ALLOWANCE.has(f) && !GALLERY_PAGE_PATHS.has(f) && !FEEDBACK_LOOP_PATHS.has(f) && !CALCULATOR_FILES.has(f) && !FIELD_APP_PATHS.has(f) && !MSEDCL_TARIFF_PATHS.has(f) && !CATALOGUE_READER_PATHS.has(f) && !CLOUD_KEEPER_PATHS.has(f) && !RETIRED_PULSE_PATHS.has(f));
 }
 
 /* The explicit golden baseline: HEAD's blob for every frozen file must
@@ -542,7 +585,8 @@ function baselineMatch(repoRoot, treeIsh, opts) {
    opts.base / opts.env pick the base like resolveBase; opts.target pins the
    HEAD side (default 'HEAD' = the committed tree). The returned `worktree`
    block is informational hygiene (dirty + untracked names): `ok` reflects
-   ONLY committed scope/deploy/frozen/baseline violations. */
+   ONLY committed scope/deploy/frozen/baseline violations, and a retired
+   Pulse file that is still (or again) in the tree. */
 function verify(repoRoot, opts) {
   const o = opts || {};
   const base = resolveBase(repoRoot, o);
@@ -553,15 +597,16 @@ function verify(repoRoot, opts) {
   const deploy = deployConfigTouches(changed);
   const scope = scopeOffenders(changed);
   const baseline = baselineMatch(repoRoot, o.goldenRef, { base: base.ref, target: o.target });
+  const retired = retiredStillPresent(repoRoot, o.target);
   return {
-    ok: frozen.length === 0 && deploy.length === 0 && scope.length === 0 && baseline.every((b) => b.ok),
-    base, target: (o.target || 'HEAD'), changed, frozen, deploy, scope, baseline,
+    ok: frozen.length === 0 && deploy.length === 0 && scope.length === 0 && retired.length === 0 && baseline.every((b) => b.ok),
+    base, target: (o.target || 'HEAD'), changed, frozen, deploy, scope, retired, baseline,
     worktree: worktreeStatus(repoRoot)
   };
 }
 
 module.exports = {
-  GOLDEN_BASE_REF, FROZEN_FILES, FROZEN_EDIT_ALLOWANCE, EQUIPMENT_PHOTO_PATHS, EQUIPMENT_CARD_PATHS, BRAND_LOGO_PATHS, PAGE56_PATHS, GALLERY_PAGE_PATHS, FEEDBACK_LOOP_PATHS, CALCULATOR_FILES, DEPLOY_CONFIG_RE, ALLOWED_SCOPE_RE,
+  GOLDEN_BASE_REF, FROZEN_FILES, FROZEN_EDIT_ALLOWANCE, EQUIPMENT_PHOTO_PATHS, EQUIPMENT_CARD_PATHS, BRAND_LOGO_PATHS, PAGE56_PATHS, GALLERY_PAGE_PATHS, FEEDBACK_LOOP_PATHS, CALCULATOR_FILES, RETIRED_PULSE_PATHS, DEPLOY_CONFIG_RE, ALLOWED_SCOPE_RE,
   resolveBase, changedFiles, worktreeStatus,
-  frozenTouches, deployConfigTouches, scopeOffenders, newAccessMigration, baselineMatch, mainTip, verify, git
+  frozenTouches, deployConfigTouches, scopeOffenders, newAccessMigration, retiredStillPresent, baselineMatch, mainTip, verify, git
 };

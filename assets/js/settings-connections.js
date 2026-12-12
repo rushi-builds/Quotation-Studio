@@ -690,15 +690,11 @@
     renderCards();
   }
 
-  function statusMarkup() {
-    return `<section class="sc-pulse-status"><div class="sc-status-logos" aria-hidden="true">${['Gmail', 'WhatsApp', 'Instagram', 'Outlook'].map((n) => window.PulseBrand.badge(n, 'card')).join('')}</div><span class="eyebrow">SOLAR EPC CHANNELS</span><h2>Solar Enquiry Page, Free Webhooks &amp; Google Drive Reports are active.</h2><p>Manage Meta (Instagram &amp; Facebook), Google Ads, WhatsApp Business, Website Form &amp; Google Drive folders in one unified Settings hub.</p><button type="button" class="btn btn-primary" data-open-connections>Open Settings → Connections ${icon('arrow')}</button><small>Settings → Connections · tailored for KTM Energy Experts Solar EPC</small></section>`;
-  }
-
   document.addEventListener('click', (event) => {
     if (event.target.closest('[data-open-connections]')) { event.preventDefault(); open(); }
   });
 
-  window.StudioConnections = Object.freeze({ open, openProvider, statusMarkup, refresh });
+  window.StudioConnections = Object.freeze({ open, openProvider, refresh });
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount);
   else mount();
 })();

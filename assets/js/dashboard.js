@@ -601,8 +601,6 @@
     '#amcKpis .amc-kpi strong',
     '#panel-reports .report-metric strong',
     '#repEngagement .engagement-tile strong',
-    '#biBody .gh-metric strong',
-    '#biBody .bi-donut-center strong',
     '#feedbackStats .fb-stat strong'
   ].join(', ');
   const activeCardRafs = new WeakMap();
@@ -742,7 +740,7 @@
   let lastLaunch = null, lastSendId = null, lastSendChannel = null;
   let amcLoadedOnce = false;
 
-  const PAGE_LABELS = {home:'Overview',proposals:'Quotations',amc:'AMC & Maintenance',tasks:'Follow-ups',activity:'Customer activity',feedback:'Feedback',send:'Sharing',publish:'Sharing',gallery:'Project gallery',finance:'Finance & Billing','exec-reports':'Reports',reports:'Analytics',sales:'Sales & CRM',settings:'Settings'};
+  const PAGE_LABELS = {home:'Overview',proposals:'Quotations',amc:'AMC & Maintenance',tasks:'Follow-ups',activity:'Customer activity',feedback:'Feedback',send:'Sharing',publish:'Sharing',gallery:'Project gallery',finance:'Finance & Billing','exec-reports':'Reports',reports:'Quotations · Analytics',sales:'Sales & CRM',settings:'Settings'};
   const QUOTATIONS_GROUP_PANELS = new Set(['proposals', 'tasks', 'activity', 'feedback', 'send', 'publish', 'reports']);
   function syncQuotationsSubtabs(activePanel) {
     const bar = $('quotationsSubtabs');
@@ -821,7 +819,7 @@
     }
   }
 
-  // One Settings router, shared by the sidebar, direct links and Pulse shortcuts.
+  // One Settings router, shared by the sidebar and direct links.
   function showSettings(section = 'profile', focus = false) {
     const buttons = [...document.querySelectorAll('[data-settings]')];
     if (!buttons.some(b => b.dataset.settings === section && !b.hidden)) section = 'profile';
@@ -4762,7 +4760,9 @@
         showApp();
         pollSyncState({ initOnly: true });
         const refreshTask = refreshAll();
-        const handoff = new URLSearchParams(location.search), panel = handoff.get('panel'), id = handoff.get('proposal');
+        const handoff = new URLSearchParams(location.search), id = handoff.get('proposal');
+        /* Older links call the Sales & CRM page "growth". */
+        const panel = handoff.get('panel') === 'growth' ? 'sales' : handoff.get('panel');
         if (panel === 'settings') {
           showSettings(handoff.get('section') || 'profile');
         } else if (['home','proposals','amc','tasks','activity','feedback','reports','exec-reports','send','publish','gallery','finance','sales'].includes(panel)) {

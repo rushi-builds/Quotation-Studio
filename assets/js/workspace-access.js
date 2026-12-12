@@ -92,18 +92,14 @@
     const restoreRefreshFocus=root?.contains(document.activeElement)&&document.activeElement.dataset.wa==='refresh';
     if(root){root.setAttribute('aria-busy','true');root.innerHTML='<div class="workspace-loading" role="status"><span>Loading account permissions…</span><div class="workspace-skeleton" aria-hidden="true"><i></i><i></i><i></i></div></div>';}
 
-    // Clear any displayed company amounts while permissions are revalidated.
-    document.querySelectorAll('[data-wa-sensitive]').forEach(n=>n.replaceChildren());
     try{
       const result=await api.workspaceAccess();
       if(ticket!==version||uid!==identity())return;
       state=result;render();
       if(restoreRefreshFocus&&document.activeElement===document.body)root?.querySelector('[data-wa=refresh]')?.focus();
-      const pulse=$('workspacePulse');if(pulse)await renderPulse(pulse,ticket);
     }catch(e){
       if(ticket!==version)return;
       if(root){root.setAttribute('aria-busy','false');root.innerHTML=`<p role="status">${h(e.code==='PREVIEW_BACKEND_DISABLED'?'Access management requires the authenticated Studio backend. This preview cannot change permissions.':e.message)}</p>${btn('refresh','Retry')}`;}
-      const pulse=$('workspacePulse');if(pulse)pulse.innerHTML='<p>Company access is unavailable.</p>'+btn('open','Manage in Settings');
     }
   }
   async function submit(command,fields){
@@ -117,7 +113,6 @@
       const result=await api.workspaceCommand(command,{...fields,revision});
       if(uid!==identity())return;
       state=result;version++;render();dialog.close();window.QSDash?.toast('Access settings saved. No provider action performed.', 'ok');
-      const pulse=$('workspacePulse');if(pulse)await renderPulse(pulse,version);
       window.QSDashHome?.refresh();
     }catch(e){
       if(uid!==identity())return;
@@ -135,33 +130,6 @@
     const permissions=resource==='workspace'?Object.keys(state.workspacePermissions):state.providers[c.provider];
     const grants=state.grants.filter(g=>g.resource===resource);
     showDialog(resource==='workspace'?'Company access':c.label+' · access',`<form data-wa-form="grant" data-resource="${h(resource)}"><label>Team member<select name="userId" required><option value="">Choose a person</option>${state.users.map(u=>`<option value="${h(u.id)}">${h(u.name)}</option>`).join('')}</select></label><label>Permission<select name="permission">${permissions.map(p=>`<option value="${h(p)}">${h(label(p))}</option>`).join('')}</select></label><label>Decision<select name="decision"><option value="allow">Allow</option><option value="deny">Revoke / block</option></select></label>${duration()}${reasonField()}<button type="submit" class="btn btn-primary">Save access decision</button></form><details><summary>Recorded decisions</summary>${grants.map(g=>`<p>${h(state.users.find(u=>u.id===g.userId)?.name||'Former member')} · ${h(label(g.permission))} · ${g.decision==='deny'?'Revoked':g.expiresAt&&Date.parse(g.expiresAt)<=Date.now()?'Expired':'Allowed'}<br><small>${g.expiresAt?'Until '+h(new Date(g.expiresAt).toLocaleString()):'Until changed'}</small></p>`).join('')||'<p>No explicit decisions yet. Owner authority and standard sales access come from Team roles.</p>'}</details>`);
-  }
-  async function renderPulse(root,ticket=version){
-    if(!root.isConnected)return;
-    root.innerHTML='<p role="status">Checking company access…</p>';
-    if(!state){root.innerHTML='<p>Company access is unavailable.</p>'+btn('open','Manage in Settings');return;}
-    if(!state.permissions['metrics.read']){root.innerHTML='<div class="wa-heading"><strong>Company workspace</strong><span>Owner approval required</span></div>'+requestButton('workspace',state.self.member?'metrics.read':'member');return;}
-    const uid=identity();
-    try{
-      const p=await api.workspacePulse();
-      if(ticket!==version||uid!==identity()||!root.isConnected)return;
-      const m=p.metrics;
-      root.innerHTML=`<div class="wa-heading"><strong>Company workspace</strong>${btn('open','Accounts & access')}</div><div class="wa-company-metrics">${[['Quotations',m.quotations],['Accepted',m.accepted],['Open follow-ups',m.openFollowups],['Overdue',m.overdueFollowups]].map(([name,value])=>`<div><span>${h(name)}</span><strong>${h(value)}</strong></div>`).join('')}</div>${p.channels.length?`<div class="wa-channel-summary">${p.channels.map(c=>`<span>${h(c.label)} · ${h(providerNames[c.provider])}: — <small>Not connected</small></span>`).join('')}</div>`:''}<div class="wa-finance"><strong>Company quoted value</strong>${p.financeAllowed?'<div data-wa-sensitive id="waCompanyFinance">Loading…</div>':requestButton('workspace','finance.read')}</div><details><summary>Shared company follow-ups</summary>${p.followupsAllowed?'<div id="waCompanyTasks" data-wa-sensitive>Loading…</div>':requestButton('workspace','followups.read')}</details>`;
-      if(p.financeAllowed){
-        const f=await api.workspaceFinance();if(ticket!==version||uid!==identity()||!root.isConnected)return;
-        const target=root.querySelector('#waCompanyFinance');if(target)target.innerHTML=`<strong>${f.proposalsWithValue?new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR',maximumFractionDigits:0}).format(f.quotedSum):'—'}</strong><small>${h(f.proposalsWithValue)} priced · ${h(f.proposalsMissingValue)} missing · not revenue</small>`;
-      }
-      if(p.followupsAllowed){
-        const f=await api.workspaceFollowups();if(ticket!==version||uid!==identity()||!root.isConnected)return;
-        const target=root.querySelector('#waCompanyTasks');if(target)target.innerHTML=f.tasks.map(t=>`<p><strong>${h(t.title)}</strong> · ${h(t.status)}<br><small>${t.dueAt?h(new Date(t.dueAt).toLocaleString()):'No due date'}</small></p>`).join('')||'<p>No shared follow-ups.</p>';
-      }
-    }catch(e){if(ticket===version&&root.isConnected)root.innerHTML='<p>Company data is unavailable. Access may have changed.</p>'+btn('refresh','Refresh access');}
-  }
-  function mountPulse(container){
-    if(container.querySelector('#workspacePulse'))return;
-    const section=document.createElement('section');section.id='workspacePulse';section.className='gh-card wa-pulse';
-    const after=container.querySelector('.pulse-visual-metrics');if(after)after.after(section);else container.append(section);
-    if(state)renderPulse(section);else refresh();
   }
   function mount(){
     const root=$('connectionsContent');if(!root)return;
@@ -214,7 +182,7 @@
   document.addEventListener('qs:settings',e=>{if(e.detail==='connections')refresh();});
   document.addEventListener('qs:session',()=>{version++;state=null;accessTab='accounts';accountFilter='all';if(typeof dialog?.close==='function')dialog.close();if($('workspaceAccess'))refresh();});
   document.addEventListener('qs:workspace-sync',()=>{if(identity()&&!dialog?.open&&$('workspaceAccess'))refresh();});
-  window.addEventListener('focus',()=>{if(identity()&&($('panel-sales')?.classList.contains('on')||!document.querySelector('[data-settings-section="connections"]')?.hidden&&$('panel-settings')?.classList.contains('on')))refresh();});
-  window.StudioWorkspaceAccess=Object.freeze({open,refresh,mountPulse});
+  window.addEventListener('focus',()=>{if(identity()&&!document.querySelector('[data-settings-section="connections"]')?.hidden&&$('panel-settings')?.classList.contains('on'))refresh();});
+  window.StudioWorkspaceAccess=Object.freeze({open,refresh});
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',mount);else mount();
 })();

@@ -380,8 +380,7 @@ async function mountDashboardDom({ userPayload, membersPayload = [], onApi = nul
   for (const rel of [
     'assets/js/platform-api.js',
     'assets/js/dashboard.js',
-    'assets/js/dashboard-home.js',
-    'assets/js/pulse/pulse-data.js'
+    'assets/js/dashboard-home.js'
   ]) {
     const code = fs.readFileSync(path.join(ROOT, rel), 'utf8');
     vm.runInContext(code, dom.getInternalVMContext(), { filename: rel });
@@ -429,11 +428,6 @@ test('Dashboard UI hides team/activity/sessions and shows department in header c
       assert.equal(document.getElementById('teamCard').hidden, true);
       assert.equal(document.querySelector('[data-settings-section="profile"]').hidden, false);
     }
-
-    // Pulse governance role mapping never elevates sales to Admin even with stale canManageTeam: true
-    assert.equal(window.PulseData.mapUser({
-      id: 'u-sales-fa', name: 'KTM Civil Lead', role: 'sales', roleLabel: 'Editor', canWrite: true, canManageTeam: true
-    }).role, 'Member');
   } finally {
     dom.window.close();
   }

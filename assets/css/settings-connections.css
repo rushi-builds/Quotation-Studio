@@ -1,4 +1,14 @@
 /* The only connection-management surface. Inherits Studio's appearance tokens. */
+
+/* Brand marks and small symbols drawn by pulse-brand.js (service cards, account cards, the logo strip).
+   They sit first: the sized variants further down (.sc-logo, .sc-status-logos, .wa-provider-icon) have the
+   same weight and must keep coming after them. */
+.pulse-ui-symbol{display:inline-block;width:16px;height:16px;flex:0 0 16px;vertical-align:middle;pointer-events:none}
+.pulse-provider-mark{width:32px;height:32px;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;vertical-align:middle;border-radius:8px;overflow:hidden}
+.pulse-provider-mark img{display:block;width:100%;height:100%;object-fit:contain}
+.pulse-provider-mark.pulse-mark-mini{width:18px;height:18px;border-radius:4px}
+.pulse-provider-mark.pulse-mark-selector{width:34px;height:34px;border-radius:9px}
+.pulse-provider-mark.pulse-mark-card{width:46px;height:46px;border-radius:11px}
 #panel-settings .settings-layout > div { min-width: 0; }
 .sc-hub { padding: 0; min-width: 0; }
 .sc-hub[hidden], .sc-hub [hidden] { display: none !important; }
@@ -88,16 +98,7 @@
 .sc-dialog-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 22px; }
 .sc-dialog-actions .btn { font-size: 11px; }
 .sc-sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; }
-:is(.sc-hub,.sc-dialog,.sc-pulse-status) button:focus-visible, .sc-access summary:focus-visible { outline: 2px solid var(--blue); outline-offset: 3px; }
-.sc-pulse-status { padding: clamp(26px,5vw,55px); border: 1px solid var(--line); border-radius: 20px; background: var(--surface); text-align: center; }
-.sc-status-logos { display: flex; justify-content: center; gap: 10px; margin-bottom: 25px; }
-.sc-status-logos .pulse-provider-mark { width: 43px; height: 43px; background: #fff; border: 1px solid #e9edf2; border-radius: 13px; padding: 9px; }
-.sc-status-logos img { width: 25px; height: 25px; }
-.sc-pulse-status h2 { font-size: clamp(21px,3vw,29px); font-weight: 500; letter-spacing: -.04em; line-height: 1.45; margin: 12px 0; }
-.sc-pulse-status p { max-width: 470px; margin: 0 auto 24px; color: var(--muted); font-size: 12px; line-height: 1.9; }
-.sc-pulse-status .btn { display: inline-flex; align-items: center; gap: 10px; font-size: 12px; }
-.sc-pulse-status .btn svg { width: 15px; height: 15px; }
-.sc-pulse-status > small { display: block; color: var(--muted); font-size: 10px; line-height: 1.8; margin-top: 16px; }
+:is(.sc-hub,.sc-dialog) button:focus-visible, .sc-access summary:focus-visible { outline: 2px solid var(--blue); outline-offset: 3px; }
 html[data-appearance="system"] .sc-service { background: linear-gradient(135deg,#ffffffbd,#ffffff80); border-color: #ffffffed; backdrop-filter: blur(12px); box-shadow: inset 0 1px 0 #fff,0 8px 22px #24476e04; }
 @media(min-width:1280px) { .sc-grid { grid-template-columns: repeat(3,minmax(0,1fr)); } }
 @media(max-width:1150px) { .sc-heading { flex-direction: column; gap: 10px; } .sc-phase { margin-top: 0; } .sc-overview-note { display: none; } .sc-service { padding: 17px 17px 0; } }
@@ -108,8 +109,8 @@ html[data-appearance="system"] .sc-service { background: linear-gradient(135deg,
 html[data-theme="dark"] .wa-access { --wa-panel:linear-gradient(135deg,#1c3047eb,#17293dda);--wa-edge:#ffffff16;background:linear-gradient(135deg,#14253aed,#142237e6);box-shadow:inset 0 1px 0 #ffffff09,0 12px 35px #00000012; }
 html[data-appearance="system"] .wa-access { -webkit-backdrop-filter:blur(14px) saturate(110%);backdrop-filter:blur(14px) saturate(110%); }
 #workspaceAccess [hidden] { display:none!important; }
-.wa-header,.wa-header-title,.wa-heading,.wa-actions { display:flex;align-items:center;gap:10px;flex-wrap:wrap; }
-.wa-header,.wa-heading { justify-content:space-between; }
+.wa-header,.wa-header-title,.wa-actions { display:flex;align-items:center;gap:10px;flex-wrap:wrap; }
+.wa-header { justify-content:space-between; }
 .wa-header { gap:16px;padding-bottom:22px; }
 .wa-header-title { flex-wrap:nowrap;gap:12px; }
 .wa-access h3 { font-size:17px;line-height:1.4;font-weight:600;margin:0;letter-spacing:-.3px; }
@@ -210,19 +211,8 @@ html[data-theme="dark"] .wa-access-check { color:#94d1b9; }
 .wa-detail-provider p { margin:5px 0 0;font-size:10px;color:var(--muted); }
 .wa-detail-row { display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:14px 0;border-top:1px solid var(--line); }
 .wa-detail-row>span:first-child { display:flex;align-items:center;gap:7px;flex:1;min-width:130px;font-size:11px; }
-/* Existing Pulse overview keeps its layout and financial/privacy behaviour. */
-.wa-pulse { margin:22px 0;padding:22px;border:1px solid var(--gh-line);border-radius:18px;background:var(--gh-card);min-width:0; }
-.wa-heading p,.wa-heading>span,.wa-note { color:var(--muted);font-size:11px;line-height:1.8;margin:8px 0; }
-.wa-pulse small { font-size:10px;line-height:1.8;color:var(--muted); }
-.wa-pulse details { padding-top:14px;margin-top:12px;border-top:1px solid var(--line); }
-.wa-pulse summary { cursor:pointer;font-size:12px; }
-.wa-company-metrics { display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;padding:18px 0; }
-.wa-company-metrics span { display:block;font-size:11px;color:var(--muted);margin-bottom:7px; }
-.wa-company-metrics strong { font-size:23px;font-weight:500; }
-.wa-finance { display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;padding:14px 0;border-top:1px solid var(--line);font-size:12px; }
-.wa-finance [data-wa-sensitive] { display:grid;gap:5px; }
-.wa-channel-summary { display:flex;flex-wrap:wrap;gap:14px;padding-bottom:18px;font-size:11px; }
-@media(max-width:600px) { .wa-access,.wa-pulse { padding:17px; }.wa-header { align-items:flex-start; }.wa-header>.wa-actions { width:100%; }.wa-header>.wa-actions>[data-wa="prepare"] { margin-left:auto; }.wa-tabbar { gap:0; }.wa-tabbar>button { flex:1;padding:11px 5px;font-size:10px;gap:4px; }.wa-tab-count { min-width:16px;height:16px;padding:0 3px;font-size:8px; }.wa-workspace { grid-template-columns:minmax(0,1fr); }.wa-company-metrics { grid-template-columns:repeat(2,minmax(0,1fr)); }.wa-dialog { padding:20px; }.wa-heading .wa-actions { justify-content:flex-start; }.wa-footer { font-size:8px; }.wa-access .btn { min-height:38px; } }
+.wa-note { color:var(--muted);font-size:11px;line-height:1.8;margin:8px 0; }
+@media(max-width:600px) { .wa-access { padding:17px; }.wa-header { align-items:flex-start; }.wa-header>.wa-actions { width:100%; }.wa-header>.wa-actions>[data-wa="prepare"] { margin-left:auto; }.wa-tabbar { gap:0; }.wa-tabbar>button { flex:1;padding:11px 5px;font-size:10px;gap:4px; }.wa-tab-count { min-width:16px;height:16px;padding:0 3px;font-size:8px; }.wa-workspace { grid-template-columns:minmax(0,1fr); }.wa-dialog { padding:20px; }.wa-footer { font-size:8px; }.wa-access .btn { min-height:38px; } }
 /* History stays concise; decision context is available without leaving Settings. */
 .wa-history-details { margin-top:8px; }
 .wa-history-details summary { width:fit-content;color:var(--muted);font-size:10px;cursor:pointer; }
