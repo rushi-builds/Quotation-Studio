@@ -256,6 +256,11 @@ const OWNER_IMAGE_PATHS=new Set([
   'assets/images/masters/about-residential-solar-source.png',
   'assets/images/system-elevated-canopy.jpg',
   'assets/images/site-sumati.jpg',
+  'assets/images/Gutter_Leakproof.png',
+  'assets/images/sidewater_leakproof.png',
+  'assets/images/rainwater_leakproof.png',
+  'assets/images/cover-leakproof-background.webp',
+  'assets/images/leakproof-terrace-4k.webp',
   'assets/images/ktm-report-logo.png',
   'assets/images/ktm-report-logo-dark.png'
 ]);
