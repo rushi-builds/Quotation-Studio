@@ -107,7 +107,7 @@
 
   const STANDALONE_REPORT_IDS = {
     bess: ['pageBessOverview', 'pageBessAssessment'],
-    system: ['pageSystemOverview', 'pageSystemDetail', 'pageRainwater'],
+    system: ['pageSystemOverview', 'pageSystemLeakproof', 'pageSystemDetail', 'pageRainwater'],
     'system-power': ['pageSystemOverview']
   };
 
