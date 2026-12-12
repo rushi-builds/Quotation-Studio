@@ -197,5 +197,25 @@ check('the native capture carries the body typography into the SVG frame', () =>
     'before the page is placed inside it');
 });
 
+/* An SVG image loads the fonts of its own stylesheet only after it has reported itself
+   ready, so the first page to use a typeface was drawn in the stand-in family: on the
+   first download of a fresh tab the cover's customer name came out in the wrong typeface,
+   wrapped and cut off. qa/pdf-first-download.test.cjs holds a real first download against
+   the page in a browser; this pins the order of the steps for the offline run. */
+check('a page is not drawn before its typefaces are in use inside the image', () => {
+  const fn = EXPORT.slice(EXPORT.indexOf('async function nativeCapture'), EXPORT.indexOf('const html2canvasOptions'));
+  assert.ok(/const strip=await fontStrip\(width\)/.test(fn), 'the test lines are prepared for this page');
+  assert.ok(/svgDocument\(copy,css,width,height,strip\)/.test(fn), 'and travel inside the same image as the page');
+  const wait = fn.indexOf('await fontsInUse(image,strip,width,height)');
+  assert.ok(wait > fn.indexOf('await decoded(image)'), 'the image is read once it has loaded');
+  assert.ok(wait > 0 && wait < fn.indexOf('ctx.drawImage(image,0,0,'), 'and the page is drawn only after its typefaces are in use');
+  assert.ok(/canvas\.height\*\(height\+\(strip\?strip\.height:0\)\)\/height/.test(fn),
+    'the page is drawn at its own scale, so the test lines stay below its bottom edge');
+  const loop = EXPORT.slice(EXPORT.indexOf('async function fontsInUse'), EXPORT.indexOf('function svgDocument('));
+  assert.ok(/spent>=Math\.min\(FONT_WAIT_MS,fontPatience\)/.test(loop), 'a typeface that never arrives cannot hold the download back for good');
+  assert.ok(!/requestAnimationFrame/.test(loop), 'and the wait does not hang on a frame that a background tab never paints');
+  assert.ok(/fonts:\{checked:fontTally\.pairs,late:fontTally\.late/.test(EXPORT), 'the download reports what it looked for');
+});
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

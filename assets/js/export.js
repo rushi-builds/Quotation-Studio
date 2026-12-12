@@ -309,7 +309,163 @@
   /* XML serialisation cannot carry named HTML entities. */
   const NAMED={nbsp:'&#160;',copy:'&#169;',reg:'&#174;',middot:'&#183;',bull:'&#8226;',ndash:'&#8211;',mdash:'&#8212;',lsquo:'&#8216;',rsquo:'&#8217;',ldquo:'&#8220;',rdquo:'&#8221;',hellip:'&#8230;',times:'&#215;',deg:'&#176;',rarr:'&#8594;',larr:'&#8592;',uarr:'&#8593;',darr:'&#8595;',euro:'&#8364;',pound:'&#163;',yen:'&#165;',laquo:'&#171;',raquo:'&#187;'};
   const xmlSafe=markup=>markup.replace(/&([a-z][a-z0-9]*);/gi,(all,name)=>NAMED[name.toLowerCase()]||all);
-  function svgDocument(page, css, width, height) {
+  /* ---- typefaces inside the page image -----------------------------------
+     An SVG image loads the fonts of its own stylesheet, and only once it is
+     first laid out - after it has reported itself ready. Until they arrive,
+     font-display:swap sets the text in the next family of the list. A page
+     drawn in that moment went into the PDF in the stand-in typeface, and it
+     was always the first page to use a face that paid for it: in a fresh tab
+     the cover and the summary of the first download, with a long customer
+     name wrapped onto a second line and cut off. A second download was right
+     only because the browser still held the fonts - and the customer who opens
+     a link makes a first download.
+     So the image carries a strip of test lines under the page: the same word
+     set twice, once in a typeface the document uses and once in the family
+     that stands in for it. While the two lines of a pair come out equally wide
+     the typeface is not in use yet, and the page is not drawn. The strip is
+     read from the very image that is about to be drawn, so nothing is assumed
+     about what the browser keeps from one page to the next. */
+  const FONT_WAIT_MS=2000, FONT_PATIENCE_MS=4000, FONT_ROW=3, FONT_PAD=4, FONT_STAND_IN='monospace';
+  /* Candidate words, one list per font file a weight is split into here
+     (assets/fonts: latin, latin-ext, devanagari). Which word tells a typeface
+     from its stand-in depends on the stand-in this machine has, so each list
+     offers several and the widest difference wins. No two lists share a
+     letter, so a word cannot be completed by the wrong file: the second list
+     is Latin Extended-A and the rupee sign, without the letters the Latin file
+     also carries. */
+  const FONT_WORDS=[
+    ['illiilliilliillii','----------------','gggggggggggggggg','mwmwmwmwmwmwmw','eaeaeaeaeaeaeaea'],
+    ['\u0142\u012b\u012f\u013a\u013c\u0142\u012b\u012f\u013a\u013c\u0142\u012b\u012f\u013a\u013c','\u0160\u0161\u017d\u017e\u0160\u0161\u017d\u017e\u0160\u0161\u017d\u017e',
+      '\u011e\u011f\u011e\u011f\u011e\u011f\u011e\u011f\u011e\u011f','\u20b9\u20b9\u20b9\u20b9\u20b9\u20b9\u20b9\u20b9\u20b9\u20b9'],
+    ['\u0905\u0906\u0907\u0908\u0909\u090a\u090f\u0910\u0913\u0914','\u0915\u0916\u0917\u0918\u091a\u091b\u091c\u091d\u091f\u0920']
+  ];
+  const fontsNotSeen=new Set();
+  const fontTally={pairs:0,late:0,waited:0};
+  let fontStripCache=null, fontStripOff=false, fontPatience=FONT_PATIENCE_MS;
+  const now=()=>root.performance?.now?.()??Date.now();
+  const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+  /* One turn of the event loop. A background tab slows timers to one a second;
+     a message is not slowed, so a download left running in another tab does
+     not crawl while it looks for its typefaces. */
+  const turn=()=>new Promise(resolve=>{
+    if(typeof MessageChannel!=='function') { setTimeout(resolve,0); return; }
+    const channel=new MessageChannel();
+    channel.port1.onmessage=()=>{ channel.port1.close(); resolve(); };
+    channel.port2.postMessage(0);
+  });
+  const important=rules=>rules.map(rule=>rule+'!important').join(';');
+  /* Every property is spelled out and forced: the page's own stylesheet is in
+     the same image and must not restyle a test line. */
+  function fontLine(doc, word, top, family, group) {
+    const el=doc.createElement('span');
+    el.setAttribute('style',important(['all:initial','display:block','position:absolute','left:0','top:'+top+'px',
+      'height:'+FONT_ROW+'px','line-height:'+FONT_ROW+'px','overflow:hidden','white-space:nowrap','background:#f00',
+      'color:transparent','forced-color-adjust:none','font-family:'+family,'font-weight:'+group.weight,
+      'font-style:'+group.style,'font-size:24px']));
+    el.textContent=word;
+    return el;
+  }
+  const fontLines=(doc,bed,items)=>items.forEach((item,i)=>bed.append(
+    fontLine(doc,item.word,FONT_PAD+2*i*FONT_ROW,"'"+item.group.family+"',"+FONT_STAND_IN,item.group),
+    fontLine(doc,item.word,FONT_PAD+(2*i+1)*FONT_ROW,FONT_STAND_IN,item.group)));
+  /* The typefaces to look for are the ones this document has in use. Each is
+     first measured here, in the live document, where it is known to be loaded:
+     a word that the typeface does not change (no such letters in the file, or
+     the same widths as the stand-in) proves nothing and is left out, so a page
+     never waits for a difference that cannot appear. */
+  async function fontStrip(width) {
+    if(fontStripOff||!document.fonts||typeof document.fonts.forEach!=='function') return null;
+    try {
+      /* The pages were laid out a moment ago: a face they asked for may still be on its way. */
+      if(document.fonts.status==='loading') await Promise.race([document.fonts.ready,pause(1500)]);
+      const groups=new Map();
+      document.fonts.forEach(face=>{
+        if(face.status!=='loaded') return;
+        const family=String(face.family||'').trim().replace(/^(['"])(.*)\1$/,'$2');
+        if(!/^[\w .-]+$/.test(family)) return;
+        const group={family,weight:parseInt(face.weight,10)||(face.weight==='bold'?700:400),
+          style:/^(italic|oblique)/.test(face.style)?'italic':'normal'};
+        group.id=group.family+'|'+group.weight+'|'+group.style;
+        if(!groups.has(group.id)) groups.set(group.id,group);
+      });
+      const key=width+'|'+[...groups.keys()].join('|');
+      if(fontStripCache&&fontStripCache.key===key) return fontStripCache.strip;
+      const wanted=[];
+      groups.forEach(group=>FONT_WORDS.forEach((list,file)=>list.forEach(word=>wanted.push({id:group.id+'|'+file,word,group}))));
+      const ruler=document.createElement('div');
+      ruler.setAttribute('aria-hidden','true');
+      ruler.setAttribute('style',important(['all:initial','display:block','position:fixed','left:-99999px','top:0','visibility:hidden','pointer-events:none']));
+      fontLines(document,ruler,wanted);
+      document.body.appendChild(ruler);
+      const measured=[...ruler.children].map(el=>el.getBoundingClientRect().width);
+      ruler.remove();
+      /* One word per file of each weight: the one this typeface sets most differently from the stand-in. */
+      const best=new Map();
+      wanted.forEach((item,i)=>{
+        const apart=Math.abs(measured[2*i]-measured[2*i+1]);
+        if(apart<8||Math.max(measured[2*i],measured[2*i+1])>width-2) return;
+        if(!best.has(item.id)||apart>best.get(item.id).apart) best.set(item.id,{...item,apart});
+      });
+      const telling=[...best.values()].slice(0,48);
+      let strip=null;
+      if(telling.length) {
+        const holder=document.implementation.createHTMLDocument('');
+        const bed=holder.createElement('div');
+        const height=FONT_PAD+2*telling.length*FONT_ROW;
+        bed.setAttribute('xmlns','http://www.w3.org/1999/xhtml');
+        bed.setAttribute('style',important(['all:initial','display:block','position:relative','height:'+height+'px','overflow:hidden','background:#fff','forced-color-adjust:none']));
+        fontLines(holder,bed,telling);
+        /* In the image a pair has to come out at least this far apart before its typeface counts as in use. */
+        strip={height,pairs:telling.map(item=>item.id),apart:telling.map(item=>Math.max(3,item.apart*0.4)),
+          markup:new XMLSerializer().serializeToString(bed)};
+      }
+      fontStripCache={key,strip};
+      return strip;
+    } catch(e) { return null; }
+  }
+  /* How wide each test line came out in the image: the run of red on its row.
+     Only the strip is rasterised - the page above it lies outside this canvas. */
+  function fontStripWidths(ctx, image, strip, width, height) {
+    ctx.clearRect(0,0,width,strip.height);
+    ctx.drawImage(image,0,-height,width,height+strip.height);
+    const px=ctx.getImageData(0,0,width,strip.height).data;
+    const widths=[];
+    for(let row=0;row<strip.pairs.length*2;row++) {
+      let at=(FONT_PAD+row*FONT_ROW+1)*width*4, x=0;
+      while(x<width&&px[at]>200&&px[at+1]<90&&px[at+2]<90) { x++; at+=4; }
+      widths.push(x);
+    }
+    return widths;
+  }
+  /* Returns once every typeface is in use inside this image. A face that never
+     shows up (a font file that could not be inlined) is waited for once, named
+     in the console and not waited for again, and all such waiting together is
+     capped: the page is then drawn as it always was, never held back for good.
+     This holds for every caller of the capture, not only for exportPdf below. */
+  async function fontsInUse(image, strip, width, height) {
+    const canvas=document.createElement('canvas');
+    canvas.width=width; canvas.height=strip.height;
+    const ctx=canvas.getContext('2d',{willReadFrequently:true});
+    if(!ctx) return;
+    const started=now();
+    for(let reads=0;;reads++) {
+      const widths=fontStripWidths(ctx,image,strip,width,height);
+      /* A stand-in line that cannot be seen at all: this browser does not let the strip be read. */
+      if(widths.some((line,i)=>i%2===1&&line<=0)) { fontStripOff=true; return; }
+      fontTally.pairs=Math.max(fontTally.pairs,strip.pairs.length);
+      const late=strip.pairs.filter((id,i)=>!fontsNotSeen.has(id)&&Math.abs(widths[2*i]-widths[2*i+1])<strip.apart[i]);
+      const spent=now()-started;
+      if(!late.length) { if(reads) { fontTally.late++; fontTally.waited+=spent; } return; }
+      if(spent>=Math.min(FONT_WAIT_MS,fontPatience)) {
+        fontPatience-=spent; fontTally.late++; fontTally.waited+=spent;
+        late.forEach(id=>fontsNotSeen.add(id));
+        try { root.console?.warn?.('[PDF] typeface not in use inside the page image:',late.join(', ')); } catch(ignore) {}
+        return;
+      }
+      await (reads<40?turn():pause(16));
+    }
+  }
+  function svgDocument(page, css, width, height, strip) {
     const holder=document.implementation.createHTMLDocument('');
     const sheet=holder.createElement('style');
     sheet.textContent=css;
@@ -329,10 +485,14 @@
     frame.appendChild(sheet);
     frame.appendChild(holder.importNode(page,true));
     holder.body.appendChild(frame);
-    return '<svg xmlns="http://www.w3.org/2000/svg" width="'+width+'" height="'+height+'" viewBox="0 0 '+width+' '+height+'">'
+    /* The strip of test lines sits under the page, in a box of its own: the page's box is exactly what it was. */
+    const tall=height+(strip?strip.height:0);
+    return '<svg xmlns="http://www.w3.org/2000/svg" width="'+width+'" height="'+tall+'" viewBox="0 0 '+width+' '+tall+'">'
       +'<foreignObject x="0" y="0" width="'+width+'" height="'+height+'">'
       +xmlSafe(new XMLSerializer().serializeToString(frame))
-      +'</foreignObject></svg>';
+      +'</foreignObject>'
+      +(strip?'<foreignObject x="0" y="'+height+'" width="'+width+'" height="'+strip.height+'">'+strip.markup+'</foreignObject>':'')
+      +'</svg>';
   }
   const URL_IN_STYLE=/url\(\s*(['"]?)([^'")]+)\1\s*\)/g;
   async function inlineStyleAttribute(el) {
@@ -372,17 +532,21 @@
     const css=await inlinedCss();
     const copy=page.cloneNode(true);
     await prepareForNative(page,copy);
-    const svg=svgDocument(copy,css,width,height);
+    const strip=await fontStrip(width);
+    const svg=svgDocument(copy,css,width,height,strip);
     const image=new Image();
     image.src='data:image/svg+xml;base64,'+toBase64(svg);
     await decoded(image);
     if(!image.naturalWidth||!image.naturalHeight) throw new Error('the browser refused to draw this page');
+    if(strip) { try { await fontsInUse(image,strip,width,height); } catch(e) { fontStripOff=true; } }
     const canvas=document.createElement('canvas');
     canvas.width=Math.round(width*scale); canvas.height=Math.round(height*scale);
     const ctx=canvas.getContext('2d');
     if(!ctx) throw new Error('no canvas context');
     ctx.fillStyle='#ffffff'; ctx.fillRect(0,0,canvas.width,canvas.height);
-    ctx.drawImage(image,0,0,canvas.width,canvas.height);
+    /* The image is the page with the strip under it. Drawn at the page's own scale, the page fills
+       the canvas exactly as before and the strip falls below its bottom edge. */
+    ctx.drawImage(image,0,0,canvas.width,canvas.height*(height+(strip?strip.height:0))/height);
     return canvas;
   }
   const html2canvasOptions=scale=>({scale,useCORS:true,backgroundColor:'#ffffff',logging:false,
@@ -475,6 +639,7 @@
       let bytes=0;
       let encodeTotal=0;
       const perPage=[];
+      fontTally.pairs=0; fontTally.late=0; fontTally.waited=0;
       for(let i=0;i<pages.length;i++) {
         set('Rendering page '+(i+1)+' of '+pages.length+'…');
         const el=pages[i];
@@ -500,7 +665,9 @@
       /* One line the builder (and QA) can read instead of guessing how long a
          download takes or how heavy the file is. */
       const stats={pages:pages.length,ms:Math.round(clock()-started),bytes,scale,quality,
-        renderer:perPage[0]?.renderer||'html2canvas',encode:Math.round(encodeTotal),perPage};
+        renderer:perPage[0]?.renderer||'html2canvas',encode:Math.round(encodeTotal),perPage,
+        /* typefaces looked for in each page image, the pages that had to wait for one and for how long, and any never seen */
+        fonts:{checked:fontTally.pairs,late:fontTally.late,waited:Math.round(fontTally.waited),notSeen:[...fontsNotSeen]}};
       if(root.Exporter) root.Exporter.stats=stats;
       try { root.console?.info?.('[PDF] '+stats.pages+' pages · '+(stats.ms/1000).toFixed(1)+'s render · '+(stats.bytes/1048576).toFixed(1)+' MB · '+stats.renderer); } catch(e) {}
       const cust=(s.custName||'Customer').replace(/[^a-z0-9]+/gi,'_'),ref=(s.propRef||'').replace(/[^a-z0-9]+/gi,'-');
