@@ -18,7 +18,7 @@
      the Power Proposal pages, so omitting the proposal-specific sheets makes the
      preview disagree with the Detailed Proposal reference and the PDF export. -->
 <link rel="stylesheet" href="assets/css/app.css?v=cover-v84">
-<link rel="stylesheet" href="assets/css/bess.css?v=leakproof1">
+<link rel="stylesheet" href="assets/css/bess.css?v=leakproof2">
 <link rel="stylesheet" href="assets/css/experience.css?v=power-scope-warranty3">
 <link rel="stylesheet" href="assets/css/control-panel.css?v=start-first-fold2">
 <link rel="stylesheet" href="assets/css/studio-assistant.css?v=knowledge3">
@@ -188,6 +188,28 @@
        then copy the pages and their canvas buffers into this document at 1:1. */
     const rows = measure(host);
     built = host;
+    const titleBySource = {
+      pageCover: 'Cover',
+      pageSolution: 'Proposed solution',
+      pageTechSpec: 'Technical specification',
+      pageSystemLeakproof: 'Leak-Proof solar roof',
+      pageScope: 'Scope, warranty & handover',
+      pageSavings: 'Generation & savings',
+      pageInvestment: 'Investment & breakdown',
+      pageWhyKtm: 'Why choose KTM',
+      pageProjects: 'Projects portfolio',
+      pageClosing: 'Thank you & contact',
+    };
+    const prevWhich = which.value || 'all';
+    const sheetEls = [...host.querySelectorAll('.power-page')];
+    which.innerHTML = sheetEls.map((p, idx) => {
+      const n = String(idx + 1);
+      const label = titleBySource[p.dataset.sourcePage] || p.dataset.sourcePage || ('Page ' + n);
+      return '<option value="' + n + '">' + n + ' — ' + label.replace(/&/g, '&amp;') + '</option>';
+    }).join('') + '<option value="all">Sab pages</option>';
+    which.value = [...which.options].some((o) => o.value === prevWhich) ? prevWhich : 'all';
+    const h1 = document.querySelector('header.top h1');
+    if (h1) h1.textContent = 'Power Proposal — all ' + rows.length + ' pages';
     paint();
 
     const page3 = host.querySelector('#powerPage3');

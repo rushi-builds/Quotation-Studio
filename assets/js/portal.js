@@ -105,10 +105,23 @@
     'Closing & Next Steps'
   ];
 
+  const POWER_SOURCE_TITLES = {
+    pageCover: 'Cover',
+    pageSolution: 'Solar Solution',
+    pageTechSpec: 'Technical Specification',
+    pageSystemLeakproof: 'Leak-Proof Solar Roof',
+    pageScope: 'Scope, Warranty & Handover',
+    pageSavings: 'Generation & Savings',
+    pageInvestment: 'Investment Summary',
+    pageWhyKtm: 'Why Choose KTM',
+    pageProjects: 'Projects Portfolio',
+    pageClosing: 'Closing & Next Steps'
+  };
+
   const STANDALONE_REPORT_IDS = {
     bess: ['pageBessOverview', 'pageBessAssessment'],
-    system: ['pageSystemOverview', 'pageSystemLeakproof', 'pageSystemDetail', 'pageRainwater'],
-    'system-power': ['pageSystemOverview']
+    system: ['pageSystemLeakproof', 'pageSystemOverview', 'pageSystemDetail', 'pageRainwater'],
+    'system-power': ['pageSystemLeakproof', 'pageSystemOverview']
   };
 
   function getActiveWraps() {
@@ -251,7 +264,8 @@
             wrap.className = 'page-wrap';
             const lbl = document.createElement('div');
             lbl.className = 'page-label';
-            lbl.textContent = 'Page ' + (idx + 1) + ' of ' + sheets.length + ' - ' + (POWER_SHEET_TITLES[idx] || ('Sheet ' + (idx + 1)));
+            const sheetTitle = POWER_SOURCE_TITLES[sheet.dataset.sourcePage] || POWER_SHEET_TITLES[idx] || ('Sheet ' + (idx + 1));
+            lbl.textContent = 'Page ' + (idx + 1) + ' of ' + sheets.length + ' - ' + sheetTitle;
             wrap.appendChild(lbl);
             wrap.appendChild(sheet);
             sheet.querySelectorAll('a[href="#proposalFeedback"], a[href="#shareAcceptWrap"], #v_clDiscuss').forEach((el) => {
