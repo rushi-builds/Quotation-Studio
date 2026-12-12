@@ -502,9 +502,14 @@
   if(!box||!label||!artwork)return text;
   const customCover=root.__qsPageImages?.coverArtwork;
   const leakproofCoverOn=!customCover&&Boolean(root.AdditionalSystems?.included?.(state)&&state.systemTemplate==='weatherproof');
+  /* The tag is the first 12 characters of the file's sha256. Images are cached for a day under
+     their URL, so a new picture only shows under a new URL: change the two together
+     (scripts/build-leakproof-cover.py prints the tag, qa/system-text-context.test.cjs checks it). */
+  const leakproofCoverSrc='assets/images/cover-leakproof-background.webp?v=b70439e7c0f2';
   const currentCoverSrc=coverImg.getAttribute('src')||'';
   if(leakproofCoverOn){
-   if(currentCoverSrc!=='assets/images/cover-leakproof-background.webp')coverImg.setAttribute('src','assets/images/cover-leakproof-background.webp');
+   if(currentCoverSrc!==leakproofCoverSrc)coverImg.setAttribute('src',leakproofCoverSrc);
+   coverImg.alt='Illustrative leak-proof solar roof over a rooftop restaurant under monsoon clouds';
   }else if(currentCoverSrc.includes('cover-leakproof-background')){
    const catMap={residential:'assets/images/cover-editable-background.png',commercial:'assets/images/cover-commercial-background.webp',industrial:'assets/images/cover-industrial-background.webp',rwa:'assets/images/cover-rwa-background.webp'};
    coverImg.setAttribute('src',customCover||catMap[state.customerType]||catMap.residential);

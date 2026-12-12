@@ -305,6 +305,19 @@ const OWNER_IMAGE_PATHS=new Set([
   'assets/images/ktm-report-logo.png',
   'assets/images/ktm-report-logo-dark.png'
 ]);
+/* Leak-proof cover rebuild inputs (2026-12-12).
+
+   Why: the owner supplied the picture for the leak-proof cover as a complete
+   cover mock. The shipped artwork (cover-leakproof-background.webp, in the set
+   above) is composed from that upload and the approved cover template. These
+   two files are what it takes to compose it again: the owner's upload, byte
+   for byte, and the script. Both sit under scripts/, which neither Vercel
+   (.vercelignore) nor the Worker build (sync-public.js) deploys, so the 2.4 MB
+   original adds nothing to the deployed payload. Exact paths, no wildcard. */
+const LEAKPROOF_COVER_BUILD_PATHS=new Set([
+  'scripts/build-leakproof-cover.py',
+  'scripts/cover-leakproof-scene.png'
+]);
 
 /* Owner-approved image payload re-encode (2026-10-31).
 
@@ -541,7 +554,7 @@ function retiredStillPresent(repoRoot, target) {
 }
 
 function scopeOffenders(files) {
-  return files.filter((f) => !ALLOWED_SCOPE_RE.test(f) && !WORKSPACE_PRESENTATION_PATHS.has(f) && !WORKSPACE_ACCESS_PATHS.has(f) && !OWNER_IMAGE_PATHS.has(f) && !REENCODED_IMAGE_PATHS.has(f) && !EQUIPMENT_PHOTO_PATHS.test(f) && !EQUIPMENT_CARD_PATHS.test(f) && !BRAND_LOGO_PATHS.test(f) && !PAGE56_PATHS.has(f) && !FROZEN_EDIT_ALLOWANCE.has(f) && !GALLERY_PAGE_PATHS.has(f) && !FEEDBACK_LOOP_PATHS.has(f) && !CALCULATOR_FILES.has(f) && !FIELD_APP_PATHS.has(f) && !MSEDCL_TARIFF_PATHS.has(f) && !CATALOGUE_READER_PATHS.has(f) && !CLOUD_KEEPER_PATHS.has(f) && !RETIRED_PULSE_PATHS.has(f));
+  return files.filter((f) => !ALLOWED_SCOPE_RE.test(f) && !WORKSPACE_PRESENTATION_PATHS.has(f) && !WORKSPACE_ACCESS_PATHS.has(f) && !OWNER_IMAGE_PATHS.has(f) && !REENCODED_IMAGE_PATHS.has(f) && !EQUIPMENT_PHOTO_PATHS.test(f) && !EQUIPMENT_CARD_PATHS.test(f) && !BRAND_LOGO_PATHS.test(f) && !PAGE56_PATHS.has(f) && !FROZEN_EDIT_ALLOWANCE.has(f) && !GALLERY_PAGE_PATHS.has(f) && !FEEDBACK_LOOP_PATHS.has(f) && !CALCULATOR_FILES.has(f) && !FIELD_APP_PATHS.has(f) && !MSEDCL_TARIFF_PATHS.has(f) && !CATALOGUE_READER_PATHS.has(f) && !CLOUD_KEEPER_PATHS.has(f) && !RETIRED_PULSE_PATHS.has(f) && !LEAKPROOF_COVER_BUILD_PATHS.has(f));
 }
 
 /* The explicit golden baseline: HEAD's blob for every frozen file must

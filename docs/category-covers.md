@@ -17,6 +17,22 @@ Run `python scripts/build-category-covers.py` with Pillow installed. It reads th
 
 The generated photographs are 784×1360 pixels. Final WebP covers are **2926×4096**, high-quality resampled compositions, not native-4K photography. Compressed covers are approximately 1.5 MB each; only the selected cover is requested. These dimensions do not change the existing PDF capture scale or page size.
 
+## Leak-proof cover
+
+When the additional system is the leak-proof solar roof (`systemTemplate: 'weatherproof'`, system included) and no cover has been uploaded for the proposal, page 1 shows `cover-leakproof-background.webp` instead of the customer-category cover - one picture for all four customer types. An uploaded cover still wins; switching the system off brings the category cover back. The rule is in `assets/js/document-studio.js`.
+
+Since 2026-12-12 the picture is the owner's own: a glass-walled rooftop restaurant under a single-slope solar roof with eave gutter and downpipes, under monsoon clouds. The owner supplied it as a complete cover mock (1086×1448), kept byte for byte as `scripts/cover-leakproof-scene.png`. Only the photo window of that mock is used. The mock itself cannot be the cover file: its proportions differ from the page (0.750 against 0.714), and its logo and wording are redrawn copies, while the page lays the customer's name, location, size and date over the approved artwork by position.
+
+`python scripts/build-leakproof-cover.py` (Pillow, numpy, opencv-python-headless) composes the cover:
+
+- Everything outside the photo window is the approved `cover-editable-background.png`, enlarged exactly as for the category covers - panel, logo, headline, gold lines, KPI strip and footer are that file's pixels. Checked on the built master: beyond a 2-pixel margin round the window, no pixel differs from the enlarged template.
+- The picture fills the window at one scale on both axes (2.837×), so nothing in it is stretched. The window's three edges and the gold strip are measured on the template; the mock's own chevron is measured too, so none of its panel is used.
+- The mock's slogan is removed and the template's lettering is set on the new sky.
+
+The result is **2926×4096**, WebP quality 90, about 0.86 MB (the previous leak-proof cover was 1.39 MB). It is an enlargement of a 1086-pixel-wide original, not native 4K: fine at screen and A4 size, soft when zoomed far into a PDF. A larger original gives a sharper cover - replace the scene file, re-measure the edge constants at the top of the script if its chevron sits elsewhere, and run the script again.
+
+**Cache tag.** Images are sent with a one-day cache lifetime (`vercel.json`, and the `_headers` written by `platform/cloudflare/sync-public.js`), so a new picture under the old URL keeps showing the old picture for up to a day. The cover is therefore requested as `cover-leakproof-background.webp?v=<first 12 characters of the file's sha256>`. The script prints the tag. After a rebuild, put it in `leakproofCoverSrc` in `document-studio.js` and raise the `document-studio.js?v=` tag in `quotation.html`, `portal.html` and `share.html`. `qa/system-text-context.test.cjs` derives the expected URL from the committed file and fails while the two disagree; it also checks that the artwork loads at 2926×4096 for every customer type.
+
 ## Validation
 
 `qa/category-cover.test.cjs` verifies all four categories, loaded asset dimensions, unchanged images on other pages, live generation values, print/raster capture of each cover, save/reload, Customer View, an actual 15-page detailed PDF, unknown-category fallback and mobile overflow. It also verifies that the original residential file is not modified during the test.
