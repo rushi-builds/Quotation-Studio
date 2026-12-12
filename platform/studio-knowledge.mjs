@@ -12815,6 +12815,12 @@ export default {
               "img": "PROJ_3_1"
             },
             {
+              "name": "Sumati Heights CHS",
+              "location": "Bavdhan, Pune, Maharashtra",
+              "capacity": "20 kWp",
+              "img": "PROJ_3_4"
+            },
+            {
               "name": "Prorigo Softwares Pvt. Ltd.",
               "location": "Pune, Maharashtra",
               "capacity": "120 kWp",

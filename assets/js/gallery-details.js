@@ -84,6 +84,8 @@
       'A 250 kWp rooftop system at PAR Formulations, Indore. The layout respects the plant\'s rooftop equipment and keeps clear service paths around the array.',
     'bramha-emerald-county__160-kwp':
       'A 160 kWp rooftop installation at Bramha Emerald County, Pune. The system serves the residential community\'s common-area loads through a shared metering arrangement.',
+    'sumati-heights-chs__20-kw':
+      'A 20 kW rooftop solar installation at Sumati Heights CHS, Bavdhan, Pune. The elevated terrace array serves the residential society\'s common-area loads through a shared metering arrangement.',
     'prorigo-softwares-pvt-ltd__120-kwp':
       'A 120 kWp rooftop system at Prorigo Softwares, Pune, sized around the office\'s daytime cooling and workstation load.',
     'nerolac-paints__65-kwp':
