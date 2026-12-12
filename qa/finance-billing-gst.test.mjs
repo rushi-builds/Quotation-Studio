@@ -303,11 +303,11 @@ async function runLocalAndBrowserSuite() {
     await page.screenshot({ path: '/tmp/fin-ktm-exec-report.png', animations: 'disabled' });
     await page.click('#finPrintCloseBtn');
 
-    // Verify Sales & CRM hides old legacy duplicate Pulse section & displays native Calendar + Portal Signals
+    // Sales & CRM holds the CRM alone (the old Pulse page under it is removed) and shows its own calendar
     await page.click('#navSales');
     await page.waitForSelector('#panel-sales.on #crmCalendarSection');
-    assert.equal(await page.locator('#panel-sales > .pulse-solar-hero').isVisible(), false, 'Legacy duplicate Pulse hero hidden');
-    assert.equal(await page.locator('#panel-sales > #biBody').isVisible(), false, 'Legacy duplicate Pulse body hidden');
+    assert.equal(await page.locator('#panel-sales .pulse-solar-hero, #panel-sales #biBody, #panel-sales #biControls, #ghDialog').count(), 0, 'The old Pulse page is not in the document');
+    assert.deepEqual(await page.locator('#panel-sales > *').evaluateAll((els) => els.map((el) => el.id)), ['crmOsRoot', 'crmCsvFileInput'], 'The Sales & CRM panel holds the CRM and its import input, nothing else');
     assert.equal(await page.locator('#crmCalendarSection .crm-cal-card').isVisible(), true, 'Native Sales & Follow-up Calendar visible');
     const monthBefore = await page.locator('#crmCalendarSection .crm-cal-month-lbl').textContent();
     await page.click('#crmCalendarSection [data-crm-cal-step="1"]');

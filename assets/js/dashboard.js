@@ -601,8 +601,6 @@
     '#amcKpis .amc-kpi strong',
     '#panel-reports .report-metric strong',
     '#repEngagement .engagement-tile strong',
-    '#biBody .gh-metric strong',
-    '#biBody .bi-donut-center strong',
     '#feedbackStats .fb-stat strong'
   ].join(', ');
   const activeCardRafs = new WeakMap();
@@ -742,7 +740,7 @@
   let lastLaunch = null, lastSendId = null, lastSendChannel = null;
   let amcLoadedOnce = false;
 
-  const PAGE_LABELS = {home:'Overview',proposals:'Quotations',amc:'AMC & Maintenance',tasks:'Follow-ups',activity:'Customer activity',feedback:'Feedback',send:'Sharing',publish:'Sharing',gallery:'Project gallery',finance:'Finance & Billing','exec-reports':'Reports',reports:'Analytics',sales:'Sales & CRM',settings:'Settings'};
+  const PAGE_LABELS = {home:'Overview',proposals:'Quotations',amc:'AMC & Maintenance',tasks:'Follow-ups',activity:'Customer activity',feedback:'Feedback',send:'Sharing',publish:'Sharing',gallery:'Project gallery',finance:'Finance & Billing','exec-reports':'Reports',reports:'Quotations · Analytics',sales:'Sales & CRM',settings:'Settings'};
   const QUOTATIONS_GROUP_PANELS = new Set(['proposals', 'tasks', 'activity', 'feedback', 'send', 'publish', 'reports']);
   function syncQuotationsSubtabs(activePanel) {
     const bar = $('quotationsSubtabs');
@@ -821,7 +819,7 @@
     }
   }
 
-  // One Settings router, shared by the sidebar, direct links and Pulse shortcuts.
+  // One Settings router, shared by the sidebar and direct links.
   function showSettings(section = 'profile', focus = false) {
     const buttons = [...document.querySelectorAll('[data-settings]')];
     if (!buttons.some(b => b.dataset.settings === section && !b.hidden)) section = 'profile';
@@ -2956,7 +2954,18 @@
     }
   }
 
-  function renderHome() { return window.QSDashHome ? window.QSDashHome.refresh() : Promise.resolve(); }
+  /* This file starts the dashboard as soon as it runs, and Home's script runs after it. When the first page hands the
+     signed-in user over, no request delays the first refresh, so it runs before Home exists. Home is then loaded
+     once every script of the page has run, instead of being left out. */
+  const pageScriptsRun = new Promise((resolve) => {
+    if (document.readyState === 'complete') { resolve(); return; }
+    document.addEventListener('DOMContentLoaded', resolve, { once: true });
+    window.addEventListener('load', resolve, { once: true });
+  });
+  function renderHome() {
+    if (window.QSDashHome) return window.QSDashHome.refresh();
+    return pageScriptsRun.then(() => (window.QSDashHome ? window.QSDashHome.refresh() : undefined));
+  }
 
   const QUOTE_KPI_ICONS = {
     total: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>',
@@ -4762,11 +4771,14 @@
         showApp();
         pollSyncState({ initOnly: true });
         const refreshTask = refreshAll();
-        const handoff = new URLSearchParams(location.search), panel = handoff.get('panel'), id = handoff.get('proposal');
+        const handoff = new URLSearchParams(location.search), id = handoff.get('proposal');
+        /* Older links call the Sales & CRM page "growth". */
+        const panel = handoff.get('panel') === 'growth' ? 'sales' : handoff.get('panel');
         if (panel === 'settings') {
           showSettings(handoff.get('section') || 'profile');
         } else if (['home','proposals','amc','tasks','activity','feedback','reports','exec-reports','send','publish','gallery','finance','sales'].includes(panel)) {
-          if (!id) {
+          /* Sales & CRM opens whatever else the link carries; it has no use for a quotation id. */
+          if (!id || panel === 'sales') {
             showPanel(panel);
           } else {
             await refreshTask;

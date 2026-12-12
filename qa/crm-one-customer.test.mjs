@@ -10,6 +10,11 @@
      4. Editing a lead moved its follow-up time 5 h 30 min earlier each save.
      5. Every channel said "Active" whether or not anything had ever arrived.
      6. On a phone the page and the customer sheet scrolled sideways.
+     7. The old Business Pulse page sat under the CRM, hidden from view but
+        loaded on every visit. It is removed; old links to it open the CRM.
+        Its script also loaded the dashboard a second time, and a returning
+        user's Home took its records from that second load. Home now gets
+        them from the first.
 
    Runs the real dashboard in Chromium against the local server, in India time
    (point 4 does not show in UTC).
@@ -33,6 +38,24 @@ function inr(num) {
   if (n >= 100000) return '₹' + (n / 100000).toFixed(2).replace(/\.00$/, '') + ' L';
   return '₹' + Math.round(n).toLocaleString('en-IN');
 }
+
+/* Needs no browser, so it also runs where Chromium is not installed. */
+test('the dashboard names no file that is missing, and nothing of the old Pulse page', () => {
+  const html = fs.readFileSync(path.join(ROOT, 'dashboard.html'), 'utf8');
+  const named = [...html.matchAll(/<(?:script|link)\b[^>]*?\b(?:src|href)="([^"]+)"/g)]
+    .map((m) => m[1])
+    .filter((url) => !/^(?:[a-z]+:)?\/\//i.test(url) && !url.startsWith('data:'))
+    .map((url) => url.split(/[?#]/)[0]);
+  assert.ok(named.length > 20, 'The page names its scripts and stylesheets');
+  assert.deepEqual(named.filter((file) => !fs.existsSync(path.join(ROOT, file))), [], 'Every script, stylesheet and icon the page names is in the repository');
+
+  /* Two files of the old folder are still used by other pages; the rest of the folder is gone. */
+  assert.deepEqual(named.filter((file) => file.includes('/pulse/')).sort(), ['assets/js/pulse/pulse-brand.js', 'assets/js/pulse/quote-summary.js']);
+  assert.deepEqual(fs.readdirSync(path.join(ROOT, 'assets/js/pulse')).sort(), ['brand-icons', 'pulse-brand.js', 'quote-summary.js']);
+  for (const gone of ['id="biBody"', 'id="biControls"', 'id="ghTabs"', 'id="ghDialog"', 'pulse-solar-hero', 'growth-hub', 'bi-workspace']) {
+    assert.equal(html.includes(gone), false, 'dashboard.html no longer has ' + gone);
+  }
+});
 
 test('Sales & CRM: one customer once, real prices, no second lead by accident, steady follow-up time', async (t) => {
   let chromium;
@@ -406,6 +429,80 @@ test('Sales & CRM: one customer once, real prices, no second lead by accident, s
       assert.ok(sheet.scrollWidth <= sheet.clientWidth + 1, 'The customer sheet does not scroll sideways');
       assert.equal(sheet.out, 0, 'Every survey box is inside the sheet');
       await phone.context().close();
+    });
+
+    await t.test('the page holds the CRM alone, and an old link to it still opens it', async () => {
+      const fresh = await newPage({ width: 1440, height: 900 });
+      const failed = [];
+      const companyCard = [];
+      fresh.on('response', (res) => {
+        const file = new URL(res.url()).pathname;
+        if (res.status() >= 400 && /\.(?:js|css|png|jpe?g|svg|webp|woff2?)$/.test(file)) failed.push(res.status() + ' ' + file);
+      });
+      fresh.on('request', (req) => {
+        const route = new URL(req.url()).pathname;
+        if (/^\/api\/workspace\/(?:pulse|finance|followups)$/.test(route)) companyCard.push(route);
+      });
+
+      /* "growth" is the name older links use for this page; the old script used to redirect it. */
+      for (const name of ['growth', 'sales']) {
+        await fresh.goto(origin + '/dashboard.html?panel=' + name);
+        await fresh.waitForSelector('#panel-sales.on #crmOsRoot .crm-solid-kpi');
+        assert.deepEqual(await fresh.locator('.panel.on').evaluateAll((els) => els.map((el) => el.id)), ['panel-sales'], '?panel=' + name + ' opens Sales & CRM and nothing else');
+        assert.equal((await fresh.locator('#currentPage').textContent()).trim(), 'Sales & CRM', '?panel=' + name + ' names the page');
+      }
+      await fresh.waitForLoadState('networkidle');
+
+      assert.deepEqual(await fresh.locator('#panel-sales > *').evaluateAll((els) => els.map((el) => el.id)), ['crmOsRoot', 'crmCsvFileInput'], 'The panel holds the CRM and its import input, nothing else');
+      assert.equal(await fresh.locator('#biBody, #biControls, #ghTabs, #ghDialog, .pulse-solar-hero, #workspacePulse').count(), 0, 'Nothing of the old page is in the document');
+      assert.deepEqual(await fresh.evaluate(() => ['__businessPulseReady', 'BusinessEngine', 'PulseData', 'PulseOperations', 'PulseGovernance', 'PulseGovernanceUI', 'PulseAccess', 'PulseCustomer', 'PulseUI'].filter((name) => name in window)), [], 'None of the old page\'s scripts ran');
+      assert.deepEqual(failed, [], 'Nothing the page asks for is missing');
+      assert.deepEqual(companyCard, [], 'The three requests of the old page\'s company card are not made');
+
+      /* The two helpers that stayed in the old folder still serve their pages. */
+      assert.deepEqual(await fresh.evaluate(() => [typeof window.PulseBrand, typeof window.QuoteSummary, typeof window.StudioConnections?.openProvider, typeof window.StudioWorkspaceAccess?.open]), ['object', 'object', 'function', 'function']);
+      await fresh.evaluate(() => window.QSDash.showSettings('connections'));
+      await fresh.waitForSelector('#settingsConnections .sc-service');
+      const marks = await fresh.evaluate(() => {
+        const cards = [...document.querySelectorAll('#settingsConnections .sc-service')];
+        const drawn = cards.filter((card) => {
+          const mark = card.querySelector('.pulse-provider-mark');
+          return mark && mark.getBoundingClientRect().width > 0 && mark.getBoundingClientRect().height > 0;
+        });
+        return { cards: cards.length, drawn: drawn.length };
+      });
+      assert.ok(marks.cards > 0 && marks.drawn === marks.cards, 'Every service in Settings - Connections shows its brand mark: ' + JSON.stringify(marks));
+
+      /* The quotation analytics page keeps the name the old script used to give it. */
+      await fresh.goto(origin + '/dashboard.html?panel=reports');
+      await fresh.waitForSelector('#panel-reports.on');
+      assert.equal((await fresh.locator('#currentPage').textContent()).trim(), 'Quotations · Analytics');
+      await fresh.context().close();
+    });
+
+    await t.test('Home has its records when the first page hands the signed-in user over', async () => {
+      /* A returning user opens the first page. It finds the session and passes the user on, so the dashboard starts
+         without a request of its own, before Home's script has run. The old Pulse script loaded the dashboard a
+         second time, and on this way in that second load was the one that filled Home. */
+      const open = (await leadsOnServer()).filter((lead) => lead.stage !== 'Won' && lead.stage !== 'Lost').length;
+      assert.ok(open > 0, 'There are open leads for Home to count');
+      const returning = await newPage({ width: 1440, height: 900 });
+      /* The hand-over is good for six seconds. A clock that stands still keeps a slow machine inside them. */
+      await returning.clock.setFixedTime(new Date());
+      let onDashboard = false;
+      const askedWho = [];
+      returning.on('framenavigated', (frame) => { if (frame === returning.mainFrame() && /dashboard\.html/.test(frame.url())) onDashboard = true; });
+      returning.on('request', (req) => { if (onDashboard && new URL(req.url()).pathname === '/api/auth/me') askedWho.push(req.url()); });
+
+      await returning.goto(origin + '/index.html');
+      await returning.waitForURL(/dashboard\.html/);
+      await returning.waitForFunction((count) => {
+        const badge = document.getElementById('salesNavBadge');
+        return !!document.querySelector('#homeBody .hgrid') && !!badge && !badge.hidden && badge.textContent.trim() === String(count);
+      }, open);
+      assert.match(await returning.locator('#homeBody').innerText(), new RegExp('\\b' + open + ' open leads\\b'), 'Home counts the open leads');
+      assert.deepEqual(askedWho, [], 'The dashboard took the user from the first page; it did not ask who is signed in');
+      await returning.context().close();
     });
 
     assert.equal(pageErrors.length, 0, 'Zero runtime page errors: ' + pageErrors.join('; '));

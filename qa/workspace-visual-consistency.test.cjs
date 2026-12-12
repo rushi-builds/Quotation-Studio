@@ -42,23 +42,14 @@ const fs=require('fs'),path=require('path'),http=require('http'),assert=require(
         await frame.evaluate(p=>QSDash.show(p),panel);
         if(panel==='settings')await frame.evaluate(()=>QSDash.showSettings('connections'));
         await frame.waitForSelector('#panel-'+panel+'.on');
-        const rows=await frame.locator('.main .btn,.main .gh-primary,.main .gh-secondary,.main .sc-connect').evaluateAll(els=>els.filter(e=>e.getClientRects().length).map(e=>{const s=getComputedStyle(e);return {text:e.textContent.trim(),disabled:e.disabled,opacity:s.opacity,color:s.color,bg:s.backgroundColor,image:s.backgroundImage,radius:s.borderRadius,gap:s.columnGap,cls:e.className,svg:[...e.querySelectorAll(':scope > svg')].map(x=>[getComputedStyle(x).width,getComputedStyle(x).height])};}));
+        const rows=await frame.locator('.main .btn,.main .sc-connect').evaluateAll(els=>els.filter(e=>e.getClientRects().length).map(e=>{const s=getComputedStyle(e);return {text:e.textContent.trim(),disabled:e.disabled,opacity:s.opacity,color:s.color,bg:s.backgroundColor,image:s.backgroundImage,radius:s.borderRadius,gap:s.columnGap,cls:e.className,svg:[...e.querySelectorAll(':scope > svg')].map(x=>[getComputedStyle(x).width,getComputedStyle(x).height])};}));
         audit.push({theme,panel,controls:rows});
         check(theme+' '+panel+' action radius, gap and square icons follow shared tokens',rows.every(r=>(!r.cls.includes('sc-connect')?r.radius==='9px'&&r.gap==='8px':r.radius==='9px')&&r.svg.every(size=>size[0]==='16px'&&size[1]==='16px')),rows);
         const disabled=rows.filter(r=>r.disabled);
         check(theme+' '+panel+' disabled labels are not faded and meet the 4.5 contrast target',disabled.every(r=>r.opacity==='1'&&contrast(r)>=4.5),disabled.map(r=>({text:r.text,contrast:contrast(r),opacity:r.opacity})));
-        const standard=rows.filter(r=>!r.disabled&&/btn-secondary|btn-primary|gh-primary|gh-secondary/.test(r.cls));
+        const standard=rows.filter(r=>!r.disabled&&/btn-secondary|btn-primary/.test(r.cls));
         check(theme+' '+panel+' standard action text meets 4.5 contrast even over extreme backdrops',standard.every(r=>contrast(r)>=4.5),standard.map(r=>({text:r.text,contrast:contrast(r)})));
         check(theme+' '+panel+' preserved page width and rounded header',await frame.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1&&getComputedStyle(document.querySelector('.gbar')).borderRadius==='22px'));
-      }
-      await frame.evaluate(()=>QSDash.show('sales'));
-      const tabs=await frame.locator('#ghTabs [data-bi-tab]').evaluateAll(els=>els.map(e=>e.dataset.biTab));
-      for(const tab of tabs){
-        await frame.click('#ghTabs [data-bi-tab="'+tab+'"]');
-        const rows=await frame.locator('#panel-sales .gh-primary,#panel-sales .gh-secondary,#panel-sales .gh-text').evaluateAll(els=>els.filter(e=>e.getClientRects().length).map(e=>{const c=getComputedStyle(e);return {text:e.textContent.trim(),disabled:e.disabled,opacity:c.opacity,color:c.color,bg:c.backgroundColor,image:c.backgroundImage,radius:c.borderRadius,gap:c.columnGap,font:c.fontSize};}));
-        audit.push({theme,panel:'sales/'+tab,controls:rows});
-        check(theme+' Pulse '+tab+' action type, radius and gap are consistent',rows.every(r=>r.font==='11px'&&r.radius==='9px'&&r.gap==='8px'),rows);
-        check(theme+' Pulse '+tab+' standard and disabled action contrast is readable',rows.filter(r=>r.disabled||r.bg!=='rgba(0, 0, 0, 0)').every(r=>contrast(r)>=4.5&&(!r.disabled||r.opacity==='1')),rows);
       }
       for(const section of ['profile','security','team']){
         await frame.evaluate(s=>QSDash.showSettings(s),section);
@@ -89,7 +80,7 @@ const fs=require('fs'),path=require('path'),http=require('http'),assert=require(
     await touch.goto(origin+'/review/workspace-fit/index.html');const tf=touch.frames().find(f=>f.parentFrame());await tf.waitForSelector('#homeBody .hgrid');
     for(const panel of panels){
       await tf.evaluate(p=>QSDash.show(p),panel);if(panel==='settings')await tf.evaluate(()=>QSDash.showSettings('connections'));
-      check('touch '+panel+' action targets are at least 44 pixels tall',await tf.locator('.main .btn,.main .gh-primary,.main .gh-secondary,.main .sc-details,.main .sc-connect').evaluateAll(els=>els.filter(e=>e.getClientRects().length).every(e=>e.getBoundingClientRect().height>=44)));
+      check('touch '+panel+' action targets are at least 44 pixels tall',await tf.locator('.main .btn,.main .sc-details,.main .sc-connect').evaluateAll(els=>els.filter(e=>e.getClientRects().length).every(e=>e.getBoundingClientRect().height>=44)));
       check('touch '+panel+' keeps natural scrolling without horizontal overflow',await tf.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1&&!['hidden','clip'].includes(getComputedStyle(document.body).overflowY)));
     }
     await tf.evaluate(()=>QSDash.showSettings('connections'));await tf.waitForSelector('#workspaceAccess [data-wa=prepare]');

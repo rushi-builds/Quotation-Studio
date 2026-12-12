@@ -84,13 +84,6 @@ const fs=require('fs'),path=require('path'),http=require('http'),assert=require(
         await page.setViewportSize({width:1536,height:1100});
       }
     }
-    await page.goto(origin+'/review/workspace-fit/index.html?panel=sales&role=member');
-    let f=page.frames().find(f=>f.parentFrame());
-    await f.waitForSelector('#workspacePulse .wa-company-metrics');
-    check('member sees common metrics with money restricted',await f.locator('#workspacePulse [data-permission="finance.read"]:disabled').count()===1&&await f.locator('#waCompanyFinance').count()===0);
-    await page.goto(origin+'/review/workspace-fit/index.html?panel=sales&role=member&finance=granted');
-    f=page.frames().find(f=>f.parentFrame());await f.waitForSelector('#waCompanyFinance strong');
-    check('explicit sample finance variant renders only fictional authorised value',/1,21,50,000/.test(await f.locator('#waCompanyFinance').innerText()));
     const touch=await browser.newPage({viewport:{width:390,height:844},hasTouch:true,isMobile:true,reducedMotion:'reduce'});
     touch.on('pageerror',e=>errors.push(e.message));touch.on('request',r=>{if(/\/(api|auth)\//.test(new URL(r.url()).pathname))apiRequests.push(r.url());});
     await touch.goto(origin+'/review/workspace-fit/index.html?panel=access');

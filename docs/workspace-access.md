@@ -5,7 +5,12 @@
 A real access service in both the local API and Cloudflare Worker, backed by the
 same policy module and durable compare-and-swap storage. Settings → Connections
 contains account preparations, access requests, owner decisions, revocation and
-recent audit history. Pulse Overview has a separate company section.
+recent audit history.
+
+The separate company section this change added to the Pulse overview is gone:
+the old Business Pulse page was removed on 2026-12-12 (Sales & CRM had already
+taken its place and hidden it). Access is requested and reviewed in Settings →
+Connections only.
 
 **This is not provider onboarding.** Preparing Gmail, Outlook, WhatsApp, social
 or calendar accounts does not authenticate a provider, import history, enable
@@ -123,6 +128,10 @@ All routes below require a signed-in Studio user:
 - `GET /api/workspace/finance`: explicitly authorised company quoted-value report.
 - `GET /api/workspace/followups`: explicitly authorised shared records, read-only,
   capped at 200 records.
+
+  The dashboard no longer calls these three: the company section that showed
+  them left with the old Pulse page. Both servers still answer them, under the
+  same permissions.
 - `GET /api/workspace/connections/:id/data/:permission`: permission preflight.
   Denied = 403; authorised but adapter missing = 503 `PROVIDER_NOT_CONNECTED`.
   It never fetches a provider or performs a send.
@@ -162,12 +171,12 @@ repository-curated website photos are separate and unchanged.
   adapter. This is not a live Cloudflare deployment test.
 - `node qa/workspace-access-browser.test.cjs`: real authenticated browser,
   disposable local backend, multiple accounts; no provider requests.
-- Existing platform/security/role/Pulse/workspace/package/frozen regressions.
+- Existing platform/security/role/workspace/package/frozen regressions.
 
 `review/workspace-fit/index.html?panel=access` is an isolated **read-only sample
 preview**, not evidence of production data or deployed backend access. Add
 `role=member` for restricted-member presentation, `role=pending` for pending
-membership, or `panel=sales&role=member` for common metrics with locked money.
+membership.
 The review fixture blocks API/auth, writes, uploads and provider requests;
 preparations and decisions cannot be changed through the sample preview.
 

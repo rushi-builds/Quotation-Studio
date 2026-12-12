@@ -23,8 +23,9 @@ const PARITY_FILES = Object.freeze([
   'assets/js/settings-connections.js',
   'assets/js/workspace-access.js',
   'assets/css/settings-connections.css',
-  'assets/js/pulse/business-pulse.js',
-  'assets/js/pulse/pulse-governance-ui.js'
+  /* The two files of the retired Pulse folder that the dashboard still loads. */
+  'assets/js/pulse/pulse-brand.js',
+  'assets/js/pulse/quote-summary.js'
 ]);
 function publicParity(sourceRoot, publicRoot, files = PARITY_FILES) {
   return files.map(file => {

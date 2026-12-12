@@ -127,12 +127,43 @@ every lead that came from an ad or web channel.
   touches a borrowed name is scoped to `.crm-os-root` or to one of this page's
   dialogs, so those pages do not move.
 
+## The page holds the CRM alone
+
+Until 2026-12-12 the old Business Pulse page sat in the same panel, under the
+CRM. A stylesheet rule hid it, but the browser still loaded and ran it on every
+visit: eight scripts, five stylesheets and ten requests to the API of its own.
+It is removed, with its photo (which was never fetched while the page was
+hidden).
+
+- `#panel-sales` holds `#crmOsRoot` and the import input, nothing else.
+- The old script did three things for the rest of the dashboard. All three are
+  in `dashboard.js` now:
+  - A link that calls the page by its older name (`?panel=growth`) opens Sales
+    & CRM. So does `?panel=sales`, whatever else the link carries.
+  - The quotation analytics page is titled "Quotations · Analytics".
+  - Home gets its records when the first page hands the signed-in user over.
+    On that way in the dashboard starts without a request of its own, before
+    Home's script has run, so its first load left Home out. The old script
+    loaded the dashboard a second time, and that load filled Home. Now the
+    first load waits for the page's scripts and then loads Home
+    (`renderHome`). The dashboard loads its records once, not twice.
+- `assets/js/pulse/` keeps the two helpers other pages use: `pulse-brand.js`
+  (brand marks in Settings → Connections) and `quote-summary.js` (the
+  quotation summary sheet), with `brand-icons/`.
+- Buttons and fields inside `.crm-os-root` list Arial after Inter. That rule
+  came from the old page's stylesheet and is kept in `dashboard.css`, so the
+  page computes the same styles as before.
+- The deleted files are listed in `qa/pr-scope-guard.cjs`
+  (`RETIRED_PULSE_PATHS`). The guard fails while any of them is in the tree.
+
 ## Tests
 
 - `qa/crm-one-customer.test.mjs` — the page in Chromium, in India time: one
   deal per customer, the quotation's price, the month's targets, the
   same-number question, the follow-up time, keyboard access, channel pills,
-  no sideways scroll on a phone.
+  no sideways scroll on a phone; and that the page holds the CRM alone, old
+  links open it, the dashboard names no file that is missing, and Home has
+  its records when the first page hands the user over.
 - `qa/crm-leads-marketing.test.mjs` — the Worker's duplicate contract
   ("the same mobile number never makes a second lead by accident") and the
   older end-to-end flow.

@@ -28,27 +28,23 @@ const fs=require('fs'),path=require('path'),http=require('http'),assert=require(
       await page.goto(origin+'/review/workspace-fit/index.html');
       const frame=page.frames().find(f=>f.parentFrame());
       await frame.waitForSelector('#homeBody .hgrid');
-      await frame.waitForSelector('#biBody .pulse-section-label',{state:'attached'});
-      for(const panel of ['home','sales']){
+      for(const panel of ['home']){
         await frame.evaluate(p=>window.QSDash.show(p),panel);
         await frame.waitForSelector('#panel-'+panel+'.on');
         await frame.waitForTimeout(400);
         const result=await frame.evaluate(()=>{
           const header=getComputedStyle(document.querySelector('.gbar'));
           const active=document.querySelector('.panel.on');
-          return {width:innerWidth,height:innerHeight,scrollHeight:document.documentElement.scrollHeight,scrollWidth:document.documentElement.scrollWidth,radius:header.borderRadius,border:header.borderTopWidth,controls:['workspaceHome','currentPage','gSearch','dashboardTheme','btnBell','btnUserChip'].every(id=>!!document.getElementById(id)?.getBoundingClientRect().width),cards:[...active.querySelectorAll('.hc,.pulse-calendar,.pulse-overview-bottom>.gh-card')].map(el=>({width:el.getBoundingClientRect().width})),overflow:getComputedStyle(document.body).overflowY};
+          return {width:innerWidth,height:innerHeight,scrollHeight:document.documentElement.scrollHeight,scrollWidth:document.documentElement.scrollWidth,radius:header.borderRadius,border:header.borderTopWidth,controls:['workspaceHome','currentPage','gSearch','dashboardTheme','btnBell','btnUserChip'].every(id=>!!document.getElementById(id)?.getBoundingClientRect().width),cards:[...active.querySelectorAll('.hc')].map(el=>({width:el.getBoundingClientRect().width})),overflow:getComputedStyle(document.body).overflowY};
         });
         check(width+' '+panel+' rounded top strip and all six controls retained',result.radius==='22px'&&result.border==='1px'&&result.controls,result);
         check(width+' '+panel+' original natural page scrolling restored',result.scrollHeight>result.height&&!['hidden','clip'].includes(result.overflow),result);
         check(width+' '+panel+' no horizontal page overflow or missing sections',result.scrollWidth<=result.width+1&&result.cards.length===4&&result.cards.every(c=>c.width>0),result);
         if(width>=1000&&panel==='home')check('original full-width lower Home sections restored',await frame.locator('#homeBody .hc.w2').first().evaluate(e=>Math.abs(e.getBoundingClientRect().width-e.parentElement.getBoundingClientRect().width)<2));
-        if(width>=1000&&panel==='sales')check('original separate analytical rows restored',await frame.locator('.pulse-overview-grid').evaluate(e=>getComputedStyle(e).display==='grid'));
         fs.mkdirSync(path.join(root,'qa/shots/workspace-restored'),{recursive:true});
         await page.screenshot({path:path.join(root,'qa/shots/workspace-restored',panel+'-'+width+'.png'),fullPage:true});
       }
       if(width===1536){
-        await frame.locator('[data-bi-action="report-options"]').click();
-        check('existing report controls still open',await frame.locator('#pulseReportOptions').evaluate(e=>e.open));
         for(const appearance of ['dark','light','system']){
           await frame.locator('#dashboardTheme').selectOption(appearance);
           check(appearance+' preserves rounded top strip',await frame.locator('.gbar').evaluate(e=>getComputedStyle(e).borderRadius==='22px'&&getComputedStyle(e).borderTopWidth==='1px'));

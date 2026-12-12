@@ -72,7 +72,7 @@ function check(name, condition, detail = '') {
     });
     await p.goto(origin + '/dashboard.html?panel=settings&section=connections');
     await p.waitForSelector('#panel-settings.on #settingsConnections:not([hidden])');
-    await p.waitForFunction(() => window.__businessPulseReady === true);
+    await p.waitForSelector('#workspaceAccess');
     record = true;
     const authed=async(role,route,method='GET',body)=>{
       const r=await fetch(origin+'/api/'+route,{method,headers:{Authorization:'Bearer '+sessions[role],'Content-Type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)})});
@@ -142,18 +142,16 @@ function check(name, condition, detail = '') {
     await form.locator('button[type="submit"]').click();await form.waitFor({state:'hidden'});
     await viewer.click('#workspaceAccess [data-wa="refresh"]');await viewer.waitForSelector('#workspaceAccess [data-wa="prepare"]');
     check('owner approval activates company metrics only',(await view('viewer')).self.member&&!(await view('viewer')).permissions['finance.read']);
-    await viewer.evaluate(()=>QSDash.show('sales'));
-    await viewer.waitForSelector('#workspacePulse .wa-company-metrics');
-    check('Pulse shows safe company counts while company money stays restricted',await viewer.locator('#workspacePulse [data-permission="finance.read"]').count()===1&&!/2,46,813/.test(await viewer.locator('#workspacePulse').innerText()));
-    await viewer.click('#workspacePulse [data-permission="finance.read"]');
+    check('company money stays restricted for a new member',(await authed('viewer','workspace/finance')).status===403);
+    await viewer.click('#wa-tab-permissions');
+    await viewer.click('#workspaceAccess [data-wa="request"][data-resource="workspace"][data-permission="finance.read"]');
     await vf.locator('[name="reason"]').fill('Need company quotation value report');
     await vf.locator('button[type="submit"]').click();await vf.waitFor({state:'hidden'});
     await p.click('#workspaceAccess [data-wa="refresh"]');await p.waitForSelector('#workspaceAccess [data-wa="review"]');
     await p.click('#workspaceAccess [data-wa="review"]');await form.locator('[name="reason"]').fill('Approved report only for thirty days');
     await form.locator('button[type="submit"]').click();await form.waitFor({state:'hidden'});
     await viewer.evaluate(()=>StudioWorkspaceAccess.refresh());
-    await viewer.waitForSelector('#waCompanyFinance strong');
-    check('approved finance value is shown only after server approval',/2,46,813/.test(await viewer.locator('#waCompanyFinance').innerText()));
+    check('the company report can be read only after server approval',(await authed('viewer','workspace/finance')).status===200);
     check('company finance grant does not also open personal quotation snapshots',(await authed('viewer','proposals/any-quotation')).status===403);
     await viewer.screenshot({path:path.join(shots,'member-approved-finance.png'),fullPage:true,timeout:90000});
     await p.click('#workspaceAccess [data-wa="share"][data-resource="workspace"]');
@@ -163,8 +161,7 @@ function check(name, condition, detail = '') {
     await form.locator('[name="reason"]').fill('Report access no longer needed');
     await form.locator('button[type="submit"]').click();await form.waitFor({state:'hidden'});
     await viewer.evaluate(()=>StudioWorkspaceAccess.refresh());
-    await viewer.waitForSelector('#workspacePulse [data-permission="finance.read"]');
-    check('revocation clears rendered amounts and backend denies future reads',!/2,46,813/.test(await viewer.locator('#workspacePulse').innerText())&&(await authed('viewer','workspace/finance')).status===403);
+    check('after revocation the backend denies future reads',(await authed('viewer','workspace/finance')).status===403);
     // Keep an old decision open while a different owner-side command commits.
     await p.click('#workspaceAccess [data-wa="share"][data-resource="workspace"]');
     await form.locator('[name="userId"]').selectOption(viewerId);await form.locator('[name="permission"]').selectOption('finance.read');

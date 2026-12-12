@@ -86,7 +86,7 @@ async function main() {
   t('comparison base resolves in this checkout', !!v.base && !!v.base.ref, JSON.stringify(v.base));
   t('resolved base is a real commit', v.base && v.base.ref.length === 40, v.base && v.base.ref);
   t('committed PR verdict matches the reviewed scope, frozen pin and deploy protection',
-    v.ok === true, JSON.stringify({ scope: v.scope, frozen: v.frozen, deploy: v.deploy }));
+    v.ok === true, JSON.stringify({ scope: v.scope, frozen: v.frozen, deploy: v.deploy, retired: v.retired }));
 
   t('FROZEN files untouched in committed PR scope', v.frozen.length === 0, JSON.stringify(v.frozen));
   t('deploy config untouched in committed PR scope (no exceptions granted)', v.deploy.length === 0, JSON.stringify(v.deploy));
@@ -168,6 +168,30 @@ async function main() {
   t('NEGATIVE: presentation allowance does not admit neighbouring CSS, images, reviews or providers',
     guard.scopeOffenders(['assets/css/workspace-fit-extra.css', 'assets/images/pulse-other.jpg',
       'review/workspace-fit/other.js', 'review/other/index.html', 'assets/js/pulse/provider-adapter.js', 'assets/js/pulse/pulse-ui-extra.js']).length === 6);
+
+  /* ================= the retired Pulse page stays retired ================= */
+  const RETIRED = [...guard.RETIRED_PULSE_PATHS];
+  t('retired Pulse page: its fourteen files are named one by one and are in scope',
+    RETIRED.length === 14 && guard.scopeOffenders(RETIRED).length === 0, JSON.stringify(guard.scopeOffenders(RETIRED)));
+  t('NEGATIVE: the retired allowance does not admit the two files other pages still load, or neighbours',
+    guard.scopeOffenders(['assets/js/pulse/pulse-brand.js', 'assets/js/pulse/quote-summary.js', 'assets/css/pulse-ui-2.css',
+      'assets/css/growth-hub.min.css', 'assets/js/pulse/business-engine.mjs']).length === 5);
+  t('retired Pulse page: none of its files is in this checkout', guard.retiredStillPresent(ROOT).length === 0, guard.retiredStillPresent(ROOT).join(', '));
+  const vGone = verify('pulse-gone', Object.assign(baseAssets(), { 'assets/css/pulse-ui.css': '.gh-card{}\n' }), { 'assets/css/pulse-ui.css': null });
+  t('retired Pulse page: deleting a listed file passes the guard',
+    vGone.ok === true && vGone.changed.includes('assets/css/pulse-ui.css') && vGone.retired.length === 0, JSON.stringify({ ok: vGone.ok, changed: vGone.changed, scope: vGone.scope, retired: vGone.retired }));
+  const vBack = verify('pulse-back', baseAssets(), { 'assets/css/pulse-ui.css': '.gh-card{}\n' });
+  t('NEGATIVE: bringing a retired file back fails the guard on its own',
+    vBack.ok === false && vBack.retired.includes('assets/css/pulse-ui.css') && vBack.scope.length === 0 && vBack.frozen.length === 0 && vBack.deploy.length === 0,
+    JSON.stringify({ ok: vBack.ok, retired: vBack.retired, scope: vBack.scope }));
+  const vOlder = verify('pulse-older', baseAssets(), { 'assets/js/pulse/business-pulse.js': 'back\n' });
+  t('NEGATIVE: a retired file that an older allowance also names cannot come back either',
+    vOlder.ok === false && vOlder.retired.includes('assets/js/pulse/business-pulse.js') && vOlder.scope.length === 0,
+    JSON.stringify({ ok: vOlder.ok, retired: vOlder.retired, scope: vOlder.scope }));
+  const vKept = verify('pulse-kept', Object.assign(baseAssets(), { 'assets/js/pulse/pulse-data.js': 'old\n' }), { 'qa/note.md': 'unrelated\n' });
+  t('NEGATIVE: a retired file left in the tree fails the guard even when the patch does not touch it',
+    vKept.ok === false && vKept.retired.includes('assets/js/pulse/pulse-data.js') && !vKept.changed.includes('assets/js/pulse/pulse-data.js'),
+    JSON.stringify({ ok: vKept.ok, retired: vKept.retired, changed: vKept.changed }));
 
   /* ================= NEGATIVE: rename traps ================= */
   /* rename-ONLY fixtures: no frozen mutation, no out-of-scope add. A
