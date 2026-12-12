@@ -43,6 +43,11 @@ Solar EPC proposal builder. Form on the left, live A4 preview on the right, 15 p
   aligned photo tiles, calmer note, composite photo for card 03 `mount-cabling-protection.webp`);
   **#62** PDF text printed in serif because the SVG-based native capture has no `<body>`: the body typography is now
   copied onto the frame (`svgDocument()` in `assets/js/export.js`).
+- **First download of a freshly opened page (2026-12-12).** The SVG image the capture draws loads its own fonts only after
+  it reports itself ready, so the first page to use a typeface was drawn in a stand-in family (cover name wrapped and cut
+  off; a second download in the same tab was right). The image now carries a strip of test lines under the page and a
+  page is drawn only once every typeface is in use (`fontStrip()` / `fontsInUse()` in `assets/js/export.js`). Checked by
+  `qa/pdf-first-download.test.cjs` - a check must start from a fresh page load; a second download proves nothing.
 
 ## 3. Rules of this repo (CI will block you otherwise)
 - `qa/pr-scope-guard.cjs` limits which files a PR may touch. Run
