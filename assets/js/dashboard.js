@@ -3532,6 +3532,7 @@
     )).join('');
     const menu = canEdit()
       ? '<details class="row-menu"><summary aria-label="Actions for ' + escapeHtml(customer) + '">⋯</summary><div class="row-menu-list">' +
+          action('view','View quotation') +
           action('dl','Download quotation') +
           (canExportShare() ? action('send','Share quotation') + action('copy-link','Copy customer link') : '') +
           action('dup','Duplicate quotation') +
@@ -3713,6 +3714,10 @@
       openInStudio(id);
       return;
     }
+    if (act === 'view') {
+      viewProposal(id);
+      return;
+    }
     if (act === 'dl') {
       downloadProposalPdfAndSyncDrive(id, btn);
       return;
@@ -3844,6 +3849,30 @@
       }
     } catch (_) {}
     window.location.href = 'quotation.html?cloud=' + encodeURIComponent(id);
+  }
+
+  /** Open a proposal in the read-only customer viewer (share.html) without
+      dropping into the Studio editor. The viewer reads from the local
+      Proposals store, so make sure the blob is seeded there first. */
+  async function viewProposal(id) {
+    if (!id) return;
+    let blob = allProposals.find((x) => x && x.id === id);
+    const hasForm = blob && blob.form && typeof blob.form === 'object' && Object.keys(blob.form).length > 0;
+    if (!hasForm && api && typeof api.getProposal === 'function') {
+      try {
+        const res = await api.getProposal(id);
+        if (res && res.proposal) blob = res.proposal;
+      } catch (_) { /* fall back to whatever the list already carries */ }
+    }
+    const form = blob && blob.form && typeof blob.form === 'object' ? blob.form : null;
+    if (!form || !Object.keys(form).length) {
+      toast('Could not load this quotation for viewing.', 'err');
+      return;
+    }
+    try {
+      if (window.Proposals && typeof window.Proposals.put === 'function') window.Proposals.put(blob);
+    } catch (_) { /* the viewer falls back to its own message if the seed fails */ }
+    window.open('share.html?p=' + encodeURIComponent(id), '_blank');
   }
 
   /** Reopen the user's last-active or most recently updated cloud quotation in Studio.
