@@ -22,6 +22,12 @@ const TRACKING_PROJECT_DEFAULT = Object.freeze({
   location: 'Pune, Maharashtra',
   img: 'PROJ_TRACKING'
 });
+const SUMATI_PROJECT_DEFAULT = Object.freeze({
+  name: 'Sumati Heights CHS',
+  location: 'Bavdhan, Pune, Maharashtra',
+  capacity: '20 kWp',
+  img: 'PROJ_3_4'
+});
 
 const CONTENT = {
 
@@ -349,6 +355,7 @@ const CONTENT = {
         label: 'RESIDENTIAL & SPECIALTY PROJECTS',
         projects: [
           { name: 'Bramha Emerald County', location: 'Pune, Maharashtra', capacity: '160 kWp', img: 'PROJ_3_1' },
+          { name: 'Sumati Heights CHS', location: 'Bavdhan, Pune, Maharashtra', capacity: '20 kWp', img: 'PROJ_3_4' },
           { name: 'Prorigo Softwares Pvt. Ltd.', location: 'Pune, Maharashtra', capacity: '120 kWp', img: 'PROJ_3_2' },
           { name: 'Nerolac Paints', location: 'Bawal, Haryana', capacity: '65 kWp', img: 'PROJ_3_3' }
         ]
@@ -520,6 +527,7 @@ const PROJECT_IMAGES = {
   PROJ_2_2: 'assets/images/site-citypride.jpg',
   PROJ_2_3: 'assets/images/site-par.jpg',
   PROJ_3_1: 'assets/images/site-bramha.jpg',
+  PROJ_3_4: 'assets/images/site-sumati.jpg',
   PROJ_3_2: 'assets/images/site-prorigo.jpg',
   PROJ_3_3: 'assets/images/site-nerolac.jpg'
 };
@@ -615,6 +623,12 @@ function upgradeProposalContent(value) {
         project.location = TRACKING_PROJECT_DEFAULT.location;
       }
     }
+    const resCat = Array.isArray(out.pageProjects.categories) ? out.pageProjects.categories[2] : null;
+    if (resCat && Array.isArray(resCat.projects) && resCat.projects.length === 3 &&
+        !resCat.projects.some(p => p && (p.img === 'PROJ_3_4' || p.name === SUMATI_PROJECT_DEFAULT.name))) {
+      const idx = resCat.projects.findIndex(p => p && p.img === 'PROJ_3_1');
+      resCat.projects.splice(idx >= 0 ? idx + 1 : 1, 0, { ...SUMATI_PROJECT_DEFAULT });
+    }
   }
   const oldStats = {
     '11+ Years of Engineering Excellence': 'Over a decade of delivering certified, high-performance solar EPC projects across India.',
@@ -631,13 +645,22 @@ function upgradeProposalContent(value) {
 // tracking as an ordinary industrial project in every project-list surface.
 function portfolioCategories(page = CONTENT.pageProjects) {
   return page.categories.map((cat, index) => {
-    if (index !== 0 || !page.featured) return cat;
-    return {
-      ...cat,
-      label: cat.label === 'INDUSTRIAL ROOFTOP PROJECTS' ? 'INDUSTRIAL SOLAR PROJECTS' : cat.label,
-      projects: cat.projects.some(p => p.img === page.featured.img)
-        ? cat.projects : [...cat.projects, page.featured]
-    };
+    if (index === 0 && page.featured) {
+      return {
+        ...cat,
+        label: cat.label === 'INDUSTRIAL ROOFTOP PROJECTS' ? 'INDUSTRIAL SOLAR PROJECTS' : cat.label,
+        projects: cat.projects.some(p => p.img === page.featured.img)
+          ? cat.projects : [...cat.projects, page.featured]
+      };
+    }
+    if (index === 2 && Array.isArray(cat.projects) && cat.projects.length === 3 &&
+        !cat.projects.some(p => p && (p.img === 'PROJ_3_4' || p.name === SUMATI_PROJECT_DEFAULT.name))) {
+      const copy = cat.projects.slice();
+      const bIdx = copy.findIndex(p => p && p.img === 'PROJ_3_1');
+      copy.splice(bIdx >= 0 ? bIdx + 1 : 1, 0, { ...SUMATI_PROJECT_DEFAULT });
+      return { ...cat, projects: copy };
+    }
+    return cat;
   });
 }
 

@@ -12,7 +12,7 @@ let passed=0;const check=(name,ok)=>{assert(ok,name);passed++;console.log('  ✓
  const legacy=JSON.parse(JSON.stringify(CONTENT));delete legacy.pageProjects.featured;legacy.pageProjects.categories[0].projects[0].capacity='Custom rooftop capacity';
  const upgraded=upgradeProposalContent(legacy);
  check('legacy proposals receive the feature without changing existing entries',upgraded.pageProjects.featured.capacity==='500 kWp'&&upgraded.pageProjects.categories[0].projects[0].capacity==='Custom rooftop capacity');
- check('saved tracking data joins the industrial group without duplication',portfolioCategories(upgraded.pageProjects)[0].projects.length===4&&portfolioCategories().flatMap(c=>c.projects).length===10);
+ check('saved tracking data joins the industrial group without duplication',portfolioCategories(upgraded.pageProjects)[0].projects.length===4&&portfolioCategories(upgraded.pageProjects)[2].projects.length===4&&portfolioCategories().flatMap(c=>c.projects).length===11);
  check('custom feature copy survives migration',upgradeProposalContent({pageProjects:{featured:{name:'Custom reference',capacity:'Edited capacity'}}}).pageProjects.featured.name==='Custom reference');
  const prior = {pageProjects:{featured:{...CONTENT.pageProjects.featured,location:''}}};
  check('saved blank tracking location receives the confirmed location',upgradeProposalContent(prior).pageProjects.featured.location==='Pune, Maharashtra');
@@ -26,7 +26,7 @@ let passed=0;const check=(name,ok)=>{assert(ok,name);passed++;console.log('  ✓
   const base=process.env.QA_BASE||'http://127.0.0.1:8080',page=await browser.newPage(),errors=[];
   page.on('pageerror',e=>errors.push(e.message));await page.setViewport({width:1440,height:1200});
   await page.goto(base+'/quotation.html',{waitUntil:'networkidle0'});await page.evaluate(()=>document.fonts.ready);
-  check('portfolio has ten regular cards without a separate featured section',await page.evaluate(()=>document.querySelectorAll('#pageProjects .proj-card').length===10&&!document.querySelector('.tracking-project')&&document.getElementById('v_prStats').textContent.includes('10 flagship projects')));
+  check('portfolio has eleven regular cards including Sumati Heights CHS without a separate featured section',await page.evaluate(()=>document.querySelectorAll('#pageProjects .proj-card').length===11&&!document.querySelector('.tracking-project')&&document.getElementById('v_prStats').textContent.includes('11 flagship projects')&&document.querySelector('#pageProjects [data-project="PROJ_3_4"] img')?.getAttribute('src')==='assets/images/site-sumati.jpg'));
   check('standard card uses the exact uncropped supplied asset',await page.$eval('[data-project="PROJ_TRACKING"] img',e=>e.getAttribute('src')==='assets/images/Tracking.png'&&e.naturalWidth===1536&&e.naturalHeight===1024&&getComputedStyle(e).objectFit==='contain'&&Math.abs(e.getBoundingClientRect().width/e.getBoundingClientRect().height-1.5)<0.02));
   check('proposal card shows the confirmed location',await page.$eval('[data-project="PROJ_TRACKING"]',e=>e.textContent.includes('Pune, Maharashtra')));
   check('existing rooftop reference remains unchanged',await page.$eval('#pageProjects [data-project="PROJ_1_1"]',e=>e.textContent.includes('1,700 kWp')&&e.querySelector('img').getAttribute('src')==='assets/images/site-agarwal.jpg'));

@@ -255,6 +255,7 @@ const OWNER_IMAGE_PATHS=new Set([
   'assets/images/masters/about-residential-solar-4k.webp',
   'assets/images/masters/about-residential-solar-source.png',
   'assets/images/system-elevated-canopy.jpg',
+  'assets/images/site-sumati.jpg',
   'assets/images/ktm-report-logo.png',
   'assets/images/ktm-report-logo-dark.png'
 ]);

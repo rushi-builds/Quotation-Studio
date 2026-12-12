@@ -50,7 +50,7 @@ let passed=0;const check=(name,ok)=>{assert(ok,name);passed++;console.log('  ✓
    const scale=p.getBoundingClientRect().width/794, fr=f.getBoundingClientRect(), ir=img.getBoundingClientRect();
    return (foot.getBoundingClientRect().top-fr.bottom)/scale<60 && Math.abs(ir.width/ir.height-718/239)<0.03 && ir.width>=690;
   }));
-  check('portfolio keeps ten normal cards at the approved size',await page.$$eval('#pageProjects .pc-photo',els=>els.length===10&&els.every(e=>e.offsetHeight===132)));
+  check('portfolio keeps eleven normal cards at the approved size',await page.$$eval('#pageProjects .pc-photo',els=>els.length===11&&els.every(e=>e.offsetHeight===132)));
   for(const capacity of ['10','20','100']){await page.evaluate(cap=>{StateStore.applyForm({capacity:cap});Render.renderAll();},capacity);await geometry(capacity+' kWp');}
   await page.evaluate(()=>{
    StateStore.applyForm({capacity:'25',customerType:'commercial',monthlyBill:'50000',loanAmt:'500000',loanRate:'9',loanYears:'10',bomModules:'600000',bomInverter:'150000',bomStructure:'150000',bomBos:'100000',bomInstall:'100000',bomLiaison:'50000',availableArea:'200',arkaUrl:'https://example.com/layout',pvsystUrl:'https://example.com/report'});
