@@ -3852,26 +3852,33 @@
   }
 
   /** Open a proposal in the read-only customer viewer (share.html) without
-      dropping into the Studio editor. The viewer reads from the local
-      Proposals store, so make sure the blob is seeded there first. */
+      dropping into the Studio editor. The viewer reads the proposal from the
+      local store key qstudio.proposal.<id>, so seed it there directly.
+      dashboard.html does not load model.js (window.Proposals is undefined here),
+      hence the direct localStorage write rather than a store-only put(). */
   async function viewProposal(id) {
     if (!id) return;
-    let blob = allProposals.find((x) => x && x.id === id);
-    const hasForm = blob && blob.form && typeof blob.form === 'object' && Object.keys(blob.form).length > 0;
-    if (!hasForm && api && typeof api.getProposal === 'function') {
+    let blob = allProposals.find((x) => x && x.id === id) || null;
+    const hasForm = (b) => !!(b && b.form && typeof b.form === 'object' && Object.keys(b.form).length > 0);
+    if (!hasForm(blob) && api && typeof api.getProposal === 'function') {
       try {
         const res = await api.getProposal(id);
-        if (res && res.proposal) blob = res.proposal;
+        const fetched = res && (res.proposal || (res.form ? res : null));
+        if (fetched && hasForm(fetched)) blob = fetched;
       } catch (_) { /* fall back to whatever the list already carries */ }
     }
-    const form = blob && blob.form && typeof blob.form === 'object' ? blob.form : null;
-    if (!form || !Object.keys(form).length) {
+    if (!hasForm(blob)) {
       toast('Could not load this quotation for viewing.', 'err');
       return;
     }
+    /* Persist under the exact key share.html's Proposals.get() reads. */
+    const stored = Object.assign({}, blob, { id });
     try {
-      if (window.Proposals && typeof window.Proposals.put === 'function') window.Proposals.put(blob);
-    } catch (_) { /* the viewer falls back to its own message if the seed fails */ }
+      localStorage.setItem('qstudio.proposal.' + id, JSON.stringify(stored));
+    } catch (_) { /* the viewer shows its own message if the seed fails */ }
+    try {
+      if (window.Proposals && typeof window.Proposals.put === 'function') window.Proposals.put(stored);
+    } catch (_) { /* direct localStorage write above already covers this */ }
     window.open('share.html?p=' + encodeURIComponent(id), '_blank');
   }
 
