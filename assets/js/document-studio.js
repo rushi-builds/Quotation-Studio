@@ -601,11 +601,11 @@
   /* The tag is the first 12 characters of the file's sha256. Images are cached for a day under
      their URL, so a new picture only shows under a new URL: change the two together
      (scripts/build-leakproof-cover.py prints the tag, qa/system-text-context.test.cjs checks it). */
-  const leakproofCoverSrc='assets/images/cover-leakproof-background.webp?v=b70439e7c0f2';
+  const leakproofCoverSrc='assets/images/cover-leakproof-background.webp?v=b0150c97d9d7';
   const currentCoverSrc=coverImg.getAttribute('src')||'';
   if(leakproofCoverOn){
    if(currentCoverSrc!==leakproofCoverSrc)coverImg.setAttribute('src',leakproofCoverSrc);
-   coverImg.alt='Illustrative leak-proof solar roof over a rooftop restaurant under monsoon clouds';
+   coverImg.alt='Illustrative leak-proof solar roof over a rooftop restaurant in monsoon rain';
   }else if(currentCoverSrc.includes('cover-leakproof-background')){
    const catMap={residential:'assets/images/cover-editable-background.png',commercial:'assets/images/cover-commercial-background.webp',industrial:'assets/images/cover-industrial-background.webp',rwa:'assets/images/cover-rwa-background.webp'};
    coverImg.setAttribute('src',customCover||catMap[state.customerType]||catMap.residential);
