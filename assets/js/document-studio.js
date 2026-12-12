@@ -22,33 +22,62 @@
    +'</section>';
   overviewWrap.after(wrap);
  }
+ function fitLeakproofPage(pageEl){
+  if(!pageEl)return;
+  pageEl.classList.remove('sp-density-1','sp-density-2');
+  const body=pageEl.querySelector('.pg-body'),foot=pageEl.querySelector('footer');
+  if(!body||!foot||!body.children.length)return;
+  const overflows=()=>{
+   const fTop=foot.getBoundingClientRect().top;
+   if(fTop<=0)return false;
+   return [...body.children].some(n=>n.getBoundingClientRect().bottom>fTop-6)||pageEl.scrollHeight>pageEl.clientHeight+2;
+  };
+  if(overflows()){
+   pageEl.classList.add('sp-density-1');
+   if(overflows())pageEl.classList.add('sp-density-2');
+  }
+ }
  function renderLeakproofShowcase(s,f){
   ensureLeakproofPage();
   const host=$('systemLeakproofBody'),A=root.AdditionalSystems;
   if(!host||!A||!A.enabled(s)||s.systemTemplate!=='weatherproof')return;
+  const calc=f||root.Finance?.compute?.(s)||root.SolarModel?.calculate?.(s)||{};
   const waterOn=Boolean(root.Rainwater?.enabled?.(s));
   const drainVal=waterOn
    ?(root.Rainwater.route(s)+' (see Rainwater page)')
    :(String(s.systemDrainage||'').trim()||'Guided downpipe to agreed stormwater point');
-  const acceptVal=String(s.systemAcceptance||'').trim()||'Joint inspection & agreed water-ingress check';
-  const capText=fmtCap(f?.capacity??s.capacity)+' kWp';
-  const priceSummary=A.priceText(s)+' · '+(A.inBase(s)?'In base solar quote':'Separate upgrade');
+  const capText=fmtCap(calc.capacity??s.capacity)+' kWp';
+  const modMake=String(s.moduleMake||'').trim(),invMake=String(s.inverterMake||'').trim();
+  const modSpec=calc.moduleCount&&calc.moduleWattage?(calc.moduleCount+' × '+calc.moduleWattage+' Wp'):'';
+  const equipVal=[modMake,modSpec,invMake].filter(Boolean).join(' · ')||(capText+' solar PV array');
+  const areaTxt=String(s.systemAreaM2||'').trim(),heightTxt=String(s.systemHeightM||'').trim();
+  const spanParts=[];
+  if(areaTxt)spanParts.push(areaTxt+' m² area');
+  if(heightTxt)spanParts.push(heightTxt+' m clear height');
+  const spanVal=spanParts.length?spanParts.join(' · '):'Survey-confirmed area & clear height';
+  const projectRight=[capText+' solar proposal',areaTxt?(areaTxt+' m²'):'',heightTxt?(heightTxt+' m'):'',String(s.propRef||'').trim()].filter(Boolean).join(' · ');
+  const priceText=A.priceText(s);
+  const priceBasis=A.inBase(s)?'Included in base solar quote':'Tax-inclusive · separate from solar milestones';
+  const warrantyVal=String(s.systemWarranty||'').trim()||'Written scope & warranty confirmed after site survey';
+  const additionsTxt=String(s.systemAdditions||'').trim();
   const row=(a,b,authB)=>
    '<div class="sp-row"><span data-pv2-authored="1">'+escapeHtml(a)+'</span><b'+(authB?' data-pv2-authored="1"':'')+'>'+escapeHtml(b)+'</b></div>';
+  const cmpRow=(param,std,lp)=>
+   '<div class="lp-compare-row"><strong data-pv2-authored="1">'+escapeHtml(param)+'</strong><span data-pv2-authored="1">'+escapeHtml(std)+'</span><b data-pv2-authored="1">'+escapeHtml(lp)+'</b></div>';
   host.innerHTML=
-   '<div class="sp-project"><b>'+escapeHtml(s.custName||'Your project')+'</b><span>'+escapeHtml(capText)+' solar proposal · '+escapeHtml(s.propRef||'')+'</span></div>'
-   +'<div class="sp-eyebrow" data-pv2-authored="1">LEAK PROOF SOLAR ROOF · WATERPROOFING &amp; DRAINAGE ARCHITECTURE</div>'
+   '<div class="sp-project"><b>'+escapeHtml(s.custName||'Your project')+'</b><span>'+escapeHtml(projectRight)+'</span></div>'
+   +'<div class="sp-eyebrow" data-pv2-authored="1">LEAK PROOF SOLAR ROOF · SEALED DRAINAGE, SCOPE &amp; USABLE TERRACE ARCHITECTURE</div>'
    +'<h2 class="sp-title" data-pv2-authored="1">Engineered to keep every drop outside.</h2>'
-   +'<p class="sp-sub" data-pv2-authored="1">Multi-stage inter-module sealing, concealed perimeter guttering and guided downpipe discharge — turning open terrace area into usable all-weather space.</p>'
+   +'<p class="sp-sub" data-pv2-authored="1">Multi-stage inter-module sealing, concealed purlin guttering and guided downpipe discharge — turning open terrace area into usable all-weather space.</p>'
    +'<div class="lp-showcase-hero">'
     +'<div class="lp-showcase-copy">'
      +'<small data-pv2-authored="1">ALL-WEATHER USABLE TERRACE</small>'
      +'<h3 data-pv2-authored="1">Solar power above. Dry living space below.</h3>'
-     +'<p data-pv2-authored="1">Engineered for heavy monsoon downpours — intercepting water across panel joints and eaves before drips reach seating, dining or utility zones beneath.</p>'
+     +'<p data-pv2-authored="1">Engineered for heavy monsoon downpours — intercepting runoff across panel joints and perimeter eaves before drips reach seating, dining or utility zones beneath.</p>'
      +'<div class="lp-hero-pills">'
-      +'<span data-pv2-authored="1">Sealed Joint Grid</span>'
-      +'<span data-pv2-authored="1">Concealed Downpipe</span>'
-      +'<span data-pv2-authored="1">RWH Compatible</span>'
+      +'<span data-pv2-authored="1">01 · Roof &amp; Slope Survey</span>'
+      +'<span data-pv2-authored="1">02 · Sealed Gutter Grid</span>'
+      +'<span data-pv2-authored="1">03 · Water-Ingress Tested</span>'
      +'</div>'
     +'</div>'
     +'<div class="lp-showcase-media">'
@@ -59,11 +88,11 @@
    +'<div class="lp-card-grid">'
     +'<article class="lp-card">'
      +'<div class="lp-card-media"><img decoding="async" src="assets/images/Gutter_Leakproof.png" alt="Concealed aluminium inter-panel drainage gutter channel mounted on structural purlin"></div>'
-     +'<div class="lp-card-body"><small data-pv2-authored="1">01 · INTER-PANEL CHANNEL</small><b data-pv2-authored="1">Concealed Purlin Gutter</b><p data-pv2-authored="1">Extruded aluminium drainage channel beneath module joints intercepts water ingress before a drop enters below.</p></div>'
+     +'<div class="lp-card-body"><small data-pv2-authored="1">01 · INTER-PANEL CHANNEL</small><b data-pv2-authored="1">Concealed Purlin Gutter</b><p data-pv2-authored="1">Extruded aluminium channel beneath module joints intercepts water ingress before a single drop enters below.</p></div>'
     +'</article>'
     +'<article class="lp-card">'
      +'<div class="lp-card-media"><img decoding="async" src="assets/images/sidewater_leakproof.png" alt="Perimeter aluminium collector header box and sealed downpipe elbow under solar module frame"></div>'
-     +'<div class="lp-card-body"><small data-pv2-authored="1">02 · PERIMETER HEADER</small><b data-pv2-authored="1">Box Gutter &amp; Downpipe Outlet</b><p data-pv2-authored="1">Sloped eaves collector box channels roof runoff cleanly into sealed downpipe elbows or harvesting lines.</p></div>'
+     +'<div class="lp-card-body"><small data-pv2-authored="1">02 · PERIMETER HEADER</small><b data-pv2-authored="1">Box Gutter &amp; Downpipe Outlet</b><p data-pv2-authored="1">Sloped eaves collector box channels roof runoff cleanly into sealed downpipe elbows or RWH lines.</p></div>'
     +'</article>'
     +'<article class="lp-card">'
      +'<div class="lp-card-media"><img decoding="async" src="assets/images/leakproof-terrace-4k.webp" alt="Finished architectural Leak Proof Solar Roof terrace canopy with integrated eaves gutter and post downpipe"></div>'
@@ -72,34 +101,101 @@
    +'</div>'
    +'<div class="sp-two lp-specs-grid">'
     +'<section class="sp-panel">'
-     +'<div class="sp-section-label" data-pv2-authored="1">WATERTIGHT ASSEMBLY &amp; HANDOVER</div>'
-     +row('Solar weather deck',capText+' array · sealed clamp & gasket profile',false)
-     +row('Secondary drainage','Inter-module channels + sloped perimeter gutter',true)
-     +row('Discharge route',drainVal,false)
-     +row('Handover verification',acceptVal,false)
+     +'<div class="sp-section-label" data-pv2-authored="1">SYSTEM SCOPE &amp; LINKED SPECIFICATIONS</div>'
+     +row('Connected solar array',equipVal,false)
+     +row('Span & clear headroom',spanVal,false)
+     +row('Drainage & discharge',drainVal,false)
+     +row('Handover & exclusions','Live water-ingress check · civil/existing slab repairs excluded',true)
     +'</section>'
     +'<section class="sp-panel lp-compare-panel">'
-     +'<div class="sp-section-label" data-pv2-authored="1">WHY LEAK-PROOF OVER STANDARD ELEVATED</div>'
-     +row('Panel-to-panel joints','Sealed drainage grid vs. open rain drip gaps',true)
-     +row('Terrace usability','All-weather covered space beneath array',true)
-     +row('Top-floor comfort','Shades RCC slab from direct solar heat & UV',true)
-     +row('Commercial basis',priceSummary,false)
+     +'<div class="sp-section-label" data-pv2-authored="1">COMMERCIAL &amp; EXECUTION BASIS</div>'
+     +row('Leak-Proof system price',priceText,false)
+     +row('Price treatment',priceBasis,false)
+     +row('Sealed roof assembly','Clamp & gasket grid, wall flashings, gutters & fixings',true)
+     +row('Warranty & sign-off',warrantyVal,false)
     +'</section>'
    +'</div>'
-   +'<p class="sp-note" data-pv2-authored="1">Visuals illustrate the multi-stage drainage and canopy finish concept. Final structural post layout, clear height, gutter sizing, wall flashings and water-ingress test criteria are engineered after site survey and confirmed in written scope.</p>';
+   +(additionsTxt?'<div class="lp-custom-add"><b data-pv2-authored="1">Project note</b><span>'+escapeHtml(additionsTxt)+'</span></div>':'')
+   +'<p class="sp-note" data-pv2-authored="1">Visuals illustrate the multi-stage drainage and canopy finish concept. Final structural post layout, clear height, gutter sizing, wall flashings and water-ingress test criteria are engineered after site survey and confirmed in written scope.</p>'
+   +'<section class="lp-compare-band">'
+    +'<div class="lp-compare-head"><span data-pv2-authored="1">WHY IT STANDS APART</span><span data-pv2-authored="1">STANDARD ELEVATED SOLAR</span><span data-pv2-authored="1">KTM LEAK-PROOF SOLAR ROOF</span></div>'
+    +cmpRow('Monsoon rain protection','Open 15–20 mm panel gaps drip across terrace','Multi-stage purlin + perimeter gutters keep space dry')
+    +cmpRow('Terrace usability below','Wet, exposed & unusable during rain','Clean all-weather lounge, dining or utility space')
+    +cmpRow('Underside & slab heat','Visible clamps, loose conduits & hot/wet slab','Architectural canopy finish + cooler top-floor rooms')
+    +cmpRow('Runoff & RWH readiness','Uncontrolled sheet splash onto parapet/slab','Guided single-point downpipe ready for RWH tank/pit')
+   +'</section>';
+  fitLeakproofPage($('pageSystemLeakproof'));
  }
+ const isLeakproofIncluded=s=>Boolean(root.AdditionalSystems?.included?.(s)&&s?.systemTemplate==='weatherproof');
  ensureLeakproofPage();
  if(Array.isArray(root.Render?.PAGES)){
+  for(const p of root.Render.PAGES){
+   if(p.id==='pageSystemOverview'||p.id==='pageSystemDetail'){
+    const origVis=p.visible;
+    p.visible=s=>s?.systemTemplate==='weatherproof'?false:Boolean(!origVis||origVis(s));
+   }
+  }
   const ovIdx=root.Render.PAGES.findIndex(p=>p.id==='pageSystemOverview');
   if(ovIdx>=0&&!root.Render.PAGES.some(p=>p.id==='pageSystemLeakproof')){
    root.Render.PAGES.splice(ovIdx+1,0,{
     id:'pageSystemLeakproof',
-    nav:'Leak-Proof Design',
-    title:'Leak-Proof Engineering & Drainage',
+    nav:'Leak-Proof Roof',
+    title:'Leak-Proof Solar Roof',
     render:renderLeakproofShowcase,
-    visible:s=>Boolean(root.AdditionalSystems?.included?.(s)&&s?.systemTemplate==='weatherproof')
+    visible:isLeakproofIncluded
    });
   }
+ }
+ if(root.Experience&&typeof root.Experience.buildPowerPages==='function'){
+  const rawBuildPower=root.Experience.buildPowerPages;
+  Object.defineProperty(root.Experience,'POWER_PAGE_COUNT',{
+   configurable:true,
+   enumerable:true,
+   get:()=>isLeakproofIncluded(root.Render?.lastState)?10:9
+  });
+  root.Experience.buildPowerPages=function(sArg){
+   const s=sArg||root.Render?.lastState||root.Render?.readState?.()||{};
+   const host=rawBuildPower.call(this,s);
+   if(isLeakproofIncluded(s)){
+    renderLeakproofShowcase(s,root.Finance?.compute?.(s));
+    const src=$('pageSystemLeakproof');
+    if(src){
+     const copy=src.cloneNode(true);
+     copy.classList.add('power-page','power-clone');
+     copy.dataset.sourcePage='pageSystemLeakproof';
+     copy.style.transform='none';
+     copy.style.margin='0';
+     copy.querySelectorAll('[data-head-ref],[data-foot-company],[data-foot-tagline]').forEach(n=>{
+      n.removeAttribute('data-head-ref');n.removeAttribute('data-foot-company');n.removeAttribute('data-foot-tagline');
+     });
+     const afterTech=host.querySelector('[data-source-page="pageTechSpec"]');
+     if(afterTech)afterTech.after(copy);else host.appendChild(copy);
+     const aliasEl=host.querySelector('style[data-power-source-aliases]');
+     if(aliasEl){
+      let swCss='';
+      for(const sh of document.styleSheets){
+       try{
+        for(const rl of sh.cssRules){
+         if(rl.type===1&&/#powerPage4\b/.test(rl.selectorText)){
+          swCss+=rl.selectorText.replace(/#powerPage4\b/g,'.power-page')+'{'+rl.style.cssText+'}';
+         }
+        }
+       }catch(_){}
+      }
+      if(swCss)aliasEl.textContent+='\n'+swCss;
+     }
+     const all=[...host.querySelectorAll(':scope > .power-page')];
+     all.forEach((pg,idx)=>{
+      pg.id='powerPage'+(idx+1);
+      pg.dataset.powerIndex=String(idx+1);
+      const num=pg.querySelector('.pf-right');
+      if(num)num.textContent='Page '+(idx+1)+' of '+all.length;
+     });
+     fitLeakproofPage(copy);
+    }
+   }
+   return host;
+  };
  }
  const basePages=root.Render.PAGES.slice(), originalRender=root.Render.renderAll;
  const originalVisibility=new Map(basePages.map(p=>[p,p.visible]));
@@ -112,7 +208,7 @@
  const customPages=()=>Array.isArray(store().customPages)?store().customPages.filter((p,i,a)=>p&&/^studioPage-[a-zA-Z0-9-]{1,60}$/.test(p.id)&&typeof p.title==='string'&&p.title.length<=300&&a.findIndex(x=>x?.id===p.id)===i).slice(0,30):[];
  function ancestor(id){id=id.replace(/-continuation-\d+$/,'');const seen=new Set();let item;while((item=customPages().find(p=>p.id===id))&&!seen.has(id)){seen.add(id);id=item.after||'pageClosing';}return id;}
  function sourceEnabled(id,s){const base=basePages.find(p=>p.id===ancestor(id)),condition=base&&originalVisibility.get(base);return !condition||condition(s);}
- const belongs=(page,format)=>{const id=ancestor(page.id);return format==='bess'?/^pageBess/.test(id):format==='system'?/^pageSystem|^pageRainwater/.test(id):format==='system-power'?id==='pageSystemOverview':true;};
+ const belongs=(page,format)=>{const id=ancestor(page.id);return format==='bess'?/^pageBess/.test(id):format==='system'?/^pageSystem|^pageRainwater/.test(id):format==='system-power'?(id==='pageSystemOverview'||id==='pageSystemLeakproof'):true;};
  const config=id=>Object.prototype.hasOwnProperty.call(store().pages||{},id)&&store().pages[id]&&typeof store().pages[id]==='object'?store().pages[id]:{};
  const scope=id=>/^page(Bess|System|Rainwater)/.test(id)?(root.Render.lastState?.systemTemplate||'none')+':'+(root.Render.lastState?.bessEnabled?'battery':'solar'):'default';
  const variant=id=>{const raw=config(id).variants?.[scope(id)]||{};return {...raw,texts:plain(raw.texts)?raw.texts:{},hidden:Array.isArray(raw.hidden)?raw.hidden.filter(k=>typeof k==='string'):[],blocks:Array.isArray(raw.blocks)?raw.blocks.filter(b=>b&&/^[a-zA-Z0-9-]{1,60}$/.test(b.id)&&typeof b.body==='string'&&b.body.length<=100000&&typeof b.title==='string'&&b.title.length<=300&&['text','list','image'].includes(b.kind)):[]};};
@@ -162,7 +258,7 @@
   });
   const walk=document.createTreeWalker(page,NodeFilter.SHOW_TEXT);let node;
   while((node=walk.nextNode())){
-   const text=node.nodeValue.trim(),parent=node.parentElement,addedAnc=parent?.closest('[data-doc-added]');
+   const text=node.nodeValue.trim(),parent=node.parentElement,addedAnc=parent?.closest('[data-doc-added]:not(.proposal-value-footer)');
    if(!text||!parent||parent.closest('script,style,noscript')||(addedAnc&&page.contains(addedAnc)))continue;
    let hidden=false;for(let n=parent;n&&n!==page;n=n.parentElement)if(n.hidden||getComputedStyle(n).display==='none'){hidden=true;break;}if(hidden)continue;
    const chrome=!!parent.closest('.pg-head,.pg-foot,footer,.power-header,.power-head,.proposal-value-footer');
@@ -584,6 +680,11 @@
   }
   syncCoverPreparer();
   syncCoverSystemType();
+  const curState=root.Render?.lastState;
+  if(root.AdditionalSystems?.enabled?.(curState)&&curState?.systemTemplate==='weatherproof'&&!isLeakproofIncluded(curState)){
+   renderLeakproofShowcase(curState,root.Finance?.compute?.(curState));
+  }
+  fitLeakproofPage($('pageSystemLeakproof'));
   layoutErrors.length=0;status='';
   if(hasEdits()){
    const originals=root.Render.PAGES.slice();
@@ -741,16 +842,41 @@
  function hasEdits(){return !!(customPages().length||Object.keys(store().pages).length);}
  function standaloneSystemPages(s){
   if(!root.AdditionalSystems?.enabled?.(s))return [];
-  return pageList().filter(p=>belongs(p,'system')&&!config(p.id).excluded&&(p.id!=='pageRainwater'||Boolean(root.Rainwater?.enabled?.(s))));
+  const isWp=s.systemTemplate==='weatherproof';
+  return (root.Render?.PAGES||pageList()).filter(p=>{
+   if(!belongs(p,'system')||config(p.id).excluded)return false;
+   const a=ancestor(p.id);
+   if(a==='pageRainwater')return Boolean(root.Rainwater?.enabled?.(s));
+   if(isWp&&(a==='pageSystemOverview'||a==='pageSystemDetail'))return false;
+   if(!isWp&&a==='pageSystemLeakproof')return false;
+   return true;
+  });
+ }
+ function standaloneSystemPowerPages(s){
+  if(!root.AdditionalSystems?.enabled?.(s))return [];
+  const isWp=s.systemTemplate==='weatherproof';
+  return (root.Render?.PAGES||pageList()).filter(p=>{
+   if(!belongs(p,'system-power')||config(p.id).excluded)return false;
+   const a=ancestor(p.id);
+   return isWp?a==='pageSystemLeakproof':a==='pageSystemOverview';
+  });
  }
  function syncLeakproofSystemLabels(){
   const s=root.Render?.lastState||{};
   if(!root.AdditionalSystems?.enabled?.(s)||s.systemTemplate!=='weatherproof')return;
-  const n=standaloneSystemPages(s).length;if(!n)return;
+  const sysN=standaloneSystemPages(s).length,spN=standaloneSystemPowerPages(s).length;
   const select=$('pdfFormat');
-  if(select){for(const opt of select.options){if(opt.value==='system')opt.textContent=opt.textContent.replace(/ · \d+ pages?$/,' · '+n+(n===1?' page':' pages'));}}
-  const label=$('downloadLabel');if(label&&select?.value==='system')label.textContent='Download report ('+n+' Pages)';
-  document.querySelectorAll('[data-export-format="system"]').forEach(b=>{b.textContent=b.textContent.replace(/ · \d+ pages?$/,' · '+n+(n===1?' page':' pages'));});
+  if(select){
+   for(const opt of select.options){
+    if(opt.value==='system'&&sysN)opt.textContent=opt.textContent.replace(/ · \d+ pages?$/,' · '+sysN+(sysN===1?' page':' pages'));
+    if(opt.value==='system-power'&&spN)opt.textContent=opt.textContent.replace(/ · \d+ pages?$/,' · '+spN+(spN===1?' page':' pages'));
+   }
+  }
+  const label=$('downloadLabel');
+  if(label&&select?.value==='system'&&sysN)label.textContent='Download '+(root.AdditionalSystems.name(s)+(root.Rainwater?.enabled?.(s)?' + Rainwater harvesting':'')+' Report')+' ('+sysN+' '+(sysN===1?'Page':'Pages')+')';
+  if(label&&select?.value==='system-power'&&spN)label.textContent='Download '+(root.AdditionalSystems.name(s)+(root.Rainwater?.enabled?.(s)?' + Rainwater harvesting':'')+' Power Proposal')+' ('+spN+' '+(spN===1?'Page':'Pages')+')';
+  document.querySelectorAll('[data-export-format="system"]').forEach(b=>{if(sysN)b.textContent=b.textContent.replace(/ · \d+ pages?$/,' · '+sysN+(sysN===1?' page':' pages'));});
+  document.querySelectorAll('[data-export-format="system-power"]').forEach(b=>{if(spN)b.textContent=b.textContent.replace(/ · \d+ pages?$/,' · '+spN+(spN===1?' page':' pages'));});
  }
  async function ensureJsPdfLoaded(){
   if(root.jspdf)return;
@@ -779,10 +905,11 @@
     if(format==='bess'&&!root.Bess.enabled(s))throw new Error('Enable BESS first.');
     if(format.startsWith('system')&&!root.AdditionalSystems.enabled(s))throw new Error('Enable an additional system first.');
     if(format==='bess')pages=pages.filter(p=>belongs(p,'bess'));
-    if(format==='system'){renderLeakproofShowcase(s,root.SolarModel?.calculate?.(s));pages=standaloneSystemPages(s);}
-    if(format==='system-power')pages=pages.filter(p=>belongs(p,'system-power'));
+    if(format==='system')pages=standaloneSystemPages(s);
+    if(format==='system-power')pages=standaloneSystemPowerPages(s);
     if(!pages.length)throw new Error('Restore at least one page before exporting.');
-    const sysReportTitle=format==='system'&&root.AdditionalSystems?.name?(root.AdditionalSystems.name(s)+(root.Rainwater?.enabled?.(s)?' + Rainwater harvesting':'')+' Report'):'';
+    const sysBaseName=root.AdditionalSystems?.name?(root.AdditionalSystems.name(s)+(root.Rainwater?.enabled?.(s)?' + Rainwater harvesting':'')):'';
+    const sysReportTitle=format==='system'&&sysBaseName?(sysBaseName+' Report'):format==='system-power'&&sysBaseName?(sysBaseName+' Power Proposal'):'';
     const standaloneHead=sysReportTitle?(sysReportTitle+' · '+(s.propRef||'')):'';
     snapshot=el('div','pdf-snapshot');snapshot.dataset.docAdded='true';
     pages.forEach(p=>{const src=$(p.id),copy=src.cloneNode(true);copy.style.transform='none';copy.querySelectorAll('img[data-print-src]').forEach(i=>{i.src=i.dataset.printSrc;i.removeAttribute('srcset');i.removeAttribute('sizes');});
@@ -808,7 +935,8 @@
     const canvas=capture.canvas;if(i)pdf.addPage();pdf.addImage(canvas.toDataURL('image/jpeg',.92),'JPEG',0,0,w,h,undefined,'FAST');
     const bounds=page.getBoundingClientRect();page.querySelectorAll('a[href]').forEach(a=>{const url=root.Render.safeHttpUrl(a.href),r=a.getBoundingClientRect();if(url&&r.width&&r.height)pdf.link((r.left-bounds.left)/bounds.width*w,(r.top-bounds.top)/bounds.height*h,r.width/bounds.width*w,r.height/bounds.height*h,{url});});
    }
-   const sysTitle=format==='system'&&root.AdditionalSystems?.name?(root.AdditionalSystems.name(savedState)+(root.Rainwater?.enabled?.(savedState)?' + Rainwater harvesting':'')+' Report'):'';
+   const savedSysBase=root.AdditionalSystems?.name?(root.AdditionalSystems.name(savedState)+(root.Rainwater?.enabled?.(savedState)?' + Rainwater harvesting':'')):'';
+   const sysTitle=format==='system'&&savedSysBase?(savedSysBase+' Report'):format==='system-power'&&savedSysBase?(savedSysBase+' Power Proposal'):'';
    const docTitle=sysTitle?(sysTitle+' — '+(savedState.custName||'Customer')):('Solar Proposal — '+(savedState.custName||'Customer'));
    const sysPrefix=sysTitle?(sysTitle.replace(/[^a-z0-9_-]+/gi,'_')+'_'):'System_Report_';
    const docPrefix=format==='power'?'Power_Proposal_':format==='full'?'Proposal_':sysPrefix;
@@ -821,7 +949,7 @@
   const d=store(),powerCustom=customPages().filter(p=>p.format==='power'),powerKeys=new Set(powerCustom.map(p=>p.id)),powerConfigs=Object.entries(d.pages).filter(([id])=>isPowerBaseKey(id)||powerKeys.has(id));
   let count=powerPageCount();
   if(powerCustom.length||powerConfigs.length){const key=JSON.stringify([root.Render.lastState,powerConfigs,powerCustom]);if(key!==powerCountCache.key){const host=powerDocument();powerCountCache={key,count:host.children.length};host.remove();}count=powerCountCache.count;}
-  const pages=root.Render.lastVisible||[],sysPages=standaloneSystemPages(root.Render.lastState||{}),counts={full:pages.length,power:count,bess:pages.filter(p=>belongs(p,'bess')).length,system:sysPages.length,'system-power':pages.filter(p=>belongs(p,'system-power')).length};
+  const curS=root.Render.lastState||{},pages=root.Render.lastVisible||[],sysPages=standaloneSystemPages(curS),spPages=standaloneSystemPowerPages(curS),counts={full:pages.length,power:count,bess:pages.filter(p=>belongs(p,'bess')).length,system:sysPages.length,'system-power':spPages.length};
   const select=$('pdfFormat'),format=select?.value||'full';
   if(select){for(const option of select.options){const n=counts[option.value];if(option.value==='power')option.textContent='Power Proposal - '+n+'-page report';else if(option.value!=='full')option.textContent=option.textContent.replace(/ · \d+ pages?$/,' · '+n+(n===1?' page':' pages'));}}
   const label=$('downloadLabel');if(label)label.textContent=(format==='full'?'Generate & Download PDF':format==='power'?'Download Power Proposal':'Download report')+' ('+counts[format]+' Pages)';
@@ -846,7 +974,7 @@
  root.Exporter.exportPdf=function(callback,options){
   const fmt=options?.format||'full';
   const s=root.Render?.lastState||{};
-  const leakproofSystemExport=fmt==='system'&&Boolean(root.AdditionalSystems?.enabled?.(s)&&s.systemTemplate==='weatherproof');
+  const leakproofSystemExport=(fmt==='system'||fmt==='system-power')&&Boolean(root.AdditionalSystems?.enabled?.(s)&&s.systemTemplate==='weatherproof');
   return (hasEdits()||leakproofSystemExport)?exportDocument(fmt,callback):legacyExport.apply(this,arguments);
  };
  function boot(){
