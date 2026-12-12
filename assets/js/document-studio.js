@@ -887,7 +887,7 @@
    sc.onload=()=>resolve();sc.onerror=()=>reject(new Error('PDF library could not be loaded.'));document.head.appendChild(sc);
   });
  }
- async function exportDocument(format='full',statusCb=()=>{}){
+ async function exportDocument(format='full',statusCb=()=>{},options={}){
   if(busy)throw new Error('A document export is already running.');busy=true;let snapshot,power;
   try{
    await ensureJsPdfLoaded();
@@ -919,13 +919,13 @@
      const originals=src.querySelectorAll('canvas');copy.querySelectorAll('canvas').forEach((c,i)=>c.getContext('2d').drawImage(originals[i],0,0));snapshot.append(copy);});document.body.append(snapshot);
    }
    const relevant=format==='power'?powerErrors:layoutErrors;
-   if(relevant.length)throw new Error(relevant.map(e=>e.message).join(' '));
+   if(relevant.length&&!options.ignoreIssues)throw new Error(relevant.map(e=>e.message).join(' '));
    await Promise.all([...snapshot.querySelectorAll('img')].map(i=>Promise.race([i.decode(),new Promise((_,reject)=>setTimeout(()=>reject(new Error('An image did not load in time.')),20000))])));
    const pages=[...snapshot.children];
    if(format!=='power')pages.forEach((page,index)=>{const number=page.querySelector('.pf-right');if(number)number.textContent='Page '+(index+1)+' of '+pages.length;});
    const pdf=new root.jspdf.jsPDF({unit:'pt',format:'a4',compress:true}),w=pdf.internal.pageSize.getWidth(),h=pdf.internal.pageSize.getHeight();
    for(let i=0;i<pages.length;i++){
-    const page=pages[i];if(page.scrollHeight>page.clientHeight+2)throw new Error('Content does not fit. Split the oversized section before exporting.');
+    const page=pages[i];if(!options.ignoreIssues&&page.scrollHeight>page.clientHeight+2)throw new Error('Content does not fit. Split the oversized section before exporting.');
     statusCb('Rendering page '+(i+1)+' of '+pages.length+'…');
     /* The same capture as the main exporter: the browser draws the page, so an
        edited document prints exactly as it is previewed. */
@@ -963,11 +963,18 @@
    const dialog=el('dialog','doc-export-review');dialog.id='docExportReview';const blocking=issues.blocking||[],advisory=issues.advisory||[];
    const title=el('h2','',blocking.length?'Fix these issues before downloading':'Review before downloading');title.id='docExportReviewTitle';dialog.setAttribute('aria-labelledby',title.id);dialog.append(title);
    const list=el('ul');for(const issue of [...blocking,...advisory])list.append(el('li','',issue.message));dialog.append(list);
-   const actions=el('div','doc-editor-toolbar');const settle=ok=>{dialog.remove();resolve(ok);};
-   if(blocking.length)actions.append(button('Fix the first issue',()=>{settle(false);root.__qsPreflight?.reveal?.(blocking[0].id||'advancedPanel');}));
-   else actions.append(button('Download anyway',()=>settle(true)));
-   actions.append(button('Close',()=>settle(false)));dialog.append(actions);dialog.addEventListener('cancel',e=>{e.preventDefault();settle(false);});document.body.append(dialog);
-   try{dialog.showModal();}catch{settle(!blocking.length&&root.confirm(title.textContent+'\n\n'+advisory.map(i=>i.message).join('\n')));}
+   const actions=el('div','doc-editor-toolbar');const settle=decision=>{dialog.remove();resolve(decision);};
+   if(blocking.length){
+     actions.append(button('Fix the first issue',()=>{settle('no');root.__qsPreflight?.reveal?.(blocking[0].id||'advancedPanel');}));
+     actions.append(button('Auto Fix',()=>settle('autofix')));
+     actions.append(button('Download with issues',()=>settle('issues')));
+   } else {
+     actions.append(button('Download anyway',()=>settle('yes')));
+     actions.append(button('Auto Fix',()=>settle('autofix')));
+     actions.append(button('Download with issues',()=>settle('issues')));
+   }
+   actions.append(button('Close',()=>settle('no')));dialog.append(actions);dialog.addEventListener('cancel',e=>{e.preventDefault();settle('no');});document.body.append(dialog);
+   try{dialog.showModal();}catch{settle(!blocking.length&&root.confirm(title.textContent+'\n\n'+advisory.map(i=>i.message).join('\n'))?'yes':'no');}
   });
  }
  const legacyExport=root.Exporter.exportPdf;
@@ -993,10 +1000,17 @@
    event.preventDefault();event.stopImmediatePropagation();if(busy||gatePending)return;gatePending=true;
    try{
     const format=button.dataset.exportFormat||$('pdfFormat')?.value||'full';if(format==='power')powerDocument().remove();
-    const issues=root.__qsPreflight?.run?.()||{};
-    if((issues.blocking?.length||issues.advisory?.length)&&!await reviewExport(issues))return;
+    let decision='yes';
+    let issues=root.__qsPreflight?.run?.()||{};
+    while(issues.blocking?.length||issues.advisory?.length){
+      const d=await reviewExport(issues);
+      if(d==='no')return;
+      if(d==='issues'){decision='issues';break;}
+      if(d==='yes')break;
+      if(d==='autofix'){try{root.__qsPreflight?.autoFix?.();}catch(e){} issues=root.__qsPreflight?.run?.()||{}; continue;}
+    }
     root.__qsSaveNow?.();button.disabled=true;button.classList.add('busy');
-    await exportDocument(format,m=>{if($('statusMsg'))$('statusMsg').textContent=m;});
+    await exportDocument(format,m=>{if($('statusMsg'))$('statusMsg').textContent=m;}, decision==='issues'?{ignoreIssues:true}:undefined);
    }catch(e){status=e.message;updateStatus();if($('statusMsg'))$('statusMsg').textContent=e.message;}
    finally{button.disabled=false;button.classList.remove('busy');gatePending=false;}
   },true);

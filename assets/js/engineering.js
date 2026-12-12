@@ -259,10 +259,21 @@
     return nums.length ? Math.min.apply(null, nums) : null;
   };
   const parseKwText = (v) => {
-    const m = /^\s*(\d+(?:\.\d+)?)\s*(?:k\s*w)?\s*$/i.exec(String(v == null ? '' : v));
-    if (!m) return null;
-    const n = parseFloat(m[1]);
-    return Number.isFinite(n) && n > 0 ? n : null;
+    const t = String(v == null ? '' : v).trim();
+    if (!t) return null;
+    const direct = /^\s*(\d+(?:\.\d+)?)\s*(?:k\s*w)?\s*$/i.exec(t);
+    if (direct) { const n = parseFloat(direct[1]); return Number.isFinite(n) && n > 0 ? n : null; }
+    /* Model codes that carry the rating: SUN-5K, 10KTL, 5000W, SG5.0RS … */
+    const pick = (src, scale) => {
+      const mm = /(\d+(?:\.\d+)?)/.exec(src);
+      const val = mm ? parseFloat(mm[1]) : NaN;
+      return Number.isFinite(val) && val > 0 ? val * scale : null;
+    };
+    let m = /(\d+(?:\.\d+)?)\s*k\s*w/i.exec(t); if (m) return pick(m[1], 1);
+    m = /(\d+(?:\.\d+)?)\s*k/i.exec(t); if (m) return pick(m[1], 1);
+    m = /(\d+(?:\.\d+)?)\s*w/i.exec(t); if (m) return pick(m[1], 0.001);
+    m = /(\d+(?:\.\d+)?)(?=[a-z]{2,})/i.exec(t); if (m) { const val = pick(m[1], 1); if (val > 0 && val <= 1000) return val; }
+    return null;
   };
   const cleanNum = (n) => Math.round(n * 1000) / 1000;
 
@@ -338,13 +349,14 @@
         } catch (e) { /* ignore */ }
       }
     }
+    const bankInferKw = rows.length ? Math.max(1, Math.round((num(s && s.capacity, 0) || 1) / rows.length)) : 1;
     const missing = [];
     const units = rows.map((r) => {
       let row = null;
       let isCustom = false;
       try {
         if (es && typeof es.resolveBankUnit === 'function') {
-          const res = es.resolveBankUnit(r, { phase: hintPhase });
+          const res = es.resolveBankUnit(r, { phase: hintPhase, inferUnitKw: bankInferKw, bankSize: rows.length });
           if (res && res.ok) {
             row = res.row;
             isCustom = !!res.isCustom;
@@ -359,8 +371,8 @@
         if (parsedKw && parsedKw > 0) {
           isCustom = true;
           const phase = (r.phase === 1 || r.phase === 3) ? r.phase
-            : (hintPhase === 1 || hintPhase === 3 ? hintPhase : (parsedKw >= 6 ? 3 : 1));
-          const mppt = r.mppt > 0 ? r.mppt : (parsedKw >= 30 ? 4 : parsedKw >= 5 ? 2 : 1);
+            : (hintPhase === 1 || hintPhase === 3 ? hintPhase : (num(s.capacity, 0) >= 6 ? 3 : 1));
+          const mppt = r.mppt > 0 ? r.mppt : (parsedKw >= 50 ? 6 : parsedKw >= 30 ? 4 : parsedKw >= 20 ? 3 : parsedKw >= 5 ? 2 : 1);
           row = {
             make: r.make || 'Custom',
             model: r.model || (cleanNum(parsedKw) + ' kW'),
