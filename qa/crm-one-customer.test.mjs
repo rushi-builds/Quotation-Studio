@@ -12,6 +12,9 @@
      6. On a phone the page and the customer sheet scrolled sideways.
      7. The old Business Pulse page sat under the CRM, hidden from view but
         loaded on every visit. It is removed; old links to it open the CRM.
+        Its script also loaded the dashboard a second time, and a returning
+        user's Home took its records from that second load. Home now gets
+        them from the first.
 
    Runs the real dashboard in Chromium against the local server, in India time
    (point 4 does not show in UTC).
@@ -475,6 +478,31 @@ test('Sales & CRM: one customer once, real prices, no second lead by accident, s
       await fresh.waitForSelector('#panel-reports.on');
       assert.equal((await fresh.locator('#currentPage').textContent()).trim(), 'Quotations · Analytics');
       await fresh.context().close();
+    });
+
+    await t.test('Home has its records when the first page hands the signed-in user over', async () => {
+      /* A returning user opens the first page. It finds the session and passes the user on, so the dashboard starts
+         without a request of its own, before Home's script has run. The old Pulse script loaded the dashboard a
+         second time, and on this way in that second load was the one that filled Home. */
+      const open = (await leadsOnServer()).filter((lead) => lead.stage !== 'Won' && lead.stage !== 'Lost').length;
+      assert.ok(open > 0, 'There are open leads for Home to count');
+      const returning = await newPage({ width: 1440, height: 900 });
+      /* The hand-over is good for six seconds. A clock that stands still keeps a slow machine inside them. */
+      await returning.clock.setFixedTime(new Date());
+      let onDashboard = false;
+      const askedWho = [];
+      returning.on('framenavigated', (frame) => { if (frame === returning.mainFrame() && /dashboard\.html/.test(frame.url())) onDashboard = true; });
+      returning.on('request', (req) => { if (onDashboard && new URL(req.url()).pathname === '/api/auth/me') askedWho.push(req.url()); });
+
+      await returning.goto(origin + '/index.html');
+      await returning.waitForURL(/dashboard\.html/);
+      await returning.waitForFunction((count) => {
+        const badge = document.getElementById('salesNavBadge');
+        return !!document.querySelector('#homeBody .hgrid') && !!badge && !badge.hidden && badge.textContent.trim() === String(count);
+      }, open);
+      assert.match(await returning.locator('#homeBody').innerText(), new RegExp('\\b' + open + ' open leads\\b'), 'Home counts the open leads');
+      assert.deepEqual(askedWho, [], 'The dashboard took the user from the first page; it did not ask who is signed in');
+      await returning.context().close();
     });
 
     assert.equal(pageErrors.length, 0, 'Zero runtime page errors: ' + pageErrors.join('; '));

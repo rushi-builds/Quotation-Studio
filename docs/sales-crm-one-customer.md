@@ -136,8 +136,17 @@ It is removed, with its photo (which was never fetched while the page was
 hidden).
 
 - `#panel-sales` holds `#crmOsRoot` and the import input, nothing else.
-- A link that calls the page by its older name (`?panel=growth`) opens Sales &
-  CRM. `dashboard.js` does this now; the old script used to.
+- The old script did three things for the rest of the dashboard. All three are
+  in `dashboard.js` now:
+  - A link that calls the page by its older name (`?panel=growth`) opens Sales
+    & CRM. So does `?panel=sales`, whatever else the link carries.
+  - The quotation analytics page is titled "Quotations · Analytics".
+  - Home gets its records when the first page hands the signed-in user over.
+    On that way in the dashboard starts without a request of its own, before
+    Home's script has run, so its first load left Home out. The old script
+    loaded the dashboard a second time, and that load filled Home. Now the
+    first load waits for the page's scripts and then loads Home
+    (`renderHome`). The dashboard loads its records once, not twice.
 - `assets/js/pulse/` keeps the two helpers other pages use: `pulse-brand.js`
   (brand marks in Settings → Connections) and `quote-summary.js` (the
   quotation summary sheet), with `brand-icons/`.
@@ -153,7 +162,8 @@ hidden).
   deal per customer, the quotation's price, the month's targets, the
   same-number question, the follow-up time, keyboard access, channel pills,
   no sideways scroll on a phone; and that the page holds the CRM alone, old
-  links open it, and the dashboard names no file that is missing.
+  links open it, the dashboard names no file that is missing, and Home has
+  its records when the first page hands the user over.
 - `qa/crm-leads-marketing.test.mjs` — the Worker's duplicate contract
   ("the same mobile number never makes a second lead by accident") and the
   older end-to-end flow.

@@ -122,6 +122,12 @@ const CLOUD_KEEPER_PATHS = new Set([
    stylesheets and ten requests to the API of its own, for a page nobody
    could see. (Its photo was never fetched while hidden; it goes with it.)
 
+   Its script did three things for the rest of the dashboard, and all three
+   are in assets/js/dashboard.js now: a link with ?panel=growth opens Sales &
+   CRM, the quotation analytics page has its title, and Home gets its records
+   when the first page hands the signed-in user over (the old script loaded
+   the dashboard a second time, and that load was the one that filled Home).
+
    These fourteen files are deleted, and the list works one way only: a
    change may remove them, and verify() fails while any of them is in the
    judged tree (see retiredStillPresent). So the list can never be used to
