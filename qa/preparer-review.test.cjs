@@ -31,7 +31,7 @@ const assert=require('node:assert/strict'),path=require('node:path'),fs=require(
  const customer=await c.newPage();customer.on('pageerror',e=>errors.push(e.message));await customer.goto(base+'/share.html?p='+id);await customer.waitForFunction(()=>Render.lastState&&document.querySelector('#v_coverPrepBy')?.textContent==='Rushi Patil');assert(await customer.locator('#v_coverPrepRow').isVisible());
  await p.evaluate(()=>{prepName.value='   ';Render.renderAll();__qsSaveNow();});await customer.reload();await customer.waitForFunction(()=>Render.lastState?.prepName==='   ');assert.equal(await customer.locator('#v_coverPrepRow').isVisible(),false);assert(!(await customer.locator('#pageCover').innerText()).includes('Prepared By'));
  await p.evaluate(()=>{prepName.value='Rushi Patil';Render.renderAll();__qsSaveNow();});
- await p.selectOption('#advancedSystemSelect','dg',{force:true});assert(await p.evaluate(()=>{const a=v_coverPrepRow.getBoundingClientRect(),b=v_coverSystem.getBoundingClientRect();return a.bottom<=b.top||b.bottom<=a.top;}));
+ await p.selectOption('#advancedSystemSelect','dg',{force:true});assert(await p.evaluate(()=>{const a=v_coverPrepRow.getBoundingClientRect(),b=v_coverSystemType.getBoundingClientRect();return b.height>0&&(a.bottom<=b.top||b.bottom<=a.top);}));
  await p.setViewportSize({width:390,height:844});assert(await p.locator('#v_coverPrepRow').isVisible());assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
  const folder=path.join(__dirname,'shots','preparer-review');fs.mkdirSync(folder,{recursive:true});await p.setViewportSize({width:1440,height:1200});await p.locator('#pageCover').screenshot({path:path.join(folder,'cover.png')});
  // Capture a real cover PDF through the normal public exporter.

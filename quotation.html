@@ -22,7 +22,7 @@
 <link rel="stylesheet" href="assets/css/experience.css?v=power-scope-warranty3">
 <link rel="stylesheet" href="assets/css/control-panel.css?v=cloud-keeper1">
 <link rel="stylesheet" href="assets/css/studio-assistant.css?v=knowledge3">
-<link rel="stylesheet" href="assets/css/document-studio.css?v=document-studio10">
+<link rel="stylesheet" href="assets/css/document-studio.css?v=document-studio11">
 <link rel="stylesheet" href="assets/css/proposal-review.css?v=review-live-items1">
 <link rel="stylesheet" href="assets/css/closing.css?v=closing-pdffix1">
 <link rel="stylesheet" href="assets/css/terms.css?v=terms-corner3">
@@ -967,6 +967,12 @@ html[data-cloud-opening="1"] .preview-panel>*{
           <div class="ktm-cover__artwork">
             <img decoding="async" id="coverArtwork" src="assets/images/cover-editable-background.png" width="1588" height="2223" alt="KTM Energy Experts solar proposal cover artwork" />
             <div class="cover-meta-rules" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
+            <!-- The four fact rows are live (icon, label, colon); the plate hides the rows baked into the picture. See docs/category-covers.md. -->
+            <div id="v_coverFactsPlate" class="cover-facts-plate" aria-hidden="true"></div>
+            <div id="v_coverFactLocation" class="cover-fact cover-fact--1" aria-hidden="true"><span class="cover-fact__icon"><svg viewBox="0 0 24 24" width="21" height="21"><path fill="#ff9700" fill-rule="evenodd" d="M12 1.9c-4.1 0-7.4 3.2-7.4 7.3 0 5.3 6.3 12 7 12.7a.55.55 0 0 0 .8 0c.7-.7 7-7.4 7-12.7 0-4.1-3.3-7.3-7.4-7.3Zm0 10.4a3.1 3.1 0 1 1 0-6.2 3.1 3.1 0 0 1 0 6.2Z"/></svg></span><span class="cover-fact__label">Location</span><span class="cover-fact__colon">:</span></div>
+            <div id="v_coverFactSize" class="cover-fact cover-fact--2" aria-hidden="true"><span class="cover-fact__icon"><svg viewBox="0 0 24 24" width="21" height="21"><path fill="none" stroke="#ff9700" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M5.3 4.4h13.4l3 11.4H2.3l3-11.4Z"/><path fill="none" stroke="#ff9700" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M3.8 10.1h16.4M9.5 4.4 8.4 15.8M14.5 4.4l1.1 11.4M12 15.8v3.5M8.2 20.3h7.6"/></svg></span><span class="cover-fact__label">System Size</span><span class="cover-fact__colon">:</span></div>
+            <div id="v_coverFactRef" class="cover-fact cover-fact--3" aria-hidden="true"><span class="cover-fact__icon"><svg viewBox="0 0 24 24" width="21" height="21"><path fill="none" stroke="#ff9700" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M6.9 2.6h7l5 5v11.9a1.9 1.9 0 0 1-1.9 1.9H6.9A1.9 1.9 0 0 1 5 19.5v-15a1.9 1.9 0 0 1 1.9-1.9Z"/><path fill="none" stroke="#ff9700" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M13.7 2.9v4.9h4.9M8.7 12.7h6.6M8.7 16.5h6.6"/></svg></span><span class="cover-fact__label">Proposal No.</span><span class="cover-fact__colon">:</span></div>
+            <div id="v_coverFactDate" class="cover-fact cover-fact--4" aria-hidden="true"><span class="cover-fact__icon"><svg viewBox="0 0 24 24" width="21" height="21"><rect fill="none" stroke="#ff9700" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" x="3.4" y="4.8" width="17.2" height="16" rx="2.3"/><path fill="none" stroke="#ff9700" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M3.4 9.9h17.2M8 2.6v4M16 2.6v4"/><path fill="#ff9700" d="M6.85 13.9a1.15 1.15 0 1 0 2.3 0 1.15 1.15 0 0 0-2.3 0Zm4 0a1.15 1.15 0 1 0 2.3 0 1.15 1.15 0 0 0-2.3 0Zm4 0a1.15 1.15 0 1 0 2.3 0 1.15 1.15 0 0 0-2.3 0Zm-8 3.6a1.15 1.15 0 1 0 2.3 0 1.15 1.15 0 0 0-2.3 0Zm4 0a1.15 1.15 0 1 0 2.3 0 1.15 1.15 0 0 0-2.3 0Z"/></svg></span><span class="cover-fact__label">Date</span><span class="cover-fact__colon">:</span></div>
             <span class="ktm-cover__value ktm-cover__name" id="v_coverCustName" data-cover-font="31" aria-label="Customer name"></span>
             <span class="ktm-cover__value ktm-cover__address" id="v_coverCustAddress" data-cover-font="16" aria-label="Customer location"></span>
             <span class="ktm-cover__value ktm-cover__capacity" id="v_coverCapacity" data-cover-font="16" aria-label="System size"></span>
@@ -977,7 +983,6 @@ html[data-cloud-opening="1"] .preview-panel>*{
               <span id="v_coverPrepBy" class="ktm-cover__preparer-name"></span>
             </div>
             <div id="v_coverSystemType" class="cover-system-type" hidden><span class="cover-system-type__icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="21" height="21"><path fill="none" stroke="#ff9700" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="M2.2 11.2 12 3l9.8 8.2"/><path fill="none" stroke="#ff9700" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="M5 9.4V19.6a1.4 1.4 0 0 0 1.4 1.4h11.2a1.4 1.4 0 0 0 1.4-1.4V9.4"/><path fill="#ff9700" d="M12.9 9 8.8 14.8h3.1l-1 4.6 4.3-5.8h-3.1l.8-4.6Z"/></svg></span><span class="cover-system-type__label">System Type</span><span class="cover-system-type__colon" aria-hidden="true">:</span><span id="v_coverSystemTypeName" class="cover-system-type__value"></span></div>
-            <div id="v_coverSystem" class="cover-system-label" hidden><small>ADDITIONAL SCOPE</small><span id="v_coverSystemName"></span></div>
             <span class="ktm-cover__value ktm-cover__capacity-kpi" id="v_coverBadgeKwp" data-cover-font="49" aria-label="Project capacity"></span>
             <span class="ktm-cover__cost-icon" aria-hidden="true"></span>
             <span class="ktm-cover__cost-label">Est. Annual Savings</span>
@@ -1731,7 +1736,7 @@ fill="#fff"/><path fill="#25d366" d="m79 434 25.7-93.9a181.1 181.2 0 1170.3 68.7
 <script defer src="assets/js/assistant-actions.js?v=knowledge3"></script>
 <script defer src="assets/js/assistant-chat.js?v=knowledge3"></script>
 <script defer src="assets/js/studio-assistant.js?v=knowledge3"></script>
-  <script defer src="assets/js/document-studio.js?v=vivid-doc18"></script>
+  <script defer src="assets/js/document-studio.js?v=vivid-doc19"></script>
 <script defer src="assets/js/proposal-values.js?v=sol16"></script>
 <script defer src="assets/js/proposal-v2.js?v=pv2-10"></script>
 <script defer src="assets/js/proposal-review.js?v=review-live-items1"></script>

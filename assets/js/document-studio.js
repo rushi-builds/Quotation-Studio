@@ -268,7 +268,7 @@
    const source=sources.find(([key,value])=>!['propVersion','validityDays'].includes(key)&&(value.trim()===text||!authored&&text.includes(value.trim())));
    const numeric=/[0-9₹%]/.test(text)&&!authored;
    const graphic=!!parent.closest('svg,canvas');
-   const live=chrome||!!source||numeric||!!parent.closest('[data-head-ref],[data-foot-company],.ht-v,.kpi-v,.sp-metric>strong,.sp-row>b,.sp-price,.metric-value,.inv-total-value,.ktm-cover__preparer,.cover-system-type');
+   const live=chrome||!!source||numeric||!!parent.closest('[data-head-ref],[data-foot-company],.ht-v,.kpi-v,.sp-metric>strong,.sp-row>b,.sp-price,.metric-value,.inv-total-value,.ktm-cover__preparer,.cover-system-type,.cover-fact');
    const key=path(parent,page)+'::'+[...parent.childNodes].indexOf(node);
    texts.push({key,node,from:node.nodeValue,pv2From,label:text,locked:live||graphic,reason:graphic?'Diagram / chart output':chrome?'Live page furniture':source?'Linked quotation input':numeric?'Live / derived value':'Calculated value',source:source?.[0]});
   }
@@ -577,6 +577,233 @@
   }
   return String(sel.value||'auto');
  }
+ /* Cover fact block: the customer name and the five rows under it (rules in document-studio.css).
+    The rows are live text, so they can give way: a long name or address wraps instead of shrinking
+    to a speck, and whatever is below moves down. When the block would reach the gold strip it gives
+    way in this order: tighter row pitch, then smaller type for the texts that wrap (the values
+    before the name), then - absurd lengths only - the longest text loses a line at a time and
+    ends with an ellipsis (the full text stays in its title).
+    A value ends before the photo's edge, which qa/build-cover-facts-plate.py measures per picture.
+    Sizes are in the artwork's own pixels (794 wide), so the preview zoom plays no part.
+    A tier is [most lines, largest size, smallest size], sizes as a share of the normal size: a text
+    takes the first tier it fits, at the largest size that fits. */
+ const COVER_NAME_TIERS=[[1,1,.82],[2,.86,.6],[3,.65,.5]];
+ const COVER_TYPE_TIERS=[[1,1,.83],[2,.92,.71],[3,.75,.625]];
+ const COVER_VALUE_TIERS=[[1,1,.75],[2,.875,.67]];
+ const COVER_FACTS=[
+  ['v_coverFactLocation','v_coverCustAddress',[[1,1,.92],[2,1,.875],[3,.92,.79],[4,.79,.71],[5,.79,.71],[6,.75,.67]]],
+  ['v_coverFactSize','v_coverCapacity',COVER_VALUE_TIERS],
+  ['v_coverFactRef','v_coverRef',COVER_VALUE_TIERS],
+  ['v_coverFactDate','v_coverDate',COVER_VALUE_TIERS]
+ ];
+ // [row pitch, value type, name type] as a share of the normal ones: the pitch gives way first,
+ // then the values, and the name - the line the page is about - last and least.
+ const COVER_FACT_LEVELS=[[1,1,1],[.95,1,1],[.9,1,1],[.85,1,1],[.85,.92,1],[.85,.85,1],[.85,.85,.9],[.85,.8,.9],[.85,.8,.8],[.85,.75,.75]];
+ // Smallest type at any level, as a share of the normal size: 10.4 px for the name, 7 px for a value.
+ const COVER_NAME_FLOOR=.45,COVER_VALUE_FLOOR=.58;
+ const COVER_FACT_KEYS=['--cf-name-w','--cf-name-h',...[1,2,3,4,5].flatMap(i=>['--cf-y'+i,'--cf-h'+i,'--cf-w'+i])];
+ const coverFactsDone=new WeakMap();
+ /* How many lines each text takes at which width, read from hidden copies of the texts in two
+    passes of the layout engine, however long the texts are. A copy stands at the text's normal
+    size in a box of its own width; a text set smaller in the real box breaks like the copy in a
+    box that is wider by the same share, so one row of copies answers for every size.
+    Each text gets .factor (line height per type size) and .profile: [box width, lines] from the
+    narrowest box to the width at which the text needs no wrapping. */
+ function measureCoverTexts(artwork,texts,zoom){
+  const host=document.createElement('div');
+  host.setAttribute('aria-hidden','true');
+  host.style.cssText='position:absolute;left:0;top:0;width:100%;height:100%;visibility:hidden;pointer-events:none;contain:layout style;z-index:-1';
+  const shells=new Map([[artwork,host]]);
+  const copy=(text,width)=>{
+   const parent=text.el.parentElement;
+   if(!shells.has(parent)){
+    // The System Type value takes its typeface from its row, so its copies stand in a copy of the row.
+    const shell=parent.cloneNode(false);
+    shell.removeAttribute('id');shell.removeAttribute('hidden');
+    shell.style.cssText='position:absolute;left:0;top:0;width:100%;height:100%;font-size:'+parent.style.fontSize;
+    host.appendChild(shell);shells.set(parent,shell);
+   }
+   const probe=text.el.cloneNode(false);
+   for(const attribute of ['id','title','aria-label'])probe.removeAttribute(attribute);
+   probe.textContent=text.el.textContent;
+   probe.style.cssText='left:0;top:0;height:auto;max-height:none;font-size:'+text.base+'px;width:'+width;
+   shells.get(parent).appendChild(probe);
+   return probe;
+  };
+  artwork.appendChild(host);
+  try{
+   const unwrapped=texts.map(text=>copy(text,'max-content'));
+   texts.forEach((text,i)=>{
+    const style=getComputedStyle(unwrapped[i]),factor=parseFloat(style.lineHeight)/parseFloat(style.fontSize);
+    text.factor=Number.isFinite(factor)&&factor>0?factor:1.2;
+   });
+   const linesOf=(text,probe)=>Math.round(probe.offsetHeight/(text.factor*text.base));
+   texts.forEach((text,i)=>{
+    const natural=unwrapped[i].getBoundingClientRect().width/zoom;
+    text.profile=[[natural,linesOf(text,unwrapped[i])]];
+    text.probes=[];
+    // A text that needs no wrapping in its narrowest box needs none anywhere.
+    if(natural*1.03<=text.narrow)return;
+    const widest=Math.min(natural,text.wide/text.floor);
+    for(let width=text.narrow*.92;width<widest;width*=1.015)text.probes.push([width,copy(text,width.toFixed(2)+'px')]);
+   });
+   for(const text of texts){
+    if(!text.probes.length)continue;
+    text.profile=[...text.probes.map(([width,probe])=>[width,linesOf(text,probe)]),text.profile[0]];
+    // A wider box never needs more lines: hold the counts to that, on the careful side.
+    for(let i=text.profile.length-2;i>=0;i--)text.profile[i][1]=Math.max(text.profile[i][1],text.profile[i+1][1]);
+   }
+  }finally{host.remove();for(const text of texts)delete text.probes;}
+ }
+ // Lines a measured text takes at this type size in a box this wide.
+ function coverLinesAt(text,width,size){
+  const reach=width*text.base/size/text.slack+1e-6;
+  let lines=Infinity;
+  for(const [boxWidth,count] of text.profile){if(boxWidth>reach)break;lines=count;}
+  return lines;
+ }
+ // The fitted size and line count of a measured text in a box this wide. share: the level's type
+ // size; cap: the most lines it may take. cut: it does not fit and is to be cut after its lines.
+ function fitCoverText(text,width,share,cap){
+  const [firstMost,firstFrom]=text.tiers[0];
+  let size=text.base*firstFrom,lines=coverLinesAt(text,width,size),last=null;
+  // A text that fits its first tier at full size stays as it is: smaller type would not save a line.
+  if(lines<=firstMost)return {size,lines};
+  const sized=part=>Math.max(text.base*part*share,text.base*text.floor);
+  for(const [most,from,to] of text.tiers){
+   if(most>cap)break;
+   const fitting=text.profile.find(([,count])=>count<=most);
+   size=Math.min(sized(from),fitting?width*text.base/(fitting[0]*text.slack):0);
+   if(size>=sized(to))return {size,lines:coverLinesAt(text,width,size)};
+   last={size:sized(to),lines:most,cut:true};
+  }
+  return last;
+ }
+ function applyCoverFacts(artwork,texts,plan){
+  const set=(key,value)=>artwork.style.setProperty(key,value);
+  for(const key of COVER_FACT_KEYS)if(!(key in plan.vars))artwork.style.removeProperty(key);
+  for(const [key,value] of Object.entries(plan.vars))set(key,value);
+  texts.forEach((text,i)=>{
+   const el=text.el,spot=plan.texts[i];
+   if(text.box)text.box.style.fontSize=plan.normal+'px';
+   el.style.fontSize=spot.size+'px';
+   for(const key of ['top','height','maxHeight','display','webkitLineClamp','webkitBoxOrient'])el.style[key]='';
+   // render.js keeps the title of the values it sizes; the System Type value is not one of them.
+   if(!el.dataset.coverFont){if(spot.cut)el.title=el.textContent;else el.removeAttribute('title');}
+   if(!spot.cut)return;
+   // Last resort: show only the lines there is room for and end them with an ellipsis.
+   el.style.top=spot.top;el.style.height='auto';el.style.maxHeight=(spot.lines*text.factor*spot.size).toFixed(2)+'px';
+   el.style.display='-webkit-box';el.style.webkitBoxOrient='vertical';el.style.webkitLineClamp=String(spot.lines);
+  });
+ }
+ function coverFontsKey(){
+  let loaded=0;
+  try{document.fonts.forEach(face=>{if(face.status==='loaded')loaded++;});}catch(e){}
+  return loaded;
+ }
+ function layoutCoverFacts(){
+  const artwork=$('coverArtwork')?.parentElement,name=$('v_coverCustName');
+  const facts=COVER_FACTS.map(([box,value,tiers])=>({box:$(box),value:$(value),tiers}));
+  if(!artwork||!name||facts.some(f=>!f.box||!f.value)||typeof artwork.style?.setProperty!=='function'||typeof name.cloneNode!=='function')return;
+  const width=artwork.clientWidth,height=artwork.clientHeight;
+  if(!(width>0&&height>0))return;
+  const normal=16*width/1060;
+  const texts=[{el:name,tiers:COVER_NAME_TIERS,floor:COVER_NAME_FLOOR,base:Number(name.dataset.coverFont||31)*width/1060}];
+  for(const f of facts)texts.push({box:f.box,el:f.value,tiers:f.tiers,floor:COVER_VALUE_FLOOR,base:Number(f.value.dataset.coverFont||16)*width/1060});
+  const typeBox=$('v_coverSystemType'),typeValue=$('v_coverSystemTypeName');
+  if(typeBox&&typeValue&&!typeBox.hidden)texts.push({box:typeBox,el:typeValue,tiers:COVER_TYPE_TIERS,floor:COVER_VALUE_FLOOR,base:normal});
+  const rows=texts.slice(1);
+  // Same texts, same picture, same typefaces as last time: the answer is the same. It is only put
+  // back, because render.js resets the type sizes on every render.
+  const key=JSON.stringify([width,height,artwork.className,coverFontsKey(),texts.map(text=>text.el.textContent)]);
+  const done=coverFactsDone.get(artwork);
+  if(done&&done.key===key){
+   texts.forEach((text,i)=>{text.factor=done.factors[i];});
+   applyCoverFacts(artwork,texts,done.plan);
+   return;
+  }
+  coverFactsDone.delete(artwork);
+  const css=getComputedStyle(artwork),read=name=>parseFloat(css.getPropertyValue(name));
+  const top=read('--cf-top')/100*height,pitch=read('--cf-pitch')/100*height,floor=read('--cf-bottom')/100*height,nameY=read('--cf-name-y')/100*height;
+  const tipX=read('--cf-tip-x')/100*width,tipY=read('--cf-tip-y')/100*height,fall=read('--cf-fall'),valueX=read('--cf-value-x')/100*width;
+  // Without the measured numbers the rows keep the even pitch of the stylesheet.
+  if(![top,pitch,floor,nameY,tipX,tipY,fall,valueX].every(Number.isFinite)){for(const key of COVER_FACT_KEYS)artwork.style.removeProperty(key);return;}
+  const unit=width/794,share=(value,total)=>(value/total*100).toFixed(3)+'%';
+  const minPitch=(read('--cf-pitch-min')/100*height)||pitch*.83,nameMin=(read('--cf-name-min')/100*height)||pitch;
+  const gap=(read('--cf-gap')||1.1)/100*width,air=6*unit;
+  // The name's last line can reach the tip of the photo's edge, so the tip is its limit.
+  // Below the tip the edge moves right, so a row is limited by its own top.
+  const nameWidth=Math.max(120*unit,tipX-gap-name.offsetLeft);
+  const rowWidth=y=>Math.max(60*unit,(y>tipY?tipX+fall*(y-tipY):tipX)-gap-valueX);
+  texts[0].narrow=texts[0].wide=nameWidth;
+  rows.forEach((row,index)=>{row.narrow=rowWidth(top+index*minPitch);row.wide=rowWidth(floor-(rows.length-index)*minPitch);});
+  for(const text of texts)text.slack=1.005;
+  for(const row of rows)row.box.style.fontSize=normal+'px';
+  measureCoverTexts(artwork,texts,(artwork.getBoundingClientRect().width/width)||1);
+  // caps: the most lines the name [0] and each row's value [1...] may take.
+  const solve=([pitchShare,valueShare,nameShare],caps)=>{
+   const rowPitch=Math.max(minPitch,pitch*pitchShare);
+   const fittedName=fitCoverText(texts[0],nameWidth,nameShare,caps[0]);
+   fittedName.height=fittedName.lines*texts[0].factor*fittedName.size;
+   // A one-line name keeps its box; more lines make the box taller and push the rows down. The air
+   // around the name and around a wrapped value never shrinks, so two wrapped texts cannot touch.
+   const nameHeight=Math.max(nameMin,fittedName.height+Math.max(0,nameMin-texts[0].base*texts[0].factor));
+   let y=top+nameHeight-nameMin;
+   const placed=rows.map((row,index)=>{
+    const boxWidth=rowWidth(y),fitted=fitCoverText(row,boxWidth,valueShare,caps[index+1]);
+    fitted.height=fitted.lines*row.factor*fitted.size;
+    const spot={y,width:boxWidth,height:Math.max(rowPitch,fitted.height+2*air),fitted};
+    y+=spot.height;
+    return spot;
+   });
+   return {fittedName,nameHeight,placed,bottom:y};
+  };
+  const plan=()=>{
+   const fits=tried=>tried.bottom<=floor+.5;
+   const caps=texts.map(()=>Infinity);
+   let chosen=null;
+   for(const level of COVER_FACT_LEVELS){chosen=solve(level,caps);if(fits(chosen))break;}
+   // Still too tall: the text with the most lines gives one up (a value before the name) until it fits.
+   const tightest=COVER_FACT_LEVELS[COVER_FACT_LEVELS.length-1];
+   while(!fits(chosen)){
+    const counts=[chosen.fittedName.lines,...chosen.placed.map(spot=>spot.fitted.lines)];
+    let pick=-1;
+    for(let i=1;i<counts.length;i++)if(counts[i]>1&&(pick<0||counts[i]>counts[pick]))pick=i;
+    if(counts[0]>1&&(pick<0||counts[0]>counts[pick]))pick=0;
+    if(pick<0)break;
+    caps[pick]=counts[pick]-1;
+    chosen=solve(tightest,caps);
+   }
+   const vars={'--cf-name-w':share(nameWidth,width),'--cf-name-h':share(chosen.nameHeight,height)};
+   const spots=[{...chosen.fittedName,top:share(nameY+(chosen.nameHeight-chosen.fittedName.height)/2,height)}];
+   chosen.placed.forEach((spot,index)=>{
+    const n=index+1;
+    vars['--cf-y'+n]=share(spot.y,height);vars['--cf-h'+n]=share(spot.height,height);vars['--cf-w'+n]=share(spot.width,width);
+    // The System Type value sits inside its row, the other values on the artwork itself.
+    const inside=rows[index].el.parentElement===rows[index].box,offset=(spot.height-spot.fitted.height)/2;
+    spots.push({...spot.fitted,top:inside?share(offset,spot.height):share(spot.y+offset,height)});
+   });
+   return {vars,texts:spots,normal};
+  };
+  /* The copies are a forecast; the page is the judge. A text that takes more lines on the page
+     than planned is planned again as if it needed more room, and after three tries it is cut. */
+  let made=null;
+  for(let round=0;round<4;round++){
+   made=plan();
+   applyCoverFacts(artwork,texts,made);
+   const open=texts.map((text,i)=>made.texts[i].cut?null:text.el);
+   for(const el of open)if(el)el.style.height='auto';
+   const over=texts.filter((text,i)=>open[i]&&Math.round(open[i].offsetHeight/(text.factor*made.texts[i].size))>made.texts[i].lines);
+   for(const el of open)if(el)el.style.height='';
+   if(!over.length)break;
+   if(round<3){for(const text of over)text.slack*=1.02;continue;}
+   for(const text of over)made.texts[texts.indexOf(text)].cut=true;
+   applyCoverFacts(artwork,texts,made);
+  }
+  coverFactsDone.set(artwork,{key,plan:made,factors:texts.map(text=>text.factor)});
+ }
+ // A typeface that arrives after the last render changes how the texts break.
+ try{document.fonts?.addEventListener?.('loadingdone',()=>layoutCoverFacts());}catch(e){}
  function syncCoverSystemType(stateArg){
   const baseState=stateArg||root.Render?.lastState||root.Render?.readState?.()||{};
   const domVal=!stateArg&&baseState.coverSystemType===undefined?readCoverSystemTypeValue():undefined;
@@ -616,45 +843,13 @@
   artwork.classList.toggle('is-industrial-cover',coverSrc.includes('cover-industrial-background'));
   artwork.classList.toggle('is-rwa-cover',coverSrc.includes('cover-rwa-background'));
   artwork.classList.toggle('has-system-type',Boolean(text));
+  // The plate hides the rows baked into the five known pictures. Over any other picture it
+  // would be a patch of the wrong panel, so it is left out there.
+  const plate=$('v_coverFactsPlate');
+  if(plate)plate.hidden=!/cover-(?:editable|commercial|industrial|rwa|leakproof)-background/.test(coverSrc);
   label.textContent=text;
   box.hidden=!text;
-  const scopeBox=$('v_coverSystem');
-  const paired=Boolean(text&&scopeBox&&!scopeBox.hidden);
-  artwork.classList.toggle('has-system-pair',paired);
-  box.style.fontSize='';
-  label.style.fontSize='';
-  label.style.whiteSpace='';
-  label.style.lineHeight='';
-  if(scopeBox)scopeBox.style.fontSize='';
-  const artWidth=artwork.clientWidth,artHeight=artwork.clientHeight;
-  if(artWidth>0&&artHeight>0){
-   const baseFont=Math.max(8,16*artWidth/1060);
-   box.style.fontSize=baseFont+'px';
-   let vSize=baseFont;
-   while(vSize>7.5&&label.scrollWidth>label.clientWidth+1){
-    vSize=Math.max(7.5,vSize-0.25);
-    label.style.fontSize=vSize+'px';
-   }
-   if(label.scrollWidth>label.clientWidth+1){
-    label.style.whiteSpace='normal';
-    label.style.lineHeight='1.05';
-   }
-   if(paired&&scopeBox){
-    const artRect=artwork.getBoundingClientRect();
-    const bottomCap=artwork.classList.contains('is-commercial-cover')||artwork.classList.contains('is-rwa-cover')
-     ? 0.834
-     : (artwork.classList.contains('is-industrial-cover')?0.824:0.818);
-    const maxBottom=artRect.top+artRect.height*bottomCap;
-    const maxRight=artRect.left+artRect.width*0.435;
-    let size=8.75;
-    let rect=scopeBox.getBoundingClientRect();
-    while(size>6.5&&(rect.bottom>maxBottom||rect.right>maxRight)){
-     size=Math.max(6.5,size-0.25);
-     scopeBox.style.fontSize=size+'px';
-     rect=scopeBox.getBoundingClientRect();
-    }
-   }
-  }
+  layoutCoverFacts();
   return text;
  }
  function pageHasEdits(id){

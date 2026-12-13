@@ -75,7 +75,7 @@ const {chromium}=require('playwright');
   // Standalone-only is not permission to rewrite the ordinary solar document.
   await apply({systemInclude:false});
   assert.equal(await page.evaluate(()=>Render.lastVisible.length),15);
-  assert.equal(await page.locator('#img_solution').getAttribute('src'),'assets/images/page-solution.jpg');assert(await page.locator('#v_coverSystem').evaluate(el=>el.hidden));
+  assert.equal(await page.locator('#img_solution').getAttribute('src'),'assets/images/page-solution.jpg');assert.equal(await page.locator('#v_coverSystem').count(),0);
   await apply({systemInclude:true});
   // Actual photo upload stays higher priority than package defaults.
   await page.locator('#up_solution').setInputFiles({name:'custom.png',mimeType:'image/png',buffer:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jWZkAAAAASUVORK5CYII=','base64')});
@@ -102,7 +102,7 @@ const {chromium}=require('playwright');
    const png=await page.evaluate(async id=>{const source=document.getElementById(id),copy=source.cloneNode(true);copy.style.transform='none';const canvases=source.querySelectorAll('canvas');copy.querySelectorAll('canvas').forEach((c,i)=>c.getContext('2d').drawImage(canvases[i],0,0));const host=document.createElement('div');host.className='pdf-snapshot';host.append(copy);document.body.append(host);try{return (await html2canvas(copy,{scale:1.2,logging:false,backgroundColor:'#fff'})).toDataURL();}finally{host.remove();}},id);
    fs.writeFileSync(path.join(shots,id+'.png'),Buffer.from(png.split(',')[1],'base64'));
   }
-  await apply({systemEnabled:false});assert.equal(await page.evaluate(()=>Render.lastVisible.length),15);assert(await page.locator('#v_coverSystem').evaluate(el=>el.hidden));assert.equal(await page.locator('#img_solution').getAttribute('src'),'assets/images/page-solution.jpg');assert.deepEqual(errors,[]);
+  await apply({systemEnabled:false});assert.equal(await page.evaluate(()=>Render.lastVisible.length),15);assert.equal(await page.locator('#v_coverSystem').count(),0);assert.equal(await page.locator('#img_solution').getAttribute('src'),'assets/images/page-solution.jpg');assert.deepEqual(errors,[]);
   console.log('PASS: disabling restores a normal proposal with no stale package art or labels; no runtime errors');
  }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});
