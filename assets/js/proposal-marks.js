@@ -29,7 +29,13 @@
   siteroof:'<path d="M16 3C11.4 3 7.6 6.8 7.6 11.4c0 6.4 8.4 15.6 8.4 15.6s8.4-9.2 8.4-15.6C24.4 6.8 20.6 3 16 3Z" fill="{t}"/><rect x="11.6" y="7" width="8.8" height="8.8" rx="1.2" stroke="{a}"/><path d="M16 7v8.8M11.6 11.4h8.8" stroke="{a}"/>',
   specsheet:'<path d="M8 5h16a2 2 0 0 1 2 2v20a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Z" fill="{t}"/><path d="M12 3h8v4h-8z" fill="{a}" stroke="{a}"/><path d="M10 13h12v9H10Z" stroke="{a}"/><path d="M14 13v9M18 13v9M10 17.5h12" stroke="{a}"/>',
   helmet:'<path d="M6 23v-1a10 10 0 0 1 20 0v1Z" fill="{t}"/><path d="M3 23h26v2a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" fill="{t}"/><path d="M16 12.5v10M10.5 14 9.5 23M21.5 14l1 9" stroke="{a}"/>',
-  handover:'<circle cx="9.6" cy="9.6" r="7" fill="{t}" stroke="{a}"/><circle cx="9.6" cy="9.6" r="2.6" stroke="{a}" stroke-width="2"/><path d="m14.8 14.8 13.4 13.4" stroke="{a}" stroke-width="2.4"/><path d="m24.2 24.2 3.8-3.8M27.4 27.4l3.4-3.4" stroke="{a}" stroke-width="2.4"/>'
+  handover:'<circle cx="9.6" cy="9.6" r="7" fill="{t}" stroke="{a}"/><circle cx="9.6" cy="9.6" r="2.6" stroke="{a}" stroke-width="2"/><path d="m14.8 14.8 13.4 13.4" stroke="{a}" stroke-width="2.4"/><path d="m24.2 24.2 3.8-3.8M27.4 27.4l3.4-3.4" stroke="{a}" stroke-width="2.4"/>',
+  /* The leak-proof roof page owns these four: a dry room under a roof in the rain, a sealed drop,
+     a gutter with its downpipe, and a signed-off test sheet. */
+  dryspace:'<path d="M7 14h18v13H7Z" fill="{t}" stroke="none"/><path d="M3 13.5 16 6l13 7.5M7 14v13M25 14v13M4 27h24"/><path d="M9.5 2.5v2.5M16 1v2.5M22.5 2.5v2.5M11.5 21h9M13.5 21v6M18.5 21v6" stroke="{a}"/>',
+  sealjoint:'<path d="M16 4c4.6 5.8 8 9.8 8 14a8 8 0 0 1-16 0c0-4.2 3.4-8.2 8-14Z" fill="{t}"/><path d="m12.4 18.4 2.6 2.6 4.8-5.4" stroke="{a}" stroke-width="2"/>',
+  drainpipe:'<path d="M3 11 15 5l14 7"/><path d="M6 15h20v2.5a2.5 2.5 0 0 1-2.5 2.5h-15A2.5 2.5 0 0 1 6 17.5Z" fill="{t}"/><path d="M21 20v5a3 3 0 0 0 3 3h4" stroke="{a}" stroke-width="2"/>',
+  watertest:'<rect x="7" y="6" width="18" height="22" rx="3" fill="{t}"/><path d="M12 4h8v4h-8Z" fill="#fff"/><path d="m11.5 18 3.2 3.2 6-6.6" stroke="{a}" stroke-width="2.1"/>'
  };
  function get(name,size=28,palette='warm'){
   const p=Object.hasOwn(palettes,palette)?palettes[palette]:palettes.warm;

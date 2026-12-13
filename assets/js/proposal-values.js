@@ -16,6 +16,8 @@
   pageQuality:{items:[['shield','Safe practices'],['wrench','Neat workmanship'],['check','Careful checks'],['doc','Documented checks']]},
   pageWhyKtm:{items:[['users','Personal attention'],['target','Practical expertise'],['leaf','Long-term thinking'],['check','Clear guidance']]},
   pageWarranty:{items:[['shield','OEM warranties'],['wrench','Workmanship terms'],['doc','Clear support scope'],['check','Handover guidance']]},
+  /* The leak-proof roof page (drawn by document-studio.js). Its lower half leaves room for this row. */
+  pageSystemLeakproof:{items:[['dryspace','Dry space below'],['sealjoint','Sealed joints'],['drainpipe','Guided drainage'],['watertest','Water-tested handover']]},
   pageTerms:{items:[['leaf','Reliable\nSolutions'],['users','Experienced\nTeam'],['shield','Quality\nExecution'],['chart','Long-Term\nValue']]}
  };
  for(const def of Object.values(definitions))def.items=def.items.map(([icon,label])=>[icon,label.includes('\n')?label:label.replace(/ (\S+)$/,'\n$1')]);

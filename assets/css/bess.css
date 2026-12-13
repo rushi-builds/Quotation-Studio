@@ -307,47 +307,84 @@ body:has([data-section="systemEnabled"][open] #systemReview[open]:not([hidden]))
 .leakproof-showcase-page .sp-eyebrow{margin-bottom:5px;}
 .leakproof-showcase-page .sp-title{font-size:25px;line-height:1.18;}
 .leakproof-showcase-page .sp-sub{font-size:9.3px;line-height:1.5;margin:5px 0 11px;color:#667883;}
-.lp-showcase-hero{display:grid;grid-template-columns:minmax(0,40fr) minmax(0,60fr);gap:14px;align-items:center;height:234px;background:#11273b;border-radius:11px;padding:11px 11px 11px 21px;margin-bottom:11px;overflow:hidden;}
+.lp-showcase-hero{display:grid;grid-template-columns:minmax(0,40fr) minmax(0,60fr);gap:14px;align-items:center;height:198px;background:#11273b;border-radius:11px;padding:11px 11px 11px 21px;margin-bottom:11px;overflow:hidden;}
 .lp-showcase-copy{color:#fff;min-width:0;}
 .lp-showcase-copy>small{display:inline-block;font-size:7.3px;letter-spacing:.13em;text-transform:uppercase;font-weight:700;color:#f3c382;border-bottom:1px solid rgba(243,195,130,.55);padding-bottom:4px;margin-bottom:8px;}
 .lp-showcase-copy h3{font:600 20px/1.22 'Poppins',sans-serif;letter-spacing:-.4px;color:#fff;margin:0 0 7px;}
 .lp-showcase-copy p{font-size:8.6px;line-height:1.56;color:#dce6ef;margin:0 0 10px;}
-.lp-hero-pills{display:flex;flex-wrap:wrap;gap:5px;}
-.lp-hero-pills span{font-size:7.1px;font-weight:600;letter-spacing:.02em;color:#ffedd2;background:rgba(255,255,255,.1);border:1px solid rgba(243,195,130,.32);border-radius:999px;padding:3px 8px;white-space:nowrap;}
-.lp-showcase-media{height:212px;border-radius:8px;overflow:hidden;background:#091929;}
+.lp-showcase-media{height:176px;border-radius:8px;overflow:hidden;background:#091929;}
 .lp-showcase-media img{display:block;width:100%;height:100%;object-fit:cover;object-position:center;}
 .leakproof-showcase-page .sp-section-label{margin:10px 0 7px;}
 .lp-card-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:11px;}
 .lp-card{border:1px solid #dbe4e8;border-radius:9px;overflow:hidden;background:#fff;display:flex;flex-direction:column;min-width:0;}
-.lp-card-media{height:150px;background:#0e2235;overflow:hidden;}
+.lp-card-media{height:146px;background:#0e2235;overflow:hidden;}
 .lp-card-media img{display:block;width:100%;height:100%;object-fit:cover;object-position:center;}
 .lp-card-body{padding:9px 11px 10px;flex:1;}
 .lp-card-body small{display:block;font-size:6.9px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:#b57f37;margin-bottom:2.5px;}
 .lp-card-body b{display:block;font:600 10.4px/1.28 'Poppins',sans-serif;color:#1b3548;margin-bottom:3.5px;}
 .lp-card-body p{font-size:8px;line-height:1.5;color:#647782;margin:0;}
-.lp-specs-grid{margin-top:11px;gap:11px;}
-.leakproof-showcase-page .lp-specs-grid .sp-panel{padding:10px 13px;}
-.leakproof-showcase-page .lp-specs-grid .sp-section-label{margin:0 0 6px;}
-.leakproof-showcase-page .lp-specs-grid .sp-row{padding:4.3px 0;font-size:8px;line-height:1.48;}
-.lp-compare-panel{background:#faf8f3;border-color:#e6decb;}
 .lp-compare-band{margin-top:9px;border:1px solid #d9e3e8;border-radius:10px;overflow:hidden;background:#fff;}
 .lp-compare-head{display:grid;grid-template-columns:minmax(0,26fr) minmax(0,35fr) minmax(0,39fr);gap:10px;padding:7.5px 13px;background:#132a3e;color:#f3c382;font-size:7.2px;font-weight:700;letter-spacing:.09em;text-transform:uppercase;align-items:center;}
 .lp-compare-head span:nth-child(2){color:#b9cad6;}
-.lp-compare-row{display:grid;grid-template-columns:minmax(0,26fr) minmax(0,35fr) minmax(0,39fr);gap:10px;padding:6.5px 13px;border-top:1px solid #e8eef1;font-size:8px;line-height:1.45;align-items:center;}
+.lp-compare-row{display:grid;grid-template-columns:minmax(0,26fr) minmax(0,35fr) minmax(0,39fr);gap:10px;padding:5.6px 13px;border-top:1px solid #e8eef1;font-size:8px;line-height:1.45;align-items:center;}
 .lp-compare-row:nth-child(odd){background:#fbfcfd;}
 .lp-compare-row>strong{color:#1d3649;font-weight:600;}
 .lp-compare-row>span{color:#73838e;}
 .lp-compare-row>b{color:#1b5c4a;font-weight:600;background:#eef7f3;border:1px solid #cde5db;border-radius:5px;padding:2.5px 7px;}
-.lp-custom-add{margin-top:7px;padding:6px 10px;border-left:3px solid #d39b52;background:#faf7f0;border-radius:0 6px 6px 0;font-size:7.6px;line-height:1.42;color:#5c4d35;}
-.lp-custom-add b{font-weight:700;text-transform:uppercase;letter-spacing:.06em;font-size:6.9px;color:#9b6f2b;margin-right:6px;}
-.leakproof-showcase-page .sp-note{margin-top:8px;padding-top:6px;font-size:7.5px;line-height:1.48;}
-.leakproof-showcase-page.sp-density-1 .lp-showcase-hero{height:184px;margin-bottom:8px;}
-.leakproof-showcase-page.sp-density-1 .lp-showcase-media{height:162px;}
-.leakproof-showcase-page.sp-density-1 .lp-card-media{height:112px;}
-.leakproof-showcase-page.sp-density-1 .lp-compare-row{padding:4px 11px;font-size:7.6px;}
-.leakproof-showcase-page.sp-density-2 .lp-showcase-hero{height:164px;margin-bottom:6px;}
-.leakproof-showcase-page.sp-density-2 .lp-showcase-media{height:144px;}
-.leakproof-showcase-page.sp-density-2 .lp-card-media{height:96px;}
-.leakproof-showcase-page.sp-density-2 .lp-specs-grid .sp-row{padding:2.8px 0;font-size:7.5px;}
-.leakproof-showcase-page.sp-density-2 .lp-compare-row{padding:3.2px 10px;font-size:7.4px;}
+/* Lower half of the leak-proof page (2026-12-13): three facts, the comparison, one scope block.
+   It replaced two specification boxes that repeated the rest of the proposal (docs/leakproof-page.md).
+   The small marks are centred with flex, not grid: Document Studio offers every child of a grid
+   as a block the preparer can remove, and a 10 px tick is not one. */
+.lp-facts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));margin-top:11px;padding:9.5px 3px;background:#11273b;border-radius:10px;}
+.lp-fact{display:flex;align-items:flex-start;gap:9px;padding:0 12px;min-width:0;}
+.lp-fact+.lp-fact{border-left:1px solid rgba(255,255,255,.14);}
+.lp-fact-mark{flex:none;width:25px;height:25px;border-radius:7px;background:rgba(243,195,130,.13);display:flex;align-items:center;justify-content:center;margin-top:1px;}
+.lp-fact-mark svg{display:block;}
+.lp-fact-copy{flex:1;min-width:0;}
+.lp-fact-copy>b{display:block;font:600 15px/1.18 'Poppins',sans-serif;letter-spacing:-.2px;color:#f3c382;white-space:nowrap;}
+.lp-fact-copy>p{font-size:7.8px;line-height:1.5;color:#dce6ef;margin:3px 0 0;}
+.lp-fact-copy>p em{font-style:normal;font-weight:600;color:#fff;}
+.lp-fact-copy>small{display:block;font-size:6.6px;line-height:1.4;color:#9fb3c4;margin-top:3px;}
+.lp-scope{margin-top:9px;padding:8px 13px;border:1px solid #dde5e8;border-radius:10px;background:#fff;}
+.lp-scope-head{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:16px;margin-bottom:6px;}
+.lp-scope-head>strong{font-size:7.2px;font-weight:700;letter-spacing:.09em;text-transform:uppercase;color:#5d7282;}
+.lp-price{display:inline-flex;align-items:center;gap:5px;font-size:7.6px;line-height:1.3;font-weight:600;border-radius:999px;padding:2.5px 9px 2.5px 6px;white-space:nowrap;}
+.lp-price-in{color:#1b5c4a;background:#eef7f3;border:1px solid #cde5db;}
+.lp-price-sep{color:#6a5326;background:#faf5ea;border:1px solid #ecdcb8;padding-left:9px;font-weight:500;}
+.lp-price-sep b{font-weight:700;color:#4a3a18;}
+.lp-price>i,.lp-scope li>i{flex:none;width:10px;height:10px;border-radius:50%;display:flex;align-items:center;justify-content:center;}
+.lp-price>i{background:#d3ecdf;}
+.lp-scope-cols{display:grid;grid-template-columns:minmax(0,54fr) minmax(0,46fr);gap:16px;}
+.lp-scope-cols small{display:block;font-size:6.6px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;margin-bottom:4px;}
+.lp-scope-in small{color:#1b7a5c;}
+.lp-scope-out small{color:#b0603a;}
+.lp-scope ul{list-style:none;margin:0;padding:0;}
+.lp-scope li{display:flex;gap:6px;align-items:flex-start;font-size:8px;line-height:1.42;font-weight:500;color:#31485a;overflow-wrap:anywhere;}
+.lp-scope li+li{margin-top:3.5px;}
+.lp-scope li>i{margin-top:.7px;}
+.lp-scope-in li>i{background:#e6f3ee;}
+.lp-scope-out li>i{background:#f8ebe6;}
+.lp-scope-out li{color:#5b6670;}
+.lp-scope-site{display:flex;flex-wrap:wrap;align-items:baseline;gap:3px 13px;margin-top:6px;padding:4.5px 9px;border-radius:6px;background:#f6f8f9;font-size:7.8px;line-height:1.45;color:#22394b;font-weight:600;overflow-wrap:anywhere;}
+.lp-scope-site small{font-size:6.6px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:#5d7282;margin-right:2px;}
+.lp-scope-site i{font-style:normal;font-weight:400;color:#71818b;}
+.lp-scope-basis{margin:6px 0 0;padding-top:5px;border-top:1px solid #e7ecee;font-size:7.2px;line-height:1.45;color:#71818b;}
+.lp-custom-add{margin-top:6px;padding:4.5px 9px 4.5px 8px;border-left:2px solid #d39b52;background:#faf7f0;border-radius:0 6px 6px 0;font-size:7.8px;line-height:1.45;color:#5c4d35;overflow-wrap:anywhere;}
+.lp-custom-add b{font-weight:700;text-transform:uppercase;letter-spacing:.1em;font-size:6.6px;color:#9b6f2b;margin-right:9px;}
+/* The page's own fitting steps (fitLeakproofPage in document-studio.js). Not sp-density-1/2: the PDF
+   export strips those from every copied supplement page, and the copy then no longer matched the screen. */
+.leakproof-showcase-page.lp-fit-1 .lp-showcase-hero{height:184px;margin-bottom:9px;}
+.leakproof-showcase-page.lp-fit-1 .lp-showcase-media{height:162px;}
+.leakproof-showcase-page.lp-fit-1 .lp-card-media{height:126px;}
+.leakproof-showcase-page.lp-fit-1 .lp-compare-row{padding:4.6px 13px;}
+.leakproof-showcase-page.lp-fit-1 .lp-facts{margin-top:8px;padding:8px 3px;}
+.leakproof-showcase-page.lp-fit-1 .lp-scope{margin-top:7px;padding:7px 12px;}
+.leakproof-showcase-page.lp-fit-2 .lp-showcase-hero{height:164px;margin-bottom:6px;}
+.leakproof-showcase-page.lp-fit-2 .lp-showcase-media{height:144px;}
+.leakproof-showcase-page.lp-fit-2 .lp-card-media{height:96px;}
+.leakproof-showcase-page.lp-fit-2 .lp-compare-row{padding:3.2px 10px;font-size:7.4px;}
+.leakproof-showcase-page.lp-fit-2 .lp-facts{margin-top:6px;padding:6px 3px;}
+.leakproof-showcase-page.lp-fit-2 .lp-fact-copy>b{font-size:13.5px;}
+.leakproof-showcase-page.lp-fit-2 .lp-scope{margin-top:6px;padding:6px 11px;}
+.leakproof-showcase-page.lp-fit-2 .lp-scope li{font-size:7.6px;}
 
