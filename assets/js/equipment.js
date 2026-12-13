@@ -232,13 +232,27 @@
   function parseRatingInput(kind, text) {
     const t = String(text == null ? '' : text).trim();
     if (!t) return null;
-    const re = kind === 'modules'
-      ? /^(\d+(?:\.\d+)?)\s*(?:w\s*p?)?$/i
-      : /^(\d+(?:\.\d+)?)\s*(?:k\s*w)?$/i;
-    const m = re.exec(t);
-    if (!m) return null;
-    const n = parseFloat(m[1]);
-    return Number.isFinite(n) && n > 0 ? n : null;
+    if (kind === 'modules') {
+      const m = /^(\d+(?:\.\d+)?)\s*(?:w\s*p?)?$/i.exec(t);
+      if (!m) return null;
+      const n = parseFloat(m[1]);
+      return Number.isFinite(n) && n > 0 ? n : null;
+    }
+    /* Plain "<number> kW" (or a bare number, read as kW). */
+    const direct = /^(\d+(?:\.\d+)?)\s*(?:k\s*w)?$/i.exec(t);
+    if (direct) { const n = parseFloat(direct[1]); return Number.isFinite(n) && n > 0 ? n : null; }
+    /* Inverter model codes that carry the rating: SUN-5K, 10KTL, 5000W,
+       SG5.0RS, Waaree 5kW, Sungrow SG10RT, SUN-5K-SG04LP3 … */
+    const pick = (src, scale) => {
+      const mm = /(\d+(?:\.\d+)?)/.exec(src);
+      const v = mm ? parseFloat(mm[1]) : NaN;
+      return Number.isFinite(v) && v > 0 ? v * scale : null;
+    };
+    let m = /(\d+(?:\.\d+)?)\s*k\s*w/i.exec(t); if (m) return pick(m[1], 1);
+    m = /(\d+(?:\.\d+)?)\s*k/i.exec(t); if (m) return pick(m[1], 1);
+    m = /(\d+(?:\.\d+)?)\s*w/i.exec(t); if (m) return pick(m[1], 0.001); // watts -> kW
+    m = /(\d+(?:\.\d+)?)(?=[a-z]{2,})/i.exec(t); if (m) { const v = pick(m[1], 1); if (v > 0 && v <= 1000) return v; }
+    return null;
   }
 
   function makeLabels(kind) {
@@ -933,17 +947,25 @@
 
     const allowCustom = !!r.custom || !!r.customMake || (explicitKw !== null && explicitKw > 0) ||
       (!makeRaw || /^(custom|other)$/i.test(makeRaw));
-    if (!allowCustom || !(typedKw > 0)) {
+    /* A custom unit with no typed rating yet still earns a sensible default from
+       the bank target so the row never silently fails the bank plan. */
+    let effectiveKw = typedKw;
+    if (!(effectiveKw > 0) && allowCustom) {
+      const inf = (o && numOf(o.inferUnitKw) > 0) ? numOf(o.inferUnitKw)
+        : (targetBankKw() / Math.max(1, (o && Number.isInteger(o.bankSize) ? o.bankSize : 1)));
+      if (inf > 0) effectiveKw = cleanKw(inf);
+    }
+    if (!allowCustom || !(effectiveKw > 0)) {
       return { ok: false, reason: 'unknown-unit', row: null };
     }
-    const phase = effectivePhase > 0 ? effectivePhase : (typedKw >= 6 ? 3 : 1);
-    const mppt = numOf(r.mppt) > 0 ? Math.round(numOf(r.mppt)) : (typedKw >= 30 ? 4 : typedKw >= 5 ? 2 : 1);
+    const phase = effectivePhase > 0 ? effectivePhase : (targetBankKw() >= 6 ? 3 : 1);
+    const mppt = numOf(r.mppt) > 0 ? Math.round(numOf(r.mppt)) : (effectiveKw >= 50 ? 6 : effectiveKw >= 30 ? 4 : effectiveKw >= 20 ? 3 : effectiveKw >= 5 ? 2 : 1);
     const customRow = {
       make: makeRaw || 'Custom',
-      model: modelRaw || (cleanKw(typedKw) + ' kW'),
+      model: modelRaw || (cleanKw(effectiveKw) + ' kW'),
       invType: 'String',
       hybrid: 'No',
-      kw: cleanKw(typedKw),
+      kw: cleanKw(effectiveKw),
       phase,
       mppt,
       maxDcKw: numOf(r.maxDcKw) > 0 ? cleanKw(numOf(r.maxDcKw)) : null,
@@ -1141,21 +1163,20 @@
     if (resetPins) {
       list.forEach((r) => {
         delete r.pinned;
-        if (r.custom || r.customMake || !makes.includes(r.make)) {
-          r.make = makes.includes(r.make) ? r.make : baseMake;
-          r.model = '';
-          delete r.custom;
-          delete r.customMake;
-          delete r.kw;
-          delete r.phase;
-          delete r.mppt;
-          delete r.maxDcKw;
-          delete r.vmaxDc;
-          delete r.mpptMin;
-          delete r.mpptMax;
-          delete r.maxIscA;
-          delete r.efficiency;
-        }
+        /* Custom units keep their identity - Auto mode respects them instead of
+           swapping in a catalogue model that may not match the spec. */
+        if (r.custom || r.customMake) return;
+        if (!makes.includes(r.make)) r.make = baseMake;
+        r.model = '';
+        delete r.kw;
+        delete r.phase;
+        delete r.mppt;
+        delete r.maxDcKw;
+        delete r.vmaxDc;
+        delete r.mpptMin;
+        delete r.mpptMax;
+        delete r.maxIscA;
+        delete r.efficiency;
       });
     } else if (editIdx >= 0 && list[editIdx]) {
       if (opts.pinEdit) list[editIdx].pinned = true;
@@ -1163,11 +1184,14 @@
     }
 
     const target = targetKw > 0 ? targetKw : targetBankKw();
+    const inferKw = Math.max(1, Math.round(target / Math.max(1, list.length)));
     const pinnedIdxs = [];
     const adj = [];
     list.forEach((r, idx) => {
-      if (preservePinned && r.pinned) {
-        const res = resolveBankUnit(r);
+      /* Custom units are always preserved, in both Auto and reset modes, so a
+         hand-picked bank is never silently rewritten by the solver. */
+      if (r.custom || r.customMake || (preservePinned && r.pinned)) {
+        const res = resolveBankUnit(r, { inferUnitKw: inferKw, bankSize: list.length });
         if (res.ok && res.row && numOf(res.row.kw) > 0) {
           pinnedIdxs.push(idx);
           return;
@@ -1184,7 +1208,7 @@
       }
       if (releaseIdx < 0) {
         for (let k = list.length - 1; k >= 0; k -= 1) {
-          if (k !== editIdx) { releaseIdx = k; break; }
+          if (k !== editIdx && !list[k].custom && !list[k].customMake) { releaseIdx = k; break; }
         }
       }
       if (releaseIdx >= 0) {
@@ -1201,7 +1225,7 @@
     let fixedSum = 0;
     const fixedModels = [];
     pinnedIdxs.forEach((idx) => {
-      const res = resolveBankUnit(list[idx], { phase });
+      const res = resolveBankUnit(list[idx], { phase, inferUnitKw: inferKw, bankSize: list.length });
       if (res.ok && res.row) {
         fixedSum += (numOf(res.row.kw) || 0) * list[idx].qty;
         fixedModels.push(String(res.row.model || list[idx].model));
@@ -2733,5 +2757,5 @@
     return { count: ['modules','inverters','structures','cables'].reduce((n, kind) => n + u[kind].length, 0) };
   }
 
-  root.EquipmentStore = { cat, datasheetRow, resolveBankUnit, parseRatingInput, strictMinNum, save, refreshSelects, setValue, syncModels, wire, renderManager, legacyInfo, importCloud, cloudInfo, optimizerRows, refreshOptimizerSelect, syncOptimizerUI, syncBankUI, syncBankModeUI, bankRender, bankSmartFix, KEY, CLOUD_KEY };
+  root.EquipmentStore = { cat, datasheetRow, resolveBankUnit, parseRatingInput, strictMinNum, save, refreshSelects, setValue, syncModels, wire, renderManager, legacyInfo, importCloud, cloudInfo, optimizerRows, refreshOptimizerSelect, syncOptimizerUI, syncBankUI, syncBankModeUI, bankRender, bankSmartFix, applyBankSmartFix, KEY, CLOUD_KEY };
 })(typeof self !== 'undefined' ? self : this);

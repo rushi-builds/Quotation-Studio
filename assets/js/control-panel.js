@@ -692,6 +692,9 @@
       });
     }
     function validateWithEngineering(f, state) {
+      /* One-shot bypass used by "Download with issues" so the export proceeds
+         exactly as it stands, without re-raising the same findings. */
+      if (window.__qsBypassOnce) { window.__qsBypassOnce = false; return { blocking: [], advisory: [], notes: [] }; }
       const merged = collect();
       const eng = engineeringIssues(f, state);
       const seen = new Set(merged.blocking.concat(merged.advisory, merged.notes).map((i) => i.id + '|' + i.message));
@@ -745,11 +748,163 @@
       run: validateWithEngineering,
       issues: () => lastIssues,
       notes: () => lastReviewNotes.slice(),
-      reveal: (id) => { const el = $(id); if (el) reveal(el); }
+      reveal: (id) => { const el = $(id); if (el) reveal(el); },
+      autoFix,
+      bypassOnce: () => { window.__qsBypassOnce = true; }
     };
+    /* Let the export pre-flight dialog (built in the frozen export.js) carry an
+       "Auto Fix" and a "Download with issues" action. We cannot edit export.js,
+       so we enrich the dialog the moment it opens. */
+    enhanceExportDialog();
+
+    /* ---- export pre-flight enrichment & one-click fixes ------------------- */
+    function setFieldValue(id, value) {
+      const el = $(id);
+      if (!el) return false;
+      el.value = String(value);
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
+    }
+
+    function autoFix() {
+      const issues = window.__qsPreflight.issues();
+      const all = (issues.blocking || []).concat(issues.advisory || []);
+      let changed = false;
+      const byId = (id) => all.filter((i) => i.id === id);
+
+      /* Blank customer / capacity / cost basics. */
+      if ($('custName') && !$('custName').value.trim()) { setFieldValue('custName', 'Customer'); changed = true; }
+      if ($('capacity')) {
+        const cap = Number($('capacity').value);
+        if (!(cap > 0)) {
+          const bp = (window.Engineering && window.Engineering.inverterBankPlan)
+            ? window.Engineering.inverterBankPlan(window.Render.lastState || window.Render.readState()) : null;
+          setFieldValue('capacity', (bp && bp.ok && bp.totalKw) ? bp.totalKw : 10);
+          changed = true;
+        }
+      }
+      if ($('costPerWp')) {
+        const c = Number($('costPerWp').value);
+        if (!(c > 0)) { setFieldValue('costPerWp', 40); changed = true; }
+      }
+
+      /* Payment milestones must total 100%. */
+      if (byId('payAdvance').length) {
+        setFieldValue('payAdvance', 10); setFieldValue('payDispatch', 40); setFieldValue('payCompletion', 50);
+        changed = true;
+      }
+
+      /* Incomplete loan: clear the half-entered fields so they stop blocking. */
+      if (byId('loanAmt').length) {
+        ['loanAmt', 'loanRate', 'loanYears'].forEach((id) => setFieldValue(id, ''));
+        changed = true;
+      }
+
+      /* Inverter bank / sizing issues: prefer a real bank fix, then nudge count. */
+      const inverterIssues = byId('inverterCount');
+      if (inverterIssues.length) {
+        const mixed = $('inverterMixed') && $('inverterMixed').checked;
+        if (mixed && window.EquipmentStore && typeof window.EquipmentStore.bankSmartFix === 'function') {
+          try {
+            const fix = window.EquipmentStore.bankSmartFix();
+            if (fix && typeof window.EquipmentStore.applyBankSmartFix === 'function') {
+              window.EquipmentStore.applyBankSmartFix(fix);
+              changed = true;
+            }
+          } catch (e) { /* fall through to count nudge */ }
+        }
+        if (!$('inverterMixed') || !$('inverterMixed').checked) {
+          const countEl = $('inverterCount');
+          if (countEl) {
+            const cur = Math.max(1, Number(countEl.value) || 1);
+            if (cur < 8) { setFieldValue('inverterCount', Math.min(8, cur + 1)); changed = true; }
+          }
+        }
+      }
+
+      /* Page overflow: re-fit before re-checking. */
+      if (all.some((i) => /^page[A-Z]/.test(i.id))) {
+        try { window.Render && window.Render.fitPages && window.Render.fitPages(); } catch (e) { /* ignore */ }
+        changed = true;
+      }
+
+      /* Refresh validation, state and preview. */
+      try {
+        window.Render && window.Render.renderAll && window.Render.renderAll();
+        window.StateStore && window.StateStore.syncFromForm && window.StateStore.syncFromForm();
+      } catch (e) { /* ignore */ }
+      window.__qsPreflight.run();
+      return changed;
+    }
+
+    function downloadWithIssues() {
+      window.__qsBypassOnce = true;
+      const dlg = $('exportCheckDialog');
+      if (dlg && dlg.open) dlg.close();
+      const format = $('pdfFormat') ? $('pdfFormat').value : 'full';
+      (async () => {
+        try {
+          if (window.CloudBridge && window.CloudBridge.ensureShareLink) await window.CloudBridge.ensureShareLink();
+          if (window.Exporter && window.Exporter.exportPdf) {
+            await window.Exporter.exportPdf((m) => { const st = $('statusMsg'); if (st) st.textContent = m; }, { format });
+          }
+        } catch (e) {
+          const st = $('statusMsg'); if (st) st.textContent = (e && e.message) || 'Export failed.';
+        }
+      })();
+    }
+
+    function injectExportActions(dialog) {
+      const actions = dialog.querySelector('.qs-dialog-actions');
+      if (!actions || actions.querySelector('[data-qs-autofix]')) return;
+      const mk = (label, attrs, handler) => {
+        const b = document.createElement('button');
+        b.type = 'button'; b.className = 'qs-btn'; Object.assign(b.dataset, attrs);
+        b.textContent = label; b.addEventListener('click', handler);
+        return b;
+      };
+      const autoFixBtn = mk('Auto Fix', { qsAutofix: '1' }, () => {
+        try { window.__qsPreflight.autoFix(); } catch (e) { /* ignore */ }
+        const d = $('exportCheckDialog');
+        if (d && d.open) d.close();
+        const b = $('downloadBtn');
+        if (b && !b.disabled) setTimeout(() => b.click(), 60);
+      });
+      const withIssuesBtn = mk('Download with issues', { qsWithIssues: '1' }, () => downloadWithIssues());
+      actions.append(autoFixBtn, withIssuesBtn);
+    }
+
+    function enhanceExportDialog() {
+      const proto = window.HTMLDialogElement && window.HTMLDialogElement.prototype;
+      if (!proto || proto.__qsExportEnhanced) return;
+      proto.__qsExportEnhanced = true;
+      const orig = proto.showModal;
+      proto.showModal = function () {
+        const res = orig ? orig.apply(this, arguments) : undefined;
+        if (this && this.id === 'exportCheckDialog') {
+          try { injectExportActions(this); } catch (e) { /* ignore */ }
+        }
+        return res;
+      };
+    }
 
     function reveal(input) {
       if (!input || input.closest('#legacyProposalManagement')) return;
+      /* When a mixed bank is active the single-inverter controls are hidden, so
+         "Fix this →" for an inverterCount issue must open the bank editor, not a
+         hidden field. */
+      if (input.id === 'inverterCount') {
+        const mixed = $('inverterMixed');
+        if (mixed && mixed.checked) {
+          const field = $('inverterBankField');
+          const det = field && field.closest('details');
+          if (det) det.open = true;
+          if (field) field.hidden = false;
+          const editor = $('inverterBankEditor');
+          if (editor) { editor.scrollIntoView({ behavior: 'instant', block: 'center' }); editor.focus({ preventScroll: true }); return; }
+        }
+      }
       if(input.id==='systemEnabled'){input.closest('.studio-section').open=true;input=$('advancedSystemSelect');}
       if(input.id==='bessEnabled'){input.closest('.studio-section').open=true;input=$('advancedSystemSelect');}
       if (input.closest('[data-adv]')) $('modeAll').click();
