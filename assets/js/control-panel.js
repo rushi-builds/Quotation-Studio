@@ -257,11 +257,26 @@
         picker.addEventListener('input',event=>event.stopPropagation());
         picker.addEventListener('change',()=>{
           const chosen=picker.value;if(chosen==='combined')return;
-          const old={system:$('systemEnabled').checked,battery:$('bessEnabled').checked};
+          const old={system:$('systemEnabled').checked,battery:$('bessEnabled').checked,template:$('systemTemplate').value};
           $('systemEnabled').checked=!['none','bess'].includes(chosen);$('bessEnabled').checked=chosen==='bess';
+          /* A leak-proof roof is quoted inside the solar price (owner, 2026-12-13), so a newly chosen
+             one starts on "Already included in solar rate / BOM" (further down) and the proposal does
+             not print "Price to be confirmed". For this roof, "included, not yet confirmed" is
+             therefore the untouched state. Put the basis back before the template changes, or
+             additional-systems.js takes it for the preparer's own edit and asks "Change system
+             template?" although nothing was typed. If the change is refused, the basis returns. */
+          const untouchedBasis=$('systemEnabled').checked&&old.template==='weatherproof'&&chosen!=='weatherproof'&&$('systemPriceMode').value==='included'&&!$('systemBaseReviewed').checked;
+          if(untouchedBasis)$('systemPriceMode').value='separate';
           if($('systemEnabled').checked){$('systemTemplate').value=chosen;$('systemTemplate').dispatchEvent(new Event('change',{bubbles:true}));if($('systemTemplate').value!==chosen){$('systemEnabled').checked=old.system;$('bessEnabled').checked=old.battery;}}
           else if(chosen==='bess'&&!$('bessModel').value&&!['bessMake','bessCapacity','bessPower'].some(id=>$(id).value.trim())){
             $('bessModel').value='pylon-us5000';$('bessModel').dispatchEvent(new Event('change',{bubbles:true}));
+          }
+          if(untouchedBasis&&$('systemTemplate').value==='weatherproof')$('systemPriceMode').value='included';
+          /* Only at the moment the roof is chosen: one that was already the chosen system, a typed
+             separate price, and saved proposals are left as they are. The change event runs the same
+             checks as picking the option by hand. */
+          if(chosen==='weatherproof'&&$('systemEnabled').checked&&$('systemTemplate').value===chosen&&!(old.system&&old.template===chosen)&&$('systemPriceMode').value==='separate'&&!$('systemPrice').value.trim()){
+            $('systemPriceMode').value='included';$('systemPriceMode').dispatchEvent(new Event('change',{bubbles:true}));
           }
           window.Render.renderAll();
         });

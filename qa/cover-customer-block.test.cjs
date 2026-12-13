@@ -94,9 +94,11 @@ check('the four pages ask for the stylesheet and script that carry the block', (
   for (const file of ['quotation.html', 'share.html', 'portal.html', 'power-preview.html']) {
     assert.match(read(file), /assets\/css\/document-studio\.css\?v=document-studio11"/, file + ' stylesheet tag');
   }
-  for (const file of ['quotation.html', 'share.html', 'portal.html']) {
-    assert.match(read(file), /assets\/js\/document-studio\.js\?v=vivid-doc19"/, file + ' script tag');
-  }
+  // The block arrived with vivid-doc19. Later changes to the script raise the number, so hold
+  // "19 or newer, and the same on every page" rather than one exact tag.
+  const tags = ['quotation.html', 'share.html', 'portal.html'].map(file => (read(file).match(/assets\/js\/document-studio\.js\?v=vivid-doc(\d+)"/) || [])[1]);
+  assert.ok(Number(tags[0]) >= 19, 'script tag: vivid-doc' + tags[0]);
+  assert.deepEqual(tags, [tags[0], tags[0], tags[0]], 'script tags differ: ' + tags.join(', '));
 });
 
 (async () => {

@@ -22,48 +22,129 @@
    +'</section>';
   overviewWrap.after(wrap);
  }
+ /* Fitting the leak-proof page to its sheet.
+
+    The page keeps room above its footer for the four marks proposal-values.js lays there: a 42 px
+    row and the 24 px of air that row asks for. One tighter step may be taken to make that room; the
+    photographs are not squeezed further for the sake of four marks. If the room cannot be made, the
+    page takes the loosest step that fits without the row, which proposal-values.js then leaves out
+    by its own rule.
+
+    The steps are this page's own classes, lp-fit-1 and lp-fit-2, not sp-density-1/2: the PDF export
+    strips sp-density-* from every copied supplement page and refits it by a rule that knows nothing
+    about the marks (SupplementDesign.fit), which left a copy looser than the page on screen, its
+    text under the marks. The export leaves lp-fit-* alone, and every copy is fitted again by this
+    rule (the SupplementDesign.fit wrapper below, exportDocument, and the Power Proposal builder),
+    so a PDF does not depend on whether the page on screen was laid out when it was last rendered. */
+ const LP_MARKS_ROOM=66;
+ function lpMarksWanted(){
+  const defs=root.ProposalValueFooters?.definitions;
+  if(!defs)return Boolean(document.querySelector('script[src*="proposal-values.js"]')); // not run yet, but on its way
+  const def=defs.pageSystemLeakproof;if(!def)return false;
+  const typed=(typeof CONTENT==='object'&&CONTENT?.pageSystemLeakproof?.footerValues)||[];
+  return def.items.some(([,label],i)=>String(typed[i]?.label??label).trim());
+ }
  function fitLeakproofPage(pageEl){
   if(!pageEl)return;
-  pageEl.classList.remove('sp-density-1','sp-density-2');
+  const FIT=['lp-fit-1','lp-fit-2'];
+  pageEl.classList.remove(...FIT,'sp-density-1','sp-density-2'); // the shared density steps are not this page's
   const body=pageEl.querySelector('.pg-body'),foot=pageEl.querySelector('footer');
-  if(!body||!foot||!body.children.length)return;
-  const overflows=()=>{
-   const fTop=foot.getBoundingClientRect().top;
-   if(fTop<=0)return false;
-   return [...body.children].some(n=>n.getBoundingClientRect().bottom>fTop-6)||pageEl.scrollHeight>pageEl.clientHeight+2;
+  if(!body||!foot||!body.children.length||!foot.getClientRects().length)return; // nothing to fit, or not laid out
+  const overflows=room=>{
+   const scale=pageEl.getBoundingClientRect().width/pageEl.offsetWidth||1,limit=foot.getBoundingClientRect().top-(6+room)*scale;
+   return [...body.children].some(n=>n.getClientRects().length&&n.getBoundingClientRect().bottom>limit)||pageEl.scrollHeight>pageEl.clientHeight+2;
   };
-  if(overflows()){
-   pageEl.classList.add('sp-density-1');
-   if(overflows())pageEl.classList.add('sp-density-2');
+  /* The live page is fitted before proposal-values.js decides on the marks. A copy made for a PDF
+     (it keeps the page's id, or is a Power Proposal sheet) carries the row as it was cloned, and
+     nothing lays that row out again. */
+  const live=pageEl.id==='pageSystemLeakproof'&&!pageEl.closest('.pdf-snapshot'),row=pageEl.querySelector(':scope > .proposal-value-footer');
+  const marks=live?lpMarksWanted():Boolean(row&&!row.hidden);
+  const steps=[[],FIT.slice(0,1),FIT];
+  const tries=[...(marks?steps.slice(0,2).map(step=>[step,LP_MARKS_ROOM]):[]),...steps.map(step=>[step,0])];
+  let room=0;
+  for(const [step,need] of tries){
+   pageEl.classList.remove(...FIT);
+   if(step.length)pageEl.classList.add(...step);
+   room=need;
+   if(!overflows(need))break;
   }
+  if(!live&&row&&!row.hidden&&!room)row.hidden=true;
  }
+ /* The exporter (export.js, frozen) calls SupplementDesign.fit on every snapshot it is about to
+    capture. That rule knows only sp-density-*, so the leak-proof copies are fitted here, after it.
+    Without this a copy would keep whatever classes the page on screen had, which are stale when the
+    last render ran while the page was not laid out. The document itself is fitted on each render. */
+ if(typeof root.SupplementDesign?.fit==='function'&&!root.SupplementDesign.fit.fitsLeakproof){
+  const supplementFit=root.SupplementDesign.fit;
+  root.SupplementDesign.fit=function(container){
+   const result=supplementFit.apply(this,arguments);
+   if(container&&container!==document&&typeof container.querySelectorAll==='function')container.querySelectorAll('.leakproof-showcase-page').forEach(fitLeakproofPage);
+   return result;
+  };
+  root.SupplementDesign.fit.fitsLeakproof=true;
+ }
+ /* Leak-proof page, lower half (2026-12-13). The owner found the two specification boxes there
+    repeating the rest of the proposal and the top of the same page. Each block now has one job:
+    three facts, the comparison with an ordinary elevated structure, and one scope block. The solar
+    specification is not repeated, and a price is printed only when there is one to print.
+    docs/leakproof-page.md gives the reasons and the source of every figure.
+
+    Block order and tags matter to saved proposals: Document Studio remembers a hidden block by its
+    path (tag and position under #systemLeakproofBody). The comparison stays the first <section>, as
+    before; the facts are an <aside> and the scope the second <section>, paths the old page never had. */
+ const LP_RAIN_MM=100; // one heavy monsoon day: the India Meteorological Department calls 64.5 to 115.5 mm in 24 hours "heavy rain"
+ /* Rain on the roof in one such day = plan area x depth (1 mm of rain on 1 m2 is 1 litre). The area is
+    the covered area when the preparer typed one, else the modules' own area laid at the proposal's
+    tilt. The litres are worked from the area as printed, so the small line multiplies out exactly. */
+ function lpRain(s,calc){
+  const typed=Number(String(s.systemAreaM2??'').trim());
+  const tilt=Number(s.tiltDeg),flat=Number.isFinite(tilt)&&tilt>=0&&tilt<=60?Math.cos(tilt*Math.PI/180):1;
+  const modules=Number(calc.arrayArea)>0?Number(calc.arrayArea)*flat:0;
+  const area=typed>0?Math.round(typed*100)/100:modules>=100?Math.round(modules):Math.round(modules*10)/10;
+  if(!(area>0)||!Number.isFinite(area))return null;
+  const litres=Math.round(area*LP_RAIN_MM),tonnes=litres/1000,num=(v,d)=>v.toLocaleString('en-IN',{maximumFractionDigits:d});
+  const tonnesText=num(tonnes,tonnes<10?1:0);
+  return {
+   litres:litres>=100000?num(litres/100000,2)+' lakh litres':num(litres,0)+' litres',
+   tonnes:tonnesText+(tonnesText==='1'?' tonne':' tonnes'),
+   basis:num(area,2)+' m² '+(typed>0?'covered area':'of solar roof')+' × '+LP_RAIN_MM+' mm of rain'
+  };
+ }
+ const LP_MARKS={
+  rain:'<path d="M12 3.2c3.6 4.4 6.2 7.5 6.2 10.8a6.2 6.2 0 0 1-12.4 0c0-3.3 2.6-6.4 6.2-10.8Z"/><path d="M9.3 14.2a2.8 2.8 0 0 0 2.7 2.7"/>',
+  cool:'<path d="M10 13.6V5.2a2 2 0 0 1 4 0v8.4a4 4 0 1 1-4 0Z"/><path d="M12 9.5v7"/><path d="M17.5 6h3M17.5 9.5h2"/>',
+  twin:'<path d="m3 9.5 9-5 9 5-9 5-9-5Z"/><path d="m3 14.5 9 5 9-5"/>'
+ };
+ const lpMark=name=>'<span class="lp-fact-mark" aria-hidden="true"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="#f3c382" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">'+LP_MARKS[name]+'</svg></span>';
+ const LP_TICK='<i aria-hidden="true"><svg viewBox="0 0 10 10" width="6.5" height="6.5" fill="none" stroke="#1b7a5c" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m1.8 5.3 2.2 2.2 4.2-4.8"/></svg></i>';
+ const LP_CROSS='<i aria-hidden="true"><svg viewBox="0 0 10 10" width="6.5" height="6.5" fill="none" stroke="#b5542e" stroke-width="1.9" stroke-linecap="round"><path d="m2.2 2.2 5.6 5.6M7.8 2.2 2.2 7.8"/></svg></i>';
  function renderLeakproofShowcase(s,f){
   ensureLeakproofPage();
   const host=$('systemLeakproofBody'),A=root.AdditionalSystems;
   if(!host||!A||!A.enabled(s)||s.systemTemplate!=='weatherproof')return;
   const calc=f||root.Finance?.compute?.(s)||root.SolarModel?.calculate?.(s)||{};
   const waterOn=Boolean(root.Rainwater?.enabled?.(s));
-  const drainVal=waterOn
-   ?(root.Rainwater.route(s)+' (see Rainwater page)')
-   :(String(s.systemDrainage||'').trim()||'Guided downpipe to agreed stormwater point');
   const capText=fmtCap(calc.capacity??s.capacity)+' kWp';
-  const modMake=String(s.moduleMake||'').trim(),invMake=String(s.inverterMake||'').trim();
-  const modSpec=calc.moduleCount&&calc.moduleWattage?(calc.moduleCount+' × '+calc.moduleWattage+' Wp'):'';
-  const equipVal=[modMake,modSpec,invMake].filter(Boolean).join(' · ')||(capText+' solar PV array');
   const areaTxt=String(s.systemAreaM2||'').trim(),heightTxt=String(s.systemHeightM||'').trim();
-  const spanParts=[];
-  if(areaTxt)spanParts.push(areaTxt+' m² area');
-  if(heightTxt)spanParts.push(heightTxt+' m clear height');
-  const spanVal=spanParts.length?spanParts.join(' · '):'Survey-confirmed area & clear height';
   const projectRight=[capText+' solar proposal',areaTxt?(areaTxt+' m²'):'',heightTxt?(heightTxt+' m'):'',String(s.propRef||'').trim()].filter(Boolean).join(' · ');
-  const priceText=A.priceText(s);
-  const priceBasis=A.inBase(s)?'Included in base solar quote':'Tax-inclusive · separate from solar milestones';
-  const warrantyVal=String(s.systemWarranty||'').trim()||'Written scope & warranty confirmed after site survey';
-  const additionsTxt=String(s.systemAdditions||'').trim();
-  const row=(a,b,authB)=>
-   '<div class="sp-row"><span data-pv2-authored="1">'+escapeHtml(a)+'</span><b'+(authB?' data-pv2-authored="1"':'')+'>'+escapeHtml(b)+'</b></div>';
+  const warrantyTxt=String(s.systemWarranty||'').trim(),additionsTxt=String(s.systemAdditions||'').trim();
+  const rain=lpRain(s,calc);
+  /* The price is said once, and only when it is known. "Price to be confirmed" stays on the
+     Investment page, where the preparer reads it as a reminder to fill it in. */
+  const priceTag=A.inBase(s)?'<span class="lp-price lp-price-in">'+LP_TICK+'<span data-pv2-authored="1">Included in the quoted price</span></span>'
+   :A.price(s)!=null?'<span class="lp-price lp-price-sep"><span data-pv2-authored="1">Quoted separately</span> <b>'+escapeHtml(A.priceText(s))+'</b> <span data-pv2-authored="1">incl. tax</span></span>':'';
+  /* What the preparer typed about this site; nothing is printed for an empty box. The drainage
+     line counts once it differs from the sentence the template fills in. */
+  const drainTyped=String(s.systemDrainage||'').trim(),drainDefault=String(A.siteDefaults?.weatherproof?.systemDrainage||'').trim();
+  const site=[
+   areaTxt?['Covered area',areaTxt+' m²']:null,
+   heightTxt?['Clear height',heightTxt+' m']:null,
+   waterOn?['Drainage',root.Rainwater.route(s)+' (see Rainwater page)']:drainTyped&&drainTyped!==drainDefault?['Drainage',drainTyped]:null,
+   warrantyTxt?['Warranty',warrantyTxt]:null
+  ].filter(Boolean);
   const cmpRow=(param,std,lp)=>
    '<div class="lp-compare-row"><strong data-pv2-authored="1">'+escapeHtml(param)+'</strong><span data-pv2-authored="1">'+escapeHtml(std)+'</span><b data-pv2-authored="1">'+escapeHtml(lp)+'</b></div>';
+  const items=(lines,mark)=>'<ul>'+lines.map(line=>'<li>'+mark+'<span data-pv2-authored="1">'+escapeHtml(line)+'</span></li>').join('')+'</ul>';
   host.innerHTML=
    '<div class="sp-project"><b>'+escapeHtml(s.custName||'Your project')+'</b><span>'+escapeHtml(projectRight)+'</span></div>'
    +'<div class="sp-eyebrow" data-pv2-authored="1">LEAK PROOF SOLAR ROOF · SEALED DRAINAGE, SCOPE &amp; USABLE TERRACE ARCHITECTURE</div>'
@@ -74,11 +155,6 @@
      +'<small data-pv2-authored="1">ALL-WEATHER USABLE TERRACE</small>'
      +'<h3 data-pv2-authored="1">Solar power above. Dry living space below.</h3>'
      +'<p data-pv2-authored="1">Engineered for heavy monsoon downpours — intercepting runoff across panel joints and perimeter eaves before drips reach seating, dining or utility zones beneath.</p>'
-     +'<div class="lp-hero-pills">'
-      +'<span data-pv2-authored="1">01 · Roof &amp; Slope Survey</span>'
-      +'<span data-pv2-authored="1">02 · Sealed Gutter Grid</span>'
-      +'<span data-pv2-authored="1">03 · Water-Ingress Tested</span>'
-     +'</div>'
     +'</div>'
     +'<div class="lp-showcase-media">'
      +'<img decoding="async" src="assets/images/rainwater_leakproof.png" alt="Monsoon-protected outdoor terrace space beneath a Leak Proof Solar Roof with perimeter gutter and downpipe">'
@@ -99,34 +175,55 @@
      +'<div class="lp-card-body"><small data-pv2-authored="1">03 · ARCHITECTURAL FINISH</small><b data-pv2-authored="1">Clean Underside Terrace Space</b><p data-pv2-authored="1">Neat structural framing, routed cabling and dry usable headroom for rooftop seating, dining or utility use.</p></div>'
     +'</article>'
    +'</div>'
-   +'<div class="sp-two lp-specs-grid">'
-    +'<section class="sp-panel">'
-     +'<div class="sp-section-label" data-pv2-authored="1">SYSTEM SCOPE &amp; LINKED SPECIFICATIONS</div>'
-     +row('Connected solar array',equipVal,false)
-     +row('Span & clear headroom',spanVal,false)
-     +row('Drainage & discharge',drainVal,false)
-     +row('Handover & exclusions','Live water-ingress check · civil/existing slab repairs excluded',true)
-    +'</section>'
-    +'<section class="sp-panel lp-compare-panel">'
-     +'<div class="sp-section-label" data-pv2-authored="1">COMMERCIAL &amp; EXECUTION BASIS</div>'
-     +row('Leak-Proof system price',priceText,false)
-     +row('Price treatment',priceBasis,false)
-     +row('Sealed roof assembly','Clamp & gasket grid, wall flashings, gutters & fixings',true)
-     +row('Warranty & sign-off',warrantyVal,false)
-    +'</section>'
-   +'</div>'
-   +(additionsTxt?'<div class="lp-custom-add"><b data-pv2-authored="1">Project note</b><span>'+escapeHtml(additionsTxt)+'</span></div>':'')
-   +'<p class="sp-note" data-pv2-authored="1">Visuals illustrate the multi-stage drainage and canopy finish concept. Final structural post layout, clear height, gutter sizing, wall flashings and water-ingress test criteria are engineered after site survey and confirmed in written scope.</p>'
+   +'<aside class="lp-facts">'
+    +'<div class="lp-fact">'+lpMark('rain')+'<div class="lp-fact-copy">'
+     +(rain
+      ?'<b>'+escapeHtml(rain.litres)+'</b><p><span data-pv2-authored="1">of rain on a '+LP_RAIN_MM+' mm monsoon day — about </span><em>'+escapeHtml(rain.tonnes)+'</em><span data-pv2-authored="1"> the gutters carry away.</span></p><small>'+escapeHtml(rain.basis)+'</small>'
+      :'<b data-pv2-authored="1">1,000 litres</b><p data-pv2-authored="1">of rain on every 10 m² of roof on a '+LP_RAIN_MM+' mm monsoon day — a tonne of water.</p><small data-pv2-authored="1">10 m² of roof × '+LP_RAIN_MM+' mm of rain</small>')
+    +'</div></div>'
+    +'<div class="lp-fact">'+lpMark('cool')+'<div class="lp-fact-copy">'
+     /* Dominguez, Kleissl and Luvall, "Effects of solar photovoltaic panels on roof heat transfer",
+        Solar Energy 85 (2011) 2244-2255, doi:10.1016/j.solener.2011.06.010. Thermal imaging of one
+        building on a clear April day showed daytime ceiling temperatures under the panels up to
+        2.5 K lower than under the exposed roof. "Daytime" belongs in the line: at night the study
+        found the reverse. Its 38 % (a simulated fall in the roof's yearly cooling load) is left out:
+        a model result for that building, easily read as a promise about this one. */
+     +'<b data-pv2-authored="1">Up to 2.5 °C</b><p data-pv2-authored="1">cooler daytime ceiling under solar panels than under a bare roof.</p><small data-pv2-authored="1">UC San Diego study · Solar Energy journal, 2011</small>'
+    +'</div></div>'
+    +'<div class="lp-fact">'+lpMark('twin')+'<div class="lp-fact-copy">'
+     +'<b data-pv2-authored="1">2-in-1</b><p data-pv2-authored="1">One structure, two jobs: solar power above and a sheltered space below.</p><small>'+escapeHtml(capText)+'<span data-pv2-authored="1"> of solar on the same roof</span></small>'
+    +'</div></div>'
+   +'</aside>'
    +'<section class="lp-compare-band">'
     +'<div class="lp-compare-head"><span data-pv2-authored="1">WHY IT STANDS APART</span><span data-pv2-authored="1">STANDARD ELEVATED SOLAR</span><span data-pv2-authored="1">KTM LEAK-PROOF SOLAR ROOF</span></div>'
-    +cmpRow('Monsoon rain protection','Open 15–20 mm panel gaps drip across terrace','Multi-stage purlin + perimeter gutters keep space dry')
-    +cmpRow('Terrace usability below','Wet, exposed & unusable during rain','Clean all-weather lounge, dining or utility space')
-    +cmpRow('Underside & slab heat','Visible clamps, loose conduits & hot/wet slab','Architectural canopy finish + cooler top-floor rooms')
-    +cmpRow('Runoff & RWH readiness','Uncontrolled sheet splash onto parapet/slab','Guided single-point downpipe ready for RWH tank/pit')
+    +cmpRow('In monsoon rain','Rain drips through the 15–20 mm panel gaps','Sealed joints lead the rain into the gutters')
+    +cmpRow('Space below','Wet and unusable while it rains','Usable in every season')
+    +cmpRow('Underside','Visible clamps and loose conduits','Clean finish, cabling routed out of sight')
+    +cmpRow('Rainwater','Splashes over the parapet and slab','Collected and piped away, ready to harvest')
+   +'</section>'
+   +'<section class="lp-scope">'
+    +'<div class="lp-scope-head"><strong data-pv2-authored="1">SCOPE OF THE LEAK-PROOF ROOF</strong>'+priceTag+'</div>'
+    +'<div class="lp-scope-cols">'
+     +'<div class="lp-scope-in"><small data-pv2-authored="1">INCLUDED</small>'+items(['Support frame and sealed roofing assembly','Sealed joints, wall flashings, gutters and downpipes','Fixings and junctions with the existing roof'],LP_TICK)+'</div>'
+     +'<div class="lp-scope-out"><small data-pv2-authored="1">NOT INCLUDED · UNLESS PRICED</small>'+items(['Existing roof or slab repairs and hidden defects','Civil works, drain extensions or approvals not listed here'],LP_CROSS)+'</div>'
+    +'</div>'
+    +(site.length?'<div class="lp-scope-site"><small data-pv2-authored="1">YOUR SITE</small> '+site.map(([k,v])=>'<span><i data-pv2-authored="1">'+escapeHtml(k)+'</i> '+escapeHtml(v)+'</span>').join(' ')+'</div>':'')
+    +(additionsTxt?'<div class="lp-custom-add"><b data-pv2-authored="1">Project note</b> <span>'+escapeHtml(additionsTxt)+'</span></div>':'')
+    +'<p class="lp-scope-basis" data-pv2-authored="1">Final sizes, drainage route, water-test criteria and warranty terms are confirmed in writing after the site survey.</p>'
    +'</section>';
   fitLeakproofPage($('pageSystemLeakproof'));
  }
  const isLeakproofIncluded=s=>Boolean(root.AdditionalSystems?.included?.(s)&&s?.systemTemplate==='weatherproof');
+ /* One line on the Terms page. render.js (frozen) always says that an additional system's "scope, price
+    and payment terms require separate agreement". When the leak-proof roof is priced inside the solar
+    quote, that contradicts the Investment page ("Included in solar quoted price"), so this one case is
+    reworded. A battery or a separately quoted rainwater scope keeps its "separate agreement" wording. */
+ function syncLeakproofTerms(){
+  const s=root.Render?.lastState,A=root.AdditionalSystems,line=$('v_tmSub');
+  if(!line||!A||!isLeakproofIncluded(s)||!A.inBase(s)||!line.textContent.includes('require separate agreement'))return;
+  const apart=[root.Bess?.included?.(s)?'battery':'',root.Rainwater?.enabled?.(s)&&s.systemWaterPriceMode!=='included'?'rainwater harvesting':''].filter(Boolean).join(' and ');
+  line.textContent='Solar EPC terms • '+A.name(s)+' is part of the quoted price; '+(apart?apart+' scope, price and payment terms require separate agreement.':'its final scope is confirmed in writing after the site survey.');
+ }
  ensureLeakproofPage();
  if(Array.isArray(root.Render?.PAGES)){
   for(const p of root.Render.PAGES){
@@ -875,6 +972,7 @@
   }
   syncCoverPreparer();
   syncCoverSystemType();
+  syncLeakproofTerms();
   const curState=root.Render?.lastState;
   if(root.AdditionalSystems?.enabled?.(curState)&&curState?.systemTemplate==='weatherproof'&&!isLeakproofIncluded(curState)){
    renderLeakproofShowcase(curState,root.Finance?.compute?.(curState));
@@ -1112,6 +1210,7 @@
      copy.querySelectorAll('[data-head-ref],[data-foot-company],[data-foot-tagline]').forEach(n=>['data-head-ref','data-foot-company','data-foot-tagline'].forEach(a=>n.removeAttribute(a)));
      copy.querySelectorAll('[data-engineering-open]').forEach(btn=>{const a=el('a',btn.className.replace(/\bscreen-only\b/g,''));a.append(...[...btn.childNodes].map(n=>n.cloneNode(true)));const url=root.Render.requestFormUrl();if(url)a.href=url;btn.replaceWith(a);});
      const originals=src.querySelectorAll('canvas');copy.querySelectorAll('canvas').forEach((c,i)=>c.getContext('2d').drawImage(originals[i],0,0));snapshot.append(copy);});document.body.append(snapshot);
+    snapshot.querySelectorAll('.leakproof-showcase-page').forEach(fitLeakproofPage); // a copy fits itself; see fitLeakproofPage
    }
    const relevant=format==='power'?powerErrors:layoutErrors;
    if(relevant.length&&!options.ignoreIssues)throw new Error(relevant.map(e=>e.message).join(' '));
