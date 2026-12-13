@@ -33,7 +33,34 @@ The result is **2926×4096**, WebP quality 90, about 0.89 MB. It is an enlargeme
 
 **Cache tag.** Images are sent with a one-day cache lifetime (`vercel.json`, and the `_headers` written by `platform/cloudflare/sync-public.js`), so a new picture under the old URL keeps showing the old picture for up to a day. The cover is therefore requested as `cover-leakproof-background.webp?v=<first 12 characters of the file's sha256>`. The script prints the tag. After a rebuild, put it in `leakproofCoverSrc` in `document-studio.js` and raise the `document-studio.js?v=` tag in `quotation.html`, `portal.html` and `share.html`. `qa/system-text-context.test.cjs` derives the expected URL from the committed file and fails while the two disagree; it also checks that the artwork loads at 2926×4096 for every customer type.
 
+## Customer block: live fact rows
+
+Since 2026-12-13 the block under "A DEDICATED PROPOSAL FOR" is drawn by the page, not by the picture: the customer name and five rows - Location, System Size, Proposal No., Date, System Type - each with its icon, label, colon and value. Before that, the first four rows were pixels in every cover picture, so they could not move: a long address was shrunk to an unreadable size on one or two lines, and a two-line name sat on the Location row.
+
+**How the baked rows are hidden.** The pictures are not changed. Each one gets a *plate*: a small see-through image, laid over the picture, that paints panel colour over the baked icons, labels and colons and nothing else. The five plates and the rules for the live rows are in `assets/css/document-studio.css` (the plates in the generated block at its end, about 12 kB). They travel in one file on purpose: pictures are cached for a day under their URL and are named in `render.js`, so a changed picture could meet old markup for a day; a stylesheet and its rows cannot be out of step. `syncCoverSystemType()` hides the plate over any picture that is not one of the five.
+
+**Rebuilding the plates.** `python qa/build-cover-facts-plate.py` (Pillow, numpy, opencv-python-headless) measures each picture and rewrites the generated block: the plate, and the photo's left edge (`--cf-tip-x`, `--cf-tip-y`, `--cf-rise`, `--cf-fall`), which the values must stay clear of. Run it after any change to a cover picture, then raise the `document-studio.css?v=` tag in `quotation.html`, `share.html`, `portal.html` and `power-preview.html`. `--check` fails if the block in the stylesheet is not what the script would build; `--proof DIR` writes before/after crops. A sixth cover needs an entry in `COVERS` in the script; in `syncCoverSystemType()` its `.is-<name>-cover` class and its file name in the list of pictures that get a plate; and its `--cf-name-y / --cf-top / --cf-pitch / --cf-bottom` line next to the others in the stylesheet.
+
+**Columns.** Icon 6.8 %, label 10.5 %, colon 20.1 %, value 21 % of the page width - about 2 % further left than the baked rows were, which is what gives a value its width. A value ends 1.1 % before the photo's edge at its own height.
+
+**How long texts make room** (`layoutCoverFacts()` in `assets/js/document-studio.js`):
+
+1. A text that fits on one line at full size is never shrunk (name 23.2 px, values 12 px at the page's 794 px width).
+2. A longer text wraps before it shrinks much: the name to two or three lines, the address to as many as six, the other values to two, System Type to three. A taller name or row pushes the rows below it down.
+3. If the block would reach the gold strip, it gives way in this order: the row pitch tightens (to 85 %), then the values get smaller, then the name. Type never goes below 10.4 px for the name and 7 px for a value.
+4. Only if that is still not enough - lengths nobody should type - the text with the most lines loses one line at a time and ends with an ellipsis. The full text stays in the element's `title`.
+
+What that gives on the residential cover with a one-line name: a 65-character address at 10.4 px on three lines, 99 characters at 8.9 px on four, 123 characters at 8.8 px on five - whole. The commercial picture has its heading 2.5 % lower, so its block is one row shorter: the same 123 characters come out at 8.4 px, and at 7 px under a two-line name.
+
+The layout measures hidden copies of the texts once per change of text, picture or typeface and keeps the answer; a render with unchanged texts only re-applies it. `qa/cover-customer-block.test.cjs` checks this, because measuring on every render made typing slow in the first build.
+
+**What the cover no longer shows.** The separate "ADDITIONAL SCOPE" line under the block is gone (owner's request, 2026-12-13): it repeated the System Type row in the cover's smallest type. Three things were shown only there and are now absent from page 1: "Rainwater harvesting", the name of a `custom` additional system, and "Battery Energy Storage" when System Type is set by hand or hidden. With System Type on Auto the battery still shows ("... + BESS"). All three remain on the inner pages. `render.js` still looks for the old element and finds none; that is intended.
+
+**Known limits.** In the PDF's fallback renderer (html2canvas, used only when the browser refuses to draw a page natively) a cut text ends at the line boundary without the ellipsis. The residential and leak-proof pictures carry a slightly darker rectangle (2.6 of 255 levels) from 22.9 % of the width rightwards in rows 1 to 3 - it is in the pictures, was there before, and is not visible at normal contrast; the values now start 2 % to its left.
+
 ## Validation
+
+`qa/cover-customer-block.test.cjs` (browser suite) draws all five covers with short, long and absurd names and addresses and checks: no baked ink shows through the plate, three straight columns, every text fits or is cut with an ellipsis, nothing reaches the photo or the gold strip, a short proposal keeps the even row pitch, the block is the same at phone width, and the labels are locked in Document Studio. `qa/cover-system-type.test.cjs` (offline) checks the row rules in the stylesheet.
 
 `qa/category-cover.test.cjs` verifies all four categories, loaded asset dimensions, unchanged images on other pages, live generation values, print/raster capture of each cover, save/reload, Customer View, an actual 15-page detailed PDF, unknown-category fallback and mobile overflow. It also verifies that the original residential file is not modified during the test.
 

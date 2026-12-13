@@ -1,6 +1,8 @@
 /* Page 1 Cover System Type — Auto full-proposal detection, Customer details
    dropdown + Custom… field, Roof type Ground-Mounted option, and Cover
-   positioning invariants (below Date :, clear of Additional Scope & 82% bar).
+   positioning invariants (fifth row below Date :, clear of the gold strip).
+   How the block behaves with long texts is checked in the browser by
+   qa/cover-customer-block.test.cjs.
    Run: node qa/cover-system-type.test.cjs
         QA_BASE=http://127.0.0.1:8787 QA_BROWSER=1 node qa/cover-system-type.test.cjs */
 'use strict';
@@ -151,69 +153,64 @@ check('quotation.html, share.html, and power-preview.html load identical updated
   assert.match(html, /assets\/css\/app\.css\?v=cover-v84/);
   assert.match(shareHtml, /assets\/css\/app\.css\?v=cover-v84/);
   assert.match(powerHtml, /assets\/css\/app\.css\?v=cover-v84/);
-  assert.match(html, /assets\/css\/document-studio\.css\?v=document-studio10/);
-  assert.match(shareHtml, /assets\/css\/document-studio\.css\?v=document-studio10/);
-  assert.match(powerHtml, /assets\/css\/document-studio\.css\?v=document-studio10/);
+  assert.match(html, /assets\/css\/document-studio\.css\?v=document-studio11/);
+  assert.match(shareHtml, /assets\/css\/document-studio\.css\?v=document-studio11/);
+  assert.match(powerHtml, /assets\/css\/document-studio\.css\?v=document-studio11/);
   assert.match(html, /assets\/js\/document-studio\.js\?v=vivid-doc\d+/);
   assert.match(shareHtml, /assets\/js\/document-studio\.js\?v=vivid-doc\d+/);
   assert.match(html, /assets\/js\/state\.js\?v=tariff-auto1/);
   assert.match(shareHtml, /assets\/js\/state\.js\?v=tariff-auto1/);
-  assert.match(html, /assets\/js\/equipment\.js\?v=excel-catalogue2/);
-  assert.match(shareHtml, /assets\/js\/equipment\.js\?v=excel-catalogue2/);
+  assert.match(html, /assets\/js\/equipment\.js\?v=excel-catalogue\d+/);
+  assert.match(shareHtml, /assets\/js\/equipment\.js\?v=excel-catalogue\d+/);
   assert.match(html, /<span class="ktm-cover__cost-label">Est\. Annual Savings<\/span>/);
 });
 
-check('document-studio.css & app.css give equal spacing across all 5 cover metadata rows on all 4 PR #82 covers', () => {
+check('document-studio.css gives the five cover fact rows one pitch per cover, above the gold strip, on all five covers', () => {
   const appCss = read('assets/css/app.css');
   assert.match(appCss, /\.ktm-cover__name\s*\{[^}]*top:\s*62\.6%/);
   assert.match(appCss, /\.ktm-cover__date\s*\{[^}]*top:\s*74\.4%/);
   assert.match(appCss, /\.ktm-cover__capacity-kpi\s*\{[^}]*top:\s*88\.5%/);
   assert.match(css, /\.cover-meta-rules>span\{[^}]*height:1px;/);
-  assert.match(css, /\.cover-system-type\{[^}]*top:77\.70%;left:7\.15%;width:36\.2%;height:1\.75%;[^}]*background:transparent;/);
-  assert.match(css, /\.ktm-cover__artwork\.is-commercial-cover \.ktm-cover__name\{top:64\.95%;\}/);
   assert.match(css, /\.ktm-cover__artwork\.is-industrial-cover \.ktm-cover__cost-label\{top:84\.95%;/);
 
-  // Verify equal pitch across rows 1-5 on Residential, Commercial, Industrial & RWA
-  const expectEqualPitch = (block, pitch) => {
-    const diffs = [];
-    for (let i = 1; i < block.length; i++) diffs.push(Number((block[i] - block[i - 1]).toFixed(3)));
-    for (const d of diffs) assert.equal(d, pitch, `Expected equal ${pitch}% pitch, got ${diffs.join(', ')}`);
-  };
-  const num = (re) => { const m = css.match(re); assert.ok(m, 'Missing CSS rule: ' + re); return parseFloat(m[1]); };
-  expectEqualPitch([
-    num(/\.ktm-cover__address\{top:([\d.]+)%/),
-    num(/\.ktm-cover__capacity\{top:([\d.]+)%/),
-    num(/\.ktm-cover__reference\{top:([\d.]+)%/),
-    num(/\.ktm-cover__date\{top:([\d.]+)%/),
-    num(/\.cover-system-type\{[^}]*top:([\d.]+)%/)
-  ], 3.0);
-  expectEqualPitch([
-    num(/\.is-commercial-cover \.ktm-cover__address\{top:([\d.]+)%/),
-    num(/\.is-commercial-cover \.ktm-cover__capacity\{top:([\d.]+)%/),
-    num(/\.is-commercial-cover \.ktm-cover__reference\{top:([\d.]+)%/),
-    num(/\.is-commercial-cover \.ktm-cover__date\{top:([\d.]+)%/),
-    num(/\.is-commercial-cover \.cover-system-type\{top:([\d.]+)%/)
-  ], 3.0);
-  expectEqualPitch([
-    num(/\.is-industrial-cover \.ktm-cover__address\{top:([\d.]+)%/),
-    num(/\.is-industrial-cover \.ktm-cover__capacity\{top:([\d.]+)%/),
-    num(/\.is-industrial-cover \.ktm-cover__reference\{top:([\d.]+)%/),
-    num(/\.is-industrial-cover \.ktm-cover__date\{top:([\d.]+)%/),
-    num(/\.is-industrial-cover \.cover-system-type\{top:([\d.]+)%/)
-  ], 2.9);
-  expectEqualPitch([
-    num(/\.is-rwa-cover \.ktm-cover__address\{top:([\d.]+)%/),
-    num(/\.is-rwa-cover \.ktm-cover__capacity\{top:([\d.]+)%/),
-    num(/\.is-rwa-cover \.ktm-cover__reference\{top:([\d.]+)%/),
-    num(/\.is-rwa-cover \.ktm-cover__date\{top:([\d.]+)%/),
-    num(/\.is-rwa-cover \.cover-system-type\{top:([\d.]+)%/)
-  ], 3.0);
+  /* Equal spacing is by construction: row n starts at --cf-top + (n - 1) x --cf-pitch, for its
+     value, its icon-and-label box and the rule under it alike. The script may move a row
+     (--cf-yN, --cf-hN) when a text wraps; without it these are the positions. */
+  const place = n => n === 1 ? 'var(--cf-top)' : `calc(var(--cf-top) + ${n === 2 ? '' : (n - 1) + '*'}var(--cf-pitch))`;
+  const rowTop = n => `top:var(--cf-y${n},${place(n)});height:var(--cf-h${n},var(--cf-pitch));`;
+  const values = ['address', 'capacity', 'reference', 'date'];
+  values.forEach((name, i) => {
+    assert.ok(css.includes(`.ktm-cover__${name}{${rowTop(i + 1)}`), name + ' value sits on row ' + (i + 1));
+    assert.ok(css.includes(`.cover-fact--${i + 1}{${rowTop(i + 1)}`), 'label box of row ' + (i + 1));
+  });
+  assert.ok(css.includes(`.cover-system-type{${rowTop(5)}`), 'System Type is row 5');
+  for (let n = 1; n <= 5; n++) {
+    assert.ok(css.includes(`.cover-meta-rules>span:nth-child(${n}){top:calc(var(--cf-y${n},${place(n)}) + var(--cf-h${n},var(--cf-pitch)));}`), 'rule under row ' + n);
+  }
+  assert.match(css, /\.ktm-cover__address,\.ktm-cover__capacity,\.ktm-cover__reference,\.ktm-cover__date\{left:var\(--cf-value-x\);/);
+  assert.match(css, /\.cover-system-type__value\{position:absolute;left:var\(--cf-value-x\);/);
 
-  const pairScope = css.match(/\.ktm-cover__artwork\.has-system-pair\s+\.cover-system-label\{([^}]*)\}/);
-  assert.ok(pairScope);
-  const sLeft = parseFloat(pairScope[1].match(/left:([\d.]+)%/)[1]);
-  const sWidth = parseFloat(pairScope[1].match(/width:([\d.]+)%/)[1]);
-  assert.ok(sLeft + sWidth < 43.5, 'paired additional scope stays strictly inside dark navy across all 4 PR #82 covers');
+  /* Per cover: where the block starts, its pitch, and how low it may reach. The gold strip's top
+     edge is measured from each picture (% of its height). */
+  const base = css.match(/\n\.ktm-cover__artwork\{(--cf-icon-x:[^}]*)\}/);
+  assert.ok(base, 'default cover variables');
+  const variables = text => Object.fromEntries([...text.matchAll(/(--cf-[a-z-]+):([\d.]+)%/g)].map(m => [m[1], parseFloat(m[2])]));
+  const defaults = variables(base[1]);
+  const strip = { '': 83.99, 'is-commercial-cover': 84.01, 'is-industrial-cover': 82.91, 'is-rwa-cover': 83.79 };
+  for (const [cover, stripTop] of Object.entries(strip)) {
+    const own = cover ? css.match(new RegExp('\\n\\.ktm-cover__artwork\\.' + cover + '\\{(--cf-name-y:[^}]*)\\}')) : base;
+    assert.ok(own, cover + ' variables');
+    const v = { ...defaults, ...variables(own[1]) };
+    assert.ok([3, 2.9].includes(v['--cf-pitch']), cover + ' pitch ' + v['--cf-pitch']);
+    assert.ok(v['--cf-pitch-min'] >= 2.5 && v['--cf-pitch-min'] < v['--cf-pitch'], cover + ' smallest pitch');
+    assert.ok(v['--cf-name-y'] + v['--cf-name-min'] <= v['--cf-top'] + .4, cover + ' name box ends where the rows begin');
+    const lastRowEnds = v['--cf-top'] + 5 * v['--cf-pitch'];
+    assert.ok(lastRowEnds < v['--cf-bottom'] - 1, cover + ' five even rows leave room: ' + lastRowEnds.toFixed(3) + ' vs ' + v['--cf-bottom']);
+    assert.ok(v['--cf-bottom'] <= stripTop - .75, cover + ' block stays clear of the gold strip: ' + v['--cf-bottom'] + ' vs ' + stripTop);
+    // labels, colons and values stand left of where the picture had them (11.7 %, 22.2 %, 22.9 %)
+    assert.ok(v['--cf-label-x'] < 11.2 && v['--cf-colon-x'] < 21 && v['--cf-value-x'] < 21.8 && v['--cf-colon-x'] < v['--cf-value-x']);
+  }
+  assert.ok(!/has-system-pair|cover-system-label/.test(css), 'the additional-scope line and its pairing are gone');
   const ktmOrig = fs.readFileSync(path.join(ROOT, 'assets/ktm-cover-page-1.png'));
   assert.equal(require('node:crypto').createHash('sha256').update(ktmOrig).digest('hex'),
     '0d8e226e919f215b2ecd4ac17c57278da6841922322455c0ccb49c11a7876961',
