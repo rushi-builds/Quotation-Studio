@@ -26,6 +26,8 @@ import {
   fetchAmcRemoteWorkbook,
   pushAmcWorkbookToGoogle,
   uploadFieldPhotoToDrive,
+  uploadQuotationPdfToDrive,
+  quotationDriveStatus,
   backupDatabaseToDrive,
   isAmcDriveConfigured,
   normalizeAmcStatusLabel,
@@ -4314,6 +4316,21 @@ async function handleApi(request, env, url, ctx) {
       return json({ ok: true });
     }
 
+    /* Internal Drive relay. A service binding call has no staff session, so it
+       must be handled before the session gate. Only a worker holding the shared
+       key can call it; everyone else gets 404. */
+    if (parts[0] === 'drive-relay' && parts[1] === 'quotation' && parts.length === 2 && method === 'POST') {
+      const expected = String(env.DRIVE_RELAY_KEY || '');
+      if (!expected || request.headers.get('X-Drive-Relay-Key') !== expected) return new Response('Not found', { status: 404 });
+      const body = await readBody(request);
+      const pdf = String(body.pdf || '').trim();
+      if (!pdf) return json({ error: 'Missing PDF data.' }, 400);
+      let result;
+      try { result = await uploadQuotationPdfToDrive(pdf, body.meta || {}, env); }
+      catch (e) { result = { uploaded: false, reason: String((e && e.message) || 'UPLOAD_FAILED').slice(0, 120) }; }
+      return json(result);
+    }
+
     /* Staff session required below */
     const user = await requireUser(request, db, env);
     if (!user) return json({ error: 'Sign in required' }, 401);
@@ -5270,6 +5287,61 @@ async function handleApi(request, env, url, ctx) {
       await touchSyncState(db, 'amc');
       const bundle = await loadAmcBundle();
       return json({ ok: true, tasks: bundle.tasks, summary: bundle.summary, auditLogs: bundle.auditLogs });
+    }
+
+    /* Save a generated quotation PDF into the company Drive, best-effort. The
+       PDF bytes come from the browser; metadata carries customer, location,
+       capacity, date and reference so the file name is self-describing. */
+    if (parts[0] === 'quotation-drive' && parts.length === 1 && method === 'POST') {
+      const user = await requireUser(request, db, env);
+      if (!user) return json({ error: 'Sign in required' }, 401);
+      const body = await readBody(request);
+      const pdf = String(body.pdf || body.dataUrl || body.base64 || '').trim();
+      if (!pdf) return json({ error: 'Missing PDF data.' }, 400);
+      if (pdf.length > 34000000) return json({ error: 'PDF is too large to upload.' }, 413);
+      const meta = {
+        customer: body.customer || body.customerName || body.custName,
+        location: body.location || body.custAddress,
+        capacity: body.capacity,
+        date: body.date || body.propDate,
+        ref: body.ref || body.propRef
+      };
+      /* This worker has no signed-in Drive mailbox of its own; the worker that
+         does (the studio worker, bound as DRIVE_RELAY) owns the company Drive
+         token. Forward the PDF there so it still lands next to KTM Backups and
+         KTM Field Photos. The relay route is internal and key-guarded. */
+      if (env.DRIVE_RELAY && !String(env.GOOGLE_OAUTH_REFRESH_TOKEN || '').trim()) {
+        try {
+          const relay = await env.DRIVE_RELAY.fetch('https://drive-relay/api/drive-relay/quotation', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-Drive-Relay-Key': String(env.DRIVE_RELAY_KEY || '')
+            },
+            body: JSON.stringify({ pdf, meta })
+          });
+          const relayed = await relay.json().catch(() => ({}));
+          return json(relayed, relay.ok ? 200 : (relay.status === 404 ? 502 : relay.status));
+        } catch (e) {
+          return json({ uploaded: false, reason: 'RELAY_FAILED' }, 502);
+        }
+      }
+      let result;
+      try { result = await uploadQuotationPdfToDrive(pdf, meta, env); }
+      catch (e) { result = { uploaded: false, reason: String((e && e.message) || 'UPLOAD_FAILED').slice(0, 120) }; }
+      return json(result);
+    }
+
+    /* Read-only Drive diagnostics for the quotation folder: which auth mode is
+       in use, which root folder is configured and whether "KTM Proposals" is
+       already there. Used to explain a silent best-effort upload failure. */
+    if (parts[0] === 'quotation-drive' && parts[1] === 'status' && parts.length === 2 && method === 'GET') {
+      const user = await requireUser(request, db, env);
+      if (!user) return json({ error: 'Sign in required' }, 401);
+      let status;
+      try { status = await quotationDriveStatus(env); }
+      catch (e) { status = { ok: false, error: String((e && e.message) || 'STATUS_FAILED').slice(0, 200) }; }
+      return json(status);
     }
 
     /* Work photos are loaded on demand (per task, or for the few entries on screen) so the AMC
@@ -7871,7 +7943,10 @@ async function serve(request, env, ctx) {
         return res;
       };
       let path = url.pathname;
-      if (path === '/dashboard') path = '/dashboard.html';
+      if (path === '/dashboard' || path === '/settings' || path === '/users') path = '/dashboard.html';
+      if (path === '/quotation') path = '/quotation.html';
+      if (path === '/gallery' || path === '/project-gallery' || path === '/project-gallery/') path = '/gallery.html';
+      if (path === '/field') path = '/field.html';
       let res = await follow(await get(path));
       if (res.status === 404 && path === '/') {
         res = await follow(await get('/index.html'));

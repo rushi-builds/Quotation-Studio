@@ -59,6 +59,16 @@ for (const f of files) {
 }
 copyDir(path.join(ROOT, 'assets'), path.join(PUB, 'assets'));
 
+/* Stamp a fresh build id into the dashboard footer on every build so the
+   version line always reflects what is actually deployed. */
+const BUILD_ID = (process.env.QS_BUILD_ID || new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 13)).toUpperCase();
+for (const name of ['dashboard.html']) {
+  const p = path.join(PUB, name);
+  if (!fs.existsSync(p)) continue;
+  const html = fs.readFileSync(p, 'utf8').replace(/<span class="build-label">[^<]*<\/span>/, '<span class="build-label">BUILD · ' + BUILD_ID + '</span>');
+  fs.writeFileSync(p, html, 'utf8');
+}
+
 /* Workers Static Assets honours a Pages-style _headers file. Portal links
    carry ?t= bearer tokens: never send them as Referer to third parties, and
    never let browsers MIME-sniff responses. frame-ancestors is intentionally

@@ -50,3 +50,9 @@ marks.png
 
 # Local Google service-account key (AMC sheet write access)
 platform/local-server/secrets/
+
+# Local deploy snapshot (228 MB with node_modules) - never commit
+.prod-build/
+.qs-review/
+# Root-level QA screenshots
+/_*.png

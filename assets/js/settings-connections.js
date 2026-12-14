@@ -49,7 +49,7 @@
     const root = $('connectionsContent');
     if (!root) return;
     root.innerHTML = `
-      <div class="sc-overview"><div class="sc-overview-icon">${icon('layers')}</div><div><h3>One home for your business tools.</h3><p>Manage accounts, sync and access here. Studio Pulse is where their business activity will come together.</p></div><span class="sc-overview-note">SET UP HERE<br><strong>Work in Pulse</strong></span></div>
+      <div class="sc-overview"><div class="sc-overview-icon">${icon('layers')}</div><div><h3>One home for your business tools.</h3><p>Manage accounts, sync and access here. Sales &amp; CRM is where their business activity will come together.</p></div><span class="sc-overview-note">SET UP HERE<br><strong>Work in Sales &amp; CRM</strong></span></div>
       <div class="sc-availability" role="note">${icon('shield')}<p><strong>No external accounts are connected through this hub.</strong> Account linking and sync are not enabled yet. Explore the services below; no credentials are requested and no messages are sent.</p></div>
       <div class="sc-toolbar"><label class="sc-search">${icon('globe')}<span class="sc-sr-only">Search connection services</span><input type="search" id="connectionsSearch" placeholder="Find a service…" autocomplete="off" maxlength="100"></label><span id="connectionsCount" role="status" aria-live="polite" aria-atomic="true"></span></div>
       <div class="sc-filters" role="group" aria-label="Service category">${categories.map(name => `<button type="button" data-connection-category="${name}" aria-pressed="${name === category}">${name}</button>`).join('')}</div>
@@ -100,7 +100,7 @@
     dialog.showModal();
   }
   function statusMarkup() {
-    return `<section class="sc-pulse-status"><div class="sc-status-logos" aria-hidden="true">${['Gmail', 'WhatsApp', 'Instagram', 'Outlook'].map(badge).join('')}</div><span class="eyebrow">CHANNEL STATUS</span><h2>Your tools connect here.<br>Your work comes together in Pulse.</h2><p>No external account is connected through the Connections hub. Provider sync is not enabled; unavailable channel data is not a measured zero.</p><button type="button" class="btn btn-primary" data-open-connections>Manage in Settings ${icon('arrow')}</button><small>Settings → Connections · one place for accounts, sync and access</small></section>`;
+    return `<section class="sc-pulse-status"><div class="sc-status-logos" aria-hidden="true">${['Gmail', 'WhatsApp', 'Instagram', 'Outlook'].map(badge).join('')}</div><span class="eyebrow">CHANNEL STATUS</span><h2>Your tools connect here.<br>Your work comes together in Sales &amp; CRM.</h2><p>No external account is connected through the Connections hub. Provider sync is not enabled; unavailable channel data is not a measured zero.</p><button type="button" class="btn btn-primary" data-open-connections>Manage in Settings ${icon('arrow')}</button><small>Settings → Connections · one place for accounts, sync and access</small></section>`;
   }
   document.addEventListener('click', event => {
     if (event.target.closest('[data-open-connections]')) { event.preventDefault(); open(); }

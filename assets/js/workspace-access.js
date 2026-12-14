@@ -212,7 +212,8 @@
     selectTab(event.key==='Home'?keys[0]:event.key==='End'?keys[3]:keys[(index+(event.key==='ArrowRight'?1:3))%4],true);
   });
   document.addEventListener('qs:settings',e=>{if(e.detail==='connections')refresh();});
-  document.addEventListener('qs:session',()=>{version++;state=null;accessTab='accounts';accountFilter='all';dialog?.close();if($('workspaceAccess'))refresh();});
+  document.addEventListener('qs:session',()=>{version++;state=null;accessTab='accounts';accountFilter='all';if(typeof dialog?.close==='function')dialog.close();if($('workspaceAccess'))refresh();});
+  document.addEventListener('qs:workspace-sync',()=>{if(identity()&&!dialog?.open&&$('workspaceAccess'))refresh();});
   window.addEventListener('focus',()=>{if(identity()&&($('panel-sales')?.classList.contains('on')||!document.querySelector('[data-settings-section="connections"]')?.hidden&&$('panel-settings')?.classList.contains('on')))refresh();});
   window.StudioWorkspaceAccess=Object.freeze({open,refresh,mountPulse});
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',mount);else mount();

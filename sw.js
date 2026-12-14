@@ -7,23 +7,16 @@
    next time they open the app (or come back to it), and the cache is only the
    offline fallback. A new worker activates immediately and the page reloads
    itself once, so nobody is ever left on an old build. */
-var CACHE = 'ktm-field-v37';
+/* The build id is stamped in on every deploy, so the file bytes change and the
+   phone always finds a new worker. Old caches are deleted on activate. */
+var BUILD = '__FIELD_BUILD__';
+var CACHE = 'ktm-field-v5-' + BUILD;
 var SHELL = [
   '/field.html',
-  '/assets/css/field.css?v=37',
-  '/assets/js/field.js?v=37',
-  '/assets/js/theme-init.js',
+  '/assets/css/field.css',
+  '/assets/js/field.js',
   '/manifest.webmanifest',
   '/assets/images/ktm-logo-field-trim.png',
-  '/assets/images/ktm-logo-energy-experts.png',
-  '/assets/fonts/poppins-latin-400-normal.woff2',
-  '/assets/fonts/poppins-latin-500-normal.woff2',
-  '/assets/fonts/poppins-latin-600-normal.woff2',
-  '/assets/fonts/poppins-latin-700-normal.woff2',
-  '/assets/fonts/inter-latin-400-normal.woff2',
-  '/assets/fonts/inter-latin-500-normal.woff2',
-  '/assets/fonts/inter-latin-600-normal.woff2',
-  '/assets/fonts/inter-latin-700-normal.woff2',
   '/assets/images/app-icon-192.png',
   '/assets/images/apple-touch-icon.png'
 ];
@@ -70,8 +63,8 @@ self.addEventListener('fetch', function (event) {
       }
       return response;
     }).catch(function () {
-      return caches.match(request, { ignoreSearch: true }).then(function (hit) {
-        return hit || caches.match('/field.html', { ignoreSearch: true });
+      return caches.match(request).then(function (hit) {
+        return hit || caches.match('/field.html');
       });
     })
   );

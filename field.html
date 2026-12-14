@@ -3,51 +3,87 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>KTM Field - AMC sites, cleanings & photos</title>
+<title>KTM Field · AMC visits</title>
 <meta name="theme-color" content="#0F1B33">
-<meta name="description" content="Site engineers: see every scheduled AMC cleaning, start the visit, photograph the cleaned site with its location and close the work - even without network.">
+<meta name="description" content="Site engineers: see today's AMC visits and cleanings, start them, add site photos and close the work, even without network.">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="KTM Field">
 <meta name="format-detection" content="telephone=no">
 <link rel="manifest" href="/manifest.webmanifest">
-<link rel="icon" type="image/png" sizes="48x48" href="/assets/images/favicon-48.png">
+<link rel="icon" type="image/x-icon" href="/favicon.ico?v=20261130-transparent-max">
 <link rel="icon" type="image/png" sizes="192x192" href="/assets/images/app-icon-192.png">
 <link rel="apple-touch-icon" sizes="180x180" href="/assets/images/apple-touch-icon.png">
-<link rel="stylesheet" href="/assets/css/field.css?v=37">
-<script src="/assets/js/theme-init.js"></script>
+<meta name="app-build" content="v1.0">
+<link rel="stylesheet" href="/assets/css/field.css">
+<script>
+  /* Paint the saved theme before the first frame so a dark-theme phone never
+     flashes white on open. */
+  try {
+    var t = localStorage.getItem('ktmFieldTheme') || 'light';
+    /* Phones that opened the old build saved 'system', which turned the app dark
+       on a dark phone. Go back to plain white until the user picks otherwise. */
+    if (t === 'system' && !localStorage.getItem('ktmFieldTheme.migrated')) t = 'light';
+    if (t === 'system') t = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+    document.documentElement.setAttribute('data-theme', t === 'dark' ? 'dark' : 'light');
+  } catch (e) {}
+</script>
 </head>
 <body>
 
-<!-- Install gate: a phone that opens the link without the app sees this one
-     screen first. Android/Chrome installs in a single tap; iOS gets the two
-     Share steps, because Safari has no one-tap install. -->
-<div id="installGate" class="install-gate" hidden>
-  <div class="ig-card">
-    <img class="ig-logo" src="/assets/images/ktm-logo-energy-experts.png" alt="KTM Energy Experts">
-    <h1>Install KTM Field</h1>
-    <p id="igLead" class="ig-lead">One tap installs KTM Field on this phone. It then opens full screen and keeps working without network.</p>
-    <button id="igInstall" class="btn primary ig-btn" type="button">Install the app</button>
-    <div id="igSteps" class="ig-steps" hidden></div>
-    <button id="igContinue" class="ig-continue" type="button">Continue in browser</button>
-  </div>
-</div>
-
 <div id="booting" class="booting"><span class="spin"></span> Loading…</div>
+
+<!-- First open in a phone browser: this link installs the app. Nothing else
+     shows until the app is installed, or the engineer chooses the browser. -->
+<section id="installGate" class="gate install-gate" hidden>
+  <div class="gate-card">
+    <div class="gate-logo"><span class="logo-mark"><img src="/assets/images/ktm-logo-field-trim.png" alt="KTM Energy Experts"></span></div>
+    <h1 id="igTitle">Install KTM Field</h1>
+    <p id="igText" class="muted">This link installs the KTM Field app on your phone. After the install, sign in with your office account.</p>
+    <ol id="igSteps" class="ig-steps" hidden></ol>
+    <button id="igInstall" class="btn primary" type="button">Install app</button>
+    <button id="igOpen" class="btn primary" type="button" hidden>Open KTM Field app</button>
+    <button id="igHow" class="btn ghost" type="button">How to install</button>
+    <button id="igSkip" class="btn ghost" type="button">Continue in browser</button>
+    <p id="igNote" class="gate-note">Installed once, the app opens from the home screen and works without network.</p>
+  </div>
+</section>
+
+<!-- First sign-in: the four permissions the app runs on. Nothing opens until
+     they are allowed, so a photo, a location or the offline copy never fails
+     in the middle of a site visit. -->
+<section id="gate" class="gate" hidden>
+  <div class="gate-card">
+    <div class="gate-logo"><span class="logo-mark"><img src="/assets/images/ktm-logo-field-trim.png" alt="KTM Energy Experts"></span></div>
+    <h1>Set up KTM Field</h1>
+    <p class="muted">Allow these once, then the app works even without network.</p>
+    <ul id="gateList" class="gate-list"></ul>
+    <p class="gate-note">
+      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v6c0 4.4-3 7.6-7 9-4-1.4-7-4.6-7-9V6z"/><path d="M9 12l2 2 4-4"/></svg>
+      Your data is safe. Access is used only to store your site work on this phone and in your own account.
+    </p>
+    <button type="button" id="gateAll" class="btn primary">Allow all</button>
+    <button type="button" id="gateContinue" class="btn ghost" disabled>Continue</button>
+    <p id="gateHint" class="gate-hint muted">Allow all four to continue.</p>
+  </div>
+</section>
 
 <section id="login" class="login" hidden>
   <div class="login-card">
     <div class="login-logo"><span class="logo-mark"><img src="/assets/images/ktm-logo-field-trim.png" alt="KTM Energy Experts"></span></div>
     <h1>Site work, in your pocket</h1>
-    <p class="muted">Sign in with your own email and password.</p>
+    <p class="muted">Sign in with the same account you use in the office dashboard.</p>
     <form id="loginForm" autocomplete="on">
       <label>Email<input id="loginEmail" type="email" name="email" inputmode="email" autocomplete="username" required></label>
       <label>Password<input id="loginPass" type="password" name="password" autocomplete="current-password" required></label>
       <button class="btn primary" type="submit" id="loginBtn">Sign in</button>
       <p id="loginError" class="error" hidden></p>
     </form>
-    <p class="login-help">No account yet? Ask your admin to create one for you.</p>
+    <p class="admin-note">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 4 5v6c0 5.3 3.4 9.7 8 11 4.6-1.3 8-5.7 8-11V5l-8-3zm-1 13.2-3-3 1.4-1.4 1.6 1.6 3.8-3.8L16.2 10z"/></svg>
+      <span>Accounts are managed by your administration. Contact them for any account-related issues.</span>
+    </p>
     <button id="loginInstall" class="btn ghost small install-link" type="button">Install this app on your phone</button>
   </div>
 </section>
@@ -56,54 +92,22 @@
   <header class="topbar">
     <div class="topbar-brand">
       <span class="logo-orb"><img src="/assets/images/ktm-logo-field-trim.png" alt="KTM Energy Experts"></span>
-      <span class="brand-sub">KTM Field</span>
+      <span class="brand-sub">Field</span>
     </div>
-    <div class="topbar-right">
-      <span class="topbar-date" id="topDate"></span>
-      <button id="syncChip" class="sync-chip" type="button" hidden aria-label="Updates waiting to sync">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11.5a8 8 0 1 0-2.6 6.2"/><path d="M20 4.5v7h-7"/></svg>
-        <span id="syncChipCount">0</span>
-      </button>
-      <button id="notifBtn" class="bell" type="button" aria-label="Notifications">
-        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M12 22a2.6 2.6 0 0 0 2.6-2.4H9.4A2.6 2.6 0 0 0 12 22Zm7.2-5.6-1.3-1.5v-5a5.9 5.9 0 0 0-4.5-5.8V3.4a1.4 1.4 0 0 0-2.8 0v.7a5.9 5.9 0 0 0-4.5 5.8v5L4.8 16.4a1 1 0 0 0 .7 1.7h13a1 1 0 0 0 .7-1.7Z"/></svg>
-        <span id="notifBadge" class="bell-badge" hidden>0</span>
-      </button>
-      <button id="userChip" class="user-chip" type="button" aria-label="Profile and settings">
-        <span class="avatar" id="userAvatar">-</span>
-      </button>
-    </div>
+    <button id="userChip" class="user-chip" type="button" aria-label="Profile and settings">
+      <span class="avatar" id="userAvatar">–</span>
+      <span class="user-name" id="userName">…</span>
+    </button>
   </header>
 
   <div id="netbar" class="netbar" hidden></div>
 
-  <nav class="tabs" role="tablist" aria-label="Sections">
-    <button class="tab on" data-tab="today" role="tab" aria-selected="true">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.4" y="4.8" width="17.2" height="15.4" rx="3.4"/><path d="M8 2.8v4M16 2.8v4M3.4 9.9h17.2"/><path d="m9 14.6 2 2 4-4.2"/></svg>
-      <span>Today</span></button>
-    <button class="tab" data-tab="scheduled" role="tab" aria-selected="false">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.8"/><path d="M12 7.4V12l3.2 2"/></svg>
-      <span>Scheduled</span></button>
-    <button class="tab" data-tab="field" role="tab" aria-selected="false">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.5 4.6H7.2A1.9 1.9 0 0 0 5.3 6.5v12.7a1.9 1.9 0 0 0 1.9 1.9h9.6a1.9 1.9 0 0 0 1.9-1.9V6.5a1.9 1.9 0 0 0-1.9-1.9h-1.3"/><rect x="8.6" y="2.6" width="6.8" height="4" rx="1.4"/><path d="M8.8 12.2h6.4M8.8 15.8h4.2"/></svg>
-      <span>Visits</span></button>
-    <button class="tab" data-tab="cleaned" role="tab" aria-selected="false">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.8"/><path d="m8.2 12.3 2.6 2.6 5-5.4"/></svg>
-      <span>Cleaned</span></button>
-    <button class="tab" data-tab="sites" role="tab" aria-selected="false">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="6.6"/><path d="m16 16 4.4 4.4"/></svg>
-      <span>All sites</span></button>
+  <nav class="tabs" role="tablist">
+    <button class="tab on" data-tab="today" role="tab">Today</button>
+    <button class="tab" data-tab="open" role="tab">Open</button>
+    <button class="tab" data-tab="done" role="tab">Done</button>
+    <button class="tab tab-schedule" id="btnFieldSchedule" type="button" hidden>+ Schedule</button>
   </nav>
-
-  <section id="notif" class="notif-panel" hidden aria-label="Notifications">
-    <header class="notif-head">
-      <div>
-        <b>Notifications</b>
-        <span id="notifSub" class="muted">Due dates, new jobs and cleanings</span>
-      </div>
-      <button class="icon-btn" type="button" data-close aria-label="Close notifications">✕</button>
-    </header>
-    <div id="notifBody" class="notif-list"></div>
-  </section>
 
   <section id="installCard" class="install" hidden>
     <div class="install-txt">
@@ -116,10 +120,6 @@
     </div>
     <button id="installClose" class="install-x" type="button" aria-label="Dismiss">✕</button>
   </section>
-
-  <div id="sitesBar" class="sites-bar" hidden>
-    <input id="siteSearch" type="search" placeholder="Search site, customer, city" autocomplete="off">
-  </div>
 
   <main id="list" class="list"></main>
   <p id="empty" class="empty" hidden></p>
@@ -146,27 +146,12 @@
   </div>
 </div>
 
-<div id="siteSheet" class="sheet" hidden>
-  <div class="sheet-bg" data-close></div>
-  <div class="sheet-card" role="dialog" aria-modal="true" aria-labelledby="siteTitle">
-    <header class="sheet-head">
-      <div>
-        <h2 id="siteTitle">Site</h2>
-        <p id="siteSub" class="muted"></p>
-      </div>
-      <button class="icon-btn" type="button" data-close aria-label="Close">✕</button>
-    </header>
-    <div id="siteBody" class="sheet-body"></div>
-    <footer id="siteActions" class="sheet-actions"></footer>
-  </div>
-</div>
-
 <div id="profile" class="sheet" hidden>
   <div class="sheet-bg" data-close></div>
   <div class="sheet-card" role="dialog" aria-modal="true" aria-labelledby="profileName">
     <header class="sheet-head">
       <div class="profile-hero">
-        <span class="avatar lg" id="profileAvatar">-</span>
+        <span class="avatar lg" id="profileAvatar">–</span>
         <div>
           <h2 id="profileName">…</h2>
           <p class="muted" id="profileEmail"></p>
@@ -183,10 +168,11 @@
       </div>
 
       <div class="psection">
-        <span class="psec-label">Appearance</span>
-        <div class="seg" id="pfTheme" role="group" aria-label="Theme">
-          <button type="button" data-theme-set="light">Light</button>
-          <button type="button" data-theme-set="dark">Dark</button>
+        <p class="label-sm">Theme</p>
+        <div class="seg" id="pfTheme">
+          <button type="button" data-theme="system">System</button>
+          <button type="button" data-theme="light">Light</button>
+          <button type="button" data-theme="dark">Dark</button>
         </div>
       </div>
 
@@ -219,14 +205,60 @@
   </div>
 </div>
 
-<div id="photoView" class="photo-view" hidden>
-  <div class="photo-view-bg" data-photo-close></div>
-  <figure>
-    <img id="photoViewImg" alt="Site photo">
-    <figcaption id="photoViewCap"></figcaption>
-    <a id="photoViewMap" class="link-btn" href="#" target="_blank" rel="noopener" hidden>Open photo location in Maps</a>
-  </figure>
-  <button class="icon-btn photo-view-x" type="button" data-photo-close aria-label="Close photo">✕</button>
+<div id="scheduleSheet" class="sheet" hidden>
+  <div class="sheet-bg" data-close-sched></div>
+  <div class="sheet-card" role="dialog" aria-modal="true" aria-labelledby="schedSheetTitle">
+    <header class="sheet-head">
+      <div>
+        <h2 id="schedSheetTitle">Schedule Visit / Cleaning</h2>
+        <p class="muted">Choose site, timeline window, and who sees this visit.</p>
+      </div>
+      <button class="icon-btn" type="button" data-close-sched aria-label="Close">✕</button>
+    </header>
+    <div class="sheet-body">
+      <div class="pform">
+        <label>Solar site
+          <select id="fSchedSite"></select>
+        </label>
+        <label>Task type
+          <select id="fSchedType">
+            <option value="Cleaning">Cleaning</option>
+            <option value="Visit">Visit</option>
+          </select>
+        </label>
+        <label>Planned start
+          <input id="fSchedDate" type="date">
+        </label>
+        <label>Timeline (days)
+          <input id="fSchedDuration" type="number" min="1" max="365" step="1" value="1">
+        </label>
+        <label>Complete by (last date)
+          <input id="fSchedDueDate" type="date">
+        </label>
+        <label>Assigned engineer
+          <select id="fSchedAssignee"></select>
+        </label>
+        <label id="fSchedVisWrap">Who can see this visit
+          <select id="fSchedVisibility">
+            <option value="assigned">Only assigned engineer</option>
+            <option value="selected">Selected team members</option>
+            <option value="everyone">Everyone (all field logins)</option>
+          </select>
+        </label>
+        <div id="fSchedMembersWrap" hidden>
+          <p class="label-sm">Select members</p>
+          <div id="fSchedMembersList" class="f-sched-members"></div>
+        </div>
+        <label>Notes (optional)
+          <input id="fSchedNotes" type="text" maxlength="400" placeholder="Gate timing, ladder access, contact...">
+        </label>
+      </div>
+    </div>
+    <footer class="sheet-actions">
+      <button class="btn primary" id="fSchedSave" type="button">Schedule</button>
+      <button class="btn ghost" type="button" data-close-sched>Cancel</button>
+    </footer>
+  </div>
 </div>
 
 <div id="updateBar" class="update-bar" hidden>
@@ -234,8 +266,10 @@
   <button id="updateNow" class="btn primary small" type="button">Update</button>
 </div>
 
+<span id="appBuild" class="app-build">v1.0</span>
+
 <div id="toast" class="toast" hidden></div>
 
-<script src="/assets/js/field.js?v=37" defer></script>
+<script src="/assets/js/field.js" defer></script>
 </body>
 </html>

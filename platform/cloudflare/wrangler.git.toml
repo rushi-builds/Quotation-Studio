@@ -33,6 +33,13 @@ binding = "ASSETS"
 # Worker handles /api/* first; everything else from ./public
 run_worker_first = true
 
+# Drive relay: this worker has no company Drive mailbox of its own, so
+# quotation PDFs are forwarded to the studio worker, which holds the Drive
+# token and the shared root folder (KTM Backups / KTM Field Photos).
+[[services]]
+binding = "DRIVE_RELAY"
+service = "quotation-studio"
+
 [[d1_databases]]
 binding = "DB"
 database_name = "quotation-studio-db"
@@ -46,6 +53,10 @@ GOOGLE_DRIVE_PRODUCT_CATALOG_FILE_ID = "1BaCB5Lwslopl1P4sHahtkw-8Fltk3pyc"
 
 GEMINI_ENABLED = "true"
 GEMINI_MODEL = "gemini-3.1-flash-lite"
+
+# Same company Drive folder that already holds KTM AMC Master, KTM Field
+# Photos and KTM Backups. KTM Proposals is created inside it.
+GOOGLE_DRIVE_ROOT_FOLDER_ID = "1bka3Hruy-ufgyqQUXYCBbpMd4rN8XJRG"
 
 # Owner decision 2026-10-10: sign-in is email + password only. The Google
 # button is gone; this flag keeps /api/auth/oauth/providers honest.

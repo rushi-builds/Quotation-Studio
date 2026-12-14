@@ -1271,7 +1271,7 @@ async function driveCreate(fetchImpl, token, name, mimeType, parentId) {
   return { id: created.id, name: created.name || name, mimeType: created.mimeType || mimeType, url: created.webViewLink || "", created: true };
 }
 function amcRootFolderId(env) {
-  return driveId(env && env.GOOGLE_DRIVE_ROOT_FOLDER_ID) || driveId(env && env.GOOGLE_DRIVE_AMC_PARENT_FOLDER_ID);
+  return driveId(env && env.GOOGLE_DRIVE_ROOT_FOLDER_ID) || driveId(env && env.GOOGLE_DRIVE_AMC_PARENT_FOLDER_ID) || driveId(env && env.GDRIVE_FOLDER_ID);
 }
 export function isAmcDriveConfigured(env) {
   return Boolean(driveId(env && env.GOOGLE_DRIVE_AMC_FILE_ID) || amcRootFolderId(env));
@@ -1391,6 +1391,165 @@ export async function uploadFieldPhotoToDrive(dataUrl, meta = {}, env = {}, opti
     thumb: "https://drive.google.com/thumbnail?id=" + encodeURIComponent(up.id) + "&sz=w800",
     folder: folder.name || PHOTO_FOLDER_NAME
   };
+}
+
+const QUOTATION_FOLDER_NAME = 'KTM Proposals';
+async function resolveQuotationFolder(env, fetchImpl, token) {
+  const explicit = driveId(env && env.GOOGLE_DRIVE_QUOTATION_FOLDER_ID);
+  if (explicit) return { id: explicit, name: QUOTATION_FOLDER_NAME, created: false };
+  const root = amcRootFolderId(env) || driveId(env && env.GDRIVE_FOLDER_ID);
+  if (!root) return null;
+  const cacheKey = 'quotation-folder::' + root;
+  const cached = driveCache.get(cacheKey);
+  if (cached) return cached;
+  const existing = await driveFind(fetchImpl, token, QUOTATION_FOLDER_NAME, 'application/vnd.google-apps.folder', root);
+  const folder = existing || await driveCreate(fetchImpl, token, QUOTATION_FOLDER_NAME, 'application/vnd.google-apps.folder', root);
+  driveCache.set(cacheKey, folder);
+  return folder;
+}
+function quotationPdfFileName(meta = {}) {
+  const pad = (n) => String(n).padStart(2, '0');
+  const at = meta.date ? new Date(meta.date) : new Date();
+  const when = Number.isNaN(at.getTime()) ? new Date() : at;
+  const date = when.getFullYear() + '-' + pad(when.getMonth() + 1) + '-' + pad(when.getDate());
+  const clean = (v) => String(v || '').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48);
+  const customer = clean(meta.customer || meta.customerName) || 'Customer';
+  const location = clean(meta.location || meta.custAddress);
+  const capacity = clean(meta.capacity || meta.capacityKw);
+  const ref = clean(meta.ref || meta.propRef);
+  return [customer, location, capacity ? capacity + 'kWp' : '', date, ref].filter(Boolean).join('_') + '.pdf';
+}
+async function driveFindQuotationUpload(fetchImpl, token, name, ref, folderId) {
+  const clauses = [
+    'trashed = false',
+    "mimeType = 'application/pdf'",
+    "'" + folderId + "' in parents"
+  ];
+  if (ref) clauses.push("appProperties has { key='ref' and value='" + driveEsc(ref) + "' }");
+  else clauses.push("name = '" + driveEsc(name) + "'");
+  const q = new URLSearchParams({
+    q: clauses.join(' and '),
+    fields: 'files(id,name,webViewLink)',
+    pageSize: '1',
+    supportsAllDrives: 'true',
+    includeItemsFromAllDrives: 'true'
+  });
+  const out = await driveApi(fetchImpl, token, '/drive/v3/files?' + q.toString());
+  const hit = (out.files || [])[0];
+  return hit ? { id: hit.id, name: hit.name, url: hit.webViewLink || '' } : null;
+}
+
+/** Read-only diagnostics for the quotation Drive folder. Never creates or
+ *  uploads anything; reports the auth mode, root folder and whether the
+ *  "KTM Proposals" folder already exists so a failure can be explained. */
+export async function quotationDriveStatus(env = {}, options = {}) {
+  const fetchImpl = options.fetch || fetch;
+  const out = {
+    ok: false,
+    authMode: '',
+    oauthConfigured: Boolean(oauthDriveConfig(env)),
+    serviceAccountConfigured: false,
+    rootFolderId: '',
+    folderName: QUOTATION_FOLDER_NAME,
+    folderFound: false,
+    folderId: '',
+    error: ''
+  };
+  try {
+    const sa = JSON.parse(String((env && env.GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON) || ''));
+    out.serviceAccountConfigured = Boolean(sa && sa.client_email);
+  } catch (_) {}
+  out.rootFolderId = amcRootFolderId(env) || driveId(env && env.GDRIVE_FOLDER_ID) || '';
+  if (!out.rootFolderId) { out.error = 'NO_ROOT_FOLDER'; return out; }
+  let auth = null;
+  try { auth = await driveAuth(env, fetchImpl, DRIVE_RW_SCOPE); }
+  catch (e) { out.error = 'AUTH: ' + String((e && e.message) || e).slice(0, 160); return out; }
+  if (!auth) { out.error = 'NO_SERVICE_ACCOUNT'; return out; }
+  out.authMode = auth.mode;
+  try {
+    const hit = await driveFind(fetchImpl, auth.token, QUOTATION_FOLDER_NAME, 'application/vnd.google-apps.folder', out.rootFolderId);
+    out.folderFound = Boolean(hit);
+    out.folderId = hit ? hit.id : '';
+    out.ok = true;
+  } catch (e) { out.error = String((e && e.message) || e).slice(0, 200); }
+  return out;
+}
+
+/** Upload one generated quotation PDF into the company Drive folder.
+ *  Returns { uploaded, id, url, name, folder } or { uploaded:false, reason }. */
+export async function uploadQuotationPdfToDrive(data, meta = {}, env = {}, options = {}) {
+  const raw = String(data || '').trim();
+  let b64 = raw;
+  let mime = 'application/pdf';
+  const m = raw.match(/^data:([^;]+);base64,([A-Za-z0-9+/=]+)$/i);
+  if (m) { mime = m[1].toLowerCase() === 'application/pdf' ? 'application/pdf' : m[1].toLowerCase(); b64 = m[2]; }
+  if (!/^[A-Za-z0-9+/=]+$/.test(b64) || !b64.length) return { uploaded: false, reason: 'BAD_PDF' };
+  const fetchImpl = options.fetch || fetch;
+  let auth = null;
+  try { auth = await driveAuth(env, fetchImpl, DRIVE_RW_SCOPE); }
+  catch (_) { return { uploaded: false, reason: 'WRITE_SCOPE_UNAVAILABLE' }; }
+  if (!auth) return { uploaded: false, reason: 'NO_SERVICE_ACCOUNT' };
+  const token = auth.token;
+  let folder = null;
+  try { folder = await resolveQuotationFolder(env, fetchImpl, token); } catch (_) { folder = null; }
+  if (!folder) return { uploaded: false, reason: 'NO_QUOTATION_FOLDER' };
+  let binary;
+  try { binary = atob(b64); } catch (_) { return { uploaded: false, reason: 'BAD_PDF' }; }
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  if (!bytes.length || bytes.length > 25000000) return { uploaded: false, reason: 'TOO_LARGE' };
+
+  const name = quotationPdfFileName(meta);
+  const ref = String(meta.ref || meta.propRef || '').trim().slice(0, 80);
+  let existing = null;
+  try { existing = await driveFindQuotationUpload(fetchImpl, token, name, ref, folder.id); } catch (_) { existing = null; }
+  if (existing) {
+    return {
+      uploaded: false,
+      duplicate: true,
+      reason: 'ALREADY_IN_DRIVE',
+      id: existing.id,
+      url: existing.url || ('https://drive.google.com/file/d/' + existing.id + '/view'),
+      name: existing.name || name,
+      folder: folder.name || QUOTATION_FOLDER_NAME
+    };
+  }
+  const boundary = 'ktmquote' + Math.random().toString(36).slice(2) + Date.now().toString(36);
+  const encoder = new TextEncoder();
+  const metaPart = { name, parents: [folder.id], mimeType: mime, appProperties: { source: 'quotation-studio', customer: String(meta.customer || meta.customerName || '').slice(0, 80), ref: String(meta.ref || meta.propRef || '').slice(0, 80) } };
+  const head = encoder.encode(
+    '--' + boundary + '\r\n' +
+    'Content-Type: application/json; charset=UTF-8\r\n\r\n' +
+    JSON.stringify(metaPart) + '\r\n' +
+    '--' + boundary + '\r\n' +
+    'Content-Type: ' + mime + '\r\n\r\n'
+  );
+  const tail = encoder.encode('\r\n--' + boundary + '--\r\n');
+  const body = concatBytes([head, bytes, tail]);
+  const params = new URLSearchParams({ uploadType: 'multipart', supportsAllDrives: 'true', fields: 'id,name,webViewLink' });
+  let up;
+  try {
+    up = await driveApi(fetchImpl, token, '/upload/drive/v3/files?' + params.toString(), {
+      method: 'POST',
+      headers: { 'Content-Type': 'multipart/related; boundary=' + boundary },
+      body,
+      signal: abortAfter(60000)
+    });
+  } catch (e) {
+    return { uploaded: false, reason: String((e && e.message) || 'UPLOAD_FAILED').slice(0, 120) };
+  }
+  if (!up || !up.id) return { uploaded: false, reason: 'UPLOAD_FAILED' };
+  if (String(env && env.GOOGLE_DRIVE_PHOTO_SHARE || 'link').toLowerCase() !== 'private') {
+    try {
+      await driveApi(fetchImpl, token, '/drive/v3/files/' + encodeURIComponent(up.id) + '/permissions?supportsAllDrives=true', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ role: 'reader', type: 'anyone' })
+      });
+    } catch (_) { /* link still opens for folder members */ }
+  }
+  const driveUrl = up.webViewLink || ('https://drive.google.com/file/d/' + up.id + '/view');
+  return { uploaded: true, id: up.id, url: driveUrl, name: up.name || name, folder: folder.name || QUOTATION_FOLDER_NAME };
 }
 
 /* -------------------------------------------------------------------------

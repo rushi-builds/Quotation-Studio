@@ -127,7 +127,7 @@
     const rep=serverReport(),s=E.summary(leads(),state.range),pro=rep?.proposals||{},val=rep?.value||{},fu=rep?.followUps||{};
     const inr=n=>!Number.isFinite(n)?'—':n>=1e7?'₹'+(n/1e7).toFixed(2)+' Cr':n>=1e5?'₹'+(n/1e5).toFixed(1)+' L':'₹'+Math.round(n).toLocaleString('en-IN');
     const metrics=[['New leads',crm?'—':s.leads,crm?'Lead CRM not connected':'Selected-period leads','person'],['Quotations managed',rep?pro.total:counts,'All statuses · not date-filtered','layers'],['Quoted value',rep?inr(val.quotedSum):'—',rep?.pricingRestricted?'Restricted · request pricing access':'Not revenue · not date-filtered','globe'],['Overdue follow-ups',rep?fu.overdueTasks:'—','Server count · not date-filtered','clock']];
-    $('biBody').innerHTML=degradedNote()+'<div class="pulse-section-label"><h2>Your business at a glance</h2><span>Recorded Studio data</span></div><div class="gh-metrics pulse-visual-metrics">'+metrics.map(([label,value,hint,icon],i)=>'<section class="gh-card gh-metric pulse-visual-metric" style="--metric-color:'+colors[i]+'"><div class="pulse-metric-icon">'+visualIcon(icon)+'</div><div><span>'+label+'</span><strong '+(i===2&&live()&&rep&&Number.isFinite(val.quotedSum)?'title="₹'+Math.round(val.quotedSum).toLocaleString('en-IN')+' recorded quoted value"':'')+'>'+(live()?(typeof value==='string'?value:number(value)):'—')+'</strong><small>'+(live()?hint:'No connected source')+'</small></div></section>').join('')+'</div><div class="pulse-overview-grid"><section class="gh-card pulse-activity-chart-panel">'+visualTitle('Business momentum','chart','<span class="pulse-data-label">Loaded Studio activity</span>')+recordedActivityChart()+'<div class="pulse-panel-caption">Latest 40 events · IST</div></section>'+calendarPanel()+'</div><div class="pulse-overview-bottom"><section class="gh-card">'+visualTitle('Quotation status','pie')+quoteStatusChart()+'<p class="pulse-panel-caption">All quotations</p></section><section class="gh-card">'+visualTitle('Portal activity','chart')+portalBars()+'</section><section class="gh-card">'+visualTitle('The latest from Studio','pulse',btn('desk','Action desk','text'))+recentActivity()+'</section></div><details class="pulse-followup-details"><summary>Today’s follow-ups · open and overdue</summary><section class="gh-card">'+taskTable()+'</section></details>';
+    $('biBody').innerHTML=degradedNote()+'<div class="pulse-section-label"><h2>Your business at a glance</h2><span>Recorded Studio data</span></div><div class="gh-metrics pulse-visual-metrics">'+metrics.map(([label,value,hint,icon],i)=>'<section class="gh-card gh-metric pulse-visual-metric" style="--metric-color:'+colors[i]+'"><div class="pulse-metric-icon">'+visualIcon(icon)+'</div><div><span>'+label+'</span><strong '+(i===2&&live()&&rep&&Number.isFinite(val.quotedSum)?'title="₹'+Math.round(val.quotedSum).toLocaleString('en-IN')+' recorded quoted value"':'')+'>'+(live()?(typeof value==='string'?value:number(value)):'—')+'</strong><small>'+(live()?hint:'No connected source')+'</small></div></section>').join('')+'</div><div class="pulse-overview-grid"><section class="gh-card pulse-activity-chart-panel">'+visualTitle('Business momentum','chart','<span class="pulse-data-label">Loaded Studio activity</span>')+recordedActivityChart()+'<div class="pulse-panel-caption">Latest 40 events · IST</div></section>'+calendarPanel()+'</div>';
   }
   function polishDesk(){
     const root=$('biBody'),strip=root.querySelector('.pulse-hero-strip'),toolbar=root.querySelector('.pulse-toolbar'),table=root.querySelector('.pulse-action-table')?.closest('section.gh-card');
@@ -223,8 +223,7 @@
     const salesOn = $('panel-sales').classList.contains('on');
     const reportsOn = $('panel-reports').classList.contains('on');
     if(salesOn){
-      $('currentPage').textContent='Studio Pulse';
-      document.querySelector('.side-nav [data-panel="proposals"]')?.classList.add('on');
+      $('currentPage').textContent='Sales & CRM';
     }
     if(reportsOn){
       $('currentPage').textContent='Quotations · Analytics';
@@ -250,7 +249,8 @@
     state.degraded=data.degraded||[];
     state.feeds=data.feeds||{};
     try{const user=await window.PlatformAPI.currentUser();window.PulseAccess?.trustActor(window.PulseData.mapUser(user));}catch(_){}
-    document.querySelector('.side-nav [data-panel="sales"] .label').textContent='Studio Pulse';
+    const navSalesLabel = document.querySelector('.side-nav [data-panel="sales"] .label');
+    if (navSalesLabel) navSalesLabel.textContent = 'Sales & CRM';
     $('ghTabs').innerHTML=tabs.map(([id,label])=>'<button type="button" role="tab" id="biTab-'+id+'" aria-controls="biBody" data-bi-tab="'+id+'" aria-selected="'+(id==='overview')+'" tabindex="'+(id==='overview'?0:-1)+'">'+visualIcon(({overview:'layers',desk:'list',leads:'person',performance:'chart',communications:'chat',automations:'shield',connections:'globe'})[id])+label+'</button>').join('');
     $('ghTabs').addEventListener('click',e=>{const node=e.target.closest('[data-bi-tab]');if(node)show(node.dataset.biTab);});
     $('ghTabs').addEventListener('keydown',e=>{if(!['ArrowRight','ArrowLeft','Home','End'].includes(e.key))return;e.preventDefault();const index=tabs.findIndex(([id])=>id===state.tab),next=e.key==='Home'?0:e.key==='End'?tabs.length-1:(index+(e.key==='ArrowRight'?1:-1)+tabs.length)%tabs.length;show(tabs[next][0],true);});

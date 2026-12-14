@@ -173,51 +173,10 @@
     if (isAdminOrOwner) return user.canManageTeam != null ? !!user.canManageTeam : true;
     return arsPerm('teamAccess') === true;
   }
-
-  /* ---------- section access ----------
-     The server owns every write (ARS). These helpers only decide which left-hand
-     sections a member is offered, so a viewer never sees Sharing, Pulse or AMC
-     screens their role cannot use. Hiding a tab never grants anything: every
-     API call is still checked server-side. */
-  function canUseAmcSection() {
+  function isOwnerOrAdmin() {
     if (!user) return false;
-    return canAmcSitesWrite() || canAmcTasksAssign() || canAmcWorkRecord() ||
-      arsPerm('allProposals') === true || canAnalytics() ||
-      !!(user.isAdmin || user.isSystemAdmin);
-  }
-  /* Tabs an admin hides for this member in Roles & Access. The server resolves
-     these hide keys (department then individual); we only honour them here. */
-  const HIDE_KEY_BY_PANEL = {
-    home: 'hideHome', proposals: 'hideProposals', amc: 'hideAmc', tasks: 'hideTasks',
-    activity: 'hideActivity', feedback: 'hideFeedback', send: 'hideSend', publish: 'hideSend',
-    gallery: 'hideGallery', reports: 'hideReports', sales: 'hideSales', settings: 'hideSettings'
-  };
-  function isPanelHidden(name) {
-    if (!user) return false;
-    if (user.isAdmin || user.isSystemAdmin) return false;
-    const key = HIDE_KEY_BY_PANEL[name];
-    return !!key && arsPerm(key) === true;
-  }
-  function canUsePanel(name) {
-    if (isPanelHidden(name)) return false;
-    if (name === 'amc') return canUseAmcSection();
-    if (name === 'send' || name === 'publish') return canExportShare();
-    if (name === 'sales') return canAnalytics();
-    if (name === 'reports') return arsPerm('allProposals') === true || canAnalytics();
-    return true;
-  }
-  function applyNavAccess() {
-    document.querySelectorAll('.nav-item[data-panel]').forEach((n) => {
-      n.hidden = !canUsePanel(n.getAttribute('data-panel'));
-    });
-    /* A dropdown whose every item is hidden is noise: hide the whole group. */
-    document.querySelectorAll('.side-nav details').forEach((group) => {
-      const items = group.querySelectorAll('.nav-item');
-      group.hidden = !Array.prototype.some.call(items, (n) => !n.hidden);
-    });
-    const readOnly = !canEdit();
-    document.body.classList.toggle('is-view-only', readOnly);
-    if ($('chipReadOnly')) $('chipReadOnly').hidden = !readOnly;
+    const r = String(user.role || '').toLowerCase();
+    return !!(user.isAdmin || r === 'admin' || r === 'owner');
   }
 
   function avatarInnerHtml(entity, fallbackChar) {
@@ -482,10 +441,13 @@
       $('chipName').textContent = user.name || 'User';
       if ($('chipRole')) {
         $('chipRole').textContent = isAdmin
-          ? (dept ? (/^(super\s*admin|admin)$/i.test(dept) ? dept : 'Admin · ' + dept) : (custom || 'Admin'))
+          ? (dept ? (/^(super\s*admin|admin)$/i.test(dept) ? dept + ' · Admin' : 'Admin · ' + dept) : (custom || 'Admin'))
           : (dept || custom || chipFallback[user.roleLabel] || user.roleLabel || user.role || '');
       }
       if ($('userAv')) $('userAv').innerHTML = avatarInnerHtml(user, 'U');
+      if ($('menuUserAv')) $('menuUserAv').innerHTML = avatarInnerHtml(user, 'U');
+      if ($('menuUserEmail')) $('menuUserEmail').textContent = user.email || '';
+      if ($('userMenuTeam')) $('userMenuTeam').hidden = !canManage();
     }
     if ($('profileSymbolAvatar')) {
       $('profileSymbolAvatar').innerHTML = user.hasPhoto ? avatarInnerHtml(user, '◎') : '◎';
@@ -513,7 +475,6 @@
     wireResetPassword();
     wireBulkActions();
     wireAdminPanels();
-    applyNavAccess();
     wireAmcHandlers();
     wireArsHandlers();
     wireAvatarCropper();
@@ -556,7 +517,8 @@
     if ($('btnToggleGalleryUpload')) { $('btnToggleGalleryUpload').hidden = !canGalleryWrite(); }
     if ($('btnAmcAdd')) { $('btnAmcAdd').hidden = !canAmcSitesWrite(); }
     if ($('btnAmcAssignTask')) { $('btnAmcAssignTask').hidden = !canAmcTasksAssign(); }
-    if ($('quoteSubtabPulse')) $('quoteSubtabPulse').hidden = !canAnalytics();
+    if ($('amcSyncSplit')) { $('amcSyncSplit').hidden = !canAmcSitesWrite() || (amcExcelSync ? !amcExcelSync.configured : false); }
+    if ($('navSales')) $('navSales').hidden = !canAnalytics();
     if ($('quoteSubtabReports')) $('quoteSubtabReports').hidden = !canAnalytics();
     if ($('quoteSubtabShare')) $('quoteSubtabShare').hidden = !canExportShare();
   }
@@ -611,11 +573,160 @@
     });
   }
 
+  /* ---------- smooth KPI card count-up ---------- */
+  const CARD_NUMBER_SELECTOR = [
+    '#homeBody .kpi2 span b',
+    '#homeBody .prow > b.pn',
+    '#homeBody .cmd-sig-pill b',
+    '#adminStatsWidget .stat-value',
+    '#propStats .quote-kpi-val',
+    '#propStats .chip b',
+    '#amcKpis .amc-kpi strong',
+    '#panel-reports .report-metric strong',
+    '#repEngagement .engagement-tile strong',
+    '#biBody .gh-metric strong',
+    '#biBody .bi-donut-center strong',
+    '#feedbackStats .fb-stat strong'
+  ].join(', ');
+  const activeCardRafs = new WeakMap();
+  const cardSeenValues = new Map();
+
+  function shouldSkipCountAnimation() {
+    try {
+      if (typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') return true;
+      const nav = window.navigator || {};
+      if (nav.webdriver) return true;
+      if (/jsdom|headlesschrome/i.test(String(nav.userAgent || ''))) return true;
+      if (typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return true;
+      return false;
+    } catch (_) { return true; }
+  }
+
+  function parseCardNumber(raw) {
+    const text = String(raw == null ? '' : raw).trim();
+    if (!text || text === '—' || text === '-' || text === '!') return null;
+    const m = text.match(/^(₹\s*|[+-])?(\d[\d,]*(?:\.\d+)?)(\s*(?:Cr|L|k|K|%|\/5|\+))?$/);
+    if (!m) return null;
+    const prefix = m[1] || '';
+    const numStr = m[2];
+    const suffix = m[3] || '';
+    const clean = numStr.replace(/,/g, '');
+    const value = Number(clean);
+    if (!Number.isFinite(value)) return null;
+    const dotIdx = clean.indexOf('.');
+    const decimals = dotIdx >= 0 ? (clean.length - dotIdx - 1) : 0;
+    const indian = numStr.includes(',') || (prefix.indexOf('₹') !== -1 && decimals === 0 && value >= 1000);
+    return { prefix, value, decimals, indian, suffix, finalText: text };
+  }
+
+  function formatCardStep(parsed, current) {
+    const v = parsed.decimals > 0
+      ? Number(current.toFixed(parsed.decimals))
+      : Math.round(current);
+    let numPart;
+    if (parsed.decimals > 0) numPart = v.toFixed(parsed.decimals);
+    else if (parsed.indian) numPart = Math.round(v).toLocaleString('en-IN');
+    else numPart = String(Math.round(v));
+    return parsed.prefix + numPart + parsed.suffix;
+  }
+
+  function cardKeyFor(el, idx, panelId) {
+    if (el.id) return panelId + '|#' + el.id;
+    const p = el.parentElement;
+    const lbl = p && p.querySelector('i, span, small');
+    return panelId + '|' + idx + '|' + (lbl ? lbl.textContent.trim().slice(0, 36) : '');
+  }
+
+  function resetPanelCardMemory(panelId) {
+    if (!panelId) return;
+    const prefix = panelId + '|';
+    for (const k of Array.from(cardSeenValues.keys())) {
+      if (k.startsWith(prefix)) cardSeenValues.delete(k);
+    }
+  }
+
+  function animateCards(root, opts) {
+    if (shouldSkipCountAnimation()) return;
+    const scopeEl = root || document;
+    if (!scopeEl || typeof scopeEl.querySelectorAll !== 'function') return;
+    const panelEl = scopeEl.classList && scopeEl.classList.contains('panel')
+      ? scopeEl
+      : (typeof scopeEl.closest === 'function' ? scopeEl.closest('.panel') : null);
+    if (panelEl && !panelEl.classList.contains('on')) return;
+    const panelId = (panelEl && panelEl.id) || (scopeEl.id || 'dash');
+    const replay = !!(opts && opts.replay);
+    const nodes = scopeEl.matches && scopeEl.matches(CARD_NUMBER_SELECTOR)
+      ? [scopeEl]
+      : Array.from(scopeEl.querySelectorAll(CARD_NUMBER_SELECTOR));
+    if (!nodes.length) return;
+    const nowPerf = (typeof window.performance !== 'undefined' && window.performance.now) ? () => window.performance.now() : () => Date.now();
+    const raf = window.requestAnimationFrame.bind(window);
+    const caf = typeof window.cancelAnimationFrame === 'function' ? window.cancelAnimationFrame.bind(window) : () => {};
+
+    nodes.forEach((el, idx) => {
+      const running = activeCardRafs.get(el);
+      let rawText = el.textContent;
+      if (running) {
+        if (rawText === running.lastFrameText) rawText = running.finalText;
+        caf(running.id);
+        activeCardRafs.delete(el);
+      }
+      const parsed = parseCardNumber(rawText);
+      const key = cardKeyFor(el, idx, panelId);
+      if (!parsed) {
+        cardSeenValues.delete(key);
+        return;
+      }
+      const prevEntry = cardSeenValues.get(key);
+      if (!replay && prevEntry && prevEntry.finalText === parsed.finalText) {
+        el.textContent = parsed.finalText;
+        return;
+      }
+      const startVal = (!replay && prevEntry && Number.isFinite(prevEntry.value) && prevEntry.prefix === parsed.prefix && prevEntry.suffix === parsed.suffix)
+        ? prevEntry.value
+        : 0;
+      cardSeenValues.set(key, parsed);
+      const diff = parsed.value - startVal;
+      if (Math.abs(diff) < (parsed.decimals > 0 ? Math.pow(10, -parsed.decimals) : 1)) {
+        el.textContent = parsed.finalText;
+        return;
+      }
+      const absDiff = Math.abs(diff);
+      const smallInt = parsed.decimals === 0 && absDiff <= 20;
+      const duration = smallInt
+        ? (absDiff <= 2 ? 520 + absDiff * 80 : Math.min(1080, Math.max(760, 480 + absDiff * 48)))
+        : 1120;
+      const t0 = nowPerf();
+      const firstText = formatCardStep(parsed, startVal);
+      const state = { id: 0, finalText: parsed.finalText, lastFrameText: firstText };
+      el.textContent = firstText;
+      const tick = (ts) => {
+        const elapsed = Math.max(0, (typeof ts === 'number' ? ts : nowPerf()) - t0);
+        const t = Math.min(1, elapsed / duration);
+        if (t >= 1 || !el.isConnected) {
+          if (el.isConnected) el.textContent = parsed.finalText;
+          activeCardRafs.delete(el);
+          return;
+        }
+        const eased = smallInt ? (1 - Math.pow(1 - t, 2.4)) : (1 - Math.pow(1 - t, 3.2));
+        const nextText = formatCardStep(parsed, startVal + diff * eased);
+        if (nextText !== state.lastFrameText) {
+          state.lastFrameText = nextText;
+          el.textContent = nextText;
+        }
+        state.id = raf(tick);
+      };
+      state.id = raf(tick);
+      activeCardRafs.set(el, state);
+    });
+  }
+
   /* ---------- navigation ---------- */
   let lastLaunch = null, lastSendId = null, lastSendChannel = null;
+  let amcLoadedOnce = false;
 
-  const PAGE_LABELS = {home:'Overview',proposals:'Quotations',amc:'AMC & Maintenance',tasks:'Follow-ups',activity:'Customer activity',feedback:'Feedback',send:'Sharing',publish:'Sharing',gallery:'Project gallery',reports:'Analytics',sales:'Studio Pulse',settings:'Settings'};
-  const QUOTATIONS_GROUP_PANELS = new Set(['proposals', 'tasks', 'activity', 'feedback', 'sales', 'send', 'publish', 'reports']);
+  const PAGE_LABELS = {home:'Overview',proposals:'Quotations',amc:'AMC & Maintenance',tasks:'Follow-ups',activity:'Customer activity',feedback:'Feedback',send:'Sharing',publish:'Sharing',gallery:'Project gallery',reports:'Analytics',sales:'Sales & CRM',settings:'Settings'};
+  const QUOTATIONS_GROUP_PANELS = new Set(['proposals', 'tasks', 'activity', 'feedback', 'send', 'publish', 'reports']);
   function syncQuotationsSubtabs(activePanel) {
     const bar = $('quotationsSubtabs');
     if (!bar) return;
@@ -635,12 +746,6 @@
     if (name === 'settings' && !_inShowSettings) {
       return showSettings('profile');
     }
-    /* A hidden tab can still be reached from a link or a shortcut; refuse it
-       instead of opening a screen the role has no access to. */
-    if (!canUsePanel(name)) {
-      toast('Your access does not include this section. Ask an admin.', 'err');
-      name = 'home';
-    }
     if (!$('panel-' + name)) return;
     banner(null);
     if ($('currentPage')) $('currentPage').textContent = PAGE_LABELS[name] || name;
@@ -648,8 +753,11 @@
     $('dash').classList.remove('nav-open');
     if ($('btnMenu')) $('btnMenu').setAttribute('aria-expanded','false');
     if ($('sidebarBackdrop')) $('sidebarBackdrop').hidden = true;
+    if (typeof window.scrollTo === 'function' && !/jsdom/i.test(navigator.userAgent || '')) window.scrollTo(0, 0);
+    document.querySelector('.main')?.scrollTo?.(0, 0);
     if (preferId && name === 'send') fillSendSelect(preferId);
     if (preferId && name === 'publish') fillPublishSelect(preferId);
+    try { history.replaceState(null, '', '/' + (name === 'gallery' ? 'project-gallery' : name)); } catch (e) {}
     document.querySelectorAll('.panel').forEach((p) => p.classList.remove('on'));
     const sideActive = QUOTATIONS_GROUP_PANELS.has(name) ? 'proposals' : name;
     document.querySelectorAll('.nav-item[data-panel]').forEach((n) => {
@@ -658,13 +766,27 @@
     });
     document.querySelectorAll('.nav-item[data-settings-nav]').forEach((n) => n.classList.remove('on'));
     const panel = $('panel-' + name);
-    if (panel) panel.classList.add('on');
+    if (panel) {
+      resetPanelCardMemory(panel.id);
+      panel.classList.add('on');
+    }
     syncQuotationsSubtabs(name);
     const selected = document.querySelector('.nav-item.on');
     if (selected && selected.closest('details')) selected.closest('details').open = true;
     if (name === 'proposals') { renderPropTable(); renderPropStats(); }
-    if (name === 'amc') refreshAmcPanel();
-    if (name === 'home') { renderHome(); if (canManage()) loadAdminStats(); }
+    if (name === 'amc') {
+      if (amcLoadedOnce) renderAmcSummary(amcSummary);
+      refreshAmcPanel();
+    }
+    if (name === 'home') {
+      renderHome();
+      if (panel) animateCards(panel, { replay: true });
+      if (canManage()) loadAdminStats();
+    }
+    if (name === 'sales') {
+      refreshCrmPanel();
+      if (panel) animateCards(panel, { replay: true });
+    }
     if (name === 'gallery') refreshGalleryPanel();
     if (name === 'publish') refreshPublishPanel();
     if (name === 'send') refreshSendPanel();
@@ -680,11 +802,6 @@
 
   // One Settings router, shared by the sidebar, direct links and Pulse shortcuts.
   function showSettings(section = 'profile', focus = false) {
-    if (isPanelHidden('settings')) {
-      toast('Your access does not include this section. Ask an admin.', 'err');
-      showPanel('home');
-      return;
-    }
     const buttons = [...document.querySelectorAll('[data-settings]')];
     if (!buttons.some(b => b.dataset.settings === section && !b.hidden)) section = 'profile';
     const adminMode = section === 'team' || section === 'activity' || section === 'sessions';
@@ -694,7 +811,7 @@
     if ($('settingsHeading')) $('settingsHeading').textContent = adminMode ? 'Users & roles' : 'Settings';
     if ($('settingsSub')) {
       $('settingsSub').textContent = adminMode
-        ? 'Manage team members, roles, EPC departments, ARS permissions, audit log and active sessions.'
+        ? 'Manage team members, roles, EPC departments, access control, audit log and active sessions.'
         : 'Your profile, security and connected workspace tools.';
     }
     _inShowSettings = true;
@@ -703,6 +820,7 @@
     } finally {
       _inShowSettings = false;
     }
+    try { history.replaceState(null, '', adminMode ? '/users' : '/settings'); } catch (e) {}
     if ($('currentPage')) {
       $('currentPage').textContent = adminMode
         ? (section === 'activity' ? 'Activity Log' : section === 'sessions' ? 'Active Sessions' : 'Users & roles')
@@ -729,7 +847,7 @@
     if (section === 'team' && canManage()) {
       refreshTeamPanel();
       if ($('teamTabArs')?.classList.contains('on')) refreshArsPanel();
-      if ($('teamTabRequests')?.classList.contains('on')) loadAccessRequests();
+      loadAccessRequests();
     }
     if (section === 'activity' && canManage()) loadActivityLog();
     if (section === 'sessions' && canManage()) loadSessions();
@@ -1022,6 +1140,7 @@
       if (ul) {
         ul.innerHTML = (r.honesty || []).map((line) => '<li>' + escapeHtml(line) + '</li>').join('');
       }
+      animateCards($('panel-reports'));
     } catch (err) {
       banner('err', err.message || 'Could not load reports');
     }
@@ -1054,7 +1173,7 @@
     if (current && !known) {
       opts += '<option value="' + escapeHtml(current) + '" selected>' + escapeHtml(current) + '</option>';
     }
-    opts += '<option value="__custom__">Custom - type below</option>';
+    opts += '<option value="__custom__">Custom — type below</option>';
     return opts;
   }
 
@@ -1449,6 +1568,19 @@
     setTimeout(() => { if (box.parentNode) box.parentNode.removeChild(box); }, 1800);
   }
 
+  /* One wording for the kudos count, shared by the member card and the avatar
+     menu, so both always read the same live number. */
+  function likesWording(n) {
+    const v = Number(n) || 0;
+    return v + (v === 1 ? ' like till date' : ' likes till date');
+  }
+
+  function paintUserMenuLikes(n) {
+    const label = $('menuUserLikesText');
+    if (label) label.textContent = likesWording(n);
+    if ($('menuUserLikes')) $('menuUserLikes').hidden = false;
+  }
+
   function paintLike(m) {
     const b = $('miLike');
     if (b) {
@@ -1459,6 +1591,9 @@
     }
     const c = $('miLikeCount');
     if (c) c.textContent = String((m && Number(m.likes)) || 0);
+    /* A kudos given or taken back on your own card is the same number the
+       avatar menu shows, so it is repainted here instead of going stale. */
+    if (m && user && m.id === user.id) paintUserMenuLikes(m.likes);
   }
 
   /* One vote per member per member is enforced by the server's unique pair;
@@ -1510,6 +1645,8 @@
       $('miAvatar').classList.toggle('has-photo', !!m.hasPhoto);
     }
     set('miName', m.name || '—');
+    /* Edit lives on the card itself, and only your own card carries it. */
+    if ($('miEdit')) $('miEdit').hidden = !(user && m.id === user.id);
     set('miSubtitle', (m.department ? m.department + ' · ' + powerLabel(pwr) : powerLabel(pwr)) + (m.disabled ? ' · Disabled' : ''));
     /* Every member receives these fields — the eye opens the same card for
        everyone — so this is an honest reading of the row, never an unhide. */
@@ -1690,7 +1827,8 @@
     const list = [];
     const seen = new Set();
     const add = (d) => {
-      const val = String(d || '').trim();
+      const raw = typeof d === 'string' ? d : (d && (d.name || d.label));
+      const val = String(raw || '').trim();
       if (!val || val.toLowerCase() === 'super admin' || seen.has(val)) return;
       seen.add(val);
       list.push(val);
@@ -1705,25 +1843,35 @@
     if (current && !known) {
       opts += '<option value="' + escapeHtml(current) + '" selected>' + escapeHtml(current) + '</option>';
     }
-    opts += '<option value="__custom__">Custom - type below</option>';
+    opts += '<option value="__custom__">+ Custom — type below</option>';
     return opts;
   }
 
-  function roleOptionsHtml(role, roleCustom) {
+  function roleOptionsHtml(role, roleCustom, customRoles) {
     let current = String(role || '').toLowerCase();
     if (current === 'production' || current === 'site_engineer' || current === 'editor') {
       current = 'sales';
     }
+    const cRoles = Array.isArray(customRoles) ? customRoles : [];
+    const matchedCustom = current === 'custom' && roleCustom
+      ? cRoles.find((cr) => cr && cr.label && cr.label.toLowerCase() === String(roleCustom).trim().toLowerCase())
+      : null;
     const known = TEAM_ROLES.some((r) => r.value === current);
     let opts = '<option value=""' + (!current ? ' selected' : '') + '>— Select Role —</option>';
     opts += TEAM_ROLES.map((r) =>
-      '<option value="' + escapeHtml(r.value) + '"' + (current === r.value ? ' selected' : '') + '>' + escapeHtml(r.label) + '</option>'
+      '<option value="' + escapeHtml(r.value) + '"' + (!matchedCustom && current === r.value ? ' selected' : '') + '>' + escapeHtml(r.label) + '</option>'
     ).join('');
+    if (cRoles.length) {
+      opts += cRoles.map((cr) =>
+        '<option value="customRole:' + escapeHtml(cr.id) + '"' + (matchedCustom && matchedCustom.id === cr.id ? ' selected' : '') + '>' + escapeHtml(cr.label) + '</option>'
+      ).join('');
+    }
     if (current && current !== 'custom' && !known) {
       opts += '<option value="' + escapeHtml(current) + '" selected>' + escapeHtml(role || current) + '</option>';
     }
-    const customLabel = current === 'custom' && roleCustom ? 'Custom (' + roleCustom + ')' : 'Custom - type below';
-    opts += '<option value="custom"' + (current === 'custom' ? ' selected' : '') + '>' + escapeHtml(customLabel) + '</option>';
+    const isFreeCustom = current === 'custom' && !matchedCustom;
+    const customLabel = isFreeCustom && roleCustom ? '+ Custom (' + roleCustom + ')' : '+ Custom — type below';
+    opts += '<option value="custom"' + (isFreeCustom ? ' selected' : '') + '>' + escapeHtml(customLabel) + '</option>';
     return opts;
   }
 
@@ -1742,7 +1890,9 @@
     try {
       const r = await api.listTeam();
       const members = (r && r.members) || [];
-      const serverDepts = (r && r.departments) || [];
+      const customDepts = (r && r.ars && r.ars.customDepts) || [];
+      const customRoles = (r && r.ars && r.ars.customRoles) || [];
+      const serverDepts = [].concat((r && r.departments) || [], customDepts);
       teamMembers = members;
       const manage = canManage() && (r && r.canManageTeam != null ? !!r.canManageTeam : true);
       teamCanManage = manage;
@@ -1828,12 +1978,12 @@
             ' placeholder="Type custom department"' +
             (m.department === '__custom__' ? '' : ' hidden') + ' aria-label="Custom department for ' + escapeHtml(m.name) + '" />' +
             '<select data-team-user="' + escapeHtml(m.id) + '" class="team-role-select" aria-label="Role for ' + escapeHtml(m.name) + '">' +
-              roleOptionsHtml(m.role, m.roleCustom) +
+              roleOptionsHtml(m.role, m.roleCustom, customRoles) +
             '</select>' +
             '<input type="text" class="team-title-input team-role-custom" id="' + escapeHtml(titleId) + '_role' +
             '" data-team-role-custom="' + escapeHtml(m.id) + '" maxlength="60" value="' + escapeHtml(m.roleCustom || '') + '"' +
             ' placeholder="Type custom role"' +
-            (m.role === 'custom' ? '' : ' hidden') + ' aria-label="Custom role for ' + escapeHtml(m.name) + '" />' +
+            (m.role === 'custom' && !(m.roleCustom && customRoles.some((cr) => cr && cr.label && cr.label.toLowerCase() === String(m.roleCustom).trim().toLowerCase())) ? '' : ' hidden') + ' aria-label="Custom role for ' + escapeHtml(m.name) + '" />' +
           '</div></td>' +
           eyeCell +
         '</tr>';
@@ -2495,11 +2645,14 @@
   async function refreshData() {
     banner(null);
     try {
+      const homePromise = renderHome();
       const list = await api.listProposals();
       allProposals = (list && list.proposals) || [];
-      await renderHome();
       renderPropTable();
       renderPropStats();
+      if (window.QSDashHome && typeof window.QSDashHome.paint === 'function') window.QSDashHome.paint();
+      await homePromise;
+      if (window.QSDashHome && typeof window.QSDashHome.paint === 'function') window.QSDashHome.paint();
     } catch (err) {
       if (err && err.status === 401) {
         /* Session lost (token cleared / expired) — back to sign-in. */
@@ -2514,17 +2667,63 @@
 
   function renderHome() { return window.QSDashHome ? window.QSDashHome.refresh() : Promise.resolve(); }
 
+  const QUOTE_KPI_ICONS = {
+    total: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>',
+    progress: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>',
+    customer: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>',
+    accepted: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m9 12 2 2 4-4"/></svg>',
+    closed: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="21 8 21 21 3 21 3 8"/><rect x="1" y="3" width="22" height="5" rx="1"/><line x1="10" y1="12" x2="14" y2="12"/></svg>'
+  };
+
   function renderPropStats() {
     const el = $('propStats');
     if (!el) return;
+    if (!el.dataset.kpiWired) {
+      el.dataset.kpiWired = '1';
+      el.addEventListener('click', (ev) => {
+        const card = ev.target.closest('[data-quote-kpi]');
+        const sel = $('filterStatus');
+        if (!card || !sel) return;
+        const target = card.getAttribute('data-quote-kpi') || '';
+        sel.value = (target && sel.value === target) ? '' : target;
+        quotePage = 1;
+        renderPropTable();
+        renderPropStats();
+      });
+    }
     const rows = filteredProposals();
-    const inSet = (...ss) => rows.filter((x) => ss.includes(x.status || 'draft')).length;
+    const tokens = (($('filterQ') && $('filterQ').value) || '').trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
+    const searchPool = tokens.length
+      ? allProposals.filter((p) => {
+          const status = p.status || 'draft';
+          const hay = [p.customer, p.ref, p.title, p.capacity, p.capacity ? p.capacity + ' kWp' : '', status, STATUS_LABEL[status], p.version].join(' ').toLocaleLowerCase();
+          return tokens.every((tk) => hay.includes(tk));
+        })
+      : allProposals;
+    const inSet = (...ss) => searchPool.filter((x) => ss.includes(x.status || 'draft')).length;
+    const curStage = ($('filterStatus') && $('filterStatus').value) || '';
+    const kpiCard = (id, label, count, pillHtml, tone, filterVal) => {
+      const active = filterVal ? curStage === filterVal : false;
+      return (
+        '<button type="button" class="quote-kpi-card' + (active ? ' is-active' : '') + '" data-quote-kpi="' + filterVal + '" aria-pressed="' + String(active) + '">' +
+          '<div class="quote-kpi-main">' +
+            '<span class="quote-kpi-label">' + label + '</span>' +
+            '<div class="quote-kpi-bottom">' +
+              '<strong class="quote-kpi-val" id="' + id + '">' + count + '</strong>' +
+              '<span class="quote-kpi-pill is-' + tone + '">' + pillHtml + '</span>' +
+            '</div>' +
+          '</div>' +
+          '<span class="quote-kpi-ico is-' + tone + '" aria-hidden="true">' + (QUOTE_KPI_ICONS[tone === 'slate' ? 'total' : tone === 'amber' ? 'progress' : tone === 'blue' ? 'customer' : tone === 'green' ? 'accepted' : 'closed']) + '</span>' +
+        '</button>'
+      );
+    };
     el.innerHTML =
-      '<span class="chip">Showing <b>' + rows.length + '</b> of <b>' + allProposals.length + '</b></span>' +
-      '<span class="chip hot">In progress <b>' + inSet('draft', 'internal_review', 'ready') + '</b></span>' +
-      '<span class="chip">With customer <b>' + inSet('sent', 'viewed', 'negotiation') + '</b></span>' +
-      '<span class="chip good">Accepted <b>' + inSet('accepted') + '</b></span>' +
-      '<span class="chip">Closed <b>' + inSet('rejected', 'expired', 'archived') + '</b></span>';
+      kpiCard('quoteStatTotal', 'Total quotations', allProposals.length, 'Showing <b>' + rows.length + '</b> of <b>' + allProposals.length + '</b>', 'slate', '') +
+      kpiCard('quoteStatInProgress', 'In progress', inSet('draft', 'internal_review', 'ready'), 'Drafting', 'amber', 'in_progress') +
+      kpiCard('quoteStatWithCustomer', 'With customer', inSet('sent', 'viewed', 'negotiation'), 'Sent for review', 'blue', 'with_customer') +
+      kpiCard('quoteStatAccepted', 'Accepted', inSet('accepted'), 'Approved', 'green', 'accepted') +
+      kpiCard('quoteStatClosed', 'Closed', inSet('rejected', 'expired', 'archived'), 'Archived', 'muted', 'closed');
+    animateCards(el);
   }
 
   function filteredProposals() {
@@ -2533,9 +2732,12 @@
     const rows = allProposals.filter((p) => {
       const status = p.status || 'draft';
       if (st === 'waiting' && !['sent','viewed'].includes(status)) return false;
+      if (st === 'in_progress' && !['draft','internal_review','ready'].includes(status)) return false;
+      if (st === 'with_customer' && !['sent','viewed','negotiation'].includes(status)) return false;
+      if (st === 'closed' && !['rejected','expired','archived'].includes(status)) return false;
       if (st === 'active' && ['accepted','rejected','expired','archived'].includes(status)) return false;
       if (st === 'this_month') { const d = new Date(p.createdAt), now = new Date(); if (d.getMonth() !== now.getMonth() || d.getFullYear() !== now.getFullYear()) return false; }
-      if (st && !['waiting','active','this_month'].includes(st) && status !== st) return false;
+      if (st && !['waiting','active','this_month','in_progress','with_customer','closed'].includes(st) && status !== st) return false;
       const hay = [p.customer, p.ref, p.title, p.capacity, p.capacity ? p.capacity + ' kWp' : '', status, STATUS_LABEL[status], p.version].join(' ').toLocaleLowerCase();
       return tokens.every(token => hay.includes(token));
     });
@@ -2585,6 +2787,357 @@
     }
     body.innerHTML = rows.slice(start, start + QUOTE_PAGE_SIZE).map(rowHtml).join('');
     bindRowActions(body);
+    setTimeout(syncQuoteListPrices, 0);
+  }
+
+  const QS_CAT_LABELS = {
+    residential: 'Residential',
+    commercial: 'Commercial',
+    industrial: 'Industrial',
+    rwa: 'Housing Society (RWA)',
+    society: 'Housing Society'
+  };
+
+  function computeClientQuoteSnap(p) {
+    if (!p) return null;
+    if (p.quoteSnap !== undefined) return p.quoteSnap;
+    const form = p.form && typeof p.form === 'object' ? p.form : null;
+    if (!form) return undefined;
+    const hasEquip = Boolean(form.moduleMake || form.inverterMake || form.mountMake || form.cableMake);
+    const explicitKeys = ['netInvestment', 'totalInvestment', 'projectCost', 'quotedValue', 'investment', 'systemCost', 'grossCost', 'priceTotal'];
+    let explicit = null;
+    for (let i = 0; i < explicitKeys.length; i++) {
+      const n = Number(form[explicitKeys[i]]);
+      if (Number.isFinite(n) && n > 0) { explicit = n; break; }
+    }
+    const cap = Number(form.capacity || p.capacity || 0);
+    const legacyRate = Number(form.ratePerKwp || form.pricePerKwp || form.epcRate || 0);
+    const hasKwp = form.costPerKwp !== '' && form.costPerKwp != null && Number.isFinite(Number(form.costPerKwp)) && Number(form.costPerKwp) > 0;
+    const wp = Number(form.costPerWp || 0);
+    const studioKwpRate = hasKwp ? Number(form.costPerKwp) : (wp > 0 ? wp * 1000 : 0);
+    const gstPct = form.gstPercent !== '' && form.gstPercent != null && Number.isFinite(Number(form.gstPercent)) ? Math.max(0, Number(form.gstPercent)) : 8.9;
+    const basePrice = cap > 0 && studioKwpRate > 0 ? Math.round(cap * studioKwpRate) : null;
+    const gstAmount = basePrice != null ? Math.round(basePrice * gstPct / 100) : null;
+    const gross = explicit != null
+      ? explicit
+      : (cap > 0 && legacyRate > 0
+        ? Math.round(cap * legacyRate)
+        : (basePrice != null && gstAmount != null ? basePrice + gstAmount : null));
+    if (!hasEquip && !(Number.isFinite(gross) && gross > 0)) return null;
+    const modWp = Number(form.moduleWattage || 0);
+    const reqMods = modWp > 0 && cap > 0 ? (cap * 1000) / modWp : 0;
+    const modCount = reqMods > 0 ? Math.ceil(reqMods - 2 * Number.EPSILON * reqMods) : 0;
+    const installedKwp = modCount > 0 && modWp > 0 ? Math.round(modCount * modWp) / 1000 : (cap > 0 ? cap : 0);
+    const invKw = Number(form.inverterKw || 0) || (cap > 0 ? cap : 0);
+    const invCount = parseInt(form.inverterCount, 10) > 0 ? parseInt(form.inverterCount, 10) : 1;
+    const ratePerWp = basePrice != null && cap > 0 ? basePrice / (cap * 1000) : (gross != null && cap > 0 ? gross / (cap * 1000) : null);
+    const grossRatePerWp = gross != null && cap > 0 ? gross / (cap * 1000) : null;
+    const cType = String(form.customerType || 'residential').toLowerCase();
+    const subKw = installedKwp > 0 ? installedKwp : cap;
+    let subsidy = 0;
+    if (form.subsidyOverride !== '' && form.subsidyOverride != null && Number.isFinite(Number(form.subsidyOverride))) {
+      subsidy = Math.max(0, Math.round(Number(form.subsidyOverride)));
+    } else if (basePrice != null && cType === 'residential' && subKw > 0) {
+      const pm = subKw <= 2 ? 30000 * subKw : subKw < 3 ? 60000 + 18000 * (subKw - 2) : 78000;
+      const topUp = Number(form.stateTopUp) > 0 ? Number(form.stateTopUp) : 0;
+      subsidy = Math.round(pm + topUp);
+    } else if (basePrice != null && cType === 'rwa' && subKw > 0) {
+      const rwaLim = form.rwaEligibleKwp !== '' && form.rwaEligibleKwp != null && Number.isFinite(Number(form.rwaEligibleKwp))
+        ? Math.max(0, Math.min(subKw, 500, Number(form.rwaEligibleKwp)))
+        : Math.min(subKw, 500);
+      subsidy = Math.round(rwaLim * 18000);
+    }
+    return {
+      customer: String(form.custName || p.customer || '').trim(),
+      location: String(form.custAddress || form.city || form.siteAddress || '').trim(),
+      customerType: cType,
+      capacity: cap > 0 ? cap : 0,
+      installedKwp,
+      moduleMake: String(form.moduleMake || '').trim(),
+      moduleModel: String(form.moduleModel || '').trim(),
+      moduleWattage: modWp > 0 ? modWp : null,
+      moduleTech: String(form.moduleTech || '').trim(),
+      moduleCount: modCount > 0 ? modCount : null,
+      inverterMake: String(form.inverterMake || '').trim(),
+      inverterModel: String(form.inverterModel || '').trim(),
+      inverterKw: invKw > 0 ? invKw : null,
+      inverterCount: invCount,
+      mountMake: String(form.mountMake || '').trim(),
+      roofType: String(form.roofType || '').trim(),
+      cableMake: String(form.cableMake || '').trim(),
+      ratePerWp,
+      grossRatePerWp,
+      basePrice,
+      gstPercent: basePrice != null ? gstPct : null,
+      gstAmount,
+      grossPrice: gross,
+      subsidy,
+      netPrice: gross != null ? Math.max(0, gross - subsidy) : null,
+      bess: form.bessEnabled ? {
+        make: String(form.bessMake || 'BESS Storage').trim(),
+        kwh: Number(form.bessCapacityKwh || 0) || null,
+        price: Number(form.bessPrice || 0) || null,
+        included: !!form.bessInclude
+      } : null
+    };
+  }
+
+  function syncQuoteListPrices() {
+    if (!quoteSummaryHooked) initQuoteSummaryEnhancer();
+    const body = $('propTableBody');
+    if (!body) return;
+    body.querySelectorAll('tr').forEach((row) => {
+      const openBtn = row.querySelector('[data-act="open"]');
+      const td = row.querySelector('.qs-list-price');
+      if (!openBtn || !td) return;
+      const p = allProposals.find((x) => x.id === openBtn.dataset.id);
+      const snap = computeClientQuoteSnap(p);
+      if (snap && Number.isFinite(snap.grossPrice) && snap.grossPrice > 0) {
+        const key = String(snap.grossPrice) + ':' + String(snap.ratePerWp || '');
+        if (td.dataset.qsHydrated === key) return;
+        td.dataset.qsHydrated = key;
+        const rateSub = Number.isFinite(snap.ratePerWp) ? ('₹' + snap.ratePerWp.toFixed(1) + '/Wp · incl. GST') : 'Including GST';
+        td.innerHTML = '<strong>' + escapeHtml(fmtINR(snap.grossPrice)) + '</strong><small>' + escapeHtml(rateSub) + '</small>';
+      }
+    });
+  }
+
+  const fmtKwClean = (n) => Number.isFinite(Number(n)) && Number(n) > 0
+    ? Number(n).toLocaleString('en-IN', { maximumFractionDigits: 2 })
+    : '—';
+
+  let qsComparePeerId = null;
+  let qsCompareGroup = 'all';
+
+  function renderRichQuoteCompare(p, snap) {
+    const pricedPeers = allProposals
+      .map((x) => ({ p: x, s: computeClientQuoteSnap(x) }))
+      .filter((x) => x.s && Number.isFinite(x.s.grossRatePerWp) && x.s.grossRatePerWp > 0 && (qsCompareGroup === 'all' || x.s.customerType === snap.customerType));
+    if (!pricedPeers.length || !Number.isFinite(snap.grossRatePerWp)) {
+      return '<div class="qs-empty">Add rate or price on quotations to compare ₹/Wp rates across projects.</div>';
+    }
+    const others = pricedPeers.filter((x) => x.p.id !== p.id);
+    if (!others.some((x) => x.p.id === qsComparePeerId)) qsComparePeerId = others[0]?.p.id || null;
+    const peerEntry = others.find((x) => x.p.id === qsComparePeerId) || null;
+    const maxRate = Math.max(10, Math.ceil(Math.max(...pricedPeers.map((x) => x.s.grossRatePerWp)) / 10) * 10);
+    const catLabel = QS_CAT_LABELS[snap.customerType] || 'Category';
+    const bars = '<div class="qs-rate-chart" role="img" aria-label="Quoted gross solar rate comparison">' +
+      pricedPeers.map(({ p: q, s: v }) => {
+        const custLabel = v.customer || q.customer || 'Untitled';
+        const cls = q.id === p.id ? 'selected' : (q.id === qsComparePeerId ? 'peer' : '');
+        return '<button type="button" class="qs-rate-row ' + cls + '" data-qs-record="' + escapeHtml(q.id) + '">' +
+          '<span class="qs-rate-meta"><span>' + escapeHtml(custLabel) + ' · ' + escapeHtml(fmtKwClean(v.capacity)) + ' kWp' + (q.id === p.id ? ' · this quote' : '') + '</span><strong>₹' + v.grossRatePerWp.toFixed(2) + '/Wp</strong></span>' +
+          '<span class="qs-rate-track"><i style="width:' + Math.min(100, (v.grossRatePerWp / maxRate) * 100).toFixed(1) + '%"></i></span>' +
+        '</button>';
+      }).join('') +
+      '</div><div class="qs-rate-caption"><span>₹0/Wp</span><span>₹' + maxRate + '/Wp</span></div>';
+
+    let table = '<div class="qs-empty">Create another priced quotation to compare side by side.</div>';
+    if (peerEntry) {
+      const o = peerEntry.s, op = peerEntry.p;
+      const modStr = (v) => [v.moduleMake, v.moduleModel, v.moduleWattage ? v.moduleWattage + ' Wp' : ''].filter(Boolean).join(' · ') || 'Not specified';
+      const invStr = (v) => [v.inverterMake, v.inverterModel].filter(Boolean).join(' · ') || 'Not specified';
+      const cmpRows = [
+        ['Location', snap.location || '—', o.location || '—'],
+        ['System size', fmtKwClean(snap.capacity) + ' kWp', fmtKwClean(o.capacity) + ' kWp'],
+        ['Quoted rate (ex-GST)', Number.isFinite(snap.ratePerWp) ? '₹' + snap.ratePerWp.toFixed(2) + '/Wp' : '—', Number.isFinite(o.ratePerWp) ? '₹' + o.ratePerWp.toFixed(2) + '/Wp' : '—'],
+        ['Total EPC (incl. GST)', Number.isFinite(snap.grossPrice) ? fmtINR(snap.grossPrice) : '—', Number.isFinite(o.grossPrice) ? fmtINR(o.grossPrice) : '—'],
+        ['Solar modules', modStr(snap), modStr(o)],
+        ['Inverter', invStr(snap), invStr(o)]
+      ];
+      table = '<table class="qs-compare-table"><thead><tr><th></th><th><strong>' + escapeHtml(snap.customer || p.customer || 'This quote') + '</strong>v' + escapeHtml(p.version || '1.0') + '</th><th><strong>' + escapeHtml(o.customer || op.customer || 'Peer quote') + '</strong>v' + escapeHtml(op.version || '1.0') + '</th></tr></thead><tbody>' +
+        cmpRows.map(([lbl, a, b]) => '<tr><td>' + escapeHtml(lbl) + '</td><td>' + escapeHtml(a) + '</td><td>' + escapeHtml(b) + '</td></tr>').join('') +
+        '</tbody></table>';
+    }
+    return '<div class="qs-comparison-heading"><div><h3>Compare rate, equipment &amp; price</h3><p>Side-by-side comparison across workspace quotations.</p></div>' +
+      '<select id="qsCompareGroupEnhanced" aria-label="Comparison group"><option value="all"' + (qsCompareGroup === 'all' ? ' selected' : '') + '>All workspace quotes</option><option value="same"' + (qsCompareGroup === 'same' ? ' selected' : '') + '>' + escapeHtml(catLabel) + ' quotes</option></select></div>' +
+      '<div class="qs-compare-grid"><section class="qs-card"><div class="qs-card-heading"><div><h3>Effective rate comparison</h3><p>' + pricedPeers.length + ' priced quotation' + (pricedPeers.length === 1 ? '' : 's') + ' · incl. GST / Wp</p></div></div>' + bars + '</section>' +
+      '<section class="qs-card"><div class="qs-peer-select"><label for="qsComparePeerEnhanced">Compare against</label><select id="qsComparePeerEnhanced"' + (!others.length ? ' disabled' : '') + '>' +
+      (others.length ? others.map(({ p: q, s: v }) => '<option value="' + escapeHtml(q.id) + '"' + (q.id === qsComparePeerId ? ' selected' : '') + '>' + escapeHtml((v.customer || q.customer || 'Untitled') + ' (' + fmtKwClean(v.capacity) + ' kWp)') + '</option>').join('') : '<option>No other priced quote</option>') +
+      '</select></div>' + table + '<div class="qs-card-foot">Solar EPC prices include GST. Subsidies depend on scheme eligibility.</div></section></div>';
+  }
+
+  let qsFetchingIds = new Set();
+  function paintQuoteSummaryModal(p) {
+    const dlg = $('qsInsights');
+    if (!dlg || !p) return;
+    const snap = computeClientQuoteSnap(p);
+    const sampleBadge = dlg.querySelector('.qs-sample');
+    if (snap === undefined && api.getProposal && !qsFetchingIds.has(p.id)) {
+      qsFetchingIds.add(p.id);
+      api.getProposal(p.id).then((res) => {
+        if (res && res.proposal) {
+          p.form = res.proposal.form || {};
+          p.quoteSnap = res.proposal.quoteSnap !== undefined ? res.proposal.quoteSnap : computeClientQuoteSnap(p);
+          syncQuoteListPrices();
+          if (dlg.open) paintActiveQuoteSummary();
+        }
+      }).catch(() => { p.quoteSnap = null; }).finally(() => { qsFetchingIds.delete(p.id); });
+      return;
+    }
+    if (!snap) {
+      if (sampleBadge) {
+        sampleBadge.className = 'qs-sample';
+        sampleBadge.textContent = 'Prices not recorded yet';
+      }
+      return;
+    }
+    const catLabel = QS_CAT_LABELS[snap.customerType] || 'Solar Rooftop';
+    const custName = snap.customer || p.customer || 'Untitled quotation';
+    if ($('qsSummaryTitle')) $('qsSummaryTitle').textContent = custName;
+    if ($('qsSummaryMeta')) {
+      $('qsSummaryMeta').textContent = [
+        p.ref || 'No reference',
+        'Revision ' + (p.version || '1.0'),
+        catLabel,
+        snap.location ? ('Location: ' + snap.location) : ''
+      ].filter(Boolean).join(' · ');
+    }
+    if (sampleBadge) {
+      sampleBadge.className = 'qs-sample is-live';
+      sampleBadge.innerHTML = '<span>Live quotation summary</span><button type="button" class="qs-open-studio-btn" data-qs-open-studio="' + escapeHtml(p.id) + '">Open in Studio ↗</button>';
+    }
+
+    const locPrimary = snap.location || custName;
+    const locSub = snap.location ? (custName + ' · ' + catLabel) : (catLabel + ' · Location not set');
+    const capBig = snap.capacity > 0 ? (escapeHtml(fmtKwClean(snap.capacity)) + '<small>kWp</small>') : '—';
+    const capSub = snap.moduleCount
+      ? (snap.moduleCount + ' modules · ' + fmtKwClean(snap.installedKwp) + ' kWp DC')
+      : (catLabel + ' solar system');
+    const rateBig = Number.isFinite(snap.ratePerWp)
+      ? ('₹' + snap.ratePerWp.toFixed(2) + '<small>/Wp</small>')
+      : 'Not set';
+    const rateSub = snap.basePrice != null && Number.isFinite(snap.grossRatePerWp)
+      ? ('₹' + snap.grossRatePerWp.toFixed(2) + '/Wp incl. ' + snap.gstPercent + '% GST')
+      : (Number.isFinite(snap.ratePerWp) ? 'Effective EPC rate per Wp' : 'Enter rate in Studio');
+    const priceBig = Number.isFinite(snap.grossPrice) ? escapeHtml(fmtINR(snap.grossPrice)) : 'Not recorded';
+    const priceSub = snap.subsidy > 0 && Number.isFinite(snap.netPrice)
+      ? ('Net ' + fmtINR(snap.netPrice) + ' after ' + fmtINR(snap.subsidy) + ' subsidy')
+      : (snap.basePrice != null ? ('Base ' + fmtINR(snap.basePrice) + ' + ' + fmtINR(snap.gstAmount) + ' GST') : 'Including GST');
+
+    const modBrand = [snap.moduleMake, snap.moduleModel].filter(Boolean).join(' · ') || 'Not specified in quote';
+    const modSpec = [snap.moduleWattage ? (snap.moduleWattage + ' Wp') : '', snap.moduleTech].filter(Boolean).join(' · ') || 'Solar PV modules';
+    const modQty = snap.moduleCount
+      ? (snap.moduleCount + ' Nos (' + fmtKwClean(snap.installedKwp) + ' kWp)')
+      : (snap.capacity > 0 ? (fmtKwClean(snap.capacity) + ' kWp array') : '—');
+    const invBrand = [snap.inverterMake, snap.inverterModel].filter(Boolean).join(' · ') || 'Not specified in quote';
+    const invSpec = snap.inverterKw ? (fmtKwClean(snap.inverterKw) + ' kW rated output') : 'Grid-tie / Hybrid solar inverter';
+    const invQty = (snap.inverterCount || 1) + ((snap.inverterCount || 1) === 1 ? ' Unit' : ' Units');
+
+    const materials = [
+      ['Solar PV Modules', modBrand, modSpec, modQty],
+      ['Solar Inverter', invBrand, invSpec, invQty],
+      ['Mounting Structure', snap.mountMake || 'Hot-Dip GI / Aluminum structure', snap.roofType ? ('Roof type: ' + snap.roofType) : 'Site-engineered structure', '1 Lot'],
+      ['Solar Cables & BOS', snap.cableMake || 'Polycab / Havells', 'UV DC cables, AC armoured, ACDB/DCDB, earthing & LA', 'Complete Set']
+    ];
+    if (snap.bess) {
+      materials.push([
+        'Battery Storage (BESS)',
+        snap.bess.make,
+        (snap.bess.kwh ? snap.bess.kwh + ' kWh lithium storage · ' : '') + (snap.bess.included ? 'Included in EPC' : 'Separate upgrade'),
+        snap.bess.price ? fmtINR(snap.bess.price) : 'Selected'
+      ]);
+    }
+
+    const priceRows = [
+      ['Customer & category', custName, catLabel],
+      ['Site location', snap.location || 'Not entered yet', 'Ref: ' + (p.ref || 'Draft')],
+      ['System capacity', snap.capacity > 0 ? (fmtKwClean(snap.capacity) + ' kWp') : '—', snap.installedKwp && snap.installedKwp !== snap.capacity ? (fmtKwClean(snap.installedKwp) + ' kWp DC array') : 'Contracted solar size'],
+      ['Quoted solar rate', Number.isFinite(snap.ratePerWp) ? ('₹' + snap.ratePerWp.toFixed(2) + ' / Wp') : 'Not recorded', snap.basePrice != null ? ('₹' + Math.round(snap.ratePerWp * 1000).toLocaleString('en-IN') + ' / kWp (ex-GST)') : 'Gross rate basis']
+    ];
+    if (snap.basePrice != null) {
+      priceRows.push(['Base solar EPC (ex-GST)', fmtINR(snap.basePrice), fmtKwClean(snap.capacity) + ' kWp × ₹' + snap.ratePerWp.toFixed(2) + '/Wp']);
+      priceRows.push(['GST (' + snap.gstPercent + '%)', '+ ' + fmtINR(snap.gstAmount), 'Applicable solar EPC tax']);
+    }
+    priceRows.push(['Total Solar EPC (incl. GST)', Number.isFinite(snap.grossPrice) ? fmtINR(snap.grossPrice) : 'Not recorded', 'Gross turnkey project value']);
+    if (snap.subsidy > 0 && Number.isFinite(snap.netPrice)) {
+      priceRows.push(['Estimated Govt. subsidy', '− ' + fmtINR(snap.subsidy), snap.customerType === 'rwa' ? 'RWA common-facility CFA' : 'PM Surya Ghar CFA (subject to eligibility)']);
+      priceRows.push(['Net customer investment', fmtINR(snap.netPrice), 'Effective cost after subsidy']);
+    }
+
+    if ($('qsSummaryOverview')) {
+      $('qsSummaryOverview').innerHTML =
+        '<div class="qs-kpis">' +
+          '<div class="qs-kpi"><span>Customer &amp; location</span><strong class="qs-kpi-text">' + escapeHtml(locPrimary) + '</strong><small>' + escapeHtml(locSub) + '</small></div>' +
+          '<div class="qs-kpi"><span>System capacity</span><strong>' + capBig + '</strong><small>' + escapeHtml(capSub) + '</small></div>' +
+          '<div class="qs-kpi"><span>Quoted solar rate</span><strong>' + rateBig + '</strong><small>' + escapeHtml(rateSub) + '</small></div>' +
+          '<div class="qs-kpi"><span>Solar EPC · incl. GST</span><strong>' + priceBig + '</strong><small>' + escapeHtml(priceSub) + '</small></div>' +
+        '</div>' +
+        '<div class="qs-body-grid">' +
+          '<div class="qs-stack">' +
+            '<section class="qs-card">' +
+              '<div class="qs-card-heading"><div><h3>Selected modules &amp; equipment</h3><p>Modules, inverter, mounting structure &amp; BOS</p></div><span class="qs-card-number">' + materials.length + ' ITEMS</span></div>' +
+              '<table class="qs-materials"><thead><tr><th>COMPONENT / MAKE &amp; MODEL</th><th>QTY / RATING</th></tr></thead><tbody>' +
+                materials.map(([item, make, spec, qty]) => '<tr><td><strong>' + escapeHtml(item) + '</strong>' + escapeHtml(make) + '<small>' + escapeHtml(spec) + '</small></td><td>' + escapeHtml(qty) + '</td></tr>').join('') +
+              '</tbody></table>' +
+              '<div class="qs-card-foot">Recorded directly from Quotation Studio equipment &amp; design settings.</div>' +
+            '</section>' +
+          '</div>' +
+          '<div class="qs-stack">' +
+            '<section class="qs-card">' +
+              '<div class="qs-card-heading"><div><h3>Customer, rate &amp; price breakdown</h3><p>Capacity, ₹/Wp rate, GST &amp; net investment</p></div><span class="qs-card-number">INR</span></div>' +
+              '<div class="qs-scope">' +
+                priceRows.map(([lbl, val, sub], idx) => '<div class="qs-scope-row' + (idx >= priceRows.length - (snap.subsidy > 0 ? 1 : 1) ? ' is-total-row' : '') + '"><div><strong>' + escapeHtml(lbl) + '</strong><small>' + escapeHtml(sub) + '</small></div><span>' + escapeHtml(val) + '</span></div>').join('') +
+              '</div>' +
+              '<div class="qs-card-foot">Quoted value is turnkey proposal pricing, not collected revenue.</div>' +
+            '</section>' +
+          '</div>' +
+        '</div>';
+    }
+    if ($('qsSummaryCompare')) {
+      $('qsSummaryCompare').innerHTML = renderRichQuoteCompare(p, snap);
+    }
+  }
+
+  function paintActiveQuoteSummary() {
+    const posText = $('qsSummaryPosition')?.textContent || '';
+    const m = posText.match(/^(\d+)\s+of\s+\d+/);
+    if (!m) return;
+    const idx = parseInt(m[1], 10) - 1;
+    if (idx >= 0 && idx < allProposals.length) {
+      paintQuoteSummaryModal(allProposals[idx]);
+    }
+  }
+
+  let quoteSummaryHooked = false;
+  function initQuoteSummaryEnhancer() {
+    if (quoteSummaryHooked) return;
+    if (!window.QuoteSummary || !$('qsInsights')) return;
+    quoteSummaryHooked = true;
+    const origOpen = window.QuoteSummary.open;
+    window.QuoteSummary.open = function (id, keepTab) {
+      origOpen(id, keepTab);
+      const p = allProposals.find((x) => x.id === id);
+      if (p) paintQuoteSummaryModal(p);
+      else paintActiveQuoteSummary();
+    };
+    document.addEventListener('click', (e) => {
+      const studioBtn = e.target.closest('[data-qs-open-studio]');
+      if (studioBtn) {
+        const id = studioBtn.getAttribute('data-qs-open-studio');
+        $('qsInsights')?.close();
+        if (id) openInStudio(id);
+        return;
+      }
+      if (e.target.closest('[data-qs-summary]')) {
+        setTimeout(paintActiveQuoteSummary, 0);
+        return;
+      }
+      if (e.target.closest('#qsSummaryPrev,#qsSummaryNext,#qsInsights [data-qs-record]')) {
+        setTimeout(paintActiveQuoteSummary, 0);
+      }
+    });
+    $('qsInsights').addEventListener('change', (e) => {
+      if (e.target.id === 'qsCompareGroupEnhanced') {
+        qsCompareGroup = e.target.value === 'same' ? 'same' : 'all';
+        qsComparePeerId = null;
+        paintActiveQuoteSummary();
+      } else if (e.target.id === 'qsComparePeerEnhanced') {
+        qsComparePeerId = e.target.value;
+        paintActiveQuoteSummary();
+      }
+    });
+    syncQuoteListPrices();
   }
 
   function rowHtml(p) {
@@ -2905,7 +3458,10 @@
   window.QSDash = {
     orderedActivity,
     proposals: () => allProposals,
-    setProposals: rows => { allProposals = rows; renderPropTable(); renderPropStats(); },
+    setProposals: rows => { allProposals = rows; renderPropTable(); renderPropStats(); if (window.QSDashHome && typeof window.QSDashHome.paint === 'function') window.QSDashHome.paint(); },
+    amcSummary: () => amcSummary,
+    amcContracts: () => amcContracts,
+    amcTasks: () => amcTasks,
     user: () => user,
     canEdit,
     canExportShare,
@@ -2920,6 +3476,7 @@
     refresh: () => refreshAll(),
     refreshAmc: () => refreshAmcPanel(),
     refreshArs: () => refreshArsPanel(),
+    animateCards,
     openGalleryUploadDrawer,
     closeGalleryUploadDrawer,
     show: (name, id) => showPanel(name, id),
@@ -2983,9 +3540,83 @@
       try { await api.logout(); } catch (_) {}
       location.href = 'index.html';
     }
-    if ($('btnLogout')) $('btnLogout').addEventListener('click', doLogout);
+    function closeUserAccountMenu() {
+      const menu = $('userAccountMenu');
+      const btn = $('btnUserChip');
+      if (menu) menu.hidden = true;
+      if (btn) btn.setAttribute('aria-expanded', 'false');
+    }
+    if ($('btnUserChip')) {
+      $('btnUserChip').addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        const menu = $('userAccountMenu');
+        if (!menu) { showSettings('profile'); return; }
+        const willOpen = menu.hidden;
+        if (willOpen) {
+          $('bellDrop')?.classList.remove('on');
+          $('btnBell')?.setAttribute('aria-expanded', 'false');
+          $('themeMenu')?.classList.remove('open');
+          $('themeTrigger')?.setAttribute('aria-expanded', 'false');
+          if ($('userMenuTeam')) $('userMenuTeam').hidden = !canManage();
+          if ($('userMenuActivity')) $('userMenuActivity').hidden = !canManage();
+          loadUserMenuLikes();
+        }
+        menu.hidden = !willOpen;
+        $('btnUserChip').setAttribute('aria-expanded', String(willOpen));
+      });
+    }
+    $('userAccountMenu')?.addEventListener('click', (ev) => ev.stopPropagation());
+    function openUserMenuSection(section, focusId) {
+      closeUserAccountMenu();
+      showSettings(section);
+      if (focusId) setTimeout(() => ($(focusId) || $('newPassword'))?.focus(), 60);
+    }
+    /* "Your profile" opens the same card the eye icon in Users & roles shows.
+       The row is re-read first so the kudos count on it is the live one, and
+       the pencil inside the card is the only way into the editable form. */
+    $('userMenuProfile')?.addEventListener('click', async () => {
+      closeUserAccountMenu();
+      if (!user) return;
+      try {
+        const r = await api.listTeam();
+        if (r && Array.isArray(r.members)) teamMembers = r.members;
+        if (r && r.canManageTeam != null) teamCanManage = !!r.canManageTeam;
+      } catch (_) {
+        if (!memberById(user.id)) { showSettings('profile'); return; }
+      }
+      openMemberInfo(user.id);
+    });
+    $('userMenuSettings')?.addEventListener('click', () => { closeUserAccountMenu(); showPanel('settings'); });
+    $('userMenuPassword')?.addEventListener('click', () => openUserMenuSection('security', 'currPassword'));
+    $('userMenuTeam')?.addEventListener('click', () => openUserMenuSection('team'));
+    $('userMenuActivity')?.addEventListener('click', () => openUserMenuSection('activity'));
+
+    /* Read on every open, never cached: the count is the server's, so a kudos
+       received on another device shows up the next time the card is opened. */
+    async function loadUserMenuLikes() {
+      try {
+        const res = await api.listTeam();
+        const members = (res && res.members) || [];
+        const me = members.find((m) => m.id === (user && user.id));
+        if (me) {
+          const row = memberById(me.id);
+          if (row) { row.likes = Number(me.likes) || 0; row.likedByMe = !!me.likedByMe; }
+        }
+        paintUserMenuLikes(me ? me.likes : 0);
+      } catch (_) { /* the card keeps the last number it painted */ }
+    }
+    document.addEventListener('click', (ev) => {
+      const wrap = $('userMenuWrap');
+      if (wrap && !wrap.contains(ev.target)) closeUserAccountMenu();
+    });
+    document.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Escape') closeUserAccountMenu();
+    });
+    if ($('btnLogout')) $('btnLogout').addEventListener('click', () => {
+      closeUserAccountMenu();
+      doLogout();
+    });
     if ($('btnLogout2')) $('btnLogout2').addEventListener('click', doLogout);
-    if ($('btnAccessGateLogout')) $('btnAccessGateLogout').addEventListener('click', doLogout);
 
     if ($('btnChangePassword')) {
       $('btnChangePassword').addEventListener('click', async () => {
@@ -3143,6 +3774,11 @@
     /* Member card, removal warning and the one-time nudge — bound once, so a
        re-render of the table can never stack a second listener. */
     if ($('memberInfoClose')) $('memberInfoClose').addEventListener('click', () => closeDialog('memberInfo'));
+    if ($('miEdit')) $('miEdit').addEventListener('click', () => {
+      closeDialog('memberInfo');
+      showSettings('profile');
+      setTimeout(() => $('profileName')?.focus(), 80);
+    });
     if ($('miDelete')) $('miDelete').addEventListener('click', askRemoveMember);
     if ($('miToggleDisable')) {
       $('miToggleDisable').addEventListener('click', async () => {
@@ -3326,6 +3962,7 @@
     };
     document.addEventListener('visibilitychange', resync);
     window.addEventListener('focus', resync);
+    window.addEventListener('online', resync);
     window.addEventListener('pageshow', (e) => { if (e.persisted) resync(); });
     if (api.sync && typeof api.sync.subscribe === 'function') {
       api.sync.subscribe((ev) => {
@@ -3333,30 +3970,78 @@
         applySyncScope(ev.scope);
       });
     }
-    setInterval(resync, 15000);
+    setInterval(resync, 4000);
     /* session restore */
     try {
-      const avail = await api.isAvailable();
-      if (!avail) {
-        showAuthError('This static preview has no connected backend and cannot access production records. Use a configured local API server or a staging backend for data workflows.');
-        return;
+      try {
+        user = await api.currentUser();
+      } catch (meErr) {
+        if (meErr && (meErr.code === 'PREVIEW_BACKEND_DISABLED' || meErr.code === 'NETWORK' || meErr.status === 404 || meErr.status === 405)) {
+          const avail = await api.isAvailable();
+          if (!avail) {
+            showAuthError('This static preview has no connected backend and cannot access production records. Use a configured local API server or a staging backend for data workflows.');
+            return;
+          }
+        }
+        throw meErr;
       }
-      user = await api.currentUser();
       if (user) {
-        /* Portal access can be paused per member. The server refuses such a
-           session; this screen explains it instead of bouncing to sign-in. */
-        if (user.permissions && user.permissions.login === false) {
-          if ($('accessGate')) $('accessGate').hidden = false;
-          return;
-        }
         showApp();
-        await refreshAll();
         pollSyncState({ initOnly: true });
+        const refreshTask = refreshAll();
         const handoff = new URLSearchParams(location.search), panel = handoff.get('panel'), id = handoff.get('proposal');
-        if (panel === 'settings') showSettings(handoff.get('section') || 'profile');
-        if (['home','proposals','amc','tasks','activity','feedback','reports','send','publish','gallery','sales'].includes(panel)) {
-          if (!id || allProposals.some(p=>p.id===id)) showPanel(panel,id);
+        if (panel === 'settings') {
+          showSettings(handoff.get('section') || 'profile');
+        } else if (['home','proposals','amc','tasks','activity','feedback','reports','send','publish','gallery','sales'].includes(panel)) {
+          if (!id) {
+            showPanel(panel);
+          } else {
+            await refreshTask;
+            if (allProposals.some(p=>p.id===id)) showPanel(panel,id);
+          }
+        } else {
+          const slug = location.pathname.replace(/^\/+|\/+$/g, '').toLowerCase();
+          const PATH_PANEL_MAP = {
+            home: 'home', overview: 'home',
+            proposals: 'proposals', quotations: 'proposals', quotes: 'proposals',
+            amc: 'amc',
+            tasks: 'tasks', followups: 'tasks',
+            activity: 'activity',
+            feedback: 'feedback',
+            reports: 'reports', analytics: 'reports',
+            send: 'send',
+            publish: 'publish',
+            'project-gallery': 'gallery',
+            sales: 'sales', growth: 'sales', pulse: 'sales'
+          };
+          const PATH_SETTINGS_MAP = {
+            settings: 'profile', profile: 'profile',
+            security: 'security',
+            connections: 'connections',
+            users: 'team', team: 'team',
+            sessions: 'sessions'
+          };
+          if (Object.prototype.hasOwnProperty.call(PATH_SETTINGS_MAP, slug)) {
+            const targetSection = PATH_SETTINGS_MAP[slug];
+            const needsManage = targetSection === 'team' || targetSection === 'sessions';
+            showSettings(needsManage && !canManage() ? 'profile' : targetSection);
+          } else if (Object.prototype.hasOwnProperty.call(PATH_PANEL_MAP, slug)) {
+            const targetPanel = PATH_PANEL_MAP[slug];
+            if ((targetPanel === 'sales' || targetPanel === 'reports') && !canAnalytics()) {
+              showPanel('home');
+            } else if ((targetPanel === 'send' || targetPanel === 'publish') && !canExportShare()) {
+              showPanel('proposals');
+            } else if (targetPanel !== 'home' || slug !== 'home') {
+              showPanel(targetPanel);
+            }
+          }
         }
+        await refreshTask;
+        setTimeout(() => {
+          if (user && !amcLoadedOnce && !$('panel-amc')?.classList.contains('on')) {
+            refreshAmcPanel(true);
+          }
+        }, 180);
       } else {
         showAuth();
       }
@@ -3540,6 +4225,7 @@
       if ($('statProposals')) $('statProposals').textContent = stats.proposals || 0;
       if ($('statSessions')) $('statSessions').textContent = stats.activeSessions || 0;
       if ($('statActivity')) $('statActivity').textContent = stats.activityToday || 0;
+      animateCards(widget);
     } catch (_) { widget.hidden = true; }
   }
 
@@ -3556,6 +4242,9 @@
     'auth.avatar_removed': 'Profile photo removed',
     'auth.theme_changed': 'Theme updated',
     'auth.mail_off_changed': 'Mail notifications updated',
+    'mail.paused': 'Work mail paused',
+    'mail.enabled': 'Work mail enabled',
+    'mail.restored': 'Work mail restored',
     'auth.password_changed': 'Password changed',
     'member.created': 'Account created',
     'member.deleted': 'Account deleted',
@@ -3566,25 +4255,42 @@
     'member.enabled': 'Account enabled',
     'access.granted': 'Full access granted',
     'access.revoked': 'Full access revoked',
-    'ars.saved': 'ARS policy saved',
-    'ars.department_updated': 'Department ARS saved',
-    'ars.individual_updated': 'Member ARS override',
+    'ars.saved': 'Access policy saved',
+    'ars.rules_saved': 'Access policy saved',
+    'ars.department_updated': 'Department access saved',
+    'ars.individual_updated': 'Member access override',
     'ars.control_added': 'Custom control added',
     'ars.control_removed': 'Custom control removed',
     'ars.dept_added': 'Custom department added',
+    'ars.dept_removed': 'Custom department removed',
     'ars.role_added': 'Custom role added',
+    'ars.role_removed': 'Custom role removed',
     'access_request.created': 'Access requested',
     'access_request.approved': 'Access approved',
     'access_request.denied': 'Access denied',
+    'access_request.mail_restored': 'Work mail restored',
     'session.force_logout': 'Force logout',
+    'session.self_logout': 'Signed out device',
     'session.self_revoked': 'Signed out device',
+    'session.revoke_others': 'Signed out other devices',
     'sessions.self_revoked_others': 'Signed out other devices',
     'team.bulk_role': 'Bulk role change',
     'team.bulk_access': 'Bulk access change',
+    'team.bulk_enable': 'Bulk enable accounts',
+    'team.bulk_disable': 'Bulk disable accounts',
     'team.bulk_delete': 'Bulk delete',
     'role.auth_password_changed': 'Role password changed',
     'role.auth_failed': 'Role unlock failed',
     'role.auth_locked': 'Role unlock locked',
+    'amc.created': 'AMC site added',
+    'amc.updated': 'AMC site updated',
+    'amc.visit_logged': 'AMC visit logged',
+    'amc.deleted': 'AMC site deleted',
+    'amc.task_assigned': 'AMC visit assigned',
+    'amc.work_visit': 'AMC visit work logged',
+    'amc.work_cleaning': 'AMC cleaning logged',
+    'amc.excel_imported': 'AMC Excel imported',
+    'amc.excel_synced': 'AMC Sheet synced',
     'proposal.created': 'Quotation created',
     'proposal.status_changed': 'Quotation status updated',
     'proposal.duplicated': 'Quotation duplicated',
@@ -3599,6 +4305,18 @@
     'task.created': 'Follow-up created',
     'task.updated': 'Follow-up updated',
     'task.deleted': 'Follow-up deleted'
+  };
+  const ACTIVITY_TARGET_LABEL = {
+    allProposals: 'All Quotations View',
+    quotationsWrite: 'Edit Quotations',
+    exportShare: 'Share & PDF Export',
+    amcSitesWrite: 'Manage AMC Sites',
+    amcTasksAssign: 'Assign AMC Visits',
+    amcWorkRecord: 'Field Work Logs',
+    galleryWrite: 'Upload Project Gallery',
+    analytics: 'Analytics & Sales CRM',
+    teamAccess: 'Team Delegate',
+    login: 'Portal Access'
   };
 
   function wireActivityFilters() {
@@ -3674,11 +4392,12 @@
           ? t.toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
           : '—';
         const action = ACTIVITY_ACTION_LABEL[e.action] || e.action || '—';
+        const target = ACTIVITY_TARGET_LABEL[e.targetName] || e.targetName || '—';
         return '<tr>' +
-          '<td class="muted micro">' + escapeHtml(time) + '</td>' +
+          '<td class="muted micro nowrap">' + escapeHtml(time) + '</td>' +
           '<td><strong>' + escapeHtml(e.actorName || '—') + '</strong><br><span class="muted micro">' + escapeHtml(e.actorEmail || '') + '</span></td>' +
           '<td>' + escapeHtml(action) + '</td>' +
-          '<td>' + escapeHtml(e.targetName || '—') + '</td>' +
+          '<td>' + escapeHtml(target) + '</td>' +
           '<td class="muted micro">' + escapeHtml(e.detail || '') + '</td>' +
           '<td class="muted micro">' + escapeHtml(e.ip || '') + '</td>' +
         '</tr>';
@@ -3702,6 +4421,7 @@
     if (Number.isNaN(d.getTime())) return '—';
     return d.toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
   }
+  let lastAdminSessions = [];
   async function loadSessions() {
     const body = $('sessionsBody');
     if (!body || !canManage()) return;
@@ -3712,6 +4432,8 @@
       if (reqId !== sessionsLoadReq) return;
       if (r && r.error) throw new Error(r.error);
       const sessions = (r && r.sessions) || [];
+      lastAdminSessions = sessions;
+
       if ($('sessionsPill')) $('sessionsPill').textContent = sessions.length + ' active';
       if (!sessions.length) {
         body.innerHTML = '<tr><td colspan="5" class="empty">No active sessions.</td></tr>';
@@ -3724,7 +4446,8 @@
         const metaLine = [s.device, s.ip].filter(Boolean).join(' · ');
         const actionCell = s.isCurrent
           ? '<span class="badge">This session</span>'
-          : '<button type="button" class="btn btn-sm btn-danger session-logout" data-token="' + escapeHtml(tokPrefix) + '">Force Logout</button>';
+          : '<div class="session-actions"><button type="button" class="btn btn-sm btn-danger session-logout" data-token="' + escapeHtml(tokPrefix) + '">Force Logout</button>' +
+            '<button type="button" class="btn btn-sm btn-danger session-logout-user" data-user="' + escapeHtml(s.userId) + '">Logout user</button></div>';
         return '<tr>' +
           '<td><strong>' + escapeHtml(s.userName || '—') + '</strong><br><span class="muted micro">' + escapeHtml(s.userEmail || '') + '</span>' + (metaLine ? '<br><span class="muted micro">' + escapeHtml(metaLine) + '</span>' : '') + '</td>' +
           '<td><span class="badge badge-power">' + escapeHtml(roleLabel({ role: s.userRole || 'sales', roleCustom: s.userRoleCustom || null })) + '</span></td>' +
@@ -3749,6 +4472,26 @@
           } catch (err) {
             btn.disabled = false;
             toast(err.message || 'Could not terminate session', 'err');
+          }
+        });
+      });
+      /* Wire per-user logout buttons. */
+      body.querySelectorAll('.session-logout-user').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const uid = btn.getAttribute('data-user');
+          btn.disabled = true;
+          try {
+            const rows = lastAdminSessions.filter((x) => x.userId === uid && !x.isCurrent);
+            for (const row of rows) {
+              const tp = row.tokenPrefix || String(row.token || '').replace(/[….\s]+$/g, '');
+              if (tp) await api.forceLogout(tp);
+            }
+            toast('User sessions terminated', 'ok');
+            await loadSessions();
+            loadAdminStats();
+          } catch (err) {
+            btn.disabled = false;
+            toast(err.message || 'Could not terminate user sessions', 'err');
           }
         });
       });
@@ -3919,8 +4662,36 @@
     bar.querySelectorAll('[data-bulk-action]').forEach((btn) => { btn.disabled = !ids.length; });
   }
 
+  function hasCustomGate(gateName) {
+    if (!user || isOwnerOrAdmin()) return true;
+    if (user.arsGates && user.arsGates[gateName] !== undefined) return Boolean(user.arsGates[gateName]);
+    return true;
+  }
+
+  function applyCustomControlGates() {
+    const panelMap = [
+      ['panel:proposals', '[data-panel="proposals"]'],
+      ['panel:amc', '[data-panel="amc"]'],
+      ['panel:sales', '[data-panel="sales"]'],
+      ['panel:reports', '[data-panel="reports"]'],
+      ['panel:gallery', '[data-panel="gallery"]']
+    ];
+    panelMap.forEach(([gate, selector]) => {
+      const allowed = hasCustomGate(gate);
+      document.querySelectorAll(selector).forEach((el) => { el.hidden = !allowed; });
+    });
+    if (!hasCustomGate('action:amcExcelSync') && $('amcSyncSplit')) {
+      $('amcSyncSplit').hidden = true;
+    }
+    window.QSDash = Object.assign(window.QSDash || {}, {
+      hasPerm: (key) => Boolean(user && (isOwnerOrAdmin() || (user.permissions && user.permissions[key]))),
+      hasGate: hasCustomGate
+    });
+  }
+
   /* ---------- Panel navigation for Team, Activity & Sessions (Admin/Owner only) ---------- */
   function wireAdminPanels() {
+    applyCustomControlGates();
     const manage = canManage();
     if ($('navAdminCaption')) $('navAdminCaption').hidden = !manage;
     if ($('navUsers')) $('navUsers').hidden = !manage;
@@ -3938,7 +4709,12 @@
       if ($('adminStatsWidget')) $('adminStatsWidget').hidden = true;
       return;
     }
-    if ($('teamCard')) $('teamCard').hidden = false;
+    const onTeamSection = Boolean(
+      $('panel-settings')?.classList.contains('on') &&
+      $('panel-settings')?.getAttribute('data-mode') === 'admin' &&
+      document.querySelector('[data-settings="team"].selected')
+    );
+    if ($('teamCard')) $('teamCard').hidden = !onTeamSection;
     loadAdminStats();
     refreshRequestsBadge();
   }
@@ -3974,6 +4750,14 @@
   let amcActiveTab = 'sites';
   let amcTabInitialized = false;
   let amcLoadReq = 0;
+  let amcSyncInFlight = false;
+  let amcSelectedSyncMode = 'two_way';
+  let amcExcelCheckInFlight = false;
+  let amcWorkbookReturnPending = false;
+  let amcLastRemoteCheckAt = 0;
+  let amcPostMutationTimer = null;
+  let amcPostMutationAttempt = 0;
+  let amcNextManual = false;
 
   const AMC_STATUS_LABELS = {
     active: 'Active',
@@ -4070,16 +4854,24 @@
       pane.hidden = !on;
       pane.classList.toggle('active', on);
     });
+    if ($('amcWorkspaceToolbar')) $('amcWorkspaceToolbar').hidden = amcActiveTab !== 'sites' && amcActiveTab !== 'tasks';
+    if ($('amcSitesToolbarFilters')) $('amcSitesToolbarFilters').hidden = amcActiveTab !== 'sites';
+    if ($('amcTasksToolbarFilters')) $('amcTasksToolbarFilters').hidden = amcActiveTab !== 'tasks';
+    if ($('amcSyncDropdown') && !$('amcSyncDropdown').hidden) {
+      $('amcSyncDropdown').hidden = true;
+      if ($('btnAmcSyncMenuToggle')) $('btnAmcSyncMenuToggle').setAttribute('aria-expanded', 'false');
+    }
   }
 
   function updateAmcNavBadge(summary) {
     const badgeEl = $('amcNavBadge');
     if (!badgeEl) return;
-    const attention = Number(summary && (summary.overdueVisits || summary.openTasks || summary.serviceDueThisMonth)) || 0;
+    const openFallback = summary ? ((summary.tasksScheduled || 0) + (summary.tasksInProgress || 0) + (summary.tasksHold || 0)) : 0;
+    const attention = Number(summary && (summary.overdueVisits || summary.openTasks || openFallback || summary.serviceDueThisMonth)) || 0;
     if (attention > 0) {
       badgeEl.hidden = false;
       badgeEl.textContent = String(attention > 99 ? '99+' : attention);
-      badgeEl.title = (summary.overdueVisits ? summary.overdueVisits + ' overdue visit(s)' : (summary.openTasks || summary.serviceDueThisMonth) + ' open visit(s)');
+      badgeEl.title = (summary.overdueVisits ? summary.overdueVisits + ' overdue visit(s)' : (summary.openTasks || openFallback || summary.serviceDueThisMonth) + ' open visit(s)');
     } else {
       badgeEl.hidden = true;
       badgeEl.textContent = '0';
@@ -4088,18 +4880,55 @@
 
   function renderAmcSummary(summary) {
     const s = summary || amcSummary || {};
-    if ($('amcStatActive')) $('amcStatActive').textContent = String(s.activeAmc != null ? s.activeAmc : (s.active || 0));
-    if ($('amcStatActiveSub')) $('amcStatActiveSub').textContent = 'Of ' + String(s.totalSites != null ? s.totalSites : (s.total || 0)) + ' master sites';
-    const openOrDue = Math.max(Number(s.openTasks || 0), Number(s.serviceDueThisMonth || 0));
+    const totalSites = Number(s.totalSites != null ? s.totalSites : (s.total || 0));
+    const activeCount = Number(s.activeAmc != null ? s.activeAmc : (s.active || 0));
+    if ($('amcStatActive')) $('amcStatActive').textContent = String(activeCount);
+    if ($('amcStatActiveSub')) $('amcStatActiveSub').textContent = 'Of ' + String(totalSites) + ' master sites';
+    if ($('amcStatActivePill')) {
+      const pct = totalSites > 0 ? Math.round((activeCount / totalSites) * 100) : 0;
+      $('amcStatActivePill').textContent = totalSites > 0 ? (pct + '% Active') : 'Active';
+    }
+    /* The worker sends tasksScheduled / tasksInProgress / tasksHold / tasksDone.
+       Accept those names as well, so the KPI cards never show a stale zero. */
+    const inProgressTasks = Number(s.inProgressTasks != null ? s.inProgressTasks : (s.tasksInProgress || 0));
+    const holdTasks = Number(s.holdTasks != null ? s.holdTasks : (s.tasksHold || 0));
+    const doneTasks = Number(s.doneTasks != null ? s.doneTasks : (s.tasksDone || 0));
+    const openTasks = Number(s.openTasks != null ? s.openTasks : ((s.tasksScheduled || 0) + inProgressTasks + holdTasks));
+    const openOrDue = Math.max(openTasks, Number(s.serviceDueThisMonth || 0));
     if ($('amcStatDue')) $('amcStatDue').textContent = String(openOrDue);
-    if ($('amcStatDueSub')) $('amcStatDueSub').textContent = (s.inProgressTasks || 0) + ' in progress · ' + (s.doneTasks || 0) + ' done';
-    if ($('amcStatOverdue')) $('amcStatOverdue').textContent = String(s.overdueVisits || 0);
+    if ($('amcStatDueSub')) $('amcStatDueSub').textContent = inProgressTasks + ' in progress · ' + doneTasks + ' done';
+    if ($('amcStatDuePill')) {
+      $('amcStatDuePill').textContent = openOrDue > 0 ? (openOrDue + ' Open') : 'Scheduled';
+    }
+    const overdueCount = Number(s.overdueVisits || 0);
+    if ($('amcStatOverdue')) $('amcStatOverdue').textContent = String(overdueCount);
+    if ($('amcStatCardOverdue')) {
+      $('amcStatCardOverdue').classList.toggle('amc-kpi-danger', overdueCount > 0);
+      $('amcStatCardOverdue').classList.toggle('amc-kpi-warn', false);
+    }
+    if ($('amcStatOverdueIcon')) {
+      $('amcStatOverdueIcon').classList.toggle('is-red', overdueCount > 0);
+      $('amcStatOverdueIcon').classList.toggle('is-amber', overdueCount === 0);
+    }
+    if ($('amcStatOverduePill')) {
+      const pill = $('amcStatOverduePill');
+      pill.classList.remove('is-red', 'is-green');
+      pill.classList.add(overdueCount > 0 ? 'is-red' : 'is-green');
+      pill.textContent = overdueCount > 0 ? 'Alert' : 'On track';
+    }
     const missingOrVerify = Number(s.missingDetails || 0) || Number(s.needsVerification || 0) || Number(s.expiringSoon || 0);
     if ($('amcStatExpiring')) $('amcStatExpiring').textContent = String(missingOrVerify);
-    if ($('amcStatExpiringSub')) $('amcStatExpiringSub').textContent = (s.needsVerification || 0) + ' verify · ' + (s.missingDetails || 0) + ' missing fields';
-    if ($('amcSitesCountPill')) $('amcSitesCountPill').textContent = String(amcContracts.length || s.totalSites || 0);
+    if ($('amcStatExpiringSub')) $('amcStatExpiringSub').textContent = (s.needsVerification || 0) + ' verify · ' + (s.missingDetails || 0) + ' missing info';
+    if ($('amcStatExpiringPill')) {
+      const pill = $('amcStatExpiringPill');
+      pill.classList.remove('is-amber', 'is-green');
+      pill.classList.add(missingOrVerify > 0 ? 'is-amber' : 'is-green');
+      pill.textContent = missingOrVerify > 0 ? 'Verify' : 'Complete';
+    }
+    if ($('amcSitesCountPill')) $('amcSitesCountPill').textContent = String(amcContracts.length || totalSites || 0);
     if ($('amcTasksCountPill')) $('amcTasksCountPill').textContent = String(amcTasks.length || 0);
     updateAmcNavBadge(s);
+    animateCards($('amcKpis'));
   }
 
   function amcFormatChecklist(chk) {
@@ -4113,67 +4942,284 @@
     ];
   }
 
+  function formatAmcSyncHint(code) {
+    const raw = String(code || '').trim();
+    if (!raw) return '';
+    if (raw === 'EXCEL_DRIVE_FILE_UNAVAILABLE' || raw === 'REMOTE_CHECK_FAILED' || /fetch failed|enotfound|etimedout/i.test(raw)) {
+      return 'Remote check skipped (offline or Drive check pending — click Check Updates or Sync Dashboard)';
+    }
+    if (raw === 'NOT_CONFIGURED') return 'No workbook connected yet';
+    return raw;
+  }
+
+  function amcFormatShortDate(val, longYear) {
+    const raw = String(val || '').trim().slice(0, 10);
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw);
+    if (!m) return raw || 'Not cleaned yet';
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const mon = months[Math.max(0, Math.min(11, Number(m[2]) - 1))] || m[2];
+    const yr = longYear ? m[1] : m[1].slice(-2);
+    return Number(m[3]) + ' ' + mon + ' ' + yr;
+  }
+
+  function amcSiteHistoryEntries(site) {
+    if (!site) return [];
+    const seen = new Set();
+    const out = [];
+    const taskMap = new Map();
+    amcTasks.forEach((t) => { if (t && t.id) taskMap.set(t.id, t); });
+    const entries = amcWorkEntries.filter((e) => e && e.siteId === site.id && (e.kind === 'complete' || e.action === 'complete'));
+    entries.sort((a, b) => String(b.workDate || b.createdAt || '').localeCompare(String(a.workDate || a.createdAt || '')));
+    entries.forEach((e) => {
+      const dateIso = String(e.workDate || e.createdAt || '').slice(0, 10);
+      const t = e.taskId ? taskMap.get(e.taskId) : null;
+      const tType = (t && (t.type || t.taskType)) || '';
+      const verb = /visit/i.test(tType) ? 'Serviced' : 'Cleaned';
+      const by = e.byName || e.createdByName || (t && t.assignedName) || site.assignedName || 'KTM Field Engineer';
+      const key = dateIso + '|' + verb + '|' + by;
+      if (dateIso && !seen.has(key)) {
+        seen.add(key);
+        out.push({ dateIso, dateLabel: amcFormatShortDate(dateIso, true), verb, by });
+      }
+    });
+    amcTasks
+      .filter((t) => t && t.siteId === site.id && t.status === 'Done')
+      .sort((a, b) => String(b.completedAt || b.scheduledDate || '').localeCompare(String(a.completedAt || a.scheduledDate || '')))
+      .forEach((t) => {
+        const dateIso = String(t.completedAt || t.scheduledDate || t.plannedDate || '').slice(0, 10);
+        const verb = /visit/i.test(t.type || t.taskType || '') ? 'Serviced' : 'Cleaned';
+        const by = t.assignedName || site.assignedName || 'KTM Field Engineer';
+        const key = dateIso + '|' + verb + '|' + by;
+        if (dateIso && !seen.has(key)) {
+          seen.add(key);
+          out.push({ dateIso, dateLabel: amcFormatShortDate(dateIso, true), verb, by });
+        }
+      });
+    if (!out.length && site.lastServiceAt) {
+      const dateIso = String(site.lastServiceAt).slice(0, 10);
+      out.push({
+        dateIso,
+        dateLabel: amcFormatShortDate(dateIso, true),
+        verb: amcSiteIsOnlyVisit(site) ? 'Serviced' : 'Cleaned',
+        by: site.assignedName || 'KTM Field Engineer'
+      });
+    }
+    return out;
+  }
+
+  function closeAmcPopovers(exceptEl) {
+    document.querySelectorAll('#amcTableBody .amc-history-popover:not([hidden])').forEach((pop) => {
+      if (exceptEl && pop === exceptEl) return;
+      pop.hidden = true;
+      const trg = pop.parentElement && pop.parentElement.querySelector('.amc-history-trigger');
+      if (trg) trg.setAttribute('aria-expanded', 'false');
+    });
+    document.querySelectorAll('#panel-amc .amc-kebab-menu:not([hidden])').forEach((menu) => {
+      if (exceptEl && menu === exceptEl) return;
+      menu.hidden = true;
+      const btn = menu.parentElement && menu.parentElement.querySelector('.amc-kebab-btn');
+      if (btn) btn.setAttribute('aria-expanded', 'false');
+    });
+    document.querySelectorAll('#amcTableBody tr.is-popover-open, #amcTasksCards .amc-task-card.is-popover-open').forEach((el) => {
+      if (exceptEl && el.contains(exceptEl)) return;
+      el.classList.remove('is-popover-open');
+    });
+  }
+
+  function amcFormatRelativeSyncTime(iso) {
+    if (!iso) return '';
+    const ms = Date.parse(iso);
+    if (!Number.isFinite(ms)) return String(iso).replace('T', ' ').slice(0, 16);
+    const diff = Date.now() - ms;
+    if (diff < 45000) return 'just now';
+    if (diff < 3600000) return Math.max(1, Math.floor(diff / 60000)) + 'm ago';
+    if (diff < 86400000) return Math.floor(diff / 3600000) + 'h ago';
+    const d = new Date(ms);
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    return d.getDate() + ' ' + months[d.getMonth()] + ' ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+  }
+
   function renderAmcExcelState() {
     const sync = amcExcelSync || {};
     const dot = $('amcSyncDot');
-    const lbl = $('amcSyncBtnLabel');
-    const banner = $('amcExcelBanner');
-    const title = $('amcExcelBannerTitle');
-    const sub = $('amcExcelBannerSub');
-    const wbName = sync.fileName || sync.workbookName || 'KTM AMC Workbook';
-    const wbUrl = sync.sourceUrl || sync.workbookUrl || '';
-    if (dot) {
-      dot.className = 'amc-sync-dot ' + (sync.remoteChanged ? 'is-warn' : sync.dashboardChanged ? 'is-info' : sync.configured ? 'is-ok' : '');
+    const card = $('amcExcelCard');
+    const statusTitle = $('amcExcelStatusTitle');
+    const lastSyncMeta = $('amcExcelLastSyncMeta');
+    const driveLink = $('amcExcelDriveLink');
+    const wbName = sync.fileName || sync.workbookName || 'KTM-AMC-Sites-backend-system.xlsx';
+    const wbUrl = sync.driveEditUrl || sync.sourceUrl || sync.workbookUrl || '';
+    const hasError = Boolean(sync.lastError || sync.status === 'error');
+    const hasChanges = Boolean(sync.remoteChanged || sync.dashboardChanged || hasError);
+    const dotClass = 'amc-sync-dot ' + ((hasChanges || !sync.configured) ? 'is-warn' : 'is-ok');
+    if (dot) dot.className = dotClass;
+
+    const hint = formatAmcSyncHint(sync.errorHint || sync.lastError);
+    const fullStatusLabel = amcSyncInFlight === 'pull' ? 'Pulling from Excel…'
+      : amcSyncInFlight === 'push' ? 'Pushing to Excel…'
+      : amcSyncInFlight ? 'Two-Way Syncing…'
+      : !sync.configured ? 'Excel Disconnected — click settings gear to connect'
+      : hasError ? (hint || 'Sync attention required')
+      : (sync.remoteChanged && sync.dashboardChanged) ? 'Both Excel & Dashboard updated — open Sync or Sheet Settings'
+      : sync.remoteChanged ? 'Excel updated on Google Drive — open Sync or Sheet Settings to pull'
+      : sync.dashboardChanged ? 'Dashboard updated locally — open Sync or Sheet Settings to push'
+      : ('Synced with ' + wbName + (sync.lastSyncedAt ? ' · ' + amcFormatRelativeSyncTime(sync.lastSyncedAt) : ''));
+
+    if (card) {
+      card.classList.toggle('is-warn', Boolean(!sync.configured || hasError || sync.remoteChanged || sync.dashboardChanged));
+      card.classList.toggle('is-info', Boolean(amcSyncInFlight || amcExcelCheckInFlight));
+      card.title = fullStatusLabel;
     }
-    if (lbl) {
-      lbl.textContent = sync.remoteChanged ? 'Excel updated · Sync'
-        : sync.dashboardChanged ? 'AMC Excel · Push ready'
-        : sync.configured ? 'AMC Excel Synced'
-        : 'AMC Excel Sync';
+
+    if (statusTitle) {
+      statusTitle.textContent = amcSyncInFlight ? 'Syncing…'
+        : !sync.configured ? 'Offline'
+        : 'Excel';
     }
-    if (banner) {
-      const showBanner = !!(sync.configured || sync.remoteChanged || sync.dashboardChanged);
-      banner.hidden = !showBanner;
-      banner.classList.toggle('is-warn', !!sync.remoteChanged);
-      banner.classList.toggle('is-info', !sync.remoteChanged && !!sync.dashboardChanged);
-      if (title) {
-        title.textContent = sync.remoteChanged
-          ? 'Excel updated · Please sync'
-          : sync.dashboardChanged
-            ? 'Dashboard updated since last Excel sync'
-            : 'Separate AMC Sheet connected: ' + wbName;
+
+    if (driveLink) {
+      if (sync.configured && wbUrl) {
+        driveLink.href = wbUrl;
+        driveLink.title = fullStatusLabel;
+      } else {
+        driveLink.removeAttribute('href');
+        driveLink.title = fullStatusLabel;
       }
-      if (sub) {
-        const parts = [];
-        if (sync.lastSyncedAt) parts.push('Last sync: ' + sync.lastSyncedAt.replace('T', ' ').slice(0, 16));
-        if (sync.lastSyncSummary) parts.push(sync.lastSyncSummary);
-        if (sync.errorHint || sync.lastError) parts.push('Warning: ' + (sync.errorHint || sync.lastError));
-        sub.textContent = parts.join(' · ') || 'Dedicated to AMC Sites & Visits only (separate from Quotation Catalogue).';
-      }
-      if ($('btnAmcBannerSync')) $('btnAmcBannerSync').hidden = !sync.configured || !canAmcSitesWrite();
     }
+    const modalDriveLink = $('amcExcelDialogDriveLink');
+    if (modalDriveLink) {
+      if (sync.configured && wbUrl) {
+        modalDriveLink.href = wbUrl;
+        modalDriveLink.hidden = false;
+        modalDriveLink.textContent = sync.isGoogleSheet ? 'Open Google Sheet ↗' : 'Open in Drive ↗';
+      } else {
+        modalDriveLink.removeAttribute('href');
+        modalDriveLink.hidden = true;
+      }
+    }
+
+    if (lastSyncMeta) {
+      if (!sync.configured || hasChanges || amcSyncInFlight) {
+        lastSyncMeta.textContent = '';
+        lastSyncMeta.hidden = true;
+      } else if (sync.lastSyncedAt) {
+        lastSyncMeta.textContent = amcFormatRelativeSyncTime(sync.lastSyncedAt);
+        lastSyncMeta.hidden = false;
+      } else {
+        lastSyncMeta.textContent = '';
+        lastSyncMeta.hidden = true;
+      }
+      lastSyncMeta.title = fullStatusLabel;
+    }
+
+    const applyStatusPill = (pillEl, textEl, isDirty, okText, dirtyText) => {
+      if (pillEl) {
+        pillEl.classList.remove('is-ok', 'is-dirty', 'is-warn', 'is-info');
+        pillEl.classList.add(isDirty ? 'is-dirty' : 'is-ok');
+      }
+      if (textEl) textEl.textContent = isDirty ? dirtyText : okText;
+    };
+
+    const remoteLabel = !sync.configured ? 'Disconnected'
+      : sync.remoteChanged ? 'Excel updated'
+      : 'Excel up to date';
+    const dashLabel = !sync.configured ? 'Local only'
+      : sync.dashboardChanged ? 'Dashboard updated'
+      : 'Dashboard up to date';
+
+    applyStatusPill($('amcExcelModalRemotePill'), $('amcExcelModalRemoteText'), !sync.configured || !!sync.remoteChanged, 'Excel up to date', remoteLabel);
+    applyStatusPill($('amcExcelModalDashPill'), $('amcExcelModalDashText'), !sync.configured || !!sync.dashboardChanged || hasError, 'Dashboard up to date', hasError ? 'Push failed · Retry sync' : dashLabel);
+
+    if ($('amcExcelModalRemoteSub')) {
+      $('amcExcelModalRemoteSub').textContent = !sync.configured ? 'No Google Drive workbook connected.'
+        : sync.remoteChanged ? 'New changes detected in Google Drive Excel — click Sync Dashboard (Pull) or Two-Way Sync.'
+        : 'Drive workbook matches the last synced snapshot.';
+    }
+    if ($('amcExcelModalDashSub')) {
+      $('amcExcelModalDashSub').textContent = !sync.configured ? 'Site & visit edits are saved locally until connected.'
+        : hasError ? (hint || 'Last Drive push failed — retry Sync Excel (Push).')
+        : sync.dashboardChanged ? 'Local AMC site or visit edits are pending — click Sync Excel (Push) or Two-Way Sync.'
+        : 'All AMC site and task edits match the workbook.';
+    }
+
+    if ($('amcSyncDropdownDot')) {
+      $('amcSyncDropdownDot').classList.toggle('is-warn', Boolean(!sync.configured || hasChanges));
+    }
+    if ($('amcSyncDropdownStateText')) {
+      $('amcSyncDropdownStateText').textContent = !sync.configured ? 'Workbook disconnected'
+        : hasError ? 'Sync attention needed'
+        : (sync.remoteChanged && sync.dashboardChanged) ? 'Both Excel & Dashboard updated'
+        : sync.remoteChanged ? 'Excel updated · Pull ready'
+        : sync.dashboardChanged ? 'Dashboard updated · Push ready'
+        : 'Excel & Dashboard up to date';
+    }
+
+    const canSync = Boolean(sync.configured && !amcSyncInFlight && canAmcSitesWrite());
+    const syncSplit = $('amcSyncSplit');
+    if (syncSplit) {
+      syncSplit.hidden = !canAmcSitesWrite() || !sync.configured;
+      syncSplit.classList.toggle('is-syncing', Boolean(amcSyncInFlight));
+      if (syncSplit.hidden && $('amcSyncDropdown')) $('amcSyncDropdown').hidden = true;
+    }
+    if ($('amcSyncPendingDot')) $('amcSyncPendingDot').hidden = !hasChanges;
+    if ($('btnAmcSyncRun')) {
+      $('btnAmcSyncRun').disabled = !canSync;
+      $('btnAmcSyncRun').title = amcSelectedSyncMode === 'pull'
+        ? 'Pull latest changes from Google Drive Excel into Dashboard'
+        : amcSelectedSyncMode === 'push'
+          ? 'Push Dashboard changes to Google Drive Excel'
+          : 'Two-Way Sync: merge Google Drive Excel and Dashboard both ways';
+    }
+    if ($('btnAmcSyncMenuToggle')) $('btnAmcSyncMenuToggle').disabled = !canSync;
+    if ($('amcSyncRunLabel')) {
+      $('amcSyncRunLabel').textContent = amcSyncInFlight === 'pull' ? 'Pulling…'
+        : amcSyncInFlight === 'push' ? 'Pushing…'
+        : amcSyncInFlight ? 'Syncing…'
+        : amcSelectedSyncMode === 'pull' ? 'Sync Dashboard'
+        : amcSelectedSyncMode === 'push' ? 'Sync Excel'
+        : 'Sync';
+    }
+    $('btnAmcSyncTwoWay')?.classList.toggle('is-selected', amcSelectedSyncMode === 'two_way');
+    $('btnAmcSyncExcel')?.classList.toggle('is-selected', amcSelectedSyncMode === 'push');
+    $('btnAmcSyncDashboard')?.classList.toggle('is-selected', amcSelectedSyncMode === 'pull');
+
+    const setSyncBtnLabel = (btn, label) => {
+      if (!btn) return;
+      const sp = btn.querySelector('span');
+      if (sp) sp.textContent = label;
+      else btn.textContent = label;
+    };
+    if ($('btnAmcModalSyncBoth')) {
+      $('btnAmcModalSyncBoth').disabled = !canSync;
+      setSyncBtnLabel($('btnAmcModalSyncBoth'), amcSyncInFlight === 'two_way' ? 'Syncing…' : 'Two-Way Sync (Both)');
+    }
+    if ($('btnAmcModalSyncDash')) {
+      $('btnAmcModalSyncDash').disabled = !canSync;
+      setSyncBtnLabel($('btnAmcModalSyncDash'), amcSyncInFlight === 'pull' ? 'Syncing…' : 'Sync Dashboard (Pull)');
+    }
+    if ($('btnAmcExcelSyncNow')) {
+      $('btnAmcExcelSyncNow').disabled = !canSync;
+      setSyncBtnLabel($('btnAmcExcelSyncNow'), amcSyncInFlight === 'push' ? 'Syncing…' : 'Sync Excel (Push)');
+    }
+
     const modalState = $('amcExcelStatusState');
     const modalMeta = $('amcExcelStatusMeta');
     if (modalState) {
-      modalState.textContent = sync.remoteChanged
-        ? 'Excel Sheet has new updates — Sync recommended'
-        : sync.dashboardChanged
-          ? 'Dashboard has new edits — Two-way Sync or Export .xlsx'
-          : sync.configured
-            ? 'Connected & up to date (' + wbName + ')'
-            : 'Not linked to a Google Sheet yet (Local Excel .xlsx backup & upload ready anytime)';
+      modalState.textContent = sync.configured ? wbName : 'Disconnected from Google Drive';
     }
     if (modalMeta) {
       modalMeta.textContent = [
-        sync.lastSyncedAt ? 'Last Synced: ' + sync.lastSyncedAt.replace('T', ' ').slice(0, 19) : '',
-        sync.lastExportedAt ? 'Last Exported: ' + sync.lastExportedAt.replace('T', ' ').slice(0, 19) : '',
+        sync.lastSyncedAt ? 'Last Synced: ' + amcFormatRelativeSyncTime(sync.lastSyncedAt) + ' (' + sync.lastSyncedAt.replace('T', ' ').slice(0, 16) + ')' : '',
+        sync.lastExportedAt ? 'Last Exported: ' + amcFormatRelativeSyncTime(sync.lastExportedAt) : '',
         sync.lastSyncSummary || '',
-        (sync.errorHint || sync.lastError) ? 'Error: ' + (sync.errorHint || sync.lastError) : '',
-        /* Dashboard edits reach the sheet only when it is shared with the worker,
-           so show the address to share with instead of a dead end. */
-        !sync.pushReady && sync.serviceAccountEmail ? 'Sheet ko Editor/Viewer do: ' + sync.serviceAccountEmail : '',
-        !sync.pushReady && !sync.serviceAccountEmail && sync.configured ? 'Reading & syncing from the sheet works now; writing back needs the one-time Google service account' : ''
-      ].filter(Boolean).join(' · ') || 'Ready to import, export, or link your separate AMC Google Sheet.';
+        sync.configured && !sync.writablePush ? 'Two-way pull active · Download .xlsx or share file with Service Account for direct Drive push' : '',
+        hint
+      ].filter(Boolean).join(' · ') || 'Ready to sync two-way with Google Drive or export/import Excel (.xlsx).';
+    }
+    if ($('btnAmcExcelReconnectDefault')) {
+      $('btnAmcExcelReconnectDefault').hidden = !(sync.disconnected || (!sync.isDefaultDrive && canAmcSitesWrite()));
+    }
+    if ($('amcExcelManualDetails') && !sync.configured && sync.disconnected) {
+      $('amcExcelManualDetails').open = true;
     }
     if ($('amcExcelUrl') && wbUrl && document.activeElement !== $('amcExcelUrl')) {
       $('amcExcelUrl').value = wbUrl;
@@ -4183,16 +5229,25 @@
     }
   }
 
+  /* Same rule the worker uses for its summary count, so the "Needs verify"
+     card and the table it opens always agree. */
+  function amcSiteNeedsVerify(c) {
+    if (!c) return false;
+    const blank = (v) => !String(v == null ? '' : v).trim();
+    return blank(c.phone) || blank(c.capacityKw) || blank(c.customerName) ||
+      c.serviceScope === 'Not confirmed' || c.visitFreq === 'Not set' || c.amcStatus === 'Needs verification';
+  }
+
   function renderAmcTable() {
     const body = $('amcTableBody');
     if (!body) return;
     const amcQ = ($('amcFilterAmc') && $('amcFilterAmc').value) || 'all';
     const statusQ = ($('amcFilterStatus') && $('amcFilterStatus').value) || '';
-    const planQ = ($('amcFilterPlan') && $('amcFilterPlan').value) || '';
+    const subsidyQ = ($('amcFilterSubsidy') && $('amcFilterSubsidy').value) || 'all';
     const q = (($('amcSearch') && $('amcSearch').value) || '').trim().toLowerCase();
     const filtered = amcContracts.filter((c) => {
       if (amcQ && amcQ !== 'all') {
-        if (amcQ === 'missing') { if (!c.missingDetails) return false; }
+        if (amcQ === 'missing') { if (!amcSiteNeedsVerify(c)) return false; }
         else if (String(c.amcStatus || '') !== amcQ) return false;
       }
       if (statusQ && statusQ !== 'all') {
@@ -4207,9 +5262,9 @@
           return false;
         }
       }
-      if (planQ && planQ !== 'all' && c.planType !== planQ) return false;
+      if (subsidyQ && subsidyQ !== 'all' && String(c.subsidy || 'Unknown') !== subsidyQ) return false;
       if (q) {
-        const hay = [c.siteCode, c.customerName, c.siteName, c.location, c.phone, c.capacityKw, c.assignedName, c.amcStatus, c.serviceScope, c.notes].join(' ').toLowerCase();
+        const hay = [c.siteCode, c.customerName, c.siteName, c.location, c.phone, c.capacityKw, c.subsidy, c.assignedName, c.amcStatus, c.serviceScope, c.notes].join(' ').toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -4225,56 +5280,122 @@
     const canSiteWrite = canAmcSitesWrite();
     const canAssign = canAmcTasksAssign();
     const canDel = canAmcDelete();
+    const docIcon = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>';
+    const histIcon = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#2563eb" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.9 4.2L18 9l-4.1 1.8L12 15l-1.9-4.2L6 9l4.1-1.8L12 3z"/><path d="M5 17l.9 2 .1.1 2 .9-2 .9-.1.1L5 23l-.9-2-.1-.1L2 20l2-.9.1-.1L5 17z"/></svg>';
+    const chevronIcon = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>';
+    const kebabIcon = '<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="8" cy="3" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="8" cy="13" r="1.4"/></svg>';
+
     body.innerHTML = filtered.map((c) => {
       const isOverdue = (c.status === 'active' || c.status === 'pending_renewal') && c.nextServiceAt && c.nextServiceAt < todayIso;
       const cap = c.capacityKw ? (/kw/i.test(c.capacityKw) ? c.capacityKw : c.capacityKw + ' kWp') : '—';
       const amcLbl = c.amcStatus || (c.status === 'active' ? 'Active' : 'No AMC');
-      const amcCls = amcLbl === 'Active' ? 'accepted' : amcLbl === 'Needs verification' ? 'ready' : amcLbl === 'Expired' ? 'rejected' : '';
+      const statusBadgeCls = amcLbl === 'Active' ? 'is-active'
+        : amcLbl === 'Needs verification' ? 'is-verify'
+        : amcLbl === 'Expired' ? 'is-expired'
+        : 'is-none';
       const scopeHtml = amcSiteIsOnlyVisit(c)
-        ? '<div class="amc-scope-pill is-visit-only">Only visit – No cleaning</div>'
-        : (c.serviceScope ? '<div class="muted micro">' + escapeHtml(c.serviceScope) + '</div>' : '');
-      const freqText = c.visitFreq && c.visitFreq !== 'Not set' ? c.visitFreq : (c.planType || '—');
-      const term = [c.startDate || '—', c.endDate || 'Ongoing'].join(' → ');
+        ? '<span class="amc-scope-pill is-visit-only">Only visit – No cleaning</span>'
+        : (c.serviceScope ? '<span class="muted micro">' + escapeHtml(c.serviceScope) + '</span>' : '');
+      const subLabel = c.subsidy === 'Subsidy' ? 'Subsidy' : (c.subsidy === 'Non-subsidy' ? 'Non-subsidy' : 'Unknown');
+      const subCls = subLabel === 'Subsidy' ? 'is-subsidy' : (subLabel === 'Non-subsidy' ? 'is-nonsubsidy' : 'is-unknown');
+      const subsidyHtml = '<span class="amc-sub-chip ' + subCls + '">' + escapeHtml(subLabel) + '</span>';
       const nextService = c.nextServiceAt
         ? ('<span class="' + (isOverdue ? 'amc-overdue' : '') + '">' + escapeHtml(c.nextServiceAt) + (isOverdue ? ' · Overdue' : '') + '</span>')
         : '<span class="muted">Not scheduled</span>';
-      const lastInfo = '<div class="muted micro">' +
-        (c.lastServiceAt ? 'Last: ' + escapeHtml(c.lastServiceAt) + ' · ' : '') +
-        escapeHtml(String(c.visitCount || 0)) + ' done</div>';
-      const codeBadge = c.siteCode ? '<span class="amc-code-chip">' + escapeHtml(c.siteCode) + '</span> ' : '';
-      const missingTag = c.missingDetails ? ' <span class="amc-missing-pill">Missing details</span>' : '';
-      const phoneLoc = [c.location, c.phone].filter(Boolean).join(' · ');
+      const codeBadge = c.siteCode ? '<div><span class="amc-code-chip">' + escapeHtml(c.siteCode) + '</span></div>' : '';
+      const missingTag = amcSiteNeedsVerify(c) ? ' <span class="amc-missing-pill">Missing details</span>' : '';
+      const locSub = c.location || '';
+
+      const histList = amcSiteHistoryEntries(c);
+      const histCount = Math.max(histList.length, Number(c.visitCount || 0));
+      const lastCleanedIso = (histList[0] && histList[0].dateIso) || c.lastServiceAt || '';
+      const lastCleanedHtml = lastCleanedIso
+        ? '<div class="amc-last-date">' + escapeHtml(amcFormatShortDate(lastCleanedIso, false)) + '</div>'
+        : '<div class="muted micro">Not cleaned yet</div>';
+      const histRows = histList.length
+        ? histList.map((h) => '<li><span class="amc-history-dot" aria-hidden="true"></span><span><strong>' + escapeHtml(h.dateLabel) + '</strong> — ' + escapeHtml(h.verb + ' by ' + h.by) + '</span></li>').join('')
+        : '<li><span class="muted micro">No cleaning records yet</span></li>';
+      const histBtn = '<button type="button" class="amc-history-trigger" data-amc-hist="' + escapeHtml(c.id) + '" aria-expanded="false"' + (histCount === 0 ? ' disabled' : '') + '><span>History (' + histCount + ')</span>' + (histCount > 0 ? chevronIcon : '') + '</button>';
+      const histPopover = histCount > 0
+        ? '<div class="amc-history-popover" hidden><div class="amc-history-popover-head">' + histIcon + '<span>Cleaning History</span></div><ul class="amc-history-popover-list">' + histRows + '</ul></div>'
+        : '';
+
       const actBtns = [];
-      if (canAssign) actBtns.push('<button type="button" class="btn btn-primary btn-sm" data-amc-act="assign" data-id="' + escapeHtml(c.id) + '">Assign</button>');
-      actBtns.push('<button type="button" class="btn btn-secondary btn-sm" data-amc-act="report" data-id="' + escapeHtml(c.id) + '">Report</button>');
-      if (canSiteWrite) {
-        actBtns.push('<button type="button" class="btn btn-secondary btn-sm" data-amc-act="edit" data-id="' + escapeHtml(c.id) + '">Edit</button>');
-      }
-      if (canDel) {
-        actBtns.push('<button type="button" class="btn btn-danger-soft btn-sm" data-amc-act="delete" data-id="' + escapeHtml(c.id) + '">Delete</button>');
+      if (canAssign) actBtns.push('<button type="button" class="btn btn-primary btn-sm amc-row-assign" data-amc-act="assign" data-id="' + escapeHtml(c.id) + '">Assign</button>');
+      actBtns.push('<button type="button" class="btn btn-secondary btn-sm amc-report-btn" data-amc-act="report" data-id="' + escapeHtml(c.id) + '">' + docIcon + '<span>Report</span></button>');
+      if (canSiteWrite || canDel) {
+        const menuItems = [];
+        if (canSiteWrite) menuItems.push('<button type="button" class="amc-kebab-item" data-amc-act="edit" data-id="' + escapeHtml(c.id) + '">Edit</button>');
+        if (canDel) menuItems.push('<button type="button" class="amc-kebab-item is-danger" data-amc-act="delete" data-id="' + escapeHtml(c.id) + '">Delete</button>');
+        actBtns.push(
+          '<div class="amc-kebab-wrap">' +
+            '<button type="button" class="amc-kebab-btn" aria-label="More actions" aria-expanded="false">' + kebabIcon + '</button>' +
+            '<div class="amc-kebab-menu" hidden>' + menuItems.join('') + '</div>' +
+          '</div>'
+        );
       }
       return '<tr data-amc-id="' + escapeHtml(c.id) + '">' +
-        '<td><div>' + codeBadge + '<strong>' + escapeHtml(c.siteName || c.customerName) + '</strong>' + missingTag + '</div>' +
+        '<td>' + codeBadge + '<div><strong>' + escapeHtml(c.siteName || c.customerName) + '</strong>' + missingTag + '</div>' +
           (c.customerName && c.siteName && c.customerName !== c.siteName ? '<div class="muted micro">' + escapeHtml(c.customerName) + '</div>' : '') +
           (c.phone ? '<div class="muted micro"><a href="tel:' + escapeHtml(c.phone) + '">' + escapeHtml(c.phone) + '</a></div>' : '') +
         '</td>' +
-        '<td><div>' + escapeHtml(cap) + '</div>' + (phoneLoc ? '<div class="muted micro">' + escapeHtml(c.location || c.subsidy || '') + '</div>' : '') + '</td>' +
-        '<td><span class="badge ' + amcCls + '">' + escapeHtml(amcLbl) + '</span>' + scopeHtml + '</td>' +
-        '<td class="micro"><div>' + escapeHtml(freqText) + '</div><div class="muted">' + escapeHtml(term) + '</div></td>' +
-        '<td>' + nextService + lastInfo + '</td>' +
-        '<td>' + escapeHtml(c.assignedName || 'Unassigned') + '</td>' +
-        '<td><span class="badge ' + escapeHtml(c.status === 'active' ? 'accepted' : c.status === 'expired' ? 'rejected' : 'ready') + '">' + escapeHtml(AMC_STATUS_LABELS[c.status] || c.status) + '</span></td>' +
-        '<td><div class="row-actions">' + actBtns.join('') + '</div></td>' +
+        '<td><div><strong>' + escapeHtml(cap) + '</strong></div>' + (locSub ? '<div class="muted micro">' + escapeHtml(locSub) + '</div>' : '') + '</td>' +
+        '<td><div class="amc-scope-cell"><span class="amc-status-badge ' + statusBadgeCls + '"><i class="amc-badge-dot" aria-hidden="true"></i>' + escapeHtml(amcLbl) + '</span>' + scopeHtml + '</div></td>' +
+        '<td>' + subsidyHtml + '</td>' +
+        '<td>' + nextService + '</td>' +
+        '<td>' + (c.assignedName ? escapeHtml(c.assignedName) : '<span class="muted" style="font-style:italic;">Unassigned</span>') + '</td>' +
+        '<td class="amc-last-cleaned-cell">' + lastCleanedHtml + histBtn + histPopover + '</td>' +
+        '<td><div class="amc-row-actions">' + actBtns.join('') + '</div></td>' +
       '</tr>';
     }).join('');
-    body.querySelectorAll('[data-amc-act]').forEach((btn) => btn.addEventListener('click', onAmcAction));
+    body.querySelectorAll('[data-amc-act]').forEach((btn) => btn.addEventListener('click', (ev) => {
+      closeAmcPopovers();
+      onAmcAction(ev);
+    }));
+    body.querySelectorAll('.amc-history-trigger').forEach((btn) => btn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      const pop = btn.parentElement && btn.parentElement.querySelector('.amc-history-popover');
+      if (!pop) return;
+      const wasHidden = pop.hidden;
+      closeAmcPopovers(wasHidden ? pop : null);
+      pop.hidden = !wasHidden;
+      btn.setAttribute('aria-expanded', String(wasHidden));
+      const tr = btn.closest('tr');
+      if (tr) tr.classList.toggle('is-popover-open', wasHidden);
+    }));
+    body.querySelectorAll('.amc-kebab-btn').forEach((btn) => btn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      const menu = btn.parentElement && btn.parentElement.querySelector('.amc-kebab-menu');
+      if (!menu) return;
+      const wasHidden = menu.hidden;
+      closeAmcPopovers(wasHidden ? menu : null);
+      menu.hidden = !wasHidden;
+      btn.setAttribute('aria-expanded', String(wasHidden));
+      const tr = btn.closest('tr');
+      if (tr) tr.classList.toggle('is-popover-open', wasHidden);
+    }));
   }
 
   function amcCanActOnTask(t) {
     if (!t || !user) return false;
     if (canAmcTasksAssign()) return true;
     if (!canAmcWorkRecord()) return false;
-    return !t.assignedTo || t.assignedTo === user.id || t.assignedName === user.name;
+    if (t.visibilityMode === 'everyone') return true;
+    if (Array.isArray(t.visibleTo) && t.visibleTo.includes(user.id)) return true;
+    return Boolean((t.assignedTo && t.assignedTo === user.id) || (t.assignedName && t.assignedName === user.name));
+  }
+
+  function amcTaskVisibilityBadgeHtml(t) {
+    const mode = t.visibilityMode || 'assigned';
+    if (mode === 'everyone') {
+      return '<span class="amc-vis-pill is-everyone" title="Visible in all Field App logins">Visible: Everyone</span>';
+    }
+    if (mode === 'selected') {
+      const names = Array.isArray(t.visibleNames) && t.visibleNames.length ? t.visibleNames : [];
+      const summary = names.length <= 2 ? names.join(', ') : (names.slice(0, 2).join(', ') + ' +' + (names.length - 2));
+      return '<span class="amc-vis-pill is-selected" title="Visible to: ' + escapeHtml(names.join(', ') || 'Selected members') + '">Visible: ' + escapeHtml(summary || 'Selected') + '</span>';
+    }
+    return '<span class="amc-vis-pill" title="Visible only to assigned engineer">Only ' + escapeHtml(t.assignedName || 'Assigned') + '</span>';
   }
 
   function renderAmcTasks() {
@@ -4294,13 +5415,15 @@
     const filtered = amcTasks.filter((t) => {
       const taskType = t.type || t.taskType || 'Visit';
       const plannedDate = t.scheduledDate || t.plannedDate || '';
-      if (onlyMine && user && t.assignedTo !== user.id && t.assignedName !== user.name) return false;
+      const dueDate = t.dueDate || plannedDate;
+      const inVisible = Array.isArray(t.visibleTo) && user && t.visibleTo.includes(user.id);
+      if (onlyMine && user && t.assignedTo !== user.id && t.assignedName !== user.name && !inVisible && t.visibilityMode !== 'everyone') return false;
       if (typeQ !== 'all' && taskType !== typeQ) return false;
       if (statusQ === 'open' && t.status === 'Done') return false;
-      else if (statusQ === 'overdue' && !(t.status !== 'Done' && plannedDate && plannedDate < todayIso)) return false;
+      else if (statusQ === 'overdue' && !(t.status !== 'Done' && dueDate && dueDate < todayIso)) return false;
       else if (!['all', 'open', 'overdue'].includes(statusQ) && t.status !== statusQ) return false;
       if (q) {
-        const hay = [t.siteCode, t.siteName, t.customerName, t.location, t.assignedName, taskType, t.holdReason, t.notes].join(' ').toLowerCase();
+        const hay = [t.siteCode, t.siteName, t.customerName, t.location, t.assignedName, (t.visibleNames || []).join(' '), taskType, t.holdReason, t.notes].join(' ').toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -4310,12 +5433,16 @@
       return;
     }
     const canAssign = canAmcTasksAssign();
+    const canOwnerDelete = isOwnerOrAdmin();
+    const kebabIcon = '<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="8" cy="3" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="8" cy="13" r="1.4"/></svg>';
     wrap.innerHTML = filtered.map((t) => {
       const taskType = t.type || t.taskType || 'Visit';
       const plannedDate = t.scheduledDate || t.plannedDate || '';
+      const dueDate = t.dueDate || plannedDate;
+      const durationDays = Math.max(1, Number(t.durationDays) || 1);
       const taskEntries = entriesByTask.get(t.id) || [];
       const photoTotal = taskEntries.reduce((n, e) => n + amcEntryPhotoCount(e), 0);
-      const isOverdue = t.status !== 'Done' && plannedDate && plannedDate < todayIso;
+      const isOverdue = t.status !== 'Done' && dueDate && dueDate < todayIso;
       const actAllowed = amcCanActOnTask(t);
       const statusCls = t.status === 'Done' ? 'accepted' : t.status === 'Hold' ? 'rejected' : t.status === 'In progress' ? 'sent' : 'ready';
       const btns = [];
@@ -4335,12 +5462,35 @@
       if (t.status === 'Done') {
         btns.push('<button type="button" class="btn btn-secondary btn-sm" data-task-act="report" data-id="' + escapeHtml(t.id) + '" data-site-id="' + escapeHtml(t.siteId) + '">Customer Report</button>');
       }
-      if (canAssign && t.status !== 'Done') {
+      if (canAssign) {
         btns.push('<button type="button" class="btn btn-ghost btn-sm" data-task-act="edit" data-id="' + escapeHtml(t.id) + '">Edit</button>');
       }
-      if (canAssign && !taskEntries.length && t.status === 'Scheduled') {
-        btns.push('<button type="button" class="btn btn-danger-soft btn-sm" data-task-act="delete" data-id="' + escapeHtml(t.id) + '">Cancel</button>');
+      const menuItems = [];
+      if (canAssign) {
+        menuItems.push('<button type="button" class="amc-kebab-item" data-task-act="edit" data-id="' + escapeHtml(t.id) + '">Edit task &amp; schedule</button>');
       }
+      if (taskEntries.length) {
+        menuItems.push('<button type="button" class="amc-kebab-item" data-task-act="view" data-id="' + escapeHtml(t.id) + '">Work &amp; Photos (' + photoTotal + ')</button>');
+      }
+      if (t.status === 'Done' || taskEntries.length) {
+        menuItems.push('<button type="button" class="amc-kebab-item" data-task-act="report" data-id="' + escapeHtml(t.id) + '" data-site-id="' + escapeHtml(t.siteId) + '">Customer Report</button>');
+      }
+      if (canAssign) {
+        menuItems.push('<button type="button" class="amc-kebab-item" data-task-act="schedule-next" data-id="' + escapeHtml(t.id) + '" data-site-id="' + escapeHtml(t.siteId) + '">Schedule follow-up</button>');
+      }
+      if (canAssign && t.status === 'Done') {
+        menuItems.push('<button type="button" class="amc-kebab-item" data-task-act="reopen" data-id="' + escapeHtml(t.id) + '">Reopen task</button>');
+      }
+      if (canOwnerDelete) {
+        if (menuItems.length) menuItems.push('<div class="amc-kebab-sep" role="separator"></div>');
+        menuItems.push('<button type="button" class="amc-kebab-item is-danger" data-task-act="delete" data-id="' + escapeHtml(t.id) + '">Delete</button>');
+      }
+      const kebabHtml = menuItems.length ? (
+        '<div class="amc-kebab-wrap amc-task-kebab">' +
+          '<button type="button" class="amc-kebab-btn" aria-label="Task options" aria-expanded="false">' + kebabIcon + '</button>' +
+          '<div class="amc-kebab-menu" hidden>' + menuItems.join('') + '</div>' +
+        '</div>'
+      ) : '';
       return '<article class="amc-task-card' + (isOverdue ? ' is-overdue' : '') + '" data-task-id="' + escapeHtml(t.id) + '">' +
         '<div class="amc-task-head">' +
           '<div>' +
@@ -4352,23 +5502,41 @@
           '<div class="amc-task-badges">' +
             '<span class="badge">' + escapeHtml(taskType) + '</span>' +
             '<span class="badge ' + statusCls + '">' + escapeHtml(t.status) + '</span>' +
+            amcTaskVisibilityBadgeHtml(t) +
             (isOverdue ? '<span class="amc-overdue-pill">Overdue</span>' : '') +
+            kebabHtml +
           '</div>' +
         '</div>' +
         '<div class="amc-task-meta">' +
-          '<span>Planned: <strong>' + escapeHtml(plannedDate || '—') + (t.scheduledTime ? ' · ' + escapeHtml(t.scheduledTime) : '') + '</strong></span>' +
+          '<span>Planned: <strong>' + escapeHtml(plannedDate || '—') + '</strong>' +
+            (dueDate && dueDate > plannedDate
+              ? ' → Last date: <strong>' + escapeHtml(dueDate) + '</strong> <span class="amc-dur-badge">' + durationDays + 'd window</span>'
+              : ' <span class="muted micro">(Same day)</span>') +
+          '</span>' +
           '<span>Engineer: <strong>' + escapeHtml(t.assignedName || 'Unassigned') + '</strong></span>' +
-          (t.createdByName ? '<span>Scheduled by <strong>' + escapeHtml(t.createdByName) + '</strong></span>' : '') +
           (t.phone ? '<span>Phone: <a href="tel:' + escapeHtml(t.phone) + '">' + escapeHtml(t.phone) + '</a></span>' : '') +
-          (t.completedAt ? '<span>Cleaned: <strong>' + escapeHtml(new Date(t.completedAt).toLocaleString([], { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })) + '</strong>' +
-            (t.completedByName ? ' by ' + escapeHtml(t.completedByName) : '') + '</span>' : '') +
+          (t.completedAt ? '<span>Completed: <strong>' + escapeHtml(t.completedAt.slice(0, 10)) + '</strong></span>' : '') +
         '</div>' +
         (t.holdReason ? '<div class="amc-hold-banner">Hold reason: ' + escapeHtml(t.holdReason) + '</div>' : '') +
         (t.notes ? '<p class="micro muted" style="margin:6px 0 0;">' + escapeHtml(t.notes) + '</p>' : '') +
         '<div class="amc-task-actions">' + btns.join('') + '</div>' +
       '</article>';
     }).join('');
-    wrap.querySelectorAll('[data-task-act]').forEach((b) => b.addEventListener('click', onAmcTaskAction));
+    wrap.querySelectorAll('[data-task-act]').forEach((b) => b.addEventListener('click', (ev) => {
+      closeAmcPopovers();
+      onAmcTaskAction(ev);
+    }));
+    wrap.querySelectorAll('.amc-kebab-btn').forEach((btn) => btn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      const menu = btn.parentElement && btn.parentElement.querySelector('.amc-kebab-menu');
+      if (!menu) return;
+      const wasHidden = menu.hidden;
+      closeAmcPopovers(wasHidden ? menu : null);
+      menu.hidden = !wasHidden;
+      btn.setAttribute('aria-expanded', String(wasHidden));
+      const card = btn.closest('.amc-task-card');
+      if (card) card.classList.toggle('is-popover-open', wasHidden);
+    }));
   }
 
   function renderAmcOverview() {
@@ -4454,12 +5622,6 @@
           '<div class="micro muted">' + escapeHtml((w.workDate || String(w.at || '').slice(0, 10)) + ' · By ' + (w.byName || w.createdByName || 'Engineer')) + '</div>' +
           (w.note ? '<div class="micro" style="margin-top:4px;">' + escapeHtml(w.note) + '</div>' : '') +
           photosHtml +
-          ((w.photos || []).some((p) => p && p.drive && p.drive.url)
-            ? '<div class="micro" style="margin-top:4px;">' + w.photos.map((p, i) => (p && p.drive && p.drive.url)
-                ? '<a href="' + escapeHtml(p.drive.url) + '" target="_blank" rel="noopener">Drive photo ' + (i + 1) + '</a>'
-                : '').filter(Boolean).join(' · ') + '</div>'
-            : '') +
-          amcPhotoGeoLinks(w.photos) +
         '</div>';
       }).join('') : '<p class="muted micro">No field work logged yet.</p>';
       workEl.querySelectorAll('[data-work-photos]').forEach((b) => b.addEventListener('click', async () => {
@@ -4492,12 +5654,54 @@
     }
   }
 
-  async function refreshAmcPanel() {
+  async function checkAmcExcelStatus(forceCheck = false) {
+    if (amcSyncInFlight || amcExcelCheckInFlight) return null;
+    if (!amcExcelSync || !amcExcelSync.configured) return null;
+    if (!forceCheck && Date.now() - amcLastRemoteCheckAt < 5000) return amcExcelSync;
+    amcExcelCheckInFlight = true;
+    renderAmcExcelState();
+    try {
+      const st = await api.getAmcExcelStatus(true);
+      amcLastRemoteCheckAt = Date.now();
+      if (st && st.excelSync) amcExcelSync = st.excelSync;
+      if (st && st.autoPulled) {
+        await refreshAmcPanel(true);
+        if (st.autoPulledSummary) toast('Auto-synced from Excel: ' + st.autoPulledSummary, 'ok');
+      }
+      return amcExcelSync;
+    } catch (_) {
+      return null;
+    } finally {
+      amcExcelCheckInFlight = false;
+      renderAmcExcelState();
+    }
+  }
+
+  function scheduleAmcPostMutationRefresh(resetAttempts = false) {
+    if (resetAttempts) amcPostMutationAttempt = 0;
+    if (amcPostMutationTimer) clearTimeout(amcPostMutationTimer);
+    const delayMs = amcPostMutationAttempt === 0 ? 2500 : 4500;
+    amcPostMutationTimer = setTimeout(async () => {
+      amcPostMutationTimer = null;
+      if (document.hidden || !$('panel-amc')?.classList.contains('on')) return;
+      amcPostMutationAttempt += 1;
+      const st = await checkAmcExcelStatus(true);
+      if (st && st.dashboardChanged && !st.lastError && amcPostMutationAttempt < 2) {
+        scheduleAmcPostMutationRefresh(false);
+      } else {
+        amcPostMutationAttempt = 0;
+      }
+    }, delayMs);
+  }
+
+  async function refreshAmcPanel(skipAutoCheck = false, opts = {}) {
     const body = $('amcTableBody');
     const reqId = ++amcLoadReq;
     try {
-      const r = await api.listAmc();
+      const listParams = (opts && opts.fresh) ? { fresh: true } : { skipSync: '1' };
+      const r = await api.listAmc(listParams);
       if (reqId !== amcLoadReq) return;
+      amcLoadedOnce = true;
       amcContracts = Array.isArray(r && r.contracts) ? r.contracts : [];
       amcTasks = Array.isArray(r && r.tasks) ? r.tasks : [];
       amcWorkEntries = Array.isArray(r && r.workEntries) ? r.workEntries : [];
@@ -4514,15 +5718,16 @@
         }
       }
       renderAmcSummary(amcSummary);
+      if (window.QSDashHome && typeof window.QSDashHome.paint === 'function') window.QSDashHome.paint();
       renderAmcExcelState();
       renderAmcTable();
       renderAmcTasks();
       renderAmcOverview();
       renderAmcReportsAndAudit();
-      if (amcExcelSync && amcExcelSync.configured) {
-        api.getAmcExcelStatus(true).then((st) => {
-          if (st && st.excelSync) { amcExcelSync = st.excelSync; renderAmcExcelState(); }
-        }).catch(() => {});
+      if (amcExcelSync && !amcExcelSync.dashboardChanged) amcPostMutationAttempt = 0;
+      if (!skipAutoCheck && amcExcelSync && amcExcelSync.configured) {
+        checkAmcExcelStatus(false);
+        if (amcExcelSync.dashboardChanged && !amcExcelSync.lastError) scheduleAmcPostMutationRefresh(true);
       }
     } catch (err) {
       if (reqId !== amcLoadReq) return;
@@ -4569,10 +5774,29 @@
     }
   }
 
+  function amcLifecycleFromLabel(amcLbl) {
+    const v = String(amcLbl || '').trim();
+    if (v === 'Active') return 'active';
+    if (v === 'Expired') return 'expired';
+    if (v === 'Needs verification') return 'pending_renewal';
+    if (v === 'Paused' || v === 'No AMC') return 'paused';
+    return 'active';
+  }
+
+  function amcLabelFromLifecycle(statusCode) {
+    const v = String(statusCode || '').trim();
+    if (v === 'active') return 'Active';
+    if (v === 'expired' || v === 'completed') return 'Expired';
+    if (v === 'pending_renewal') return 'Needs verification';
+    if (v === 'paused') return 'Paused';
+    return 'Active';
+  }
+
   async function openAmcDialog(contract) {
     const dlg = $('amcDialog');
     if (!dlg) return;
     editingAmcId = contract ? contract.id : null;
+    amcNextManual = Boolean(contract && contract.nextServiceAt);
     if ($('amcDialogTitle')) $('amcDialogTitle').textContent = contract ? 'Edit AMC Site / Contract' : 'Add AMC Site / Contract';
     fillAmcProposalSelect(contract ? contract.proposalId : '');
     if ($('amcSiteCode')) $('amcSiteCode').value = contract ? (contract.siteCode || '') : '';
@@ -4582,17 +5806,21 @@
     if ($('amcLocation')) $('amcLocation').value = contract ? (contract.location || '') : '';
     if ($('amcCapacity')) $('amcCapacity').value = contract ? (contract.capacityKw || '') : '';
     if ($('amcSubsidy')) $('amcSubsidy').value = (contract && contract.subsidy) || 'Non-subsidy';
-    if ($('amcAmcStatus')) $('amcAmcStatus').value = (contract && contract.amcStatus) || 'Active';
-    if ($('amcServiceScope')) $('amcServiceScope').value = (contract && contract.serviceScope) || 'Cleaning + Visit';
-    if ($('amcVisitFreq')) $('amcVisitFreq').value = (contract && contract.visitFreq) || 'Quarterly';
-    if ($('amcPlan')) $('amcPlan').value = (contract && contract.planType) || 'Comprehensive';
-    if ($('amcStatus')) $('amcStatus').value = (contract && contract.status) || 'active';
+    const initialAmcStatus = (contract && contract.amcStatus) || 'Active';
+    if ($('amcAmcStatus')) $('amcAmcStatus').value = initialAmcStatus;
+    const initialScope = (contract && contract.serviceScope) || 'Cleaning + Visit';
+    if ($('amcServiceScope')) $('amcServiceScope').value = initialScope;
+    const initialFreq = (contract && contract.visitFreq) || 'Quarterly';
+    if ($('amcVisitFreq')) $('amcVisitFreq').value = initialFreq;
+    if ($('amcPlan')) $('amcPlan').value = (contract && contract.planType) || (initialScope.includes('Only visit') ? 'Preventive' : 'Comprehensive');
+    if ($('amcStatus')) $('amcStatus').value = (contract && contract.status) || amcLifecycleFromLabel(initialAmcStatus);
     const today = new Date().toISOString().slice(0, 10);
-    const nextYear = amcAddDaysIso(today, 365);
-    const nextQuarter = amcAddDaysIso(today, 90);
-    if ($('amcStart')) $('amcStart').value = (contract && contract.startDate) || today;
+    const startVal = (contract && contract.startDate) || today;
+    const nextYear = amcAddDaysIso(startVal, 365);
+    const suggestedNext = amcSuggestNextDate(startVal, initialFreq);
+    if ($('amcStart')) $('amcStart').value = startVal;
     if ($('amcEnd')) $('amcEnd').value = (contract && contract.endDate) || nextYear;
-    if ($('amcNextService')) $('amcNextService').value = (contract && contract.nextServiceAt) || nextQuarter;
+    if ($('amcNextService')) $('amcNextService').value = (contract && contract.nextServiceAt) || suggestedNext;
     await fillMemberDropdown($('amcAssigned'), contract ? contract.assignedTo : '', contract ? contract.assignedName : '');
     if ($('amcNotes')) $('amcNotes').value = contract ? (contract.notes || '') : '';
     if ($('amcMsg')) $('amcMsg').textContent = '';
@@ -4629,7 +5857,7 @@
       serviceScope: ($('amcServiceScope') && $('amcServiceScope').value) || 'Cleaning + Visit',
       visitFreq: ($('amcVisitFreq') && $('amcVisitFreq').value) || 'Quarterly',
       planType: ($('amcPlan') && $('amcPlan').value) || 'Comprehensive',
-      status: ($('amcStatus') && $('amcStatus').value) || 'active',
+      status: ($('amcStatus') && $('amcStatus').value) || amcLifecycleFromLabel(amcStatusVal),
       startDate: ($('amcStart') && $('amcStart').value) || null,
       endDate: ($('amcEnd') && $('amcEnd').value) || null,
       nextServiceAt: ($('amcNextService') && $('amcNextService').value) || null,
@@ -4664,16 +5892,16 @@
     if ($('amcTaskDialogTitle')) $('amcTaskDialogTitle').textContent = task ? 'Edit Visit / Cleaning Assignment' : 'Assign Visit / Cleaning';
     const siteSel = $('amcTaskSite');
     if (siteSel) {
-      siteSel.innerHTML = amcContracts.map((s) => (
+      siteSel.innerHTML = amcContracts.length ? amcContracts.map((s) => (
         '<option value="' + escapeHtml(s.id) + '">' +
           escapeHtml((s.siteCode ? s.siteCode + ' · ' : '') + (s.siteName || s.customerName) + (s.location ? ' (' + s.location + ')' : '')) +
         '</option>'
-      )).join('');
+      )).join('') : '<option value="">No sites available yet</option>';
       const targetSite = (task && task.siteId) || preselectedSiteId || (amcContracts[0] && amcContracts[0].id) || '';
       if (targetSite) siteSel.value = targetSite;
-      siteSel.disabled = !!task;
+      siteSel.disabled = !!task || !amcContracts.length;
     }
-    const updateTaskTypeScope = () => {
+    const updateTaskTypeScope = (applyDefaultEngineer = false) => {
       const sid = $('amcTaskSite') && $('amcTaskSite').value;
       const site = amcContracts.find((s) => s.id === sid);
       const onlyVisit = amcSiteIsOnlyVisit(site);
@@ -4685,19 +5913,122 @@
         if (onlyVisit) typeSel.value = 'Visit';
       }
       if (hint) {
-        hint.textContent = onlyVisit
-          ? 'Site scope is "Only visit – No cleaning". Cleaning tasks are blocked for this site.'
-          : (site && site.visitFreq ? 'Visit frequency: ' + site.visitFreq : '');
+        const parts = [];
+        if (onlyVisit) {
+          parts.push('Site scope is "Only visit – No cleaning". Cleaning tasks are blocked for this site.');
+        } else if (site && site.visitFreq && site.visitFreq !== 'Not set') {
+          parts.push('Visit frequency: ' + site.visitFreq);
+        }
+        if (site && site.nextServiceAt) parts.push('Next scheduled visit: ' + site.nextServiceAt);
+        hint.textContent = parts.join(' · ');
+      }
+      if (applyDefaultEngineer && !task && site && $('amcTaskAssignee')) {
+        fillMemberDropdown($('amcTaskAssignee'), site.assignedTo || '', site.assignedName || '');
       }
     };
+    const startVal = (task && (task.scheduledDate || task.plannedDate)) || new Date().toISOString().slice(0, 10);
+    const durVal = Math.max(1, Number((task && task.durationDays) || 1));
+    const dueVal = (task && task.dueDate && task.dueDate >= startVal) ? task.dueDate : amcAddDaysIso(startVal, durVal - 1);
     if ($('amcTaskType')) $('amcTaskType').value = (task && (task.type || task.taskType)) || 'Cleaning';
-    if ($('amcTaskDate')) $('amcTaskDate').value = (task && (task.scheduledDate || task.plannedDate)) || new Date().toISOString().slice(0, 10);
-    if ($('amcTaskTime')) $('amcTaskTime').value = (task && task.scheduledTime) || '';
-    await fillMemberDropdown($('amcTaskAssignee'), task ? task.assignedTo : '', task ? task.assignedName : '');
+    if ($('amcTaskDate')) $('amcTaskDate').value = startVal;
+    if ($('amcTaskDuration')) $('amcTaskDuration').value = String(durVal);
+    if ($('amcTaskDueDate')) {
+      $('amcTaskDueDate').min = startVal;
+      $('amcTaskDueDate').value = dueVal;
+    }
+    const syncDurChips = (days) => {
+      document.querySelectorAll('#amcTaskDialog .amc-dur-chip').forEach((ch) => {
+        ch.classList.toggle('is-active', Number(ch.getAttribute('data-dur-days')) === Number(days));
+      });
+    };
+    syncDurChips(durVal);
+
+    const initialSite = amcContracts.find((s) => s.id === ((task && task.siteId) || preselectedSiteId || (amcContracts[0] && amcContracts[0].id)));
+    const preAssignedTo = task ? (task.assignedTo || '') : (initialSite && initialSite.assignedTo) || '';
+    const preAssignedName = task ? (task.assignedName || '') : (initialSite && initialSite.assignedName) || '';
+    await fillMemberDropdown($('amcTaskAssignee'), preAssignedTo, preAssignedName);
+
+    const visMode = (task && task.visibilityMode) || 'assigned';
+    const preVisibleSet = new Set(Array.isArray(task && task.visibleTo) ? task.visibleTo : (preAssignedTo ? [preAssignedTo] : []));
+    if ($('amcTaskVisibility')) $('amcTaskVisibility').value = visMode;
+    const renderTaskVisibleMembers = () => {
+      const wrapVis = $('amcTaskVisibleWrap');
+      const listVis = $('amcTaskVisibleList');
+      const curMode = ($('amcTaskVisibility') && $('amcTaskVisibility').value) || 'assigned';
+      if (wrapVis) wrapVis.hidden = curMode !== 'selected';
+      if (!listVis) return;
+      const pool = amcEngineers.length ? amcEngineers : teamMembers;
+      const primaryId = ($('amcTaskAssignee') && $('amcTaskAssignee').value) || '';
+      if (primaryId) preVisibleSet.add(primaryId);
+      listVis.innerHTML = pool.filter((m) => m && m.id && !m.disabled && String(m.role || '').toLowerCase() !== 'viewer').map((m) => {
+        const isPrimary = m.id === primaryId;
+        const checked = isPrimary || preVisibleSet.has(m.id);
+        return '<label class="amc-vis-check' + (checked ? ' is-checked' : '') + '">' +
+          '<input type="checkbox" value="' + escapeHtml(m.id) + '"' + (checked ? ' checked' : '') + (isPrimary ? ' disabled' : '') + '>' +
+          '<span>' + escapeHtml(m.name || 'Member') + (isPrimary ? ' <em>(Primary)</em>' : (m.department ? ' <em class="muted">· ' + escapeHtml(m.department) + '</em>' : '')) + '</span>' +
+        '</label>';
+      }).join('') || '<span class="micro muted">No active field members available.</span>';
+      listVis.querySelectorAll('input[type="checkbox"]').forEach((cb) => {
+        cb.addEventListener('change', () => {
+          if (cb.checked) preVisibleSet.add(cb.value);
+          else preVisibleSet.delete(cb.value);
+          cb.closest('.amc-vis-check')?.classList.toggle('is-checked', !!cb.checked);
+        });
+      });
+    };
+    renderTaskVisibleMembers();
+    if ($('amcTaskVisibility')) $('amcTaskVisibility').onchange = renderTaskVisibleMembers;
+    if ($('amcTaskAssignee')) $('amcTaskAssignee').onchange = renderTaskVisibleMembers;
+
+    if ($('amcTaskDate')) {
+      $('amcTaskDate').onchange = () => {
+        const s = $('amcTaskDate').value || new Date().toISOString().slice(0, 10);
+        const d = Math.max(1, Math.min(365, Math.round(Number($('amcTaskDuration') && $('amcTaskDuration').value) || 1)));
+        if ($('amcTaskDueDate')) {
+          $('amcTaskDueDate').min = s;
+          $('amcTaskDueDate').value = amcAddDaysIso(s, d - 1);
+        }
+      };
+    }
+    if ($('amcTaskDuration')) {
+      $('amcTaskDuration').oninput = () => {
+        const s = ($('amcTaskDate') && $('amcTaskDate').value) || new Date().toISOString().slice(0, 10);
+        const d = Math.max(1, Math.min(365, Math.round(Number($('amcTaskDuration').value) || 1)));
+        if ($('amcTaskDueDate')) $('amcTaskDueDate').value = amcAddDaysIso(s, d - 1);
+        syncDurChips(d);
+      };
+    }
+    if ($('amcTaskDueDate')) {
+      $('amcTaskDueDate').onchange = () => {
+        const s = ($('amcTaskDate') && $('amcTaskDate').value) || new Date().toISOString().slice(0, 10);
+        const due = $('amcTaskDueDate').value || s;
+        if (due < s) {
+          $('amcTaskDueDate').value = s;
+          if ($('amcTaskDuration')) $('amcTaskDuration').value = '1';
+          syncDurChips(1);
+          return;
+        }
+        const days = Math.max(1, Math.round((Date.parse(due + 'T00:00:00Z') - Date.parse(s + 'T00:00:00Z')) / 86400000) + 1);
+        if ($('amcTaskDuration')) $('amcTaskDuration').value = String(days);
+        syncDurChips(days);
+      };
+    }
+    document.querySelectorAll('#amcTaskDialog .amc-dur-chip').forEach((ch) => {
+      ch.onclick = () => {
+        const days = Math.max(1, Number(ch.getAttribute('data-dur-days')) || 1);
+        const s = ($('amcTaskDate') && $('amcTaskDate').value) || new Date().toISOString().slice(0, 10);
+        if ($('amcTaskDuration')) $('amcTaskDuration').value = String(days);
+        if ($('amcTaskDueDate')) $('amcTaskDueDate').value = amcAddDaysIso(s, days - 1);
+        syncDurChips(days);
+      };
+    });
+
+    if ($('amcTaskStatusWrap')) $('amcTaskStatusWrap').hidden = !task;
+    if ($('amcTaskStatus')) $('amcTaskStatus').value = (task && task.status) || 'Scheduled';
     if ($('amcTaskNotes')) $('amcTaskNotes').value = (task && task.notes) || '';
     if ($('amcTaskMsg')) $('amcTaskMsg').textContent = '';
-    if ($('amcTaskSite')) $('amcTaskSite').onchange = updateTaskTypeScope;
-    updateTaskTypeScope();
+    if ($('amcTaskSite')) $('amcTaskSite').onchange = () => updateTaskTypeScope(true);
+    updateTaskTypeScope(false);
     if (typeof dlg.showModal === 'function') dlg.showModal();
     else dlg.setAttribute('open', '');
   }
@@ -4709,20 +6040,39 @@
       return;
     }
     const assignEl = $('amcTaskAssignee');
-    const assignedTo = (assignEl && assignEl.value) || null;
+    const assignedTo = (assignEl && assignEl.value) || '';
     const opt = assignEl && assignEl.options && assignEl.selectedIndex >= 0 ? assignEl.options[assignEl.selectedIndex] : null;
     const assignedName = opt && opt.value !== '' ? (opt.getAttribute('data-name') || opt.textContent || '').trim() : 'Unassigned';
+    const plannedDate = ($('amcTaskDate') && $('amcTaskDate').value) || new Date().toISOString().slice(0, 10);
+    const durationDays = Math.max(1, Math.min(365, Math.round(Number($('amcTaskDuration') && $('amcTaskDuration').value) || 1)));
+    const dueDate = ($('amcTaskDueDate') && $('amcTaskDueDate').value) || amcAddDaysIso(plannedDate, durationDays - 1);
+    const visibilityMode = ($('amcTaskVisibility') && $('amcTaskVisibility').value) || 'assigned';
+    const visibleTo = visibilityMode === 'selected'
+      ? Array.from(document.querySelectorAll('#amcTaskVisibleList input[type="checkbox"]:checked')).map((cb) => cb.value)
+      : (assignedTo ? [assignedTo] : []);
+    if (visibilityMode === 'selected' && !visibleTo.length) {
+      if ($('amcTaskMsg')) $('amcTaskMsg').textContent = 'Select at least one team member who should see this visit.';
+      return;
+    }
     const payload = {
       siteId,
       taskType: ($('amcTaskType') && $('amcTaskType').value) || 'Cleaning',
       type: ($('amcTaskType') && $('amcTaskType').value) || 'Cleaning',
-      plannedDate: ($('amcTaskDate') && $('amcTaskDate').value) || new Date().toISOString().slice(0, 10),
-      scheduledDate: ($('amcTaskDate') && $('amcTaskDate').value) || new Date().toISOString().slice(0, 10),
-      plannedTime: ($('amcTaskTime') && $('amcTaskTime').value) || '',
-      assignedTo,
+      plannedDate,
+      scheduledDate: plannedDate,
+      dueDate,
+      durationDays,
+      visibilityMode,
+      visibleTo,
+      assignedTo: assignedTo || null,
+      assigneeId: assignedTo,
       assignedName,
+      assigneeName: assignedName,
       notes: ($('amcTaskNotes') && $('amcTaskNotes').value || '').trim()
     };
+    if (editingAmcTaskId && $('amcTaskStatus')) {
+      payload.status = $('amcTaskStatus').value || 'Scheduled';
+    }
     const btn = $('amcTaskSave');
     if (btn) btn.disabled = true;
     try {
@@ -4782,18 +6132,6 @@
     return Array.isArray(entry.photos) ? entry.photos.length : 0;
   }
 
-  /* The field phone stamps every photo with the spot it was taken at; the office
-     gets one tap from the picture to the exact place on the map. */
-  function amcPhotoGeoLinks(photos) {
-    const withGeo = (Array.isArray(photos) ? photos : []).filter((p) => p && p.geo && Number.isFinite(Number(p.geo.lat)));
-    if (!withGeo.length) return '';
-    return '<div class="micro amc-photo-geo">Photo location: ' + withGeo.map((p, i) => {
-      const when = p.geo.at ? new Date(p.geo.at).toLocaleString([], { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
-      return '<a href="https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(p.geo.lat + ',' + p.geo.lng) +
-        '" target="_blank" rel="noopener">Photo ' + (i + 1) + (when ? ' · ' + escapeHtml(when) : '') + '</a>';
-    }).join(' · ') + '</div>';
-  }
-
   async function openAmcWorkDialog(task, mode) {
     const dlg = $('amcWorkDialog');
     if (!dlg || !task) return;
@@ -4816,7 +6154,7 @@
         ' (' + (task.type || task.taskType || 'Cleaning') + ' · Planned ' + (task.scheduledDate || task.plannedDate || '—') + ')';
     }
     let taskEntries = amcWorkEntries.filter((e) => e.taskId === task.id);
-    /* The AMC list does not carry photo images any more; pull this task's entries with photos first. */
+    /* The AMC list omits embedded photo bytes; fetch this task's full entries on demand. */
     if (taskEntries.some((e) => amcEntryPhotoCount(e) > 0 && !(e.photos && e.photos.length))) {
       try {
         const full = await api.getAmcTaskWork(task.id);
@@ -4840,7 +6178,7 @@
           (chkList.length ? '<div class="micro muted">Checklist: ' + chkList.map((c) => c.item + ': ' + c.status).join(' | ') + '</div>' : '') +
           (e.photos && e.photos.length ? '<div class="amc-log-photos">' + e.photos.map((p) => (
             '<a href="' + escapeHtml(p.dataUrl) + '" target="_blank" rel="noopener"><img src="' + escapeHtml(p.dataUrl) + '" alt="' + escapeHtml(p.label || 'Photo') + '" /></a>'
-          )).join('') + '</div>' + amcPhotoGeoLinks(e.photos) : '') +
+          )).join('') + '</div>' : '') +
         '</div>';
       }).join('') : '<p class="muted micro">No work entries logged for this task yet.</p>';
     }
@@ -4875,13 +6213,6 @@
 
   async function saveAmcWorkDialog() {
     if (!workingTaskId) return;
-    /* A cleaning is only closed with proof: the field app enforces it, and so
-       does the office dialog, so no task is ever marked done from an empty box. */
-    if (workingMode === 'complete' && !workingPhotos.length) {
-      if ($('amcWorkMsg')) $('amcWorkMsg').textContent = 'Attach at least one site photo before completing this visit.';
-      toast('Attach at least one site photo before completing', 'err');
-      return;
-    }
     const holdReason = ($('amcHoldReason') && $('amcHoldReason').value || '').trim();
     if (workingMode === 'hold' && !holdReason) {
       if ($('amcWorkMsg')) $('amcWorkMsg').textContent = 'Hold reason is required.';
@@ -4995,13 +6326,7 @@
     renderAmcExcelState();
     if (typeof dlg.showModal === 'function') dlg.showModal();
     else dlg.setAttribute('open', '');
-    try {
-      const st = await api.getAmcExcelStatus(true);
-      if (st && st.excelSync) {
-        amcExcelSync = st.excelSync;
-        renderAmcExcelState();
-      }
-    } catch (_) {}
+    await checkAmcExcelStatus(true);
   }
 
   async function onAmcAction(ev) {
@@ -5035,16 +6360,43 @@
     const task = amcTasks.find((t) => t.id === id);
     if (!task) return;
     if (act === 'edit') return openAmcTaskDialog(task, task.siteId);
+    if (act === 'schedule-next') return openAmcTaskDialog(null, task.siteId);
     if (act === 'report') return openAmcReportDialog(task.siteId, task.id);
-    if (act === 'delete') {
-      if (!confirm('Cancel scheduled ' + task.taskType + ' for "' + (task.siteName || task.customerName) + '"?')) return;
+    if (act === 'reopen') {
+      const taskLabel = (task.type || task.taskType || 'Visit');
+      if (!confirm('Reopen completed ' + taskLabel + ' task for "' + (task.siteName || task.customerName || 'Site') + '" back to In progress?')) return;
       btn.disabled = true;
       try {
-        await api.deleteAmcTask(id);
-        toast('Task cancelled', 'ok');
+        await api.updateAmcTask(id, { status: 'In progress' });
+        toast('Task reopened to In progress', 'ok');
         await refreshAmcPanel();
       } catch (err) {
-        toast(err.message || 'Could not cancel task', 'err');
+        toast(err.message || 'Could not reopen task', 'err');
+      } finally {
+        btn.disabled = false;
+      }
+      return;
+    }
+    if (act === 'delete') {
+      if (!isOwnerOrAdmin()) {
+        toast('Only Owner or Admin can delete AMC visit or cleaning tasks.', 'err');
+        return;
+      }
+      const taskLabel = (task.type || task.taskType || 'Visit');
+      const taskDate = task.scheduledDate || task.plannedDate || '';
+      const taskEntries = amcWorkEntries.filter((w) => w.taskId === id);
+      const photoTotal = taskEntries.reduce((n, e) => n + amcEntryPhotoCount(e), 0);
+      const extraWarn = taskEntries.length
+        ? '\n\nThis will permanently remove this task, its ' + taskEntries.length + ' recorded work log(s)' + (photoTotal ? ' & ' + photoTotal + ' photo(s)' : '') + ', and update the synced Excel workbook.'
+        : '\n\nThis will permanently remove this task and update the synced Excel workbook.';
+      if (!confirm('Delete ' + (task.status || '') + ' ' + taskLabel + ' task for "' + (task.siteName || task.customerName || 'Site') + '"' + (taskDate ? ' (' + taskDate + ')' : '') + '?' + extraWarn)) return;
+      btn.disabled = true;
+      try {
+        const res = await api.deleteAmcTask(id);
+        toast(res && res.removedPhotos ? 'Task & ' + res.removedPhotos + ' photo(s) deleted' : 'Task deleted', 'ok');
+        await refreshAmcPanel();
+      } catch (err) {
+        toast(err.message || 'Could not delete task', 'err');
       } finally {
         btn.disabled = false;
       }
@@ -5061,9 +6413,55 @@
     document.querySelectorAll('#amcSubtabs [data-amc-tab]').forEach((b) => {
       b.addEventListener('click', () => switchAmcTab(b.getAttribute('data-amc-tab')));
     });
+    const resetSiteFilters = () => {
+      if ($('amcSearch')) $('amcSearch').value = '';
+      if ($('amcFilterAmc')) $('amcFilterAmc').value = 'all';
+      if ($('amcFilterStatus')) $('amcFilterStatus').value = 'all';
+      if ($('amcFilterSubsidy')) $('amcFilterSubsidy').value = 'all';
+    };
+    const bindKpiCard = (id, fn) => {
+      const el = $(id);
+      if (!el) return;
+      el.addEventListener('click', fn);
+      el.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); fn(); }
+      });
+    };
+    bindKpiCard('amcStatCardActive', () => {
+      resetSiteFilters();
+      if ($('amcFilterAmc')) $('amcFilterAmc').value = 'Active';
+      switchAmcTab('sites');
+      renderAmcTable();
+    });
+    bindKpiCard('amcStatCardDue', () => {
+      /* Open visits: the work that is still not done. */
+      if ($('amcTaskFilterStatus')) $('amcTaskFilterStatus').value = 'open';
+      switchAmcTab('tasks');
+      renderAmcTasks();
+    });
+    bindKpiCard('amcStatCardOverdue', () => {
+      resetSiteFilters();
+      /* The count mixes overdue sites with overdue visits. Show the visits
+         first when there are any, because that is the work to dispatch. */
+      if (Number((amcSummary && amcSummary.tasksOverdue) || 0) > 0) {
+        if ($('amcTaskFilterStatus')) $('amcTaskFilterStatus').value = 'overdue';
+        switchAmcTab('tasks');
+        renderAmcTasks();
+        return;
+      }
+      if ($('amcFilterStatus')) $('amcFilterStatus').value = 'overdue';
+      switchAmcTab('sites');
+      renderAmcTable();
+    });
+    bindKpiCard('amcStatCardMissing', () => {
+      resetSiteFilters();
+      if ($('amcFilterAmc')) $('amcFilterAmc').value = 'missing';
+      switchAmcTab('sites');
+      renderAmcTable();
+    });
     $('btnAmcAdd')?.addEventListener('click', () => openAmcDialog(null));
     $('btnAmcAssignTask')?.addEventListener('click', () => openAmcTaskDialog(null, ''));
-    $('btnAmcRefresh')?.addEventListener('click', refreshAmcPanel);
+    $('btnAmcRefresh')?.addEventListener('click', () => refreshAmcPanel(false, { fresh: true }));
     $('btnAmcExcelSync')?.addEventListener('click', openAmcExcelDialog);
     $('btnAmcBannerConfig')?.addEventListener('click', openAmcExcelDialog);
     $('amcClose')?.addEventListener('click', () => closeDialog('amcDialog'));
@@ -5071,7 +6469,7 @@
     $('amcSave')?.addEventListener('click', saveAmcDialog);
     $('amcSearch')?.addEventListener('input', renderAmcTable);
     $('amcFilterAmc')?.addEventListener('change', renderAmcTable);
-    $('amcFilterPlan')?.addEventListener('change', renderAmcTable);
+    $('amcFilterSubsidy')?.addEventListener('change', renderAmcTable);
     $('amcFilterStatus')?.addEventListener('change', renderAmcTable);
     $('amcTaskSearch')?.addEventListener('input', renderAmcTasks);
     $('amcTaskFilterType')?.addEventListener('change', renderAmcTasks);
@@ -5139,33 +6537,127 @@
         refreshAmcPanel();
       } catch (err) { toast(err.message || 'Excel export failed', 'err'); }
     };
-    const doExcelSync = async () => {
+    const closeAmcSyncMenu = () => {
+      const dd = $('amcSyncDropdown');
+      if (dd && !dd.hidden) dd.hidden = true;
+      $('btnAmcSyncMenuToggle')?.setAttribute('aria-expanded', 'false');
+    };
+    const doExcelSync = async (mode = 'two_way') => {
+      if (amcSyncInFlight) return;
+      closeAmcSyncMenu();
+      amcSyncInFlight = mode === 'pull' ? 'pull' : mode === 'push' ? 'push' : 'two_way';
+      renderAmcExcelState();
       try {
-        if ($('amcExcelMsg')) $('amcExcelMsg').textContent = 'Running two-way AMC sync…';
-        const res = await api.syncAmcExcel({});
+        const statusMsg = mode === 'pull'
+          ? 'Syncing updates from Google Drive into Dashboard…'
+          : mode === 'push'
+            ? 'Pushing Dashboard changes to Google Drive Excel…'
+            : 'Running two-way sync between Excel & Dashboard…';
+        if ($('amcExcelMsg')) $('amcExcelMsg').textContent = statusMsg;
+        const res = await api.syncAmcExcel({ mode });
+        amcLastRemoteCheckAt = Date.now();
         if (res && res.excelSync) amcExcelSync = res.excelSync;
-        renderAmcExcelState();
-        toast((res && res.excelSync && res.excelSync.lastSyncSummary) || 'AMC Excel synced', 'ok');
-        if ($('amcExcelMsg')) $('amcExcelMsg').textContent = (res && res.excelSync && res.excelSync.lastSyncSummary) || 'Sync complete.';
-        await refreshAmcPanel();
+        if (res && res.pushError) {
+          const errMsg = formatAmcSyncHint(res.pushError) || res.pushError;
+          if ($('amcExcelMsg')) $('amcExcelMsg').textContent = errMsg;
+          toast(errMsg, 'err');
+          await refreshAmcPanel(true);
+          return;
+        }
+        const rawSummary = (res && res.excelSync && res.excelSync.lastSyncSummary) || 'AMC sync complete';
+        const isClean = amcExcelSync && !amcExcelSync.remoteChanged && !amcExcelSync.dashboardChanged && amcExcelSync.status === 'synced';
+        const msg = isClean ? ('System up to date · ' + rawSummary) : rawSummary;
+        toast(msg, 'ok');
+        if ($('amcExcelMsg')) $('amcExcelMsg').textContent = msg;
+        await refreshAmcPanel(true);
       } catch (err) {
-        if ($('amcExcelMsg')) $('amcExcelMsg').textContent = err.message || 'Sync failed';
-        toast(err.message || 'Sync failed', 'err');
+        const msg = formatAmcSyncHint(err.message) || err.message || 'Sync failed';
+        if ($('amcExcelMsg')) $('amcExcelMsg').textContent = msg;
+        toast(msg, 'err');
+        await checkAmcExcelStatus(true);
+      } finally {
+        amcSyncInFlight = false;
+        renderAmcExcelState();
       }
     };
+    const markDriveReturnPending = () => {
+      amcWorkbookReturnPending = true;
+    };
+    $('amcExcelDriveLink')?.addEventListener('click', markDriveReturnPending);
+    $('amcExcelDialogDriveLink')?.addEventListener('click', markDriveReturnPending);
+    const checkOnReturn = () => {
+      if (document.hidden) return;
+      const onAmc = $('panel-amc')?.classList.contains('on');
+      if (amcWorkbookReturnPending || onAmc) {
+        const force = amcWorkbookReturnPending;
+        amcWorkbookReturnPending = false;
+        checkAmcExcelStatus(force);
+      }
+    };
+    window.addEventListener('focus', checkOnReturn);
+    document.addEventListener('visibilitychange', checkOnReturn);
+    document.addEventListener('click', (ev) => {
+      if (!ev.target || !ev.target.closest('.amc-kebab-wrap, .amc-last-cleaned-cell')) closeAmcPopovers();
+      if (!ev.target || !ev.target.closest('#amcSyncSplit')) closeAmcSyncMenu();
+    });
+    document.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Escape') {
+        closeAmcPopovers();
+        closeAmcSyncMenu();
+      }
+    });
     $('btnAmcExportSitesCsv')?.addEventListener('click', () => doDownloadCsv('sites', 'ktm-amc-sites.csv'));
     $('btnAmcExportTasksCsv')?.addEventListener('click', () => doDownloadCsv('tasks', 'ktm-amc-tasks.csv'));
+    $('btnAmcModalSitesCsv')?.addEventListener('click', () => doDownloadCsv('sites', 'ktm-amc-sites.csv'));
+    $('btnAmcModalTasksCsv')?.addEventListener('click', () => doDownloadCsv('tasks', 'ktm-amc-tasks.csv'));
     $('btnAmcDownloadXlsx')?.addEventListener('click', doDownloadXlsx);
-    $('btnAmcBannerExport')?.addEventListener('click', doDownloadXlsx);
     $('btnAmcExcelDownload')?.addEventListener('click', doDownloadXlsx);
-    $('btnAmcBannerSync')?.addEventListener('click', doExcelSync);
-    $('btnAmcExcelSyncNow')?.addEventListener('click', doExcelSync);
+    $('btnAmcSyncRun')?.addEventListener('click', () => doExcelSync(amcSelectedSyncMode || 'two_way'));
+    $('btnAmcSyncMenuToggle')?.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      const dd = $('amcSyncDropdown');
+      if (!dd) return;
+      const open = dd.hidden;
+      dd.hidden = !open;
+      $('btnAmcSyncMenuToggle')?.setAttribute('aria-expanded', String(open));
+    });
+    $('btnAmcSyncTwoWay')?.addEventListener('click', () => {
+      amcSelectedSyncMode = 'two_way';
+      renderAmcExcelState();
+      doExcelSync('two_way');
+    });
+    $('btnAmcSyncExcel')?.addEventListener('click', () => {
+      amcSelectedSyncMode = 'push';
+      renderAmcExcelState();
+      doExcelSync('push');
+    });
+    $('btnAmcSyncDashboard')?.addEventListener('click', () => {
+      amcSelectedSyncMode = 'pull';
+      renderAmcExcelState();
+      doExcelSync('pull');
+    });
+    $('btnAmcModalSyncBoth')?.addEventListener('click', () => doExcelSync('two_way'));
+    $('btnAmcModalSyncDash')?.addEventListener('click', () => doExcelSync('pull'));
+    $('btnAmcExcelSyncNow')?.addEventListener('click', () => doExcelSync('push'));
     $('amcExcelClose')?.addEventListener('click', () => closeDialog('amcExcelDialog'));
+    $('btnAmcExcelReconnectDefault')?.addEventListener('click', async () => {
+      try {
+        const res = await api.saveAmcExcelConfig({ reconnectDefault: true, checkNow: true });
+        if (res && res.excelSync) amcExcelSync = res.excelSync;
+        if ($('amcExcelManualDetails')) $('amcExcelManualDetails').open = false;
+        renderAmcExcelState();
+        toast('Reconnected default Google Drive workbook', 'ok');
+        if ($('amcExcelMsg')) $('amcExcelMsg').textContent = 'Reconnected KTM-AMC-Sites-backend-system.xlsx.';
+      } catch (err) {
+        if ($('amcExcelMsg')) $('amcExcelMsg').textContent = err.message || 'Could not reconnect default Drive workbook';
+      }
+    });
     $('btnAmcExcelSaveCfg')?.addEventListener('click', async () => {
       try {
         const res = await api.saveAmcExcelConfig({
           sourceUrl: ($('amcExcelUrl') && $('amcExcelUrl').value || '').trim(),
-          fileName: ($('amcExcelName') && $('amcExcelName').value || '').trim()
+          fileName: ($('amcExcelName') && $('amcExcelName').value || '').trim(),
+          checkNow: true
         });
         if (res && res.excelSync) amcExcelSync = res.excelSync;
         renderAmcExcelState();
@@ -5177,10 +6669,14 @@
     });
     $('btnAmcExcelCheck')?.addEventListener('click', async () => {
       try {
-        const res = await api.getAmcExcelStatus(true);
-        if (res && res.excelSync) amcExcelSync = res.excelSync;
-        renderAmcExcelState();
-        toast(amcExcelSync.remoteChanged ? 'Excel updated · Please sync' : 'Checked remote sheet', 'ok');
+        const sync = await checkAmcExcelStatus(true);
+        const msg = !sync ? 'Could not reach Google Drive right now'
+          : sync.remoteChanged ? 'Excel updated · Click Sync Dashboard to pull'
+          : sync.dashboardChanged ? 'Dashboard updated · Click Sync Excel to push'
+          : sync.status === 'synced' ? 'Excel & Dashboard are up to date'
+          : 'Sync needed';
+        toast(msg, sync && !sync.remoteChanged && !sync.dashboardChanged && sync.status === 'synced' ? 'ok' : 'info');
+        if ($('amcExcelMsg')) $('amcExcelMsg').textContent = msg;
       } catch (err) {
         if ($('amcExcelMsg')) $('amcExcelMsg').textContent = err.message || 'Check failed';
       }
@@ -5195,6 +6691,46 @@
         toast('Disconnected AMC Google Sheet', 'ok');
       } catch (err) { toast(err.message || 'Could not disconnect', 'err'); }
     });
+    $('amcAmcStatus')?.addEventListener('change', () => {
+      if ($('amcStatus') && $('amcAmcStatus')) {
+        $('amcStatus').value = amcLifecycleFromLabel($('amcAmcStatus').value);
+      }
+    });
+    $('amcStatus')?.addEventListener('change', () => {
+      if ($('amcAmcStatus') && $('amcStatus')) {
+        $('amcAmcStatus').value = amcLabelFromLifecycle($('amcStatus').value);
+      }
+    });
+    $('amcServiceScope')?.addEventListener('change', () => {
+      const scopeEl = $('amcServiceScope');
+      const planEl = $('amcPlan');
+      if (!scopeEl || !planEl) return;
+      if (scopeEl.value.includes('Only visit')) planEl.value = 'Preventive';
+      else if (planEl.value === 'Preventive') planEl.value = 'Comprehensive';
+    });
+    $('amcPlan')?.addEventListener('change', () => {
+      const scopeEl = $('amcServiceScope');
+      const planEl = $('amcPlan');
+      if (!scopeEl || !planEl) return;
+      if (planEl.value === 'Preventive') scopeEl.value = 'Only visit – No cleaning';
+      else if (scopeEl.value.includes('Only visit')) scopeEl.value = 'Cleaning + Visit';
+    });
+    $('amcNextService')?.addEventListener('change', () => { amcNextManual = true; });
+    const updateSuggestedSchedule = () => {
+      const startEl = $('amcStart');
+      const freqEl = $('amcVisitFreq');
+      const endEl = $('amcEnd');
+      const nextEl = $('amcNextService');
+      const startVal = (startEl && startEl.value) || new Date().toISOString().slice(0, 10);
+      if (!editingAmcId && endEl && startEl && startEl.value) {
+        endEl.value = amcAddDaysIso(startVal, 365);
+      }
+      if (!amcNextManual && nextEl && freqEl) {
+        nextEl.value = amcSuggestNextDate(startVal, freqEl.value);
+      }
+    };
+    $('amcVisitFreq')?.addEventListener('change', updateSuggestedSchedule);
+    $('amcStart')?.addEventListener('change', updateSuggestedSchedule);
     $('amcExcelUploadFile')?.addEventListener('change', async (ev) => {
       const file = ev.target.files && ev.target.files[0];
       ev.target.value = '';
@@ -5204,8 +6740,10 @@
         const base64 = amcBase64FromBuffer(buf);
         const res = await api.importAmcExcel({ fileName: file.name, base64 });
         if (res && res.excelSync) amcExcelSync = res.excelSync;
-        toast((res && res.summary) || 'AMC Excel imported', 'ok');
-        if ($('amcExcelMsg')) $('amcExcelMsg').textContent = (res && res.summary) || 'Imported successfully.';
+        const summaryMsg = (res && res.excelSync && res.excelSync.lastSyncSummary)
+          || ('Imported ' + file.name + ': +' + ((res && res.added) || 0) + ' added, ~' + ((res && res.updated) || 0) + ' updated');
+        toast(summaryMsg, 'ok');
+        if ($('amcExcelMsg')) $('amcExcelMsg').textContent = summaryMsg;
         await refreshAmcPanel();
       } catch (err) {
         if ($('amcExcelMsg')) $('amcExcelMsg').textContent = err.message || 'Import failed';
@@ -5224,10 +6762,55 @@
   /* ---------- ARS Access Control & Access Requests Panel ---------- */
   let arsPayload = null;
   let arsReq = 0;
+  let arsSelectedSurface = 'dashboard';
   let arsSelectedDept = '';
   let arsSelectedTarget = '__dept__';
   let arsDesignerDraft = null;
-  let arsInlineMode = null;
+  let arsAddingCardInline = false;
+
+  const ARS_GATE_LABELS = {
+    custom: 'Custom capability',
+    'panel:proposals': 'Gates: Quotations Panel',
+    'panel:amc': 'Gates: AMC Panel',
+    'panel:sales': 'Gates: Sales & CRM',
+    'panel:reports': 'Gates: Reports & Analytics',
+    'panel:gallery': 'Gates: Project Gallery',
+    'action:amcExcelSync': 'Gates: AMC Excel Sync',
+    'action:proposalDelete': 'Gates: Delete Quotations',
+    'action:fieldEditTask': 'Gates: App Edit Schedule',
+    'action:fieldCustomerReport': 'Gates: Customer Report'
+  };
+
+  const ARS_CANONICAL_CONTROLS = [
+    { key: 'login', label: 'Portal Access', surface: 'dashboard', description: 'Allow sign-in & workspace entry on cloud.ktmenergyexperts.co.in' },
+    { key: 'allProposals', label: 'All Quotes', surface: 'dashboard', description: 'View team-wide quotations, tasks & reports instead of own records only' },
+    { key: 'quotationsWrite', label: 'Quotes Write', surface: 'dashboard', description: 'Create, edit, duplicate, update statuses & manage follow-ups' },
+    { key: 'exportShare', label: 'Share / PDF', surface: 'dashboard', description: 'Publish versions, create customer links, send & export feedback CSV' },
+    { key: 'amcSitesWrite', label: 'AMC Sites', surface: 'dashboard', description: 'Add & edit AMC sites, contracts & sync the AMC Excel/Google Sheet' },
+    { key: 'amcTasksAssign', label: 'Assign Visits', surface: 'dashboard', description: 'Assign, edit & schedule cleaning/visit tasks for field engineers on Dashboard' },
+    { key: 'amcWorkRecord', label: 'Field Work & Photos', surface: 'both', description: 'Start, hold, resume & complete assigned visits/cleanings & upload site photos' },
+    { key: 'galleryWrite', label: 'Gallery Write', surface: 'dashboard', description: 'Upload & delete project gallery photos' },
+    { key: 'analytics', label: 'Analytics', surface: 'dashboard', description: 'View Sales & CRM analytics & quoted revenue totals' },
+    { key: 'fieldAppLogin', label: 'App Login', surface: 'field', description: 'Sign in & open the KTM Field App (app.ktmenergyexperts.co.in)' },
+    { key: 'fieldScheduleSelf', label: 'App Self-Schedule', surface: 'field', description: 'Create & schedule new visit/cleaning tasks for self inside the Field App' },
+    { key: 'fieldAssignOthers', label: 'App Team Schedule', surface: 'field', description: 'Schedule visits for other engineers, selected logins, or Everyone from the Field App' },
+    { key: 'fieldViewAll', label: 'App View All Work', surface: 'field', description: 'View all scheduled & completed visits across all engineers inside the Field App' }
+  ];
+
+  const ARS_FALLBACK_ROLE_DEFAULTS = {
+    admin:         { allProposals: true,  quotationsWrite: true,  exportShare: true,  amcSitesWrite: true,  amcTasksAssign: true,  amcWorkRecord: true,  galleryWrite: true,  analytics: true,  fieldAppLogin: true,  fieldScheduleSelf: true,  fieldAssignOthers: true,  fieldViewAll: true,  login: true, teamAccess: true  },
+    owner:         { allProposals: true,  quotationsWrite: true,  exportShare: true,  amcSitesWrite: true,  amcTasksAssign: true,  amcWorkRecord: true,  galleryWrite: true,  analytics: true,  fieldAppLogin: true,  fieldScheduleSelf: true,  fieldAssignOthers: true,  fieldViewAll: true,  login: true, teamAccess: true  },
+    manager:       { allProposals: true,  quotationsWrite: true,  exportShare: true,  amcSitesWrite: true,  amcTasksAssign: true,  amcWorkRecord: true,  galleryWrite: true,  analytics: true,  fieldAppLogin: true,  fieldScheduleSelf: true,  fieldAssignOthers: true,  fieldViewAll: true,  login: true, teamAccess: false },
+    sales:         { allProposals: false, quotationsWrite: true,  exportShare: true,  amcSitesWrite: true,  amcTasksAssign: true,  amcWorkRecord: true,  galleryWrite: true,  analytics: true,  fieldAppLogin: true,  fieldScheduleSelf: true,  fieldAssignOthers: false, fieldViewAll: false, login: true, teamAccess: false },
+    production:    { allProposals: false, quotationsWrite: true,  exportShare: true,  amcSitesWrite: true,  amcTasksAssign: true,  amcWorkRecord: true,  galleryWrite: true,  analytics: false, fieldAppLogin: true,  fieldScheduleSelf: true,  fieldAssignOthers: false, fieldViewAll: false, login: true, teamAccess: false },
+    site_engineer: { allProposals: false, quotationsWrite: false, exportShare: false, amcSitesWrite: false, amcTasksAssign: false, amcWorkRecord: true,  galleryWrite: true,  analytics: false, fieldAppLogin: true,  fieldScheduleSelf: true,  fieldAssignOthers: false, fieldViewAll: false, login: true, teamAccess: false },
+    viewer:        { allProposals: false, quotationsWrite: false, exportShare: false, amcSitesWrite: false, amcTasksAssign: false, amcWorkRecord: false, galleryWrite: false, analytics: false, fieldAppLogin: false, fieldScheduleSelf: false, fieldAssignOthers: false, fieldViewAll: false, login: true, teamAccess: false }
+  };
+
+  const ARS_FALLBACK_DEPT_DEFAULTS = {
+    Management: { allProposals: true, quotationsWrite: true, exportShare: true, amcSitesWrite: true, amcTasksAssign: true, amcWorkRecord: true, galleryWrite: true, analytics: true, fieldAppLogin: true, fieldScheduleSelf: true, fieldAssignOthers: true, fieldViewAll: true },
+    'Site Engineer': { allProposals: false, quotationsWrite: false, exportShare: false, amcSitesWrite: false, amcTasksAssign: false, amcWorkRecord: true, galleryWrite: true, analytics: false, fieldAppLogin: true, fieldScheduleSelf: true, fieldAssignOthers: false, fieldViewAll: false }
+  };
 
   function switchTeamTab(tabName) {
     const allowed = ['members', 'ars', 'requests'];
@@ -5258,7 +6841,9 @@
       renderArsPanel();
     } catch (err) {
       if (reqId !== arsReq) return;
-      if ($('arsDeptBody')) $('arsDeptBody').innerHTML = '<tr><td colspan="10" class="empty">' + escapeHtml(err.message || 'Could not load ARS rules') + '</td></tr>';
+      if ($('arsDesignerSwitches')) {
+        $('arsDesignerSwitches').innerHTML = '<p class="empty">' + escapeHtml(err.message || 'Could not load access control rules') + '</p>';
+      }
     }
   }
 
@@ -5266,27 +6851,167 @@
     const depts = [];
     const seen = new Set();
     const addDept = (d) => {
-      const v = String(d || '').trim();
-      if (!v || seen.has(v)) return;
-      seen.add(v);
+      const raw = typeof d === 'string' ? d : (d && (d.name || d.label));
+      const v = String(raw || '').trim();
+      if (!v || seen.has(v.toLowerCase())) return;
+      seen.add(v.toLowerCase());
       depts.push(v);
     };
     TEAM_DEPARTMENTS.forEach(addDept);
     const rules = (arsPayload && arsPayload.rules) || {};
-    (rules.customDepts || []).forEach((d) => addDept(d && typeof d === 'object' ? (d.name || d.label) : d));
+    (rules.customDepts || []).forEach(addDept);
     Object.keys(rules.departments || {}).forEach(addDept);
     ((arsPayload && arsPayload.members) || []).forEach((m) => addDept(m.department));
     return depts;
   }
 
+  function closeArsDeptMenu() {
+    const menu = $('arsDeptDropdownMenu');
+    const btn = $('arsDeptDropdownBtn');
+    if (menu) menu.hidden = true;
+    if (btn) btn.setAttribute('aria-expanded', 'false');
+  }
+
+  async function submitCustomArsDept() {
+    const input = $('arsDeptCustomInput');
+    const name = String((input && input.value) || '').trim();
+    if (!name) {
+      toast('Enter a custom department name', 'err');
+      input?.focus();
+      return;
+    }
+    const addBtn = $('arsDeptCustomAddBtn');
+    if (addBtn) addBtn.disabled = true;
+    try {
+      const res = await api.saveArsCustomDept({ action: 'add', name });
+      if (res && res.rules) arsPayload.rules = res.rules;
+      if (res && res.rules && res.rules.version) arsPayload.version = res.rules.version;
+      arsSelectedDept = name;
+      arsSelectedTarget = '__dept__';
+      arsDesignerDraft = null;
+      if (input) input.value = '';
+      closeArsDeptMenu();
+      renderArsPanel();
+      refreshTeamPanel();
+      toast('Department added: ' + name, 'ok');
+    } catch (err) {
+      toast(err.message || 'Could not add department', 'err');
+    } finally {
+      if (addBtn) addBtn.disabled = false;
+    }
+  }
+
+  function buildCanonicalArsControls(rules, actorIsTopPower) {
+    const serverMap = new Map();
+    ((arsPayload && arsPayload.permissions) || []).forEach((p) => {
+      if (p && p.key) serverMap.set(p.key, p);
+    });
+    ((arsPayload && arsPayload.extraPermissions) || []).forEach((p) => {
+      if (p && p.key && !serverMap.has(p.key)) serverMap.set(p.key, p);
+    });
+
+    const seen = new Set();
+    const list = [];
+    ARS_CANONICAL_CONTROLS.forEach((canon) => {
+      const srv = serverMap.get(canon.key);
+      seen.add(canon.key);
+      list.push({
+        key: canon.key,
+        label: (srv && srv.label) || canon.label,
+        surface: (srv && srv.surface) || canon.surface,
+        description: (srv && srv.description) || canon.description,
+        desc: canon.description
+      });
+    });
+
+    // Preserve any future server-defined built-in permissions not yet in local list
+    serverMap.forEach((srv, key) => {
+      if (seen.has(key) || key === 'teamAccess') return;
+      seen.add(key);
+      list.push({
+        key,
+        label: srv.label || key,
+        surface: srv.surface || 'dashboard',
+        description: srv.description || '',
+        desc: srv.description || ''
+      });
+    });
+
+    if (actorIsTopPower) {
+      seen.add('teamAccess');
+      list.push({
+        key: 'teamAccess',
+        label: 'Team Delegate',
+        surface: 'dashboard',
+        description: 'Manage members, sessions & access',
+        desc: 'Manage members, sessions & access'
+      });
+    }
+
+    ((rules && rules.customControls) || []).forEach((c) => {
+      if (!c || !c.key || seen.has(c.key)) return;
+      seen.add(c.key);
+      const inferredSurface = String(c.key).startsWith('fld_')
+        ? 'field'
+        : String(c.key).startsWith('all_')
+          ? 'both'
+          : 'dashboard';
+      const surf = c.surface || inferredSurface;
+      list.push({
+        key: c.key,
+        label: c.label || c.key,
+        surface: surf,
+        gate: c.gate || 'custom',
+        desc: c.description || 'Custom access control',
+        description: c.description || '',
+        isCustomControl: true
+      });
+    });
+
+    return list;
+  }
+
+  function mergedRoleDefaultsMap() {
+    const out = {};
+    const srv = (arsPayload && arsPayload.roleDefaults) || {};
+    const keys = new Set([...Object.keys(ARS_FALLBACK_ROLE_DEFAULTS), ...Object.keys(srv)]);
+    keys.forEach((rk) => {
+      out[rk] = Object.assign({}, ARS_FALLBACK_ROLE_DEFAULTS[rk] || {}, srv[rk] || {});
+    });
+    return out;
+  }
+
+  function mergedDeptDefaultsMap() {
+    const out = {};
+    const srv = (arsPayload && arsPayload.deptDefaults) || {};
+    const keys = new Set([...Object.keys(ARS_FALLBACK_DEPT_DEFAULTS), ...Object.keys(srv)]);
+    keys.forEach((dk) => {
+      out[dk] = Object.assign({}, ARS_FALLBACK_DEPT_DEFAULTS[dk] || {}, srv[dk] || {});
+    });
+    return out;
+  }
+
+  function resolveMemberQuickPerms(m, rules, roleDefaults, deptDefaults) {
+    const isPriv = !!(m.isAdmin || ['admin', 'owner'].includes(String(m.role || '').toLowerCase()));
+    if (isPriv) return Object.assign({}, ARS_FALLBACK_ROLE_DEFAULTS.admin, { login: true, fieldAppLogin: true });
+    const mRole = String(m.role || 'sales').toLowerCase();
+    const mDept = String(m.department || '').trim();
+    const rBase = roleDefaults[mRole] || roleDefaults.sales || ARS_FALLBACK_ROLE_DEFAULTS.sales;
+    const dBase = deptDefaults[mDept] || {};
+    const dRule = (rules.departments && rules.departments[mDept]) || {};
+    const iRule = (rules.individuals && rules.individuals[m.id]) || {};
+    return Object.assign({ login: true, fieldAppLogin: true }, rBase, dBase, dRule, iRule);
+  }
+
   function renderArsDesigner() {
     if (!arsPayload) return;
-    const rules = arsPayload.rules || { departments: {}, individuals: {}, customDepts: [], customRoles: [], customControls: [] };
-    const roleDefaults = arsPayload.roleDefaults || {};
-    const deptDefaults = arsPayload.deptDefaults || {};
+    const rules = arsPayload.rules || { roles: {}, departments: {}, individuals: {}, customDepts: [], customRoles: [], customControls: [] };
+    const roleDefaults = mergedRoleDefaultsMap();
+    const deptDefaults = mergedDeptDefaultsMap();
     const members = arsPayload.members || [];
     const depts = allArsDepts();
-    if (!arsSelectedDept || !depts.includes(arsSelectedDept)) arsSelectedDept = depts[0] || 'Sales';
+    if (!arsSelectedDept || !depts.includes(arsSelectedDept)) arsSelectedDept = depts[0] || 'Management';
+    if (!['dashboard', 'field', 'all'].includes(arsSelectedSurface)) arsSelectedSurface = 'dashboard';
 
     if ($('arsVersionBadge')) {
       const ver = arsPayload.version || rules.version || 1;
@@ -5294,28 +7019,73 @@
       $('arsVersionBadge').hidden = false;
     }
 
+    const surfSel = $('arsDesignerSurface');
+    if (surfSel) surfSel.value = arsSelectedSurface;
+
+    const customDeptSet = new Set(
+      (rules.customDepts || []).map((d) => String((d && d.name) || d || '').trim().toLowerCase()).filter(Boolean)
+    );
+    const actorIsTopPower = !!(user && (user.isAdmin || String(user.role || '').toLowerCase() === 'owner'));
+
+    // Keep hidden/accessible <select id="arsDesignerDept"> synced alongside the custom dropdown UI
     const deptSel = $('arsDesignerDept');
     if (deptSel) {
-      deptSel.innerHTML = depts.map((d) => '<option value="' + escapeHtml(d) + '">' + escapeHtml(d) + '</option>').join('') +
-        '<option value="__new_dept__">+ Custom department...</option>';
+      deptSel.innerHTML = depts.map((d) => '<option value="' + escapeHtml(d) + '">' + escapeHtml(d) + '</option>').join('');
       deptSel.value = arsSelectedDept;
     }
+    if ($('arsDeptDropdownLabel')) {
+      $('arsDeptDropdownLabel').textContent = arsSelectedDept;
+    }
+    const deptListEl = $('arsDeptDropdownList');
+    if (deptListEl) {
+      deptListEl.innerHTML = depts.map((d) => {
+        const isSel = d.toLowerCase() === arsSelectedDept.toLowerCase();
+        const isCust = customDeptSet.has(d.toLowerCase());
+        const count = members.filter((m) => String(m.department || '').trim().toLowerCase() === d.toLowerCase()).length;
+        return '<div class="ars-dept-option' + (isSel ? ' is-selected' : '') + '" data-dept-pick="' + escapeHtml(d) + '" role="option" aria-selected="' + String(isSel) + '">' +
+          '<span class="ars-dept-opt-main">' +
+            '<span class="ars-dept-check" aria-hidden="true">' + (isSel ? '✓' : '') + '</span>' +
+            '<span class="ars-dept-opt-name">' + escapeHtml(d) + '</span>' +
+          '</span>' +
+          '<span class="ars-dept-opt-right">' +
+            (count ? '<span class="ars-dept-count">' + count + '</span>' : '') +
+            (isCust ? '<button type="button" class="ars-dept-del-btn" data-del-dept="' + escapeHtml(d) + '" title="Remove custom department" aria-label="Remove ' + escapeHtml(d) + '">×</button>' : '') +
+          '</span>' +
+        '</div>';
+      }).join('');
 
-    const roleSel = $('arsDesignerRole');
-    if (roleSel) {
-      const basePresets = [
-        { id: 'admin', label: 'Admin' },
-        { id: 'manager', label: 'Manager' },
-        { id: 'sales', label: 'Editor' },
-        { id: 'viewer', label: 'Viewer' }
-      ];
-      const customRoles = rules.customRoles || [];
-      roleSel.innerHTML = ['<option value="">Apply a role preset...</option>']
-        .concat(basePresets.map((r) => '<option value="' + r.id + '">' + escapeHtml(r.label) + ' (built-in)</option>'))
-        .concat(customRoles.map((r) => '<option value="' + escapeHtml(r.id) + '">' + escapeHtml(r.label) + ' (custom)</option>'))
-        .concat(['<option value="__new_role__">+ Custom role...</option>'])
-        .join('');
-      roleSel.value = '';
+      deptListEl.querySelectorAll('[data-dept-pick]').forEach((row) => {
+        row.addEventListener('click', (ev) => {
+          if (ev.target.closest('[data-del-dept]')) return;
+          const picked = row.getAttribute('data-dept-pick');
+          if (!picked) return;
+          arsSelectedDept = picked;
+          arsSelectedTarget = '__dept__';
+          arsDesignerDraft = null;
+          closeArsDeptMenu();
+          renderArsDesigner();
+        });
+      });
+
+      deptListEl.querySelectorAll('[data-del-dept]').forEach((delBtn) => {
+        delBtn.addEventListener('click', async (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          const delName = delBtn.getAttribute('data-del-dept');
+          if (!delName) return;
+          try {
+            await api.saveArsCustomDept({ removeName: delName, action: 'remove', name: delName });
+            if (arsSelectedDept.toLowerCase() === delName.toLowerCase()) arsSelectedDept = '';
+            arsDesignerDraft = null;
+            closeArsDeptMenu();
+            await refreshArsPanel();
+            await refreshTeamPanel();
+            toast('Custom department removed: ' + delName, 'ok');
+          } catch (err) {
+            toast(err.message || 'Could not remove custom department', 'err');
+          }
+        });
+      });
     }
 
     const targetSel = $('arsDesignerTarget');
@@ -5324,8 +7094,18 @@
       return !arsSelectedDept || d.toLowerCase() === arsSelectedDept.toLowerCase();
     });
     if (targetSel) {
-      const opts = ['<option value="__dept__">Everyone in ' + escapeHtml(arsSelectedDept) + '</option>']
-        .concat(deptMembers.map((m) => '<option value="' + escapeHtml(m.id) + '">' + escapeHtml(m.name || m.email) + ' (' + escapeHtml(roleLabel(m)) + ')</option>'));
+      const groupLabel = 'Everyone in ' + arsSelectedDept + (deptMembers.length ? ' (' + deptMembers.length + ')' : '');
+      const opts = ['<option value="__dept__">' + escapeHtml(groupLabel) + '</option>']
+        .concat(deptMembers.map((m) => {
+          const qp = resolveMemberQuickPerms(m, rules, roleDefaults, deptDefaults);
+          let statusSuffix = escapeHtml(roleLabel(m));
+          if (arsSelectedSurface === 'field') {
+            statusSuffix += qp.fieldAppLogin ? ' · App ON' : ' · App OFF';
+          } else if (arsSelectedSurface === 'dashboard' && qp.login === false) {
+            statusSuffix += ' · Paused';
+          }
+          return '<option value="' + escapeHtml(m.id) + '">' + escapeHtml(m.name || m.email) + ' (' + statusSuffix + ')</option>';
+        }));
       targetSel.innerHTML = opts.join('');
       if (arsSelectedTarget !== '__dept__' && !deptMembers.some((m) => m.id === arsSelectedTarget)) {
         arsSelectedTarget = '__dept__';
@@ -5337,14 +7117,23 @@
     const memberObj = isMemberScope ? members.find((m) => m.id === arsSelectedTarget) : null;
     const memberIsPriv = memberObj ? !!(memberObj.isAdmin || ['admin', 'owner'].includes(String(memberObj.role || '').toLowerCase())) : false;
 
-    const deptBase = deptDefaults[arsSelectedDept] || roleDefaults.sales || {};
+    const deptBase = Object.assign({}, roleDefaults.sales || {}, deptDefaults[arsSelectedDept] || {});
     const deptRule = (rules.departments && rules.departments[arsSelectedDept]) || null;
     const indivRule = (isMemberScope && rules.individuals && rules.individuals[arsSelectedTarget]) || null;
-    const baseResolved = isMemberScope && memberObj
-      ? Object.assign({}, roleDefaults[String(memberObj.role || '').toLowerCase()] || roleDefaults.sales || {}, deptBase, deptRule || {}, indivRule || {})
-      : Object.assign({}, deptBase, deptRule || {});
+
+    let baseResolved;
+    if (isMemberScope && memberObj) {
+      const mRoleStr = String(memberObj.role || 'sales').toLowerCase();
+      const mRoleRule = (rules.roles && rules.roles[mRoleStr]) || {};
+      baseResolved = Object.assign({}, roleDefaults[mRoleStr] || roleDefaults.sales || {}, deptDefaults[arsSelectedDept] || {}, mRoleRule, deptRule || {}, indivRule || {});
+    } else {
+      baseResolved = Object.assign({}, deptBase, deptRule || {});
+    }
     if (baseResolved.login === undefined) baseResolved.login = true;
     if (baseResolved.teamAccess === undefined) baseResolved.teamAccess = memberIsPriv;
+    (rules.customControls || []).forEach((cc) => {
+      if (baseResolved[cc.key] === undefined) baseResolved[cc.key] = Boolean(cc.defaultEnabled);
+    });
 
     if (!arsDesignerDraft) arsDesignerDraft = Object.assign({}, baseResolved);
 
@@ -5357,326 +7146,246 @@
       }
     }
     const resetBtn = $('btnArsDesignerReset');
-    if (resetBtn) resetBtn.disabled = isMemberScope ? (!indivRule || memberIsPriv) : !deptRule;
+    if (resetBtn) {
+      resetBtn.disabled = isMemberScope ? (!indivRule || memberIsPriv) : !deptRule;
+    }
 
-    const actorIsTopPower = !!(user && (user.isAdmin || String(user.role || '').toLowerCase() === 'owner'));
-    const allControls = [{ key: 'login', label: 'Portal Access', desc: 'Allow sign-in & workspace entry' }]
-      .concat(arsPayload.permissions || [])
-      .concat(actorIsTopPower ? [{ key: 'teamAccess', label: 'Team Delegate', desc: 'Manage members, sessions & ARS' }] : [])
-      .concat((rules.customControls || []).map((c) => ({ key: c.key, label: c.label, desc: c.description || 'Added workspace control', isCustomControl: true })));
+    const allControls = buildCanonicalArsControls(rules, actorIsTopPower);
+    const visibleControls = allControls.filter((ctrl) => {
+      if (arsSelectedSurface === 'all') return true;
+      const surf = ctrl.surface || 'dashboard';
+      return surf === 'both' || surf === arsSelectedSurface;
+    });
+
+    const scopeDisplay = isMemberScope && memberObj
+      ? (memberObj.name || memberObj.email)
+      : ('Everyone in ' + arsSelectedDept);
+
+    const updateArsPlatformContext = () => {
+      const ctxBar = $('arsPlatformContextBar');
+      const hintEl = $('arsDesignerHint');
+      const enabledCount = visibleControls.filter((c) => !!arsDesignerDraft[c.key]).length;
+      if (ctxBar) {
+        if (arsSelectedSurface === 'field') {
+          ctxBar.innerHTML =
+            '<span class="ars-surf-pill is-field">Field App</span>' +
+            '<strong>app.ktmenergyexperts.co.in</strong>' +
+            '<span class="ars-ctx-sep">·</span>' +
+            '<span class="muted">' + enabledCount + ' of ' + visibleControls.length + ' Field App accesses enabled for <strong>' + escapeHtml(scopeDisplay) + '</strong></span>';
+        } else if (arsSelectedSurface === 'dashboard') {
+          ctxBar.innerHTML =
+            '<span class="ars-surf-pill">Dashboard</span>' +
+            '<strong>cloud.ktmenergyexperts.co.in</strong>' +
+            '<span class="ars-ctx-sep">·</span>' +
+            '<span class="muted">' + enabledCount + ' of ' + visibleControls.length + ' Dashboard accesses enabled for <strong>' + escapeHtml(scopeDisplay) + '</strong></span>';
+        } else {
+          ctxBar.innerHTML =
+            '<span class="ars-surf-pill is-both">All Platforms</span>' +
+            '<strong>Dashboard + Field App</strong>' +
+            '<span class="ars-ctx-sep">·</span>' +
+            '<span class="muted">' + enabledCount + ' of ' + visibleControls.length + ' total accesses enabled for <strong>' + escapeHtml(scopeDisplay) + '</strong></span>';
+        }
+      }
+      if (hintEl) {
+        const platText = arsSelectedSurface === 'field'
+          ? 'Field App (app.ktmenergyexperts.co.in)'
+          : arsSelectedSurface === 'dashboard'
+            ? 'Dashboard (cloud.ktmenergyexperts.co.in)'
+            : 'Dashboard & Field App';
+        hintEl.textContent = 'Showing ' + platText + ' permissions for ' + scopeDisplay + '. Click Save policy to apply changes.';
+      }
+    };
+    updateArsPlatformContext();
 
     const grid = $('arsDesignerSwitches');
     if (grid) {
-      grid.innerHTML = allControls.map((ctrl) => {
+      const cardsHtml = visibleControls.map((ctrl) => {
         const checked = !!arsDesignerDraft[ctrl.key];
         const locked = memberIsPriv && (ctrl.key === 'login' || !ctrl.isCustomControl);
-        return '<label class="ars-switch-card' + (checked ? ' is-on' : '') + (locked ? ' is-locked' : '') + '">' +
+        const surf = ctrl.surface || 'dashboard';
+        const surfBadge = surf === 'field'
+          ? '<span class="ars-surf-pill is-field">Field App</span>'
+          : surf === 'both'
+            ? '<span class="ars-surf-pill is-both">Cloud + App</span>'
+            : '<span class="ars-surf-pill">Dashboard</span>';
+        const gateBadge = ctrl.isCustomControl && ctrl.gate && ctrl.gate !== 'custom' && ARS_GATE_LABELS[ctrl.gate]
+          ? '<span class="ars-gate-pill">' + escapeHtml(ARS_GATE_LABELS[ctrl.gate]) + '</span>'
+          : '';
+        return '<label class="ars-switch-card' + (checked ? ' is-on' : '') + (locked ? ' is-locked' : '') + (surf === 'field' ? ' is-field-card' : '') + '">' +
           '<div class="ars-switch-meta">' +
-            '<strong>' + escapeHtml(ctrl.label) + '</strong>' +
-            '<span class="muted micro">' + escapeHtml(ctrl.desc || '') + '</span>' +
+            '<div class="ars-switch-title-row"><strong>' + escapeHtml(ctrl.label) + '</strong>' + surfBadge + gateBadge + '</div>' +
+            '<span class="muted micro">' + escapeHtml(ctrl.description || ctrl.desc || '') + '</span>' +
           '</div>' +
           '<div class="ars-switch-right">' +
-            (ctrl.isCustomControl ? '<button type="button" class="ars-ctrl-del" data-del-ctrl="' + escapeHtml(ctrl.key) + '" title="Delete control" aria-label="Delete control">×</button>' : '') +
+            (ctrl.isCustomControl && actorIsTopPower ? '<button type="button" class="ars-ctrl-del" data-del-ctrl="' + escapeHtml(ctrl.key) + '" title="Delete control" aria-label="Delete control">×</button>' : '') +
             '<input type="checkbox" class="ars-designer-cb" data-designer-key="' + escapeHtml(ctrl.key) + '"' + (checked ? ' checked' : '') + (locked ? ' disabled' : '') + '>' +
           '</div>' +
         '</label>';
-      }).join('') +
-        '<button type="button" id="arsAddControlCard" class="ars-switch-card ars-add-card">' +
-          '<span class="ars-add-plus">+</span>' +
-          '<span class="ars-switch-meta"><strong>Custom access</strong>' +
-          '<span class="muted micro">Add a control of your own</span></span>' +
-        '</button>';
+      }).join('');
 
-      $('arsAddControlCard')?.addEventListener('click', () => openArsInlineCreator('control'));
+      let addCardTile = '';
+      if (actorIsTopPower) {
+        const targetSurfLabel = arsSelectedSurface === 'field'
+          ? 'Field App'
+          : arsSelectedSurface === 'dashboard'
+            ? 'Dashboard'
+            : 'Workspace';
+        if (arsAddingCardInline) {
+          const gateOptionsHtml = arsSelectedSurface === 'field'
+            ? '<option value="custom">Rule: Custom Field capability</option>' +
+              '<option value="action:fieldEditTask">Rule: Field App Edit Schedule</option>' +
+              '<option value="action:fieldCustomerReport">Rule: Customer Service Report</option>'
+            : arsSelectedSurface === 'dashboard'
+              ? '<option value="custom">Rule: Custom Dashboard capability</option>' +
+                '<option value="panel:proposals">Rule: Quotations Panel</option>' +
+                '<option value="panel:amc">Rule: AMC &amp; Maintenance Panel</option>' +
+                '<option value="panel:sales">Rule: Sales &amp; CRM Panel</option>' +
+                '<option value="panel:reports">Rule: Reports &amp; Analytics</option>' +
+                '<option value="panel:gallery">Rule: Project Gallery</option>' +
+                '<option value="action:amcExcelSync">Rule: AMC Excel Sync</option>' +
+                '<option value="action:proposalDelete">Rule: Delete Quotations</option>'
+              : '<option value="custom">Rule: Custom capability</option>' +
+                '<option value="panel:proposals">Rule: Quotations Panel</option>' +
+                '<option value="panel:amc">Rule: AMC &amp; Maintenance Panel</option>' +
+                '<option value="panel:sales">Rule: Sales &amp; CRM Panel</option>' +
+                '<option value="panel:reports">Rule: Reports &amp; Analytics</option>' +
+                '<option value="panel:gallery">Rule: Project Gallery</option>' +
+                '<option value="action:amcExcelSync">Rule: AMC Excel Sync</option>' +
+                '<option value="action:proposalDelete">Rule: Delete Quotations</option>' +
+                '<option value="action:fieldEditTask">Rule: Field App Edit Schedule</option>' +
+                '<option value="action:fieldCustomerReport">Rule: Customer Service Report</option>';
+          const surfPickerHtml = arsSelectedSurface === 'all'
+            ? '<select id="arsNewCtrlSurface" class="input input-sm" aria-label="Platform">' +
+                '<option value="dashboard">Dashboard</option>' +
+                '<option value="field">Field App</option>' +
+                '<option value="both">Both</option>' +
+              '</select>'
+            : '';
+          addCardTile =
+            '<div class="ars-switch-card ars-add-card-editing" id="arsInlineAddCard">' +
+              '<div class="ars-add-card-fields">' +
+                '<div class="ars-add-card-top">' +
+                  '<input type="text" id="arsNewCtrlLabel" class="input input-sm" maxlength="40" placeholder="New ' + escapeHtml(targetSurfLabel) + ' access name…">' +
+                  '<label class="ars-inline-chk" title="Default state"><input type="checkbox" id="arsNewCtrlDefault"> ON</label>' +
+                '</div>' +
+                '<input type="text" id="arsNewCtrlDesc" class="input input-sm" maxlength="120" placeholder="Short description (optional)">' +
+                '<div class="ars-add-card-bottom">' +
+                  surfPickerHtml +
+                  '<select id="arsNewCtrlGate" class="input input-sm" aria-label="Enforcement rule">' + gateOptionsHtml + '</select>' +
+                  '<div class="ars-add-card-btns">' +
+                    '<button type="button" id="arsInlineCancelBtn" class="btn btn-sm btn-ghost">Cancel</button>' +
+                    '<button type="button" id="arsInlineSaveBtn" class="btn btn-sm btn-primary">Add</button>' +
+                  '</div>' +
+                '</div>' +
+              '</div>' +
+            '</div>';
+        } else {
+          addCardTile =
+            '<button type="button" class="ars-switch-card ars-add-blank-card" id="btnArsAddControl">' +
+              '<div class="ars-add-blank-inner">' +
+                '<span class="ars-add-plus-icon" aria-hidden="true">+</span>' +
+                '<div class="ars-switch-meta">' +
+                  '<strong>Add ' + escapeHtml(targetSurfLabel) + ' access</strong>' +
+                  '<span class="muted micro">Click to create a new access card right here</span>' +
+                '</div>' +
+              '</div>' +
+            '</button>';
+        }
+      }
+
+      grid.innerHTML = cardsHtml + addCardTile;
 
       grid.querySelectorAll('.ars-designer-cb').forEach((cb) => {
         cb.addEventListener('change', () => {
           const k = cb.getAttribute('data-designer-key');
           arsDesignerDraft[k] = !!cb.checked;
           cb.closest('.ars-switch-card')?.classList.toggle('is-on', !!cb.checked);
+          updateArsPlatformContext();
         });
       });
+
+      $('btnArsAddControl')?.addEventListener('click', () => {
+        arsAddingCardInline = true;
+        renderArsDesigner();
+        $('arsNewCtrlLabel')?.focus();
+      });
+
+      $('arsInlineCancelBtn')?.addEventListener('click', () => {
+        arsAddingCardInline = false;
+        renderArsDesigner();
+      });
+
+      const submitNewAccessCard = async () => {
+        const label = ($('arsNewCtrlLabel')?.value || '').trim();
+        const description = ($('arsNewCtrlDesc')?.value || '').trim();
+        const surface = arsSelectedSurface === 'field'
+          ? 'field'
+          : arsSelectedSurface === 'dashboard'
+            ? 'dashboard'
+            : (($('arsNewCtrlSurface')?.value || 'dashboard').trim());
+        const gate = ($('arsNewCtrlGate')?.value || 'custom').trim();
+        const defaultEnabled = Boolean($('arsNewCtrlDefault')?.checked);
+        if (!label) {
+          toast('Enter an access title', 'err');
+          $('arsNewCtrlLabel')?.focus();
+          return;
+        }
+        const prefix = surface === 'field' ? 'fld_' : surface === 'both' ? 'all_' : 'dsh_';
+        const slug = label.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 32) || 'access';
+        const key = (prefix + slug).slice(0, 40);
+        const saveBtn = $('arsInlineSaveBtn');
+        if (saveBtn) saveBtn.disabled = true;
+        try {
+          const res = await api.saveArsControl({ action: 'add', key, label, description, surface, gate, defaultEnabled });
+          if (res && res.rules) arsPayload.rules = res.rules;
+          if (res && res.rules && res.rules.version) arsPayload.version = res.rules.version;
+          arsAddingCardInline = false;
+          arsDesignerDraft[key] = defaultEnabled;
+          renderArsPanel();
+          toast('Access added: ' + label, 'ok');
+        } catch (err) {
+          toast(err.message || 'Could not add custom access', 'err');
+          if (saveBtn) saveBtn.disabled = false;
+        }
+      };
+
+      $('arsInlineSaveBtn')?.addEventListener('click', submitNewAccessCard);
+      ['arsNewCtrlLabel', 'arsNewCtrlDesc'].forEach((inpId) => {
+        $(inpId)?.addEventListener('keydown', (ev) => {
+          if (ev.key === 'Enter') {
+            ev.preventDefault();
+            submitNewAccessCard();
+          } else if (ev.key === 'Escape') {
+            ev.preventDefault();
+            arsAddingCardInline = false;
+            renderArsDesigner();
+          }
+        });
+      });
+
       grid.querySelectorAll('[data-del-ctrl]').forEach((btn) => {
         btn.addEventListener('click', async (ev) => {
           ev.preventDefault();
           ev.stopPropagation();
           const key = btn.getAttribute('data-del-ctrl');
           try {
-            const res = await api.saveArsControl({ action: 'remove', key });
+            const res = await api.saveArsControl({ removeKey: key, action: 'remove', key });
             if (res && res.rules) arsPayload.rules = res.rules;
-            if (res && res.version) arsPayload.version = res.version;
-            arsDesignerDraft = null;
+            if (res && res.rules && res.rules.version) arsPayload.version = res.rules.version;
+            if (arsDesignerDraft) delete arsDesignerDraft[key];
             renderArsPanel();
-            toast('Control removed', 'ok');
+            toast('Custom access card removed', 'ok');
           } catch (err) {
             toast(err.message || 'Could not remove control', 'err');
           }
         });
       });
     }
-
-    /* Tab visibility for the selected scope (department or member). */
-    const tabsGrid = $('arsDesignerTabs');
-    if (tabsGrid) {
-      const tabList = arsPayload.tabs || [];
-      tabsGrid.innerHTML = tabList.map((tab) => {
-        const hidden = !!arsDesignerDraft[tab.key];
-        const locked = memberIsPriv;
-        return '<label class="ars-switch-card' + (hidden ? ' is-on' : '') + (locked ? ' is-locked' : '') + '">' +
-          '<div class="ars-switch-meta">' +
-            '<strong>' + escapeHtml(tab.label) + '</strong>' +
-            '<span class="muted micro">Hide this tab from the sidebar</span>' +
-          '</div>' +
-          '<div class="ars-switch-right">' +
-            '<input type="checkbox" class="ars-designer-cb" data-designer-key="' + escapeHtml(tab.key) + '"' + (hidden ? ' checked' : '') + (locked ? ' disabled' : '') + '>' +
-          '</div>' +
-        '</label>';
-      }).join('') || '<p class="muted micro">Tab list unavailable. Refresh rules.</p>';
-      tabsGrid.querySelectorAll('.ars-designer-cb').forEach((cb) => {
-        cb.addEventListener('change', () => {
-          const k = cb.getAttribute('data-designer-key');
-          arsDesignerDraft[k] = !!cb.checked;
-          cb.closest('.ars-switch-card')?.classList.toggle('is-on', !!cb.checked);
-        });
-      });
-    }
-  }
-
-  function applyArsRolePreset(roleId) {
-    if (!arsPayload || !roleId) return;
-    const rules = arsPayload.rules || {};
-    const roleDefaults = arsPayload.roleDefaults || {};
-    let preset = null;
-    let label = '';
-    if (roleDefaults[roleId]) {
-      preset = roleDefaults[roleId];
-      label = roleId === 'sales' ? 'Editor' : roleId.charAt(0).toUpperCase() + roleId.slice(1);
-    } else {
-      const cr = (rules.customRoles || []).find((r) => r.id === roleId);
-      if (cr) {
-        preset = Object.assign({}, roleDefaults[cr.baseRole] || roleDefaults.sales || {}, cr.permissions || {});
-        label = cr.label;
-      }
-    }
-    if (!preset) { toast('Role preset not found', 'err'); return; }
-    arsDesignerDraft = Object.assign({}, arsDesignerDraft || {}, preset);
-    renderArsDesigner();
-    if ($('arsDesignerMsg')) $('arsDesignerMsg').textContent = 'Loaded "' + label + '" preset - review the switches, then Save scoped policy.';
-    toast('Loaded ' + label + ' preset', 'ok');
-  }
-
-  function openArsInlineCreator(mode) {
-    const box = $('arsInlineCreator');
-    if (!box) return;
-    if (arsInlineMode === mode && !box.hidden) {
-      box.hidden = true;
-      arsInlineMode = null;
-      return;
-    }
-    arsInlineMode = mode;
-    box.hidden = false;
-    if (mode === 'dept') {
-      box.innerHTML = '<div class="ars-inline-row">' +
-        '<input type="text" id="arsNewDeptName" class="input input-sm" maxlength="40" placeholder="New department name (e.g. Solar O&M)">' +
-        '<button type="button" id="arsInlineSaveBtn" class="btn btn-sm btn-primary">Add department</button>' +
-        '<button type="button" id="arsInlineCancelBtn" class="btn btn-sm btn-ghost">Cancel</button>' +
-      '</div>';
-      $('arsInlineSaveBtn')?.addEventListener('click', async () => {
-        const name = ($('arsNewDeptName')?.value || '').trim();
-        if (!name) { toast('Enter a department name', 'err'); return; }
-        try {
-          const res = await api.saveArsCustomDept({ action: 'add', name });
-          if (res && res.rules) arsPayload.rules = res.rules;
-          if (res && res.version) arsPayload.version = res.version;
-          arsSelectedDept = name;
-          arsDesignerDraft = null;
-          box.hidden = true; arsInlineMode = null;
-          renderArsPanel();
-          toast('Department added: ' + name, 'ok');
-        } catch (err) { toast(err.message || 'Could not add department', 'err'); }
-      });
-    } else if (mode === 'role') {
-      box.innerHTML = '<div class="ars-inline-row">' +
-        '<input type="text" id="arsNewRoleName" class="input input-sm" maxlength="40" placeholder="New role preset name (e.g. Field Supervisor)">' +
-        '<button type="button" id="arsInlineSaveBtn" class="btn btn-sm btn-primary">Save preset</button>' +
-        '<button type="button" id="arsInlineCancelBtn" class="btn btn-sm btn-ghost">Cancel</button>' +
-      '</div>';
-      $('arsInlineSaveBtn')?.addEventListener('click', async () => {
-        const name = ($('arsNewRoleName')?.value || '').trim();
-        if (!name) { toast('Enter a role preset name', 'err'); return; }
-        try {
-          const res = await api.saveArsCustomRole({ action: 'add', name, baseRole: 'sales', permissions: arsDesignerDraft || {} });
-          if (res && res.rules) arsPayload.rules = res.rules;
-          if (res && res.version) arsPayload.version = res.version;
-          box.hidden = true; arsInlineMode = null;
-          renderArsPanel();
-          const added = ((arsPayload.rules && arsPayload.rules.customRoles) || []).find((r) => r.label === name);
-          if (added) applyArsRolePreset(added.id);
-          toast('Role preset saved: ' + name, 'ok');
-        } catch (err) { toast(err.message || 'Could not save role preset', 'err'); }
-      });
-    } else if (mode === 'control') {
-      box.innerHTML = '<div class="ars-inline-row">' +
-        '<input type="text" id="arsNewCtrlLabel" class="input input-sm" maxlength="40" placeholder="Control label (e.g. Export BOM)">' +
-        '<input type="text" id="arsNewCtrlDesc" class="input input-sm" maxlength="100" placeholder="Short description (optional)">' +
-        '<button type="button" id="arsInlineSaveBtn" class="btn btn-sm btn-primary">Add control</button>' +
-        '<button type="button" id="arsInlineCancelBtn" class="btn btn-sm btn-ghost">Cancel</button>' +
-      '</div>';
-      $('arsInlineSaveBtn')?.addEventListener('click', async () => {
-        const label = ($('arsNewCtrlLabel')?.value || '').trim();
-        const description = ($('arsNewCtrlDesc')?.value || '').trim();
-        if (!label) { toast('Enter a control label', 'err'); return; }
-        try {
-          const res = await api.saveArsControl({ action: 'add', label, description });
-          if (res && res.rules) arsPayload.rules = res.rules;
-          if (res && res.version) arsPayload.version = res.version;
-          arsDesignerDraft = null;
-          box.hidden = true; arsInlineMode = null;
-          renderArsPanel();
-          toast('Access control added: ' + label, 'ok');
-        } catch (err) { toast(err.message || 'Could not add control', 'err'); }
-      });
-    }
-    $('arsInlineCancelBtn')?.addEventListener('click', () => { box.hidden = true; arsInlineMode = null; });
   }
 
   function renderArsPanel() {
     if (!arsPayload) return;
     renderArsDesigner();
-    const perms = arsPayload.permissions || [];
-    const roleDefaults = arsPayload.roleDefaults || {};
-    const deptDefaults = arsPayload.deptDefaults || {};
-    const rules = arsPayload.rules || { departments: {}, individuals: {} };
-    const members = arsPayload.members || [];
-    const depts = allArsDepts();
-
-    const deptBody = $('arsDeptBody');
-    if (deptBody) {
-      const fallbackDefaults = roleDefaults.sales || { allProposals: false, quotationsWrite: true, exportShare: true, amcSitesWrite: false, amcTasksAssign: false, amcWorkRecord: true, galleryWrite: true, analytics: true };
-      deptBody.innerHTML = depts.map((dept) => {
-        const override = (rules.departments && rules.departments[dept]) || null;
-        const deptBase = deptDefaults[dept] || fallbackDefaults;
-        const effective = Object.assign({}, deptBase, override || {});
-        const cells = perms.map((p) => (
-          '<td class="ars-check-cell"><input type="checkbox" class="ars-toggle" data-ars-scope="dept" data-ars-target="' +
-          escapeHtml(dept) + '" data-ars-perm="' + escapeHtml(p.key) + '"' +
-          (effective[p.key] ? ' checked' : '') + ' aria-label="' + escapeHtml(dept + ' — ' + p.label) + '"></td>'
-        )).join('');
-        const resetCell = '<td class="ars-status-cell">' +
-          (override
-            ? '<span class="badge ready">Dept Rule</span> <button type="button" class="text-link ars-reset-btn" data-ars-reset="dept" data-ars-target="' + escapeHtml(dept) + '">Reset</button>'
-            : '<span class="muted micro">Role default</span>') +
-          '</td>';
-        return '<tr><td><strong>' + escapeHtml(dept) + '</strong></td>' + cells + resetCell + '</tr>';
-      }).join('') || '<tr><td colspan="10" class="empty">No departments configured.</td></tr>';
-    }
-
-    const indivBody = $('arsIndivBody');
-    if (indivBody) {
-      indivBody.innerHTML = members.map((m) => {
-        const r = String(m.role || '').toLowerCase();
-        const isPriv = !!(m.isAdmin || r === 'admin' || r === 'owner');
-        const indivRule = (rules.individuals && rules.individuals[m.id]) || null;
-        const deptRule = (m.department && rules.departments && rules.departments[m.department]) || null;
-        const resolved = m.permissions || Object.assign({}, roleDefaults[r] || roleDefaults.sales || {}, (m.department && deptDefaults[m.department]) || {}, deptRule || {}, indivRule || {});
-        const cells = perms.map((p) => {
-          const hasIndiv = indivRule && typeof indivRule[p.key] === 'boolean';
-          const hasDept = !hasIndiv && deptRule && typeof deptRule[p.key] === 'boolean';
-          const src = isPriv ? 'Full' : hasIndiv ? 'Override' : hasDept ? 'Dept' : 'Role';
-          return '<td class="ars-check-cell">' +
-            '<label class="ars-indiv-cell">' +
-              '<input type="checkbox" class="ars-toggle" data-ars-scope="indiv" data-ars-target="' + escapeHtml(m.id) +
-              '" data-ars-perm="' + escapeHtml(p.key) + '"' +
-              (resolved[p.key] ? ' checked' : '') + (isPriv ? ' disabled' : '') + ' aria-label="' + escapeHtml((m.name || '') + ' — ' + p.label) + '">' +
-              '<span class="ars-src-pill' + (hasIndiv ? ' is-override' : hasDept ? ' is-dept' : '') + '">' + escapeHtml(src) + '</span>' +
-            '</label>' +
-          '</td>';
-        }).join('');
-        const statusCell = '<td class="ars-status-cell">' +
-          (isPriv
-            ? '<span class="muted micro">Admin/Owner</span>'
-            : (indivRule
-                ? '<span class="badge sent">Custom</span> <button type="button" class="text-link ars-reset-btn" data-ars-reset="indiv" data-ars-target="' + escapeHtml(m.id) + '">Reset</button>'
-                : '<span class="muted micro">Inherited</span>')) +
-          '</td>';
-        return '<tr><td><strong>' + escapeHtml(m.name || '—') + '</strong><div class="muted micro">' + escapeHtml((m.department || 'No dept') + ' · ' + roleLabel(m)) + '</div></td>' + cells + statusCell + '</tr>';
-      }).join('') || '<tr><td colspan="10" class="empty">No members.</td></tr>';
-    }
-
-    document.querySelectorAll('#arsCardBody .ars-toggle').forEach((cb) => {
-      cb.addEventListener('change', onArsToggle);
-    });
-    document.querySelectorAll('#arsCardBody .ars-reset-btn').forEach((btn) => {
-      btn.addEventListener('click', onArsReset);
-    });
-  }
-
-  async function onArsToggle(ev) {
-    if (!arsPayload) return;
-    const cb = ev.currentTarget;
-    const scope = cb.getAttribute('data-ars-scope');
-    const target = cb.getAttribute('data-ars-target');
-    const perm = cb.getAttribute('data-ars-perm');
-    const val = !!cb.checked;
-    const prevRules = JSON.parse(JSON.stringify(arsPayload.rules || { departments: {}, individuals: {} }));
-    const rules = arsPayload.rules || (arsPayload.rules = { departments: {}, individuals: {} });
-    try {
-      if (scope === 'dept') {
-        const baseDefaults = (arsPayload.deptDefaults && arsPayload.deptDefaults[target]) || (arsPayload.roleDefaults && arsPayload.roleDefaults.sales) || {};
-        const nextDept = Object.assign({}, baseDefaults, (rules.departments && rules.departments[target]) || {}, { [perm]: val });
-        rules.departments[target] = nextDept;
-        arsDesignerDraft = null;
-        renderArsPanel();
-        const res = await api.saveArsDepartment(target, nextDept, false, arsPayload.version);
-        if (res && res.rules) arsPayload.rules = res.rules;
-        if (res && res.version) arsPayload.version = res.version;
-        await refreshArsPanel();
-        toast('Updated ' + target + ' access policy', 'ok');
-      } else {
-        const nextIndiv = Object.assign({}, (rules.individuals && rules.individuals[target]) || {}, { [perm]: val });
-        rules.individuals[target] = nextIndiv;
-        arsDesignerDraft = null;
-        renderArsPanel();
-        const res = await api.saveArsIndividual(target, nextIndiv, false, arsPayload.version);
-        if (res && res.rules) arsPayload.rules = res.rules;
-        if (res && res.version) arsPayload.version = res.version;
-        if (target === user.id && res && res.member && res.member.permissions) {
-          user.permissions = res.member.permissions;
-          showApp();
-        }
-        await refreshArsPanel();
-        toast('Updated member access override', 'ok');
-      }
-    } catch (err) {
-      arsPayload.rules = prevRules;
-      arsDesignerDraft = null;
-      renderArsPanel();
-      if (err && err.status === 409) refreshArsPanel();
-      toast(err.message || 'Could not update ARS permission', 'err');
-    }
-  }
-
-  async function onArsReset(ev) {
-    if (!arsPayload) return;
-    const btn = ev.currentTarget;
-    const scope = btn.getAttribute('data-ars-reset');
-    const target = btn.getAttribute('data-ars-target');
-    btn.disabled = true;
-    try {
-      if (scope === 'dept') {
-        await api.saveArsDepartment(target, null, true, arsPayload.version);
-        toast('Reset ' + target + ' to role defaults', 'ok');
-      } else {
-        await api.saveArsIndividual(target, null, true, arsPayload.version);
-        toast('Cleared individual overrides', 'ok');
-      }
-      arsDesignerDraft = null;
-      await refreshArsPanel();
-    } catch (err) {
-      toast(err.message || 'Could not reset ARS rule', 'err');
-    } finally {
-      btn.disabled = false;
-    }
   }
 
   function wireArsHandlers() {
@@ -5686,47 +7395,90 @@
       btn.addEventListener('click', () => switchTeamTab(btn.getAttribute('data-team-tab')));
     });
     $('btnArsRefresh')?.addEventListener('click', refreshArsPanel);
-    $('arsDesignerDept')?.addEventListener('change', (ev) => {
-      if (ev.target.value === '__new_dept__') {
-        ev.target.value = arsSelectedDept || '';
-        openArsInlineCreator('dept');
-        return;
-      }
-      arsSelectedDept = ev.target.value;
-      arsSelectedTarget = '__dept__';
-      arsDesignerDraft = null;
+    $('arsDesignerSurface')?.addEventListener('change', (ev) => {
+      arsSelectedSurface = ev.target.value || 'dashboard';
+      arsAddingCardInline = false;
       renderArsDesigner();
     });
-    $('arsDesignerRole')?.addEventListener('change', (ev) => {
+    $('arsDeptDropdownBtn')?.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      const menu = $('arsDeptDropdownMenu');
+      if (!menu) return;
+      const willOpen = menu.hidden;
+      menu.hidden = !willOpen;
+      $('arsDeptDropdownBtn')?.setAttribute('aria-expanded', String(willOpen));
+    });
+    $('arsDeptDropdownMenu')?.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+    });
+    $('arsDeptCustomAddBtn')?.addEventListener('click', (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      submitCustomArsDept();
+    });
+    $('arsDeptCustomInput')?.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter') {
+        ev.preventDefault();
+        submitCustomArsDept();
+      } else if (ev.key === 'Escape') {
+        closeArsDeptMenu();
+      }
+    });
+    document.addEventListener('click', (ev) => {
+      const wrap = $('arsDeptDropdownWrap');
+      if (wrap && !wrap.contains(ev.target)) closeArsDeptMenu();
+    });
+    $('arsDesignerDept')?.addEventListener('change', (ev) => {
       const val = ev.target.value;
-      ev.target.value = '';
-      if (val === '__new_role__') { openArsInlineCreator('role'); return; }
       if (!val) return;
-      applyArsRolePreset(val);
+      arsSelectedDept = val;
+      arsSelectedTarget = '__dept__';
+      arsDesignerDraft = null;
+      closeArsDeptMenu();
+      renderArsDesigner();
     });
     $('arsDesignerTarget')?.addEventListener('change', (ev) => {
       arsSelectedTarget = ev.target.value || '__dept__';
       arsDesignerDraft = null;
       renderArsDesigner();
     });
-    $('btnArsAddDept')?.addEventListener('click', () => openArsInlineCreator('dept'));
-    $('btnArsAddRole')?.addEventListener('click', () => openArsInlineCreator('role'));
-    $('btnArsAddControl')?.addEventListener('click', () => openArsInlineCreator('control'));
     $('btnArsDesignerSave')?.addEventListener('click', async () => {
       if (!arsPayload || !arsDesignerDraft) return;
       const btn = $('btnArsDesignerSave');
       btn.disabled = true;
       try {
-        if (arsSelectedTarget === '__dept__') {
-          await api.saveArsDepartment(arsSelectedDept, arsDesignerDraft, false, arsPayload.version);
-          toast('Saved policy for ' + arsSelectedDept, 'ok');
-        } else {
+        // Bridge for older Worker deployments that haven't yet promoted fieldApp* keys into ARS_PERMISSION_KEYS
+        const serverHasNativeFieldKeys = ((arsPayload.permissions || []).some((p) => p && p.key === 'fieldAppLogin'));
+        if (!serverHasNativeFieldKeys) {
+          const existingCustomKeys = new Set(((arsPayload.rules && arsPayload.rules.customControls) || []).map((c) => c.key));
+          const fieldMeta = ARS_CANONICAL_CONTROLS.filter((c) => c.surface === 'field');
+          for (const fm of fieldMeta) {
+            if (typeof arsDesignerDraft[fm.key] === 'boolean' && !existingCustomKeys.has(fm.key)) {
+              try {
+                const r = await api.saveArsControl({
+                  action: 'add',
+                  key: fm.key,
+                  label: fm.label,
+                  description: fm.description,
+                  surface: 'field',
+                  defaultEnabled: fm.key === 'fieldAppLogin' || fm.key === 'fieldScheduleSelf'
+                });
+                if (r && r.rules && r.rules.version) arsPayload.version = r.rules.version;
+              } catch (_) {}
+            }
+          }
+        }
+        if (arsSelectedTarget !== '__dept__') {
           const res = await api.saveArsIndividual(arsSelectedTarget, arsDesignerDraft, false, arsPayload.version);
           if (arsSelectedTarget === user.id && res && res.member && res.member.permissions) {
             user.permissions = res.member.permissions;
+            if (res.member.arsGates) user.arsGates = res.member.arsGates;
             showApp();
           }
           toast('Saved member policy override', 'ok');
+        } else {
+          await api.saveArsDepartment(arsSelectedDept, arsDesignerDraft, false, arsPayload.version);
+          toast('Saved policy for ' + arsSelectedDept, 'ok');
         }
         arsDesignerDraft = null;
         await refreshArsPanel();
@@ -5740,12 +7492,12 @@
     $('btnArsDesignerReset')?.addEventListener('click', async () => {
       if (!arsPayload) return;
       try {
-        if (arsSelectedTarget === '__dept__') {
-          await api.saveArsDepartment(arsSelectedDept, null, true, arsPayload.version);
-          toast('Reset ' + arsSelectedDept + ' to role defaults', 'ok');
-        } else {
+        if (arsSelectedTarget !== '__dept__') {
           await api.saveArsIndividual(arsSelectedTarget, null, true, arsPayload.version);
           toast('Reset member to department/role policy', 'ok');
+        } else {
+          await api.saveArsDepartment(arsSelectedDept, null, true, arsPayload.version);
+          toast('Reset ' + arsSelectedDept + ' to role defaults', 'ok');
         }
         arsDesignerDraft = null;
         await refreshArsPanel();
@@ -6031,7 +7783,7 @@
     { key: 'amcTasksAssign', label: 'Assign AMC Visits' },
     { key: 'amcWorkRecord', label: 'Field Work Logs' },
     { key: 'galleryWrite', label: 'Upload Project Gallery' },
-    { key: 'analytics', label: 'Analytics & Pulse' }
+    { key: 'analytics', label: 'Analytics & Sales CRM' }
   ];
 
   async function renderProfileAccessCard() {
@@ -6188,6 +7940,7 @@
       const r = await api.listMySessions();
       if (reqId !== mySessionsReq) return;
       const sessions = (r && r.sessions) || [];
+
       const others = sessions.filter((s) => !s.isCurrent).length;
       if ($('btnRevokeOtherSessions')) $('btnRevokeOtherSessions').hidden = others === 0;
       if (!sessions.length) {
@@ -6245,17 +7998,20 @@
         return;
       }
       const changed = [];
-      ['proposals', 'tasks', 'amc', 'feedback', 'gallery', 'activity', 'team'].forEach((k) => {
+      ['proposals', 'tasks', 'amc', 'feedback', 'gallery', 'activity', 'team', 'notifications'].forEach((k) => {
         if (tokens[k] && tokens[k] !== lastSyncTokens[k]) changed.push(k);
       });
       lastSyncTokens = Object.assign({}, tokens);
-      if (!changed.length) return;
+      const amcChangedLocally = changed.includes('amc');
       for (const scope of changed) await applySyncScope(scope, true);
+      if (!amcChangedLocally && $('panel-amc')?.classList.contains('on') && amcExcelSync && amcExcelSync.configured && !amcSyncInFlight && (Date.now() - amcLastRemoteCheckAt >= 12000)) {
+        checkAmcExcelStatus(false);
+      }
     } catch (err) {
       if (err && err.status === 401) {
-        showAuth();
         setAuthMode('login');
         showAuthError('Your session expired. Please sign in again.');
+        showAuth();
       }
     } finally {
       syncInFlight = false;
@@ -6278,10 +8034,13 @@
       if ($('panel-amc')?.classList.contains('on')) await refreshAmcPanel();
       else {
         try {
-          const r = await api.listAmc();
-          if (r && r.summary) updateAmcNavBadge(r.summary);
+          const r = await api.listAmc({ skipSync: '1' });
+          if (r && r.summary) { amcSummary = r.summary; updateAmcNavBadge(r.summary); }
         } catch (_) {}
       }
+    }
+    if (scope === 'crm') {
+      await refreshCrmPanel(true);
     }
     if (scope === 'gallery' && $('panel-gallery')?.classList.contains('on')) {
       await refreshGalleryPanel();
@@ -6289,17 +8048,1838 @@
     if (scope === 'feedback' && window.QSFeedback && $('panel-feedback')?.classList.contains('on')) {
       window.QSFeedback.open();
     }
-    if (scope === 'activity' && $('panel-activity')?.classList.contains('on')) {
-      await refreshActivityPanel();
+    if (scope === 'notifications') {
+      if ($('panel-activity')?.classList.contains('on')) await refreshActivityPanel();
+      else await refreshAll();
     }
-    if (scope === 'team' && canManage() && $('teamCard') && !document.querySelector('[data-settings-section="team"]')?.hidden) {
-      await refreshTeamPanel();
+    if (scope === 'activity') {
+      if ($('panel-activity')?.classList.contains('on')) await refreshActivityPanel();
+      if (canManage() && $('activityCard') && !document.querySelector('[data-settings-section="activity"]')?.hidden) {
+        await loadActivityLog();
+      }
+    }
+    if (scope === 'team') {
+      try {
+        const freshUser = await api.currentUser();
+        if (freshUser) {
+          user = freshUser;
+          showApp();
+          syncProfileMailControls();
+          if (!document.querySelector('[data-settings-section="profile"]')?.hidden) {
+            renderProfileAccessCard();
+          }
+        }
+      } catch (err) {
+        if (err && err.status === 401) { showAuth(); return; }
+      }
+      if (canManage()) {
+        if ($('teamCard') && !document.querySelector('[data-settings-section="team"]')?.hidden) {
+          await refreshTeamPanel();
+          if ($('teamTabArs')?.classList.contains('on')) await refreshArsPanel();
+          await loadAccessRequests();
+        }
+        if ($('activityCard') && !document.querySelector('[data-settings-section="activity"]')?.hidden) {
+          await loadActivityLog();
+        }
+        if ($('sessionsCard') && !document.querySelector('[data-settings-section="sessions"]')?.hidden) {
+          await loadSessions();
+        }
+      }
+      if ($('settingsConnections') && !document.querySelector('[data-settings-section="connections"]')?.hidden) {
+        document.dispatchEvent(new CustomEvent('qs:workspace-sync'));
+      }
     }
   }
 
+  /* ==========================================================================
+     KTM CRM, Sales, Leads, Digital Marketing & Workflow Automations OS
+     ========================================================================== */
+  const CRM_STAGE_LIST = ['New', 'Contacted', 'Site Survey', 'Quoted', 'Negotiation', 'Won', 'Lost'];
+  const CRM_KANBAN_STAGES = ['New', 'Contacted', 'Site Survey', 'Quoted', 'Negotiation', 'Won', 'Lost'];
+  const CRM_CHANNELS_CATALOG = [
+    { key: 'WhatsApp', provider: 'whatsapp', name: 'WhatsApp Business Cloud (WaBa)', tag: 'Official Cloud API & Webhook', desc: 'Inbound WhatsApp Cloud webhook + outbound Graph API messaging & 1-click solar follow-ups.', color: '#16a34a' },
+    { key: 'IndiaMART', provider: 'indiamart', name: 'IndiaMART CRM Pull API v2', tag: 'Official glusr_crm_key Sync', desc: 'Live server-to-server pull from IndiaMART mapi.indiamart.com v2 with query ID deduplication.', color: '#dc2626' },
+    { key: 'Facebook Ads', provider: 'meta', name: 'Facebook Lead Ads (Meta)', tag: 'Official Meta Leadgen Webhook', desc: 'Verified Meta hub.challenge webhook + Graph API v20.0 leadgen_id field pull.', color: '#2563eb' },
+    { key: 'Instagram', provider: 'meta', name: 'Instagram Lead & Reel Ads', tag: 'Meta Graph API Connector', desc: 'Automatic capture from Instagram Lead Forms & solar reel ad campaigns via Meta webhook.', color: '#db2777' },
+    { key: 'Google Ads', provider: 'googleAds', name: 'Google Ads Lead Form Webhook', tag: 'Official google_key Webhook', desc: 'Direct Google Ads Lead Form Extension webhook mapping FULL_NAME, PHONE_NUMBER & CITY.', color: '#d97706' },
+    { key: 'JustDial', provider: 'justdial', name: 'JustDial Lead Push API', tag: 'GET / POST Push Webhook', desc: 'Authenticated city-wise JustDial solar EPC push endpoint with 2-hour follow-up automation.', color: '#ea580c' },
+    { key: 'TradeIndia', provider: 'justdial', name: 'TradeIndia Industrial Push', tag: 'B2B C&I Webhook', desc: 'B2B factory, warehouse & cold-storage solar enquiries routed directly to C&I engineers.', color: '#0891b2' },
+    { key: 'Website', provider: 'website', name: 'Website & Solar Calculator', tag: 'CORS Form API & Embed', desc: 'Cross-origin POST endpoint + ready-to-embed HTML solar enquiry form for external websites.', color: '#4f46e5' },
+    { key: 'Referral', provider: '', name: 'Customer Referrals & RWA', tag: 'Direct & Partner Pipeline', desc: 'High-conversion referrals from existing commissioned solar homeowners & societies.', color: '#059669' }
+  ];
+  const CRM_SOURCE_COLORS = ['#f97316', '#2563eb', '#10b981', '#8b5cf6', '#ec4899', '#eab308', '#06b6d4', '#64748b'];
+  const CRM_ICO = {
+    users: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>',
+    briefcase: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></svg>',
+    check: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>',
+    bolt: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>',
+    inbox: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg>',
+    compass: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>',
+    doc: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>',
+    clock: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>',
+    megaphone: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m3 11 18-5v12L3 14v-3z"/><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"/></svg>',
+    link: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>',
+    target: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg>',
+    trend: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg>',
+    userMini: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-1px;margin-right:3px;"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>'
+  };
+
+  let crmState = {
+    loaded: false,
+    loading: false,
+    fallbackLocal: false,
+    tab: 'overview',
+    leadsView: 'kanban',
+    stageFilter: 'All',
+    sourceFilter: 'All',
+    categoryFilter: 'All',
+    ownerFilter: 'All',
+    search: '',
+    activeLeadId: '',
+    utmUrl: 'https://ktmenergyexperts.com/',
+    utmSource: 'facebook',
+    utmMedium: 'paid_social',
+    utmCampaign: 'pune_rooftop_solar',
+    utmResult: '',
+    leads: [],
+    campaigns: [],
+    automations: [],
+    members: [],
+    intakeKey: '',
+    channelConfigs: {},
+    dragLeadId: '',
+    targets: { monthlyRevenueTarget: 2500000, monthlyKwTarget: 45, monthlyDealsTarget: 8, memberTargets: {} }
+  };
+  let crmEventsBound = false;
+
+  function formatInrCompact(num) {
+    const n = Number(num) || 0;
+    if (n >= 10000000) return '₹' + (n / 10000000).toFixed(2).replace(/\.00$/, '') + ' Cr';
+    if (n >= 100000) return '₹' + (n / 100000).toFixed(2).replace(/\.00$/, '') + ' L';
+    return '₹' + Math.round(n).toLocaleString('en-IN');
+  }
+
+  function crmInitials(str) {
+    const clean = String(str || '').trim();
+    if (!clean) return 'KT';
+    const parts = clean.split(/\s+/).filter(Boolean);
+    if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+    return clean.slice(0, 2).toUpperCase();
+  }
+
+  function crmLocalLoad() {
+    try {
+      const raw = localStorage.getItem('qs.crm.workspace.v1');
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? parsed : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function crmLocalSave() {
+    try {
+      localStorage.setItem('qs.crm.workspace.v1', JSON.stringify({
+        leads: crmState.leads,
+        campaigns: crmState.campaigns,
+        automations: crmState.automations,
+        targets: crmState.targets,
+        intakeKey: crmState.intakeKey
+      }));
+    } catch (_) {}
+  }
+
+  function crmEstimateValue(kw, bill) {
+    const k = Number(kw) || 0;
+    if (k > 0) return Math.round(k * 58000);
+    const b = Number(bill) || 0;
+    if (b > 0) return Math.round(Math.max(2, b / 1100) * 58000);
+    return 0;
+  }
+
+  function crmProposalQuoteValue(p) {
+    if (!p) return 0;
+    const direct = Number(p.totalPrice || p.quotedValue || p.amount || 0);
+    if (direct > 0) return direct;
+    const cap = parseFloat(String(p.capacity || '0').replace(/[^0-9.]/g, '')) || 0;
+    return cap > 0 ? Math.round(cap * 58000) : 0;
+  }
+
+  function crmWhatsAppHref(lead) {
+    const digits = String((lead && (lead.whatsapp || lead.phone)) || '').replace(/\D+/g, '');
+    if (!digits) return '';
+    const intl = digits.length === 10 ? ('91' + digits) : digits;
+    const kwTxt = lead.capacityKw ? (lead.capacityKw + ' kWp ') : '';
+    const msg = 'Hello ' + (lead.name || 'Sir/Madam') + ', greetings from KTM Energy Experts! Following up regarding your ' + kwTxt + 'rooftop solar enquiry. When would be a convenient time for a quick call or site assessment?';
+    return 'https://wa.me/' + intl + '?text=' + encodeURIComponent(msg);
+  }
+
+  async function refreshCrmPanel(silent = false) {
+    const root = $('crmOsRoot');
+    if (!root) return;
+    if (!silent && !crmState.loaded) {
+      renderCrmWorkspace();
+    }
+    if (crmState.loading) return;
+    crmState.loading = true;
+    try {
+      const data = await api.crmBootstrap();
+      if (data && data.ok) {
+        crmState.fallbackLocal = false;
+        crmState.leads = Array.isArray(data.leads) ? data.leads : [];
+        crmState.campaigns = Array.isArray(data.campaigns) ? data.campaigns : [];
+        crmState.automations = Array.isArray(data.automations) ? data.automations : [];
+        crmState.members = Array.isArray(data.members) && data.members.length
+          ? data.members
+          : (user ? [{ id: user.id, name: user.name || user.email || 'Me', role: user.role || 'owner' }] : []);
+        if (data.targets) crmState.targets = Object.assign({}, crmState.targets, data.targets);
+        if (data.intakeKey) crmState.intakeKey = data.intakeKey;
+        if (data.channelConfigs) crmState.channelConfigs = data.channelConfigs;
+        crmState.loaded = true;
+        crmLocalSave();
+      }
+    } catch (err) {
+      if (err && (err.status === 404 || err.status === 502 || err.status === 0)) {
+        crmState.fallbackLocal = true;
+        const cached = crmLocalLoad();
+        if (cached) {
+          crmState.leads = Array.isArray(cached.leads) ? cached.leads : [];
+          crmState.campaigns = Array.isArray(cached.campaigns) ? cached.campaigns : [];
+          crmState.automations = Array.isArray(cached.automations) ? cached.automations : [];
+          if (cached.targets) crmState.targets = Object.assign({}, crmState.targets, cached.targets);
+          crmState.intakeKey = cached.intakeKey || 'ktm_local_intake_key';
+        }
+        if (!crmState.automations.length) {
+          crmState.automations = [
+            { id: 'cauto_1', name: 'IndiaMART & JustDial 2-Hour Fast Follow-up', triggerEvent: 'lead.created', conditionSource: 'IndiaMART,JustDial', conditionCategory: 'All', minBill: 0, actionType: 'set_followup_hours', actionValue: '2', enabled: true, runsCount: 0 },
+            { id: 'cauto_2', name: 'High Electricity Bill (₹8,000+) Escalate to Hot Priority', triggerEvent: 'lead.created', conditionSource: 'All', conditionCategory: 'All', minBill: 8000, actionType: 'set_priority_hot', actionValue: 'Hot', enabled: true, runsCount: 0 }
+          ];
+        }
+        if (!crmState.members.length && user) {
+          crmState.members = [{ id: user.id, name: user.name || user.email || 'Me', role: user.role || 'owner' }];
+        }
+        crmState.loaded = true;
+      }
+    } finally {
+      crmState.loading = false;
+      renderCrmWorkspace();
+      if (crmState.activeLeadId && $('crm360Dialog')?.open) {
+        renderCrm360Modal(crmState.activeLeadId);
+      }
+    }
+  }
+
+  function crmFilteredLeads() {
+    const q = crmState.search.trim().toLowerCase();
+    return crmState.leads.filter((l) => {
+      if (crmState.stageFilter !== 'All' && l.stage !== crmState.stageFilter) return false;
+      if (crmState.sourceFilter !== 'All' && String(l.source || '').toLowerCase() !== crmState.sourceFilter.toLowerCase()) return false;
+      if (crmState.categoryFilter !== 'All' && l.category !== crmState.categoryFilter) return false;
+      if (crmState.ownerFilter === '__mine' && user && l.assignedTo !== user.id) return false;
+      else if (crmState.ownerFilter !== 'All' && crmState.ownerFilter !== '__mine' && l.assignedTo !== crmState.ownerFilter) return false;
+      if (q) {
+        const hay = [l.leadCode, l.name, l.company, l.phone, l.email, l.city, l.source, l.category].join(' ').toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }
+
+  function computeCrmMetrics() {
+    const leads = crmState.leads;
+    const props = Array.isArray(allProposals) ? allProposals : [];
+    const now = Date.now();
+    const weekAgo = now - 7 * 86400000;
+    const endOfToday = new Date();
+    endOfToday.setHours(23, 59, 59, 999);
+
+    const totalLeads = leads.length;
+    const totalKw = leads.reduce((s, l) => s + (Number(l.capacityKw) || 0), 0);
+    const activeStages = new Set(['Contacted', 'Site Survey', 'Quoted', 'Negotiation']);
+    const activeDeals = leads.filter((l) => activeStages.has(l.stage));
+    const wonLeads = leads.filter((l) => l.stage === 'Won');
+    const acceptedProps = props.filter((p) => String(p.status || '').toLowerCase() === 'accepted');
+    const activeProps = props.filter((p) => !['accepted', 'rejected'].includes(String(p.status || '').toLowerCase()));
+
+    const pipelineValue = activeDeals.reduce((s, l) => s + (Number(l.estimatedValue) || crmEstimateValue(l.capacityKw, l.monthlyBill)), 0)
+      + activeProps.reduce((s, p) => s + crmProposalQuoteValue(p), 0);
+    const wonValue = wonLeads.reduce((s, l) => s + (Number(l.estimatedValue) || crmEstimateValue(l.capacityKw, l.monthlyBill)), 0)
+      + acceptedProps.reduce((s, p) => s + crmProposalQuoteValue(p), 0);
+
+    const convertedCount = wonLeads.length + acceptedProps.length;
+    const inProgressCount = activeDeals.length + activeProps.length;
+    const newThisWeek = leads.filter((l) => l.createdAt && Date.parse(l.createdAt) >= weekAgo).length;
+    const surveysCount = leads.filter((l) => l.stage === 'Site Survey').length;
+    const followupsDue = leads.filter((l) => {
+      if (l.stage === 'Won' || l.stage === 'Lost' || !l.nextFollowupAt) return false;
+      const t = Date.parse(l.nextFollowupAt);
+      return Number.isFinite(t) && t <= endOfToday.getTime();
+    });
+
+    const convRate = (totalLeads + props.length) > 0
+      ? Math.round((convertedCount / Math.max(1, totalLeads || props.length)) * 100)
+      : 0;
+
+    return {
+      totalLeads,
+      totalKw,
+      activeDealsCount: activeDeals.length + activeProps.length,
+      pipelineValue,
+      convertedCount,
+      wonValue,
+      convRate: Math.min(100, convRate),
+      inProgressCount,
+      newThisWeek,
+      surveysCount,
+      activePropsCount: activeProps.length,
+      followupsDue
+    };
+  }
+
+  function renderCrmOverviewTab(m) {
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const curYear = new Date().getFullYear();
+    const mNew = new Array(12).fill(0);
+    const mProg = new Array(12).fill(0);
+    const mWon = new Array(12).fill(0);
+
+    crmState.leads.forEach((l) => {
+      const dt = l.createdAt ? new Date(l.createdAt) : null;
+      if (!dt || isNaN(dt.getTime()) || dt.getFullYear() !== curYear) return;
+      const idx = dt.getMonth();
+      mNew[idx] += 1;
+      if (l.stage === 'Won') mWon[idx] += 1;
+      else if (l.stage !== 'Lost') mProg[idx] += 1;
+    });
+    (Array.isArray(allProposals) ? allProposals : []).forEach((p) => {
+      const dt = (p.createdAt || p.updatedAt) ? new Date(p.createdAt || p.updatedAt) : null;
+      if (!dt || isNaN(dt.getTime()) || dt.getFullYear() !== curYear) return;
+      const idx = dt.getMonth();
+      const st = String(p.status || '').toLowerCase();
+      if (st === 'accepted') mWon[idx] += 1;
+      else if (st !== 'rejected') mProg[idx] += 1;
+    });
+    const maxBar = Math.max(4, ...mNew, ...mProg, ...mWon);
+    const barsHtml = months.map((lbl, idx) => {
+      const hNew = Math.max(4, Math.round((mNew[idx] / maxBar) * 144));
+      const hProg = Math.max(4, Math.round((mProg[idx] / maxBar) * 144));
+      const hWon = Math.max(4, Math.round((mWon[idx] / maxBar) * 144));
+      return '<div class="crm-month-col" title="' + lbl + ': ' + mNew[idx] + ' new · ' + mProg[idx] + ' active · ' + mWon[idx] + ' won">' +
+        '<div class="crm-month-bars">' +
+          '<span class="crm-bar is-new" style="height:' + hNew + 'px"></span>' +
+          '<span class="crm-bar is-prog" style="height:' + hProg + 'px"></span>' +
+          '<span class="crm-bar is-won" style="height:' + hWon + 'px"></span>' +
+        '</div>' +
+        '<span class="crm-month-lbl">' + lbl + '</span>' +
+      '</div>';
+    }).join('');
+
+    /* Lead Sources Donut */
+    const srcMap = new Map();
+    crmState.leads.forEach((l) => {
+      const s = l.source || 'Website';
+      srcMap.set(s, (srcMap.get(s) || 0) + 1);
+    });
+    const srcEntries = Array.from(srcMap.entries()).sort((a, b) => b[1] - a[1]).slice(0, 6);
+    const srcTotal = crmState.leads.length;
+    const r = 56;
+    const circ = 2 * Math.PI * r;
+    let offset = 0;
+    const arcsHtml = srcTotal > 0 ? srcEntries.map(([srcName, cnt], i) => {
+      const frac = cnt / srcTotal;
+      const dash = frac * circ;
+      const color = CRM_SOURCE_COLORS[i % CRM_SOURCE_COLORS.length];
+      const seg = '<circle cx="77" cy="77" r="' + r + '" fill="none" stroke="' + color + '" stroke-width="18" stroke-dasharray="' + dash.toFixed(2) + ' ' + circ.toFixed(2) + '" stroke-dashoffset="-' + offset.toFixed(2) + '" transform="rotate(-90 77 77)" />';
+      offset += dash;
+      return seg;
+    }).join('') : '<circle cx="77" cy="77" r="' + r + '" fill="none" stroke="#e2e8f0" stroke-width="18" />';
+
+    const srcLegendHtml = srcEntries.length
+      ? srcEntries.map(([srcName, cnt], i) => {
+          const pct = Math.round((cnt / Math.max(1, srcTotal)) * 100);
+          const color = CRM_SOURCE_COLORS[i % CRM_SOURCE_COLORS.length];
+          return '<button type="button" class="crm-source-row" data-crm-filter-source="' + escapeHtml(srcName) + '">' +
+            '<span><i class="crm-leg-dot" style="background:' + color + '"></i><strong>' + escapeHtml(srcName) + '</strong></span>' +
+            '<span>' + cnt + ' (' + pct + '%)</span>' +
+          '</button>';
+        }).join('')
+      : '<div style="font-size:12px;color:var(--muted);text-align:center;padding:8px 0;">Add or capture your first enquiry to see live channel share.</div>';
+
+    /* Priority Follow-up Queue */
+    const queue = crmState.leads
+      .filter((l) => l.stage !== 'Won' && l.stage !== 'Lost')
+      .slice()
+      .sort((a, b) => {
+        const ta = a.nextFollowupAt ? Date.parse(a.nextFollowupAt) : Infinity;
+        const tb = b.nextFollowupAt ? Date.parse(b.nextFollowupAt) : Infinity;
+        if (ta !== tb) return ta - tb;
+        return (a.priority === 'Hot' ? 0 : 1) - (b.priority === 'Hot' ? 0 : 1);
+      })
+      .slice(0, 5);
+
+    const queueHtml = queue.length
+      ? '<div class="crm-table-wrap"><table class="crm-table"><thead><tr><th>Lead</th><th>Channel</th><th>Sizing</th><th>Follow-up</th><th>Quick Actions</th></tr></thead><tbody>' +
+        queue.map((l) => {
+          const wa = crmWhatsAppHref(l);
+          const dueTxt = l.nextFollowupAt ? new Date(l.nextFollowupAt).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'Set time';
+          return '<tr>' +
+            '<td><strong style="cursor:pointer;color:#ea580c" data-crm-open-360="' + escapeHtml(l.id) + '">' + escapeHtml(l.name) + '</strong><br><small style="color:var(--muted)">' + escapeHtml(l.company || l.city || l.leadCode) + '</small></td>' +
+            '<td><span class="crm-badge src-pill">' + escapeHtml(l.source) + '</span></td>' +
+            '<td>' + (l.capacityKw ? escapeHtml(String(l.capacityKw)) + ' kWp' : '—') + '</td>' +
+            '<td><small>' + escapeHtml(dueTxt) + '</small></td>' +
+            '<td><div class="crm-mini-btns">' +
+              (wa ? '<a class="crm-mini-btn is-wa" href="' + escapeHtml(wa) + '" target="_blank" rel="noopener">WhatsApp</a>' : '') +
+              '<button type="button" class="crm-mini-btn is-quote" data-crm-convert="' + escapeHtml(l.id) + '">' + (l.linkedProposalId ? 'Open Quote' : 'Quote ↗') + '</button>' +
+              '<button type="button" class="crm-mini-btn" data-crm-open-360="' + escapeHtml(l.id) + '">360°</button>' +
+            '</div></td>' +
+          '</tr>';
+        }).join('') +
+        '</tbody></table></div>'
+      : '<div style="padding:18px;text-align:center;color:var(--muted);font-size:13px;">No pending lead follow-ups right now. Click <strong>+ Add New Lead</strong> or test multi-channel capture to start your pipeline.</div>';
+
+    const revTarget = Math.max(1, Number(crmState.targets.monthlyRevenueTarget) || 2500000);
+    const revPct = Math.min(100, Math.round((m.wonValue / revTarget) * 100));
+    const kwTarget = Math.max(1, Number(crmState.targets.monthlyKwTarget) || 45);
+    const kwPct = Math.min(100, Math.round((m.totalKw / kwTarget) * 100));
+
+    return (
+      /* Row 1: 4 Solid Colored KPI Cards */
+      '<div class="crm-solid-kpis">' +
+        '<button type="button" class="crm-solid-kpi is-orange" data-crm-go-tab="leads">' +
+          '<div class="crm-solid-kpi-top"><span class="crm-solid-kpi-label">Total Leads</span><span class="crm-solid-kpi-icon">' + CRM_ICO.users + '</span></div>' +
+          '<div class="crm-solid-kpi-val">' + m.totalLeads + '</div>' +
+          '<div class="crm-solid-kpi-sub">' + (m.totalKw ? (m.totalKw.toFixed(1).replace(/\.0$/, '') + ' kWp total solar demand') : 'All captured enquiries') + '</div>' +
+        '</button>' +
+        '<button type="button" class="crm-solid-kpi is-slate" data-crm-go-tab="sales">' +
+          '<div class="crm-solid-kpi-top"><span class="crm-solid-kpi-label">Sales Deals</span><span class="crm-solid-kpi-icon">' + CRM_ICO.briefcase + '</span></div>' +
+          '<div class="crm-solid-kpi-val">' + m.activeDealsCount + '</div>' +
+          '<div class="crm-solid-kpi-sub">' + formatInrCompact(m.pipelineValue) + ' active pipeline</div>' +
+        '</button>' +
+        '<button type="button" class="crm-solid-kpi is-green" data-crm-go-tab="sales">' +
+          '<div class="crm-solid-kpi-top"><span class="crm-solid-kpi-label">Converted</span><span class="crm-solid-kpi-icon">' + CRM_ICO.check + '</span></div>' +
+          '<div class="crm-solid-kpi-val">' + m.convertedCount + '</div>' +
+          '<div class="crm-solid-kpi-sub">' + formatInrCompact(m.wonValue) + ' won · ' + m.convRate + '% win rate</div>' +
+        '</button>' +
+        '<button type="button" class="crm-solid-kpi is-blue" data-crm-go-tab="leads">' +
+          '<div class="crm-solid-kpi-top"><span class="crm-solid-kpi-label">In Progress</span><span class="crm-solid-kpi-icon">' + CRM_ICO.bolt + '</span></div>' +
+          '<div class="crm-solid-kpi-val">' + m.inProgressCount + '</div>' +
+          '<div class="crm-solid-kpi-sub">Surveys, proposals &amp; negotiations</div>' +
+        '</button>' +
+      '</div>' +
+
+      /* Row 2: 4 Micro-Status Cards */
+      '<div class="crm-micro-grid">' +
+        '<div class="crm-micro-card"><span class="crm-micro-ico is-orange">' + CRM_ICO.inbox + '</span><div class="crm-micro-meta"><span>New Leads</span><strong>' + m.newThisWeek + ' this week</strong><small>Multi-channel capture</small></div></div>' +
+        '<div class="crm-micro-card"><span class="crm-micro-ico is-blue">' + CRM_ICO.compass + '</span><div class="crm-micro-meta"><span>Site Surveys</span><strong>' + m.surveysCount + ' scheduled</strong><small>Shadow &amp; rooftop checks</small></div></div>' +
+        '<div class="crm-micro-card"><span class="crm-micro-ico is-violet">' + CRM_ICO.doc + '</span><div class="crm-micro-meta"><span>Quotations</span><strong>' + m.activePropsCount + ' active</strong><small>Synced with Proposal Studio</small></div></div>' +
+        '<div class="crm-micro-card"><span class="crm-micro-ico is-emerald">' + CRM_ICO.clock + '</span><div class="crm-micro-meta"><span>Follow-ups</span><strong>' + m.followupsDue.length + ' due today</strong><small>Calls &amp; WhatsApp nudges</small></div></div>' +
+      '</div>' +
+
+      /* Row 3: 4 Quick Action Cards */
+      '<div class="crm-quick-grid">' +
+        '<button type="button" class="crm-quick-tile" data-crm-action="new-lead"><div><strong>+ Add New Lead</strong><small>Capture enquiry &amp; assign rep</small></div><span class="crm-quick-arrow">+</span></button>' +
+        '<button type="button" class="crm-quick-tile" data-crm-go-tab="automations"><div><strong>Automation</strong><small>Set follow-up &amp; routing rules</small></div><span class="crm-quick-arrow">' + CRM_ICO.bolt + '</span></button>' +
+        '<button type="button" class="crm-quick-tile" data-crm-go-tab="marketing"><div><strong>Digital Campaigns</strong><small>Meta, Google &amp; IndiaMART ROI</small></div><span class="crm-quick-arrow">' + CRM_ICO.megaphone + '</span></button>' +
+        '<button type="button" class="crm-quick-tile" data-crm-go-tab="channels"><div><strong>Lead Channels</strong><small>WhatsApp, Webhooks &amp; UTM</small></div><span class="crm-quick-arrow">' + CRM_ICO.link + '</span></button>' +
+      '</div>' +
+
+      /* Row 4: Leads Performance Bar Chart + Lead Sources Donut */
+      '<div class="crm-charts-split">' +
+        '<div class="crm-panel-card">' +
+          '<div class="crm-card-head">' +
+            '<div><h3>Leads &amp; Sales Performance (' + curYear + ')</h3><p>Monthly enquiries, active pipeline proposals &amp; converted solar orders.</p></div>' +
+            '<div class="crm-chart-legend">' +
+              '<span><i class="crm-leg-dot" style="background:#f97316"></i>New Leads</span>' +
+              '<span><i class="crm-leg-dot" style="background:#3b82f6"></i>In Progress</span>' +
+              '<span><i class="crm-leg-dot" style="background:#10b981"></i>Converted</span>' +
+            '</div>' +
+          '</div>' +
+          '<div class="crm-bars-wrap">' + barsHtml + '</div>' +
+        '</div>' +
+        '<div class="crm-panel-card">' +
+          '<div class="crm-card-head"><div><h3>Lead Sources</h3><p>Click any channel to filter leads.</p></div></div>' +
+          '<div class="crm-donut-layout">' +
+            '<div class="crm-donut-svg-wrap">' +
+              '<svg width="154" height="154" viewBox="0 0 154 154">' + arcsHtml + '</svg>' +
+              '<div class="crm-donut-center"><strong>' + srcTotal + '</strong><span>Enquiries</span></div>' +
+            '</div>' +
+            '<div class="crm-source-list">' + srcLegendHtml + '</div>' +
+          '</div>' +
+        '</div>' +
+      '</div>' +
+
+      /* Row 5: Priority Follow-up Desk + Monthly Target Progress */
+      '<div class="crm-charts-split">' +
+        '<div class="crm-panel-card">' +
+          '<div class="crm-card-head"><div><h3>Priority Follow-up Desk</h3><p>One-click WhatsApp, Customer 360° &amp; instant Quotation conversion.</p></div><button type="button" class="crm-btn-soft" data-crm-go-tab="leads">View Full Pipeline →</button></div>' +
+          queueHtml +
+        '</div>' +
+        '<div class="crm-panel-card">' +
+          '<div class="crm-card-head"><div><h3>Monthly Revenue &amp; kWp Target</h3><p>Live progress across won CRM deals &amp; accepted quotations.</p></div><button type="button" class="crm-btn-soft" data-crm-go-tab="sales">Edit Targets</button></div>' +
+          '<div style="display:flex;flex-direction:column;gap:14px;margin-top:8px;">' +
+            '<div><div style="display:flex;justify-content:space-between;font-size:12.5px;font-weight:700;margin-bottom:5px;"><span>Won Revenue (' + formatInrCompact(m.wonValue) + ' / ' + formatInrCompact(revTarget) + ')</span><span>' + revPct + '%</span></div><div style="height:10px;border-radius:999px;background:rgba(148,163,184,0.2);overflow:hidden;"><div style="height:100%;width:' + revPct + '%;background:linear-gradient(90deg,#10b981,#059669);border-radius:999px;"></div></div></div>' +
+            '<div><div style="display:flex;justify-content:space-between;font-size:12.5px;font-weight:700;margin-bottom:5px;"><span>Solar Capacity Demand (' + m.totalKw.toFixed(1).replace(/\.0$/, '') + ' / ' + kwTarget + ' kWp)</span><span>' + kwPct + '%</span></div><div style="height:10px;border-radius:999px;background:rgba(148,163,184,0.2);overflow:hidden;"><div style="height:100%;width:' + kwPct + '%;background:linear-gradient(90deg,#f97316,#ea580c);border-radius:999px;"></div></div></div>' +
+            '<div style="padding:11px 13px;border-radius:11px;background:rgba(249,115,22,0.07);font-size:12px;color:var(--ink);"><strong>Connected EPC Workflow:</strong> Every lead here converts in 1 click into a pre-filled 15-page Solar Quotation and hands off to AMC &amp; Maintenance on commissioning.</div>' +
+          '</div>' +
+        '</div>' +
+      '</div>'
+    );
+  }
+
+  function renderCrmLeadsTab() {
+    const filtered = crmFilteredLeads();
+    const stageCounts = { All: crmState.leads.length };
+    CRM_STAGE_LIST.forEach((st) => { stageCounts[st] = crmState.leads.filter((l) => l.stage === st).length; });
+
+    const stagePills = ['All', ...CRM_STAGE_LIST].map((st) => (
+      '<button type="button" class="crm-stage-pill' + (crmState.stageFilter === st ? ' is-active' : '') + '" data-crm-stage-pill="' + escapeHtml(st) + '">' +
+        escapeHtml(st) + ' (' + (stageCounts[st] || 0) + ')' +
+      '</button>'
+    )).join('');
+
+    const sourceOptions = ['All', 'WhatsApp', 'IndiaMART', 'Facebook Ads', 'Instagram', 'Google Ads', 'JustDial', 'TradeIndia', 'Website', 'Referral']
+      .map((s) => '<option value="' + escapeHtml(s) + '"' + (crmState.sourceFilter === s ? ' selected' : '') + '>' + (s === 'All' ? 'All Channels' : escapeHtml(s)) + '</option>')
+      .join('');
+    const catOptions = ['All', 'Residential', 'Society / RWA', 'Commercial', 'Industrial']
+      .map((c) => '<option value="' + escapeHtml(c) + '"' + (crmState.categoryFilter === c ? ' selected' : '') + '>' + (c === 'All' ? 'All Segments' : escapeHtml(c)) + '</option>')
+      .join('');
+    const ownerOptions = '<option value="All"' + (crmState.ownerFilter === 'All' ? ' selected' : '') + '>All Owners</option>' +
+      '<option value="__mine"' + (crmState.ownerFilter === '__mine' ? ' selected' : '') + '>Assigned to Me</option>' +
+      crmState.members.map((mb) => '<option value="' + escapeHtml(mb.id) + '"' + (crmState.ownerFilter === mb.id ? ' selected' : '') + '>' + escapeHtml(mb.name) + '</option>').join('');
+
+    let bodyHtml = '';
+    if (crmState.leadsView === 'kanban') {
+      const cols = CRM_KANBAN_STAGES.map((st) => {
+        const colLeads = filtered.filter((l) => l.stage === st);
+        const colVal = colLeads.reduce((s, l) => s + (Number(l.estimatedValue) || crmEstimateValue(l.capacityKw, l.monthlyBill)), 0);
+        const nextStageIdx = CRM_STAGE_LIST.indexOf(st) + 1;
+        const nextStage = nextStageIdx < CRM_STAGE_LIST.length - 1 ? CRM_STAGE_LIST[nextStageIdx] : '';
+
+        const cards = colLeads.length
+          ? colLeads.map((l) => {
+              const wa = crmWhatsAppHref(l);
+              const val = Number(l.estimatedValue) || crmEstimateValue(l.capacityKw, l.monthlyBill);
+              return '<div class="crm-lead-card crm-kcard" draggable="true" data-crm-drag-id="' + escapeHtml(l.id) + '" data-crm-open-360="' + escapeHtml(l.id) + '">' +
+                '<div class="crm-lead-card-top">' +
+                  '<div class="crm-lead-avatar-row">' +
+                    '<span class="crm-avatar">' + escapeHtml(crmInitials(l.name)) + '</span>' +
+                    '<div><div class="crm-lead-name">' + escapeHtml(l.name) + '</div><div class="crm-lead-sub">' + escapeHtml(l.company || l.city || l.leadCode) + '</div></div>' +
+                  '</div>' +
+                  '<span class="crm-badge prio-' + escapeHtml(l.priority || 'Warm') + '">' + escapeHtml(l.priority || 'Warm') + '</span>' +
+                '</div>' +
+                '<div class="crm-lead-tags">' +
+                  '<span class="crm-badge src-pill">' + escapeHtml(l.source) + '</span>' +
+                  (l.capacityKw ? '<span class="crm-badge kw-pill">' + escapeHtml(String(l.capacityKw)) + ' kWp</span>' : '') +
+                  (val ? '<span class="crm-badge">' + formatInrCompact(val) + '</span>' : '') +
+                '</div>' +
+                '<div class="crm-lead-card-foot">' +
+                  '<span class="crm-lead-sub" title="Assigned owner">' + CRM_ICO.userMini + escapeHtml(l.assignedName || 'Unassigned') + '</span>' +
+                  '<div class="crm-mini-btns" data-crm-stop="1">' +
+                    (wa ? '<a class="crm-mini-btn is-wa" href="' + escapeHtml(wa) + '" target="_blank" rel="noopener" title="WhatsApp">WA</a>' : '') +
+                    '<button type="button" class="crm-mini-btn is-quote" data-crm-convert="' + escapeHtml(l.id) + '" title="Convert or Open Solar Quotation">' + (l.linkedProposalId ? 'Quote ✓' : '+Quote') + '</button>' +
+                    (nextStage ? '<button type="button" class="crm-mini-btn" data-crm-move-id="' + escapeHtml(l.id) + '" data-crm-move-stage="' + escapeHtml(nextStage) + '" title="Move to ' + escapeHtml(nextStage) + '">→</button>' : '') +
+                  '</div>' +
+                '</div>' +
+              '</div>';
+            }).join('')
+          : '<div style="font-size:11.5px;color:var(--muted);text-align:center;padding:24px 8px;">Drop lead here → ' + escapeHtml(st) + '</div>';
+
+        return '<div class="crm-kanban-col" data-crm-stage-col="' + escapeHtml(st) + '">' +
+          '<div class="crm-kanban-col-head"><strong>' + escapeHtml(st) + ' (' + colLeads.length + ')</strong><span class="crm-kanban-col-meta">' + formatInrCompact(colVal) + '</span></div>' +
+          cards +
+        '</div>';
+      }).join('');
+      bodyHtml = '<div class="crm-kanban-scroll">' + cols + '</div>';
+    } else {
+      bodyHtml = filtered.length
+        ? '<div class="crm-panel-card"><div class="crm-table-wrap"><table class="crm-table"><thead><tr><th>Code</th><th>Customer</th><th>Phone</th><th>Channel</th><th>Segment &amp; kWp</th><th>Est. Value</th><th>Stage</th><th>Owner</th><th>Actions</th></tr></thead><tbody>' +
+          filtered.map((l) => {
+            const wa = crmWhatsAppHref(l);
+            const val = Number(l.estimatedValue) || crmEstimateValue(l.capacityKw, l.monthlyBill);
+            return '<tr>' +
+              '<td><strong>' + escapeHtml(l.leadCode || '—') + '</strong></td>' +
+              '<td><strong style="cursor:pointer;color:#ea580c" data-crm-open-360="' + escapeHtml(l.id) + '">' + escapeHtml(l.name) + '</strong>' + (l.company ? '<br><small style="color:var(--muted)">' + escapeHtml(l.company) + '</small>' : '') + '</td>' +
+              '<td>' + escapeHtml(l.phone || '—') + '</td>' +
+              '<td><span class="crm-badge src-pill">' + escapeHtml(l.source) + '</span></td>' +
+              '<td>' + escapeHtml(l.category) + (l.capacityKw ? ' · <strong>' + escapeHtml(String(l.capacityKw)) + ' kWp</strong>' : '') + '</td>' +
+              '<td>' + (val ? formatInrCompact(val) : '—') + '</td>' +
+              '<td><span class="crm-badge prio-' + escapeHtml(l.priority) + '">' + escapeHtml(l.stage) + '</span></td>' +
+              '<td>' + escapeHtml(l.assignedName || '—') + '</td>' +
+              '<td><div class="crm-mini-btns">' +
+                (wa ? '<a class="crm-mini-btn is-wa" href="' + escapeHtml(wa) + '" target="_blank" rel="noopener">WA</a>' : '') +
+                '<button type="button" class="crm-mini-btn is-quote" data-crm-convert="' + escapeHtml(l.id) + '">' + (l.linkedProposalId ? 'Open Quote' : 'Create Quote') + '</button>' +
+                '<button type="button" class="crm-mini-btn" data-crm-open-360="' + escapeHtml(l.id) + '">360°</button>' +
+              '</div></td>' +
+            '</tr>';
+          }).join('') +
+          '</tbody></table></div></div>'
+        : '<div class="crm-panel-card" style="text-align:center;padding:32px;color:var(--muted);">No leads match your current filter. Click <strong>+ Add New Lead</strong> or clear filters.</div>';
+    }
+
+    return (
+      '<div class="crm-panel-card" style="padding:14px 16px;">' +
+        '<div class="crm-toolbar">' +
+          '<div class="crm-filter-group">' +
+            '<input type="search" id="crmSearchInput" class="crm-search-input" placeholder="Search name, mobile, city, LD-code..." value="' + escapeHtml(crmState.search) + '" />' +
+            '<select id="crmFilterSource" class="crm-filter-select">' + sourceOptions + '</select>' +
+            '<select id="crmFilterCategory" class="crm-filter-select">' + catOptions + '</select>' +
+            '<select id="crmFilterOwner" class="crm-filter-select">' + ownerOptions + '</select>' +
+          '</div>' +
+          '<div class="crm-filter-group">' +
+            '<button type="button" class="crm-btn-soft" data-crm-view="kanban"' + (crmState.leadsView === 'kanban' ? ' style="border-color:#ea580c;color:#ea580c"' : '') + '>Kanban Board</button>' +
+            '<button type="button" class="crm-btn-soft" data-crm-view="table"' + (crmState.leadsView === 'table' ? ' style="border-color:#ea580c;color:#ea580c"' : '') + '>List Table</button>' +
+            '<button type="button" class="crm-btn-soft" data-crm-action="import-csv">Import CSV</button>' +
+            '<button type="button" class="crm-btn-soft" data-crm-action="export-csv">Export CSV</button>' +
+          '</div>' +
+        '</div>' +
+        '<div class="crm-stage-pills" style="margin-top:12px;">' + stagePills + '</div>' +
+      '</div>' +
+      bodyHtml
+    );
+  }
+
+  function renderCrmSalesTab(m) {
+    const props = Array.isArray(allProposals) ? allProposals : [];
+    const propMap = new Map(props.map((p) => [p.id, p]));
+    const stepCounts = {
+      capture: crmState.leads.filter((l) => l.stage === 'New').length,
+      qualify: crmState.leads.filter((l) => l.stage === 'Contacted').length,
+      survey: crmState.leads.filter((l) => l.stage === 'Site Survey').length,
+      quote: crmState.leads.filter((l) => l.stage === 'Quoted' || l.stage === 'Negotiation').length + props.filter((p) => !['accepted', 'rejected'].includes(String(p.status || '').toLowerCase())).length,
+      won: m.convertedCount
+    };
+
+    /* Team leaderboard */
+    const repMap = new Map();
+    crmState.members.forEach((mb) => repMap.set(mb.id, { name: mb.name, leads: 0, won: 0, pipelineVal: 0, wonVal: 0 }));
+    crmState.leads.forEach((l) => {
+      const key = l.assignedTo || '__unassigned';
+      if (!repMap.has(key)) repMap.set(key, { name: l.assignedName || 'Unassigned', leads: 0, won: 0, pipelineVal: 0, wonVal: 0 });
+      const entry = repMap.get(key);
+      entry.leads += 1;
+      const val = Number(l.estimatedValue) || crmEstimateValue(l.capacityKw, l.monthlyBill);
+      if (l.stage === 'Won') { entry.won += 1; entry.wonVal += val; }
+      else if (l.stage !== 'Lost') { entry.pipelineVal += val; }
+    });
+    const repRows = Array.from(repMap.values()).sort((a, b) => (b.wonVal + b.pipelineVal) - (a.wonVal + a.pipelineVal));
+
+    /* Connected Lead <-> Proposal rows */
+    const handoffLeads = crmState.leads.filter((l) => l.linkedProposalId || ['Quoted', 'Negotiation', 'Won'].includes(l.stage)).slice(0, 12);
+
+    return (
+      '<div class="crm-flow-steps">' +
+        '<div class="crm-flow-step"><b>01 · ENQUIRY</b><strong>Capture Lead</strong><span>' + stepCounts.capture + ' new enquiries</span></div>' +
+        '<div class="crm-flow-step"><b>02 · QUALIFY</b><strong>Assign &amp; Call</strong><span>' + stepCounts.qualify + ' in contact</span></div>' +
+        '<div class="crm-flow-step"><b>03 · SURVEY</b><strong>Rooftop Check</strong><span>' + stepCounts.survey + ' site surveys</span></div>' +
+        '<div class="crm-flow-step"><b>04 · PROPOSAL</b><strong>Solar Quotation</strong><span>' + stepCounts.quote + ' active quotes</span></div>' +
+        '<div class="crm-flow-step"><b>05 · ORDER &amp; O&amp;M</b><strong>Won &amp; AMC Site</strong><span>' + stepCounts.won + ' confirmed orders</span></div>' +
+      '</div>' +
+
+      '<div class="crm-charts-split">' +
+        '<div class="crm-panel-card">' +
+          '<div class="crm-card-head"><div><h3>Sales Team Leaderboard</h3><p>Leads owned, active pipeline &amp; closed solar revenue per team member.</p></div></div>' +
+          '<div class="crm-table-wrap"><table class="crm-table"><thead><tr><th>Team Member</th><th>Leads</th><th>Active Pipeline</th><th>Won Deals</th><th>Won Value</th></tr></thead><tbody>' +
+            (repRows.length ? repRows.map((r) => (
+              '<tr><td><strong>' + escapeHtml(r.name) + '</strong></td><td>' + r.leads + '</td><td>' + formatInrCompact(r.pipelineVal) + '</td><td>' + r.won + '</td><td><strong>' + formatInrCompact(r.wonVal) + '</strong></td></tr>'
+            )).join('') : '<tr><td colspan="5" style="text-align:center;color:var(--muted);">No team data yet.</td></tr>') +
+          '</tbody></table></div>' +
+        '</div>' +
+
+        '<div class="crm-panel-card">' +
+          '<div class="crm-card-head"><div><h3>Monthly Sales Targets</h3><p>Set workspace monthly revenue, capacity &amp; deal closure goals.</p></div></div>' +
+          '<form id="crmTargetsForm" style="display:flex;flex-direction:column;gap:10px;">' +
+            '<label style="font-size:12px;font-weight:700;">Monthly Won Revenue Target (₹)<input type="number" id="crmTargetRev" class="input" min="0" step="50000" value="' + escapeHtml(String(crmState.targets.monthlyRevenueTarget || 2500000)) + '" /></label>' +
+            '<label style="font-size:12px;font-weight:700;">Monthly Solar Capacity Target (kWp)<input type="number" id="crmTargetKw" class="input" min="0" step="5" value="' + escapeHtml(String(crmState.targets.monthlyKwTarget || 45)) + '" /></label>' +
+            '<label style="font-size:12px;font-weight:700;">Monthly Won Deals Target<input type="number" id="crmTargetDeals" class="input" min="0" step="1" value="' + escapeHtml(String(crmState.targets.monthlyDealsTarget || 8)) + '" /></label>' +
+            '<button type="submit" class="crm-btn-orange" style="align-self:flex-start;">Save Targets</button>' +
+          '</form>' +
+        '</div>' +
+      '</div>' +
+
+      '<div class="crm-panel-card">' +
+        '<div class="crm-card-head"><div><h3>Connected CRM Lead ↔ Solar Quotation Handoff</h3><p>Leads converted into 15-page Studio Quotations &amp; ready for AMC plant onboarding.</p></div><button type="button" class="crm-btn-soft" data-go-panel="proposals">Open All Quotations →</button></div>' +
+        (handoffLeads.length
+          ? '<div class="crm-table-wrap"><table class="crm-table"><thead><tr><th>Lead</th><th>Stage</th><th>kWp</th><th>Linked Quotation</th><th>Next Step</th></tr></thead><tbody>' +
+            handoffLeads.map((l) => {
+              const p = l.linkedProposalId ? propMap.get(l.linkedProposalId) : null;
+              return '<tr>' +
+                '<td><strong style="cursor:pointer;color:#ea580c" data-crm-open-360="' + escapeHtml(l.id) + '">' + escapeHtml(l.name) + '</strong><br><small style="color:var(--muted)">' + escapeHtml(l.company || l.city || '') + '</small></td>' +
+                '<td><span class="crm-badge prio-' + escapeHtml(l.priority) + '">' + escapeHtml(l.stage) + '</span></td>' +
+                '<td>' + (l.capacityKw ? escapeHtml(String(l.capacityKw)) + ' kWp' : '—') + '</td>' +
+                '<td>' + (p ? ('<strong>' + escapeHtml(p.ref || p.title || 'Linked') + '</strong> · <small>' + escapeHtml(p.status || 'draft') + '</small>') : (l.linkedProposalId ? 'Linked Quote' : '<span style="color:var(--muted)">Not generated yet</span>')) + '</td>' +
+                '<td><div class="crm-mini-btns">' +
+                  '<button type="button" class="crm-mini-btn is-quote" data-crm-convert="' + escapeHtml(l.id) + '">' + (l.linkedProposalId ? 'Open Studio ↗' : 'Generate Quote') + '</button>' +
+                  (l.stage === 'Won' && !l.linkedAmcId ? '<button type="button" class="crm-mini-btn" data-crm-amc="' + escapeHtml(l.id) + '">+ Hand off to AMC</button>' : '') +
+                  (l.linkedAmcId ? '<span class="crm-badge kw-pill">AMC Linked ✓</span>' : '') +
+                '</div></td>' +
+              '</tr>';
+            }).join('') +
+            '</tbody></table></div>'
+          : '<div style="padding:18px;text-align:center;color:var(--muted);font-size:13px;">Convert any lead in <strong>Leads &amp; Kanban</strong> to see its live Solar Quotation status here.</div>') +
+      '</div>'
+    );
+  }
+
+  function renderCrmMarketingTab() {
+    const camps = crmState.campaigns;
+    const totalSpend = camps.reduce((s, c) => s + (Number(c.spend) || 0), 0);
+    const totalBudget = camps.reduce((s, c) => s + (Number(c.budget) || 0), 0);
+
+    const campStats = camps.map((c) => {
+      const attributed = crmState.leads.filter((l) => (
+        l.campaignId === c.id ||
+        (c.channel && String(l.source || '').toLowerCase() === String(c.channel || '').toLowerCase() && !l.campaignId)
+      ));
+      const won = attributed.filter((l) => l.stage === 'Won');
+      const rev = won.reduce((s, l) => s + (Number(l.estimatedValue) || crmEstimateValue(l.capacityKw, l.monthlyBill)), 0);
+      const pipe = attributed.reduce((s, l) => s + (Number(l.estimatedValue) || crmEstimateValue(l.capacityKw, l.monthlyBill)), 0);
+      const cpl = attributed.length > 0 && c.spend > 0 ? Math.round(c.spend / attributed.length) : 0;
+      const ctr = c.impressions > 0 ? ((c.clicks / c.impressions) * 100).toFixed(2) : '0.00';
+      return { camp: c, leadsCount: attributed.length, wonCount: won.length, rev, pipe, cpl, ctr };
+    });
+
+    const mktLeadsCount = crmState.leads.filter((l) => l.campaignId || ['Facebook Ads', 'Instagram', 'Google Ads', 'IndiaMART', 'JustDial', 'TradeIndia', 'WhatsApp'].includes(l.source)).length;
+    const avgCpl = mktLeadsCount > 0 && totalSpend > 0 ? Math.round(totalSpend / mktLeadsCount) : 0;
+    const totalMktPipe = campStats.reduce((s, x) => s + x.pipe, 0);
+
+    const builtUtm = crmState.utmResult || (
+      crmState.utmUrl.replace(/\/?$/, '/') +
+      '?utm_source=' + encodeURIComponent(crmState.utmSource || 'facebook') +
+      '&utm_medium=' + encodeURIComponent(crmState.utmMedium || 'paid_social') +
+      '&utm_campaign=' + encodeURIComponent(crmState.utmCampaign || 'solar_rooftop')
+    );
+
+    return (
+      '<div class="crm-solid-kpis">' +
+        '<div class="crm-solid-kpi is-slate" style="cursor:default;"><div class="crm-solid-kpi-top"><span class="crm-solid-kpi-label">Total Ad Spend</span><span class="crm-solid-kpi-icon">₹</span></div><div class="crm-solid-kpi-val">' + formatInrCompact(totalSpend) + '</div><div class="crm-solid-kpi-sub">Planned budget: ' + formatInrCompact(totalBudget) + '</div></div>' +
+        '<div class="crm-solid-kpi is-orange" style="cursor:default;"><div class="crm-solid-kpi-top"><span class="crm-solid-kpi-label">Marketing Leads</span><span class="crm-solid-kpi-icon">' + CRM_ICO.megaphone + '</span></div><div class="crm-solid-kpi-val">' + mktLeadsCount + '</div><div class="crm-solid-kpi-sub">Across Paid Ads, Marketplaces &amp; WaBa</div></div>' +
+        '<div class="crm-solid-kpi is-blue" style="cursor:default;"><div class="crm-solid-kpi-top"><span class="crm-solid-kpi-label">Avg Cost / Lead (CPL)</span><span class="crm-solid-kpi-icon">' + CRM_ICO.target + '</span></div><div class="crm-solid-kpi-val">' + (avgCpl ? ('₹' + avgCpl.toLocaleString('en-IN')) : '—') + '</div><div class="crm-solid-kpi-sub">Real spend ÷ captured leads</div></div>' +
+        '<div class="crm-solid-kpi is-green" style="cursor:default;"><div class="crm-solid-kpi-top"><span class="crm-solid-kpi-label">Campaign Pipeline</span><span class="crm-solid-kpi-icon">' + CRM_ICO.trend + '</span></div><div class="crm-solid-kpi-val">' + formatInrCompact(totalMktPipe) + '</div><div class="crm-solid-kpi-sub">' + camps.filter((c) => c.status === 'Active').length + ' active campaigns</div></div>' +
+      '</div>' +
+
+      '<div class="crm-panel-card">' +
+        '<div class="crm-card-head">' +
+          '<div><h3>Digital Marketing &amp; Lead Generation Campaigns</h3><p>Track Meta/Facebook Lead Ads, Instagram Reels, Google Search, IndiaMART, JustDial &amp; WhatsApp broadcasts.</p></div>' +
+          '<button type="button" class="crm-btn-orange" data-crm-action="new-campaign">+ Launch Campaign</button>' +
+        '</div>' +
+        (campStats.length
+          ? '<div class="crm-table-wrap"><table class="crm-table"><thead><tr><th>Campaign</th><th>Channel</th><th>Status</th><th>Spend / Budget</th><th>Clicks (CTR)</th><th>Leads</th><th>CPL</th><th>Pipeline / Won</th><th>Actions</th></tr></thead><tbody>' +
+            campStats.map(({ camp: c, leadsCount, wonCount, pipe, cpl, ctr }) => (
+              '<tr>' +
+                '<td><strong>' + escapeHtml(c.name) + '</strong>' + (c.utmCampaign ? '<br><small style="color:var(--muted)">utm: ' + escapeHtml(c.utmCampaign) + '</small>' : '') + '</td>' +
+                '<td><span class="crm-badge src-pill">' + escapeHtml(c.channel) + '</span></td>' +
+                '<td><span class="crm-badge ' + (c.status === 'Active' ? 'kw-pill' : '') + '">' + escapeHtml(c.status) + '</span></td>' +
+                '<td><strong>' + formatInrCompact(c.spend) + '</strong> / <small>' + formatInrCompact(c.budget) + '</small></td>' +
+                '<td>' + (c.clicks || 0).toLocaleString('en-IN') + ' <small>(' + ctr + '%)</small></td>' +
+                '<td><strong>' + leadsCount + '</strong></td>' +
+                '<td>' + (cpl ? ('₹' + cpl.toLocaleString('en-IN')) : '—') + '</td>' +
+                '<td>' + formatInrCompact(pipe) + (wonCount ? ' · <strong style="color:#059669">' + wonCount + ' Won</strong>' : '') + '</td>' +
+                '<td><div class="crm-mini-btns">' +
+                  '<button type="button" class="crm-mini-btn" data-crm-edit-camp="' + escapeHtml(c.id) + '">Edit</button>' +
+                  '<button type="button" class="crm-mini-btn" data-crm-toggle-camp="' + escapeHtml(c.id) + '">' + (c.status === 'Active' ? 'Pause' : 'Activate') + '</button>' +
+                  '<button type="button" class="crm-mini-btn" data-crm-del-camp="' + escapeHtml(c.id) + '">×</button>' +
+                '</div></td>' +
+              '</tr>'
+            )).join('') +
+            '</tbody></table></div>'
+          : '<div style="padding:24px;text-align:center;color:var(--muted);font-size:13px;">No marketing campaigns added yet. Click <strong>+ Launch Campaign</strong> to track Meta Ads, Google Ads, IndiaMART or WhatsApp ROI.</div>') +
+      '</div>' +
+
+      '<div class="crm-panel-card">' +
+        '<div class="crm-card-head"><div><h3>UTM Campaign &amp; Ad Tracking URL Builder</h3><p>Generate tagged landing links for Meta Lead Ads, Instagram bio, Google Ads &amp; WhatsApp broadcasts.</p></div></div>' +
+        '<div class="crm-form-grid" style="margin-top:4px;">' +
+          '<label>Landing Page URL<input type="url" id="crmUtmUrl" class="input" value="' + escapeHtml(crmState.utmUrl) + '" /></label>' +
+          '<label>UTM Source<input type="text" id="crmUtmSource" class="input" value="' + escapeHtml(crmState.utmSource) + '" placeholder="facebook, google, indiamart, whatsapp" /></label>' +
+          '<label>UTM Medium<input type="text" id="crmUtmMedium" class="input" value="' + escapeHtml(crmState.utmMedium) + '" placeholder="paid_social, cpc, broadcast" /></label>' +
+          '<label>UTM Campaign<input type="text" id="crmUtmCamp" class="input" value="' + escapeHtml(crmState.utmCampaign) + '" placeholder="pune_suryaghar_subsidy" /></label>' +
+        '</div>' +
+        '<div style="margin-top:12px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;">' +
+          '<code class="crm-code-box" style="flex:1;min-width:240px;" id="crmUtmPreview">' + escapeHtml(builtUtm) + '</code>' +
+          '<button type="button" class="crm-btn-orange" data-crm-copy-utm="1">Copy Tracked URL</button>' +
+        '</div>' +
+      '</div>'
+    );
+  }
+
+  function renderCrmChannelsTab() {
+    const origin = window.location.origin;
+    const key = crmState.intakeKey || 'admin-only-key';
+    const webhookUrl = origin + '/api/crm/intake?key=' + encodeURIComponent(key);
+    const cfg = crmState.channelConfigs || {};
+    const examplePayload = JSON.stringify({
+      name: 'Vikram Deshmukh',
+      company: 'Skyline Heights CHS',
+      phone: '+91 98230 55112',
+      city: 'Baner, Pune',
+      source: 'IndiaMART',
+      category: 'Society / RWA',
+      capacityKw: 25,
+      monthlyBill: 32000,
+      message: 'Common meter rooftop solar enquiry'
+    }, null, 2);
+
+    const isProviderLive = (p) => {
+      if (p === 'indiamart') return !!(cfg.indiamart && cfg.indiamart.hasKey);
+      if (p === 'meta') return !!(cfg.meta && (cfg.meta.enabled || cfg.meta.hasPageToken || cfg.meta.lastWebhookAt));
+      if (p === 'googleAds') return !!(cfg.googleAds && (cfg.googleAds.enabled || cfg.googleAds.lastWebhookAt));
+      if (p === 'whatsapp') return !!(cfg.whatsapp && (cfg.whatsapp.phoneNumberId || cfg.whatsapp.hasAccessToken || cfg.whatsapp.lastWebhookAt));
+      if (p === 'justdial') return !!(cfg.justdial && cfg.justdial.enabled);
+      if (p === 'website') return !!(cfg.website && cfg.website.enabled);
+      return false;
+    };
+
+    const cards = CRM_CHANNELS_CATALOG.map((ch) => {
+      const count = crmState.leads.filter((l) => String(l.source || '').toLowerCase() === ch.key.toLowerCase()).length;
+      const live = ch.provider ? isProviderLive(ch.provider) : true;
+      const statusPill = ch.provider
+        ? '<span class="crm-conn-pill ' + (live ? 'live' : 'ready') + '">' + (live ? '● API Connected' : '○ Configure API') + '</span>'
+        : '<span class="crm-conn-pill live">● Active</span>';
+      return '<div class="crm-channel-card">' +
+        '<div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;">' +
+          '<div><strong style="font-size:14px;color:var(--ink);">' + escapeHtml(ch.name) + '</strong><div style="font-size:11px;font-weight:700;color:' + ch.color + ';">' + escapeHtml(ch.tag) + '</div></div>' +
+          '<div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px;">' + statusPill + '<span class="crm-badge kw-pill">' + count + ' leads</span></div>' +
+        '</div>' +
+        '<p style="margin:0;font-size:12px;color:var(--muted);line-height:1.45;">' + escapeHtml(ch.desc) + '</p>' +
+        (ch.key === 'IndiaMART' && cfg.indiamart && cfg.indiamart.lastSyncAt
+          ? '<small style="color:#059669;font-size:11px;font-weight:600;">Last synced: ' + new Date(cfg.indiamart.lastSyncAt).toLocaleString('en-IN') + ' (' + (cfg.indiamart.lastSyncCount || 0) + ' new)</small>'
+          : '') +
+        '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:auto;padding-top:6px;">' +
+          (ch.provider ? '<button type="button" class="crm-mini-btn is-quote" data-crm-config-provider="' + escapeHtml(ch.provider) + '">Settings / API Keys</button>' : '') +
+          (ch.key === 'IndiaMART' ? '<button type="button" class="crm-mini-btn" data-crm-sync-im="1">Sync Pull API</button>' : '') +
+          '<button type="button" class="crm-mini-btn" data-crm-test-intake="' + escapeHtml(ch.key) + '">Verify Intake</button>' +
+          '<button type="button" class="crm-mini-btn" data-crm-filter-source="' + escapeHtml(ch.key) + '">Leads →</button>' +
+        '</div>' +
+      '</div>';
+    }).join('');
+
+    return (
+      '<div class="crm-panel-card">' +
+        '<div class="crm-card-head">' +
+          '<div><h3>Official Provider Webhooks &amp; Live Pull APIs</h3><p>All API keys (Instagram, WhatsApp, Facebook, Gmail, Outlook, Google Ads &amp; IndiaMART) are managed centrally in <strong>Settings → Connections</strong>.</p></div>' +
+          '<div style="display:flex;gap:8px;flex-wrap:wrap;">' +
+            '<button type="button" class="crm-btn-orange" data-open-connections="1">Settings → Connections &amp; API Keys</button>' +
+            (crmState.intakeKey ? '<button type="button" class="crm-btn-soft" data-crm-copy-webhook="1">Copy Intake URL</button><button type="button" class="crm-btn-soft" data-crm-rotate-key="1">Rotate Key</button>' : '') +
+          '</div>' +
+        '</div>' +
+        (crmState.intakeKey
+          ? '<div class="crm-code-box" style="margin-bottom:10px;">POST ' + escapeHtml(webhookUrl) + '</div>' +
+            '<details><summary style="cursor:pointer;font-size:12px;font-weight:700;color:#ea580c;">View JSON Payload Schema (REST / Webhook / Website)</summary><pre class="crm-code-box" style="margin-top:8px;">' + escapeHtml(examplePayload) + '</pre></details>'
+          : '<div style="font-size:12.5px;color:var(--muted);">Sign in with Admin / Owner permissions to configure API keys or rotate webhook tokens.</div>') +
+      '</div>' +
+      '<div class="crm-channels-grid">' + cards + '</div>'
+    );
+  }
+
+  function renderCrmAutomationsTab() {
+    const autos = crmState.automations;
+    return (
+      '<div class="crm-panel-card">' +
+        '<div class="crm-card-head">' +
+          '<div><h3>Workflow Automation Engine</h3><p>Trigger → Condition → Action rules that execute automatically whenever enquiries arrive or change stage.</p></div>' +
+          '<button type="button" class="crm-btn-orange" data-crm-action="new-automation">+ New Automation Rule</button>' +
+        '</div>' +
+        (autos.length
+          ? '<div class="crm-table-wrap"><table class="crm-table"><thead><tr><th>Rule Name</th><th>Trigger</th><th>Conditions</th><th>Automated Action</th><th>Runs</th><th>Active</th><th></th></tr></thead><tbody>' +
+            autos.map((a) => {
+              const actDesc = a.actionType === 'assign_owner'
+                ? ('Assign to ' + (a.actionOwnerName || 'Rep'))
+                : a.actionType === 'set_priority_hot'
+                  ? 'Mark Priority Hot 🔥'
+                  : a.actionType === 'add_timeline_note'
+                    ? ('Note: ' + a.actionValue)
+                    : ('Follow-up in ' + (a.actionValue || '2') + 'h');
+              return '<tr>' +
+                '<td><strong>' + escapeHtml(a.name) + '</strong></td>' +
+                '<td><span class="crm-badge src-pill">' + escapeHtml(a.triggerEvent) + '</span></td>' +
+                '<td><small>Channel: <strong>' + escapeHtml(a.conditionSource || 'All') + '</strong> · Segment: <strong>' + escapeHtml(a.conditionCategory || 'All') + '</strong>' + (a.minBill ? (' · Bill ≥ ₹' + Number(a.minBill).toLocaleString('en-IN')) : '') + '</small></td>' +
+                '<td><strong>' + escapeHtml(actDesc) + '</strong></td>' +
+                '<td>' + (a.runsCount || 0) + '</td>' +
+                '<td><input type="checkbox" data-crm-toggle-auto="' + escapeHtml(a.id) + '"' + (a.enabled ? ' checked' : '') + ' /></td>' +
+                '<td><button type="button" class="crm-mini-btn" data-crm-del-auto="' + escapeHtml(a.id) + '">Delete</button></td>' +
+              '</tr>';
+            }).join('') +
+            '</tbody></table></div>'
+          : '<div style="padding:22px;text-align:center;color:var(--muted);">No automation rules configured.</div>') +
+      '</div>'
+    );
+  }
+
+  function renderCrmWorkspace() {
+    const root = $('crmOsRoot');
+    if (!root) return;
+    bindCrmEventsOnce();
+    const m = computeCrmMetrics();
+    let tabBody = '';
+    if (crmState.tab === 'leads') tabBody = renderCrmLeadsTab();
+    else if (crmState.tab === 'sales') tabBody = renderCrmSalesTab(m);
+    else if (crmState.tab === 'marketing') tabBody = renderCrmMarketingTab();
+    else if (crmState.tab === 'channels') tabBody = renderCrmChannelsTab();
+    else if (crmState.tab === 'automations') tabBody = renderCrmAutomationsTab();
+    else tabBody = renderCrmOverviewTab(m);
+
+    const syncLabel = crmState.fallbackLocal ? 'Workspace Store Active' : 'Live Cloud CRM Synced';
+
+    root.innerHTML =
+      '<div class="crm-hero-head">' +
+        '<div class="crm-hero-title-group">' +
+          '<div class="crm-eyebrow-row">' +
+            '<span class="crm-eyebrow">KTM SOLAR REVENUE &amp; GROWTH OS</span>' +
+            '<span class="crm-sync-pill' + (crmState.fallbackLocal ? ' is-local' : '') + '">' + escapeHtml(syncLabel) + '</span>' +
+          '</div>' +
+          '<h2 class="crm-hero-title">CRM, Sales, Leads &amp; Digital Marketing</h2>' +
+          '<p class="crm-hero-sub">Multi-channel lead capture, Kanban sales pipeline, Meta/Google/IndiaMART campaign ROI &amp; 1-click Solar Quotation conversion.</p>' +
+        '</div>' +
+        '<div class="crm-hero-actions">' +
+          '<button type="button" class="crm-btn-soft" data-crm-action="new-campaign">+ Campaign</button>' +
+          '<button type="button" class="crm-btn-soft" data-crm-action="new-automation">+ Automation</button>' +
+          '<button type="button" class="crm-btn-orange" data-crm-action="new-lead">+ Add New Lead</button>' +
+        '</div>' +
+      '</div>' +
+      '<nav class="crm-nav-tabs" aria-label="CRM and Marketing sections">' +
+        '<button type="button" class="crm-nav-tab' + (crmState.tab === 'overview' ? ' is-active' : '') + '" data-crm-tab="overview">Lead &amp; Sales Hub</button>' +
+        '<button type="button" class="crm-nav-tab' + (crmState.tab === 'leads' ? ' is-active' : '') + '" data-crm-tab="leads">Leads &amp; Kanban <span class="crm-nav-badge">' + crmState.leads.length + '</span></button>' +
+        '<button type="button" class="crm-nav-tab' + (crmState.tab === 'sales' ? ' is-active' : '') + '" data-crm-tab="sales">Sales &amp; Quotations</button>' +
+        '<button type="button" class="crm-nav-tab' + (crmState.tab === 'marketing' ? ' is-active' : '') + '" data-crm-tab="marketing">Digital Marketing <span class="crm-nav-badge">' + crmState.campaigns.length + '</span></button>' +
+        '<button type="button" class="crm-nav-tab' + (crmState.tab === 'channels' ? ' is-active' : '') + '" data-crm-tab="channels">Channels &amp; Webhooks</button>' +
+        '<button type="button" class="crm-nav-tab' + (crmState.tab === 'automations' ? ' is-active' : '') + '" data-crm-tab="automations">Automations <span class="crm-nav-badge">' + crmState.automations.filter((a) => a.enabled).length + '</span></button>' +
+      '</nav>' +
+      tabBody;
+  }
+
+  function populateCrmDialogSelects(selectedCampId = '', selectedOwnerId = '') {
+    const campSel = $('crmLeadCampaign');
+    if (campSel) {
+      campSel.innerHTML = '<option value="">Direct / Organic</option>' +
+        crmState.campaigns.map((c) => '<option value="' + escapeHtml(c.id) + '"' + (c.id === selectedCampId ? ' selected' : '') + '>' + escapeHtml(c.name + ' (' + c.channel + ')') + '</option>').join('');
+    }
+    const ownSel = $('crmLeadOwner');
+    const defOwner = selectedOwnerId || (user && user.id) || '';
+    if (ownSel) {
+      ownSel.innerHTML = crmState.members.map((mb) => '<option value="' + escapeHtml(mb.id) + '"' + (mb.id === defOwner ? ' selected' : '') + '>' + escapeHtml(mb.name) + '</option>').join('');
+    }
+    const autoOwnSel = $('crmAutoOwner');
+    if (autoOwnSel) {
+      autoOwnSel.innerHTML = '<option value="">Select team member</option>' +
+        crmState.members.map((mb) => '<option value="' + escapeHtml(mb.id) + '">' + escapeHtml(mb.name) + '</option>').join('');
+    }
+  }
+
+  function openCrmLeadModal(editLead = null) {
+    const dlg = $('crmLeadDialog');
+    if (!dlg) return;
+    populateCrmDialogSelects(editLead ? editLead.campaignId : '', editLead ? editLead.assignedTo : '');
+    $('crmLeadDlgTitle').textContent = editLead ? ('Edit Lead · ' + (editLead.leadCode || editLead.name)) : 'Add New Solar Lead';
+    $('crmLeadId').value = editLead ? editLead.id : '';
+    $('crmLeadName').value = editLead ? (editLead.name || '') : '';
+    $('crmLeadCompany').value = editLead ? (editLead.company || '') : '';
+    $('crmLeadPhone').value = editLead ? (editLead.phone || '') : '';
+    $('crmLeadWhatsapp').value = editLead ? (editLead.whatsapp || '') : '';
+    $('crmLeadEmail').value = editLead ? (editLead.email || '') : '';
+    $('crmLeadCity').value = editLead ? (editLead.city || '') : '';
+    $('crmLeadAddress').value = editLead ? (editLead.address || '') : '';
+    $('crmLeadSource').value = editLead ? (editLead.source || 'WhatsApp') : 'WhatsApp';
+    $('crmLeadCategory').value = editLead ? (editLead.category || 'Residential') : 'Residential';
+    $('crmLeadPriority').value = editLead ? (editLead.priority || 'Warm') : 'Warm';
+    $('crmLeadKw').value = editLead && editLead.capacityKw ? String(editLead.capacityKw) : '';
+    $('crmLeadBill').value = editLead && editLead.monthlyBill ? String(editLead.monthlyBill) : '';
+    $('crmLeadValue').value = editLead && editLead.estimatedValue ? String(editLead.estimatedValue) : '';
+    $('crmLeadStage').value = editLead ? (editLead.stage || 'New') : 'New';
+    $('crmLeadFollowup').value = editLead && editLead.nextFollowupAt ? String(editLead.nextFollowupAt).slice(0, 16) : '';
+    $('crmLeadNote').value = editLead ? (editLead.nextAction || '') : '';
+    if (typeof dlg.showModal === 'function') dlg.showModal();
+    else dlg.setAttribute('open', 'open');
+  }
+
+  function openCrmCampaignModal(editCamp = null) {
+    const dlg = $('crmCampaignDialog');
+    if (!dlg) return;
+    $('crmCampDlgTitle').textContent = editCamp ? 'Edit Marketing Campaign' : 'Launch Digital Marketing Campaign';
+    $('crmCampId').value = editCamp ? editCamp.id : '';
+    $('crmCampName').value = editCamp ? (editCamp.name || '') : '';
+    $('crmCampChannel').value = editCamp ? (editCamp.channel || 'Facebook Ads') : 'Facebook Ads';
+    $('crmCampStatus').value = editCamp ? (editCamp.status || 'Active') : 'Active';
+    $('crmCampBudget').value = editCamp && editCamp.budget ? String(editCamp.budget) : '';
+    $('crmCampSpend').value = editCamp && editCamp.spend ? String(editCamp.spend) : '';
+    $('crmCampImpressions').value = editCamp && editCamp.impressions ? String(editCamp.impressions) : '';
+    $('crmCampClicks').value = editCamp && editCamp.clicks ? String(editCamp.clicks) : '';
+    $('crmCampStart').value = editCamp ? (editCamp.startDate || '') : '';
+    $('crmCampEnd').value = editCamp ? (editCamp.endDate || '') : '';
+    $('crmCampUtmSource').value = editCamp ? (editCamp.utmSource || '') : '';
+    $('crmCampUtmName').value = editCamp ? (editCamp.utmCampaign || '') : '';
+    $('crmCampNotes').value = editCamp ? (editCamp.notes || '') : '';
+    if (typeof dlg.showModal === 'function') dlg.showModal();
+    else dlg.setAttribute('open', 'open');
+  }
+
+  function openCrmAutoModal() {
+    const dlg = $('crmAutoDialog');
+    if (!dlg) return;
+    populateCrmDialogSelects();
+    $('crmAutoName').value = '';
+    $('crmAutoValue').value = '2';
+    $('crmAutoMinBill').value = '0';
+    if (typeof dlg.showModal === 'function') dlg.showModal();
+    else dlg.setAttribute('open', 'open');
+  }
+
+  function openCrmChannelModal(provider) {
+    const dlg = $('crmChannelDialog');
+    const fields = $('crmChannelFields');
+    if (!dlg || !fields) return;
+    $('crmChannelProvider').value = provider;
+    const origin = window.location.origin;
+    const cfg = crmState.channelConfigs || {};
+    const key = crmState.intakeKey || '';
+
+    if (provider === 'indiamart') {
+      const im = cfg.indiamart || {};
+      $('crmChannelDlgTitle').textContent = 'IndiaMART CRM Pull API v2';
+      $('crmChannelDlgSub').textContent = 'Server-to-server pull from https://mapi.indiamart.com/wservce/crm/crmListing/v2/ with automatic UNIQUE_QUERY_ID deduplication.';
+      fields.innerHTML =
+        '<label>IndiaMART CRM Key (glusr_crm_key)<input type="password" id="crmConnImKey" class="input" placeholder="' + escapeHtml(im.crmKeyMasked || 'Paste glusr_crm_key from IndiaMART Seller Panel → Lead Manager') + '" /></label>' +
+        '<label style="flex-direction:row;align-items:center;gap:8px;"><input type="checkbox" id="crmConnEnabled"' + (im.enabled || im.hasKey ? ' checked' : '') + ' /> Enable IndiaMART CRM Pull Connector</label>' +
+        (im.lastError ? '<div style="font-size:11.5px;color:#dc2626;">Last sync error: ' + escapeHtml(im.lastError) + '</div>' : '') +
+        (im.lastSyncAt ? '<div style="font-size:11.5px;color:#059669;">Last synced: ' + new Date(im.lastSyncAt).toLocaleString('en-IN') + ' (' + (im.lastSyncCount || 0) + ' new leads)</div>' : '');
+    } else if (provider === 'meta') {
+      const mt = cfg.meta || {};
+      const cbUrl = origin + '/api/crm/webhooks/meta?token=' + encodeURIComponent(mt.verifyToken || '');
+      $('crmChannelDlgTitle').textContent = 'Meta Lead Ads (Facebook & Instagram)';
+      $('crmChannelDlgSub').textContent = 'Official Meta Webhooks (hub.challenge verification) + Graph API v20.0 leadgen_id field pull.';
+      fields.innerHTML =
+        '<div><span style="font-size:12px;font-weight:700;">Meta Webhook Callback URL</span><div class="crm-conn-url-box"><code>' + escapeHtml(cbUrl) + '</code></div></div>' +
+        '<label>Meta Verify Token (hub.verify_token)<input type="text" id="crmConnMetaVerify" class="input" value="' + escapeHtml(mt.verifyToken || '') + '" /></label>' +
+        '<label>Facebook / Instagram Page ID<input type="text" id="crmConnMetaPageId" class="input" value="' + escapeHtml(mt.pageId || '') + '" placeholder="e.g. 1048291839201" /></label>' +
+        '<label>Graph API Page Access Token (for v20.0/{leadgen_id} fetch)<input type="password" id="crmConnMetaToken" class="input" placeholder="' + escapeHtml(mt.pageAccessTokenMasked || 'EAA...') + '" /></label>' +
+        '<label style="flex-direction:row;align-items:center;gap:8px;"><input type="checkbox" id="crmConnEnabled"' + (mt.enabled ? ' checked' : '') + ' /> Mark Meta Lead Ads Connector Active</label>';
+    } else if (provider === 'googleAds') {
+      const ga = cfg.googleAds || {};
+      const gUrl = origin + '/api/crm/webhooks/google';
+      $('crmChannelDlgTitle').textContent = 'Google Ads Lead Form Extension Webhook';
+      $('crmChannelDlgSub').textContent = 'Paste the Webhook URL & Google Key directly into your Google Ads Lead Form Asset settings.';
+      fields.innerHTML =
+        '<div><span style="font-size:12px;font-weight:700;">Google Ads Webhook URL</span><div class="crm-conn-url-box"><code>' + escapeHtml(gUrl) + '</code></div></div>' +
+        '<label>Google Ads Key (google_key)<input type="text" id="crmConnGoogleKey" class="input" value="' + escapeHtml(ga.webhookKey || '') + '" /></label>' +
+        '<label style="flex-direction:row;align-items:center;gap:8px;"><input type="checkbox" id="crmConnEnabled"' + (ga.enabled ? ' checked' : '') + ' /> Mark Google Ads Webhook Active</label>';
+    } else if (provider === 'whatsapp') {
+      const wa = cfg.whatsapp || {};
+      const waUrl = origin + '/api/crm/webhooks/whatsapp?token=' + encodeURIComponent(wa.verifyToken || '');
+      $('crmChannelDlgTitle').textContent = 'WhatsApp Business Cloud API (WaBa)';
+      $('crmChannelDlgSub').textContent = 'Receive customer WhatsApp replies onto lead timelines & send outbound Cloud API messages from Customer 360°.';
+      fields.innerHTML =
+        '<div><span style="font-size:12px;font-weight:700;">WhatsApp Cloud Webhook URL</span><div class="crm-conn-url-box"><code>' + escapeHtml(waUrl) + '</code></div></div>' +
+        '<label>Webhook Verify Token<input type="text" id="crmConnWaVerify" class="input" value="' + escapeHtml(wa.verifyToken || '') + '" /></label>' +
+        '<label>Meta Phone Number ID<input type="text" id="crmConnWaPhoneId" class="input" value="' + escapeHtml(wa.phoneNumberId || '') + '" placeholder="e.g. 109283746512345" /></label>' +
+        '<label>Business WhatsApp Number<input type="text" id="crmConnWaPhone" class="input" value="' + escapeHtml(wa.businessPhone || '') + '" placeholder="+91 98220 00000" /></label>' +
+        '<label>Permanent Cloud API Access Token<input type="password" id="crmConnWaToken" class="input" placeholder="' + escapeHtml(wa.accessTokenMasked || 'EAA...') + '" /></label>' +
+        '<label style="flex-direction:row;align-items:center;gap:8px;"><input type="checkbox" id="crmConnEnabled"' + (wa.enabled ? ' checked' : '') + ' /> Enable Outbound WhatsApp Cloud API</label>';
+    } else if (provider === 'justdial') {
+      const jdUrl = origin + '/api/crm/intake?source=JustDial&key=' + encodeURIComponent(key);
+      $('crmChannelDlgTitle').textContent = 'JustDial & TradeIndia Push Webhook';
+      $('crmChannelDlgSub').textContent = 'Supports both HTTP GET query params and HTTP POST JSON payloads with leadid deduplication.';
+      fields.innerHTML =
+        '<div><span style="font-size:12px;font-weight:700;">Push Endpoint URL</span><div class="crm-conn-url-box"><code>' + escapeHtml(jdUrl) + '</code></div></div>' +
+        '<label style="flex-direction:row;align-items:center;gap:8px;"><input type="checkbox" id="crmConnEnabled" checked /> Enable Marketplace Push Capture</label>';
+    } else {
+      const webUrl = origin + '/api/crm/intake?source=Website&key=' + encodeURIComponent(key);
+      const snippet = '<form onsubmit="event.preventDefault();fetch(\'' + webUrl + '\',{method:\'POST\',headers:{\'Content-Type\':\'application/json\'},body:JSON.stringify({name:this.name.value,phone:this.phone.value,city:this.city.value,monthlyBill:this.bill.value,source:\'Website\'})}).then(()=>alert(\'Solar enquiry submitted!\'))">\n  <input name="name" placeholder="Your Name" required />\n  <input name="phone" placeholder="Mobile Number" required />\n  <input name="city" placeholder="City / Society" />\n  <input name="bill" type="number" placeholder="Monthly Electricity Bill (₹)" />\n  <button type="submit">Get Free Solar Quote</button>\n</form>';
+      $('crmChannelDlgTitle').textContent = 'Website Solar Lead Form & CORS API';
+      $('crmChannelDlgSub').textContent = 'Embed this HTML snippet on any external website or WordPress landing page to stream leads directly into CRM.';
+      fields.innerHTML =
+        '<div><span style="font-size:12px;font-weight:700;">CORS POST Endpoint</span><div class="crm-conn-url-box"><code>' + escapeHtml(webUrl) + '</code></div></div>' +
+        '<label>Allowed CORS Origins<input type="text" id="crmConnWebOrigins" class="input" value="' + escapeHtml((cfg.website && cfg.website.allowedOrigins) || '*') + '" /></label>' +
+        '<div><span style="font-size:12px;font-weight:700;">Ready-to-Paste Website HTML Form</span><pre class="crm-code-box" style="margin-top:6px;">' + escapeHtml(snippet) + '</pre></div>' +
+        '<label style="flex-direction:row;align-items:center;gap:8px;"><input type="checkbox" id="crmConnEnabled" checked /> Enable Cross-Origin Website Capture</label>';
+    }
+    if (typeof dlg.showModal === 'function') dlg.showModal();
+    else dlg.setAttribute('open', 'open');
+  }
+
+  function renderCrm360Modal(leadId) {
+    const lead = crmState.leads.find((l) => l.id === leadId);
+    const dlg = $('crm360Dialog');
+    const body = $('crm360Body');
+    if (!lead || !dlg || !body) return;
+    crmState.activeLeadId = leadId;
+    const wa = crmWhatsAppHref(lead);
+    const val = Number(lead.estimatedValue) || crmEstimateValue(lead.capacityKw, lead.monthlyBill);
+    const stageSteps = CRM_STAGE_LIST.map((st) => (
+      '<button type="button" class="crm-stage-pill' + (lead.stage === st ? ' is-active' : '') + '" data-crm-move-id="' + escapeHtml(lead.id) + '" data-crm-move-stage="' + escapeHtml(st) + '">' + escapeHtml(st) + '</button>'
+    )).join('');
+
+    const tlItems = Array.isArray(lead.timeline) && lead.timeline.length
+      ? lead.timeline.map((t) => (
+          '<div class="crm-tl-item">' +
+            '<strong>[' + escapeHtml(String(t.type || 'note').toUpperCase()) + ']</strong> ' + escapeHtml(t.text || '') +
+            '<small>' + escapeHtml(t.byName || 'Team') + ' · ' + (t.createdAt ? new Date(t.createdAt).toLocaleString('en-IN') : '') + '</small>' +
+          '</div>'
+        )).join('')
+      : '<div style="font-size:12px;color:var(--muted);">No activity logged yet.</div>';
+
+    body.innerHTML =
+      '<div style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;padding-right:28px;">' +
+        '<div>' +
+          '<div style="display:flex;align-items:center;gap:8px;"><span class="crm-badge src-pill">' + escapeHtml(lead.leadCode || 'LEAD') + '</span><span class="crm-badge prio-' + escapeHtml(lead.priority) + '">' + escapeHtml(lead.priority) + ' Priority</span><span class="crm-badge kw-pill">' + escapeHtml(lead.source) + '</span></div>' +
+          '<h2 id="crm360Title" style="margin:6px 0 2px;">' + escapeHtml(lead.name) + (lead.company ? ' · ' + escapeHtml(lead.company) : '') + '</h2>' +
+          '<p class="sub" style="margin:0;">' + escapeHtml([lead.city, lead.address, lead.phone, lead.email].filter(Boolean).join(' · ') || 'Customer 360° Profile') + '</p>' +
+        '</div>' +
+        '<div style="display:flex;gap:7px;flex-wrap:wrap;">' +
+          (wa ? '<a class="crm-btn-soft" style="border-color:#16a34a;color:#15803d;text-decoration:none;" href="' + escapeHtml(wa) + '" target="_blank" rel="noopener">WhatsApp</a>' : '') +
+          (lead.phone ? '<a class="crm-btn-soft" style="text-decoration:none;" href="tel:' + escapeHtml(lead.phone) + '">Call</a>' : '') +
+          '<button type="button" class="crm-btn-orange" data-crm-convert="' + escapeHtml(lead.id) + '">' + (lead.linkedProposalId ? 'Open Solar Quotation ↗' : 'Convert → Solar Quotation') + '</button>' +
+          (lead.stage === 'Won' && !lead.linkedAmcId ? '<button type="button" class="crm-btn-soft" data-crm-amc="' + escapeHtml(lead.id) + '">Hand off to AMC</button>' : '') +
+          '<button type="button" class="crm-btn-soft" data-crm-edit-lead="' + escapeHtml(lead.id) + '">Edit</button>' +
+          '<button type="button" class="crm-btn-soft" style="color:#dc2626;" data-crm-del-lead="' + escapeHtml(lead.id) + '">Delete</button>' +
+        '</div>' +
+      '</div>' +
+      '<div class="crm-stage-pills" style="margin-top:14px;">' + stageSteps + '</div>' +
+      '<div class="crm-360-layout">' +
+        '<div class="crm-panel-card" style="padding:14px 16px;">' +
+          '<h3 style="margin:0 0 10px;font-size:14px;">Solar Sizing &amp; Deal Snapshot</h3>' +
+          '<div style="display:grid;grid-template-columns:repeat(2,1fr);gap:10px;font-size:12.5px;">' +
+            '<div><span style="color:var(--muted)">Segment:</span><br><strong>' + escapeHtml(lead.category) + '</strong></div>' +
+            '<div><span style="color:var(--muted)">Est. Capacity:</span><br><strong>' + (lead.capacityKw ? (escapeHtml(String(lead.capacityKw)) + ' kWp') : 'Not sized yet') + '</strong></div>' +
+            '<div><span style="color:var(--muted)">Monthly Bill:</span><br><strong>' + (lead.monthlyBill ? ('₹' + Number(lead.monthlyBill).toLocaleString('en-IN')) : '—') + '</strong></div>' +
+            '<div><span style="color:var(--muted)">Est. Deal Value:</span><br><strong>' + (val ? formatInrCompact(val) : '—') + '</strong></div>' +
+            '<div><span style="color:var(--muted)">Assigned Owner:</span><br><strong>' + escapeHtml(lead.assignedName || 'Unassigned') + '</strong></div>' +
+            '<div><span style="color:var(--muted)">Next Follow-up:</span><br><strong>' + (lead.nextFollowupAt ? new Date(lead.nextFollowupAt).toLocaleString('en-IN') : 'None scheduled') + '</strong></div>' +
+          '</div>' +
+          '<form id="crm360NoteForm" style="margin-top:16px;padding-top:12px;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:8px;">' +
+            '<strong style="font-size:12.5px;">Log Call, WhatsApp, Site Survey or Decision Note</strong>' +
+            '<div style="display:flex;gap:8px;flex-wrap:wrap;">' +
+              '<select id="crm360NoteType" class="crm-filter-select"><option value="call">Call</option><option value="whatsapp">WhatsApp</option><option value="survey">Site Survey</option><option value="meeting">Meeting</option><option value="note">Note</option></select>' +
+              '<input type="text" id="crm360NoteText" class="input" style="flex:1;min-width:180px;" required placeholder="Type summary or WhatsApp message..." />' +
+              '<button type="submit" class="crm-btn-orange">Log</button>' +
+              '<button type="button" class="crm-btn-soft" data-crm-send-waba="' + escapeHtml(lead.id) + '" title="Send live message via WhatsApp Business Cloud API">Send via WaBa API</button>' +
+            '</div>' +
+          '</form>' +
+        '</div>' +
+        '<div class="crm-panel-card" style="padding:14px 16px;">' +
+          '<h3 style="margin:0 0 10px;font-size:14px;">Customer 360° Timeline</h3>' +
+          '<div class="crm-timeline-list">' + tlItems + '</div>' +
+        '</div>' +
+      '</div>';
+
+    if (!dlg.open) {
+      if (typeof dlg.showModal === 'function') dlg.showModal();
+      else dlg.setAttribute('open', 'open');
+    }
+  }
+
+  async function saveCrmLeadUpdate(leadId, patch) {
+    const idx = crmState.leads.findIndex((l) => l.id === leadId);
+    if (idx < 0) return null;
+    if (crmState.fallbackLocal) {
+      const cur = crmState.leads[idx];
+      const next = Object.assign({}, cur, patch, { updatedAt: new Date().toISOString() });
+      if (patch.timelineEntry) {
+        next.timeline = [{ id: 'tl_' + Date.now(), type: patch.timelineEntry.type || 'note', text: patch.timelineEntry.text, byName: (user && user.name) || 'Team', createdAt: next.updatedAt }, ...(cur.timeline || [])];
+      }
+      crmState.leads[idx] = next;
+      crmLocalSave();
+      renderCrmWorkspace();
+      if (crmState.activeLeadId === leadId && $('crm360Dialog')?.open) renderCrm360Modal(leadId);
+      return next;
+    }
+    const res = await api.updateCrmLead(leadId, patch);
+    if (res && res.lead) {
+      crmState.leads[idx] = res.lead;
+      renderCrmWorkspace();
+      if (crmState.activeLeadId === leadId && $('crm360Dialog')?.open) renderCrm360Modal(leadId);
+      return res.lead;
+    }
+    return null;
+  }
+
+  async function convertCrmLeadToProposal(leadId) {
+    const lead = crmState.leads.find((l) => l.id === leadId);
+    if (!lead) return;
+    if (lead.linkedProposalId) {
+      openInStudio(lead.linkedProposalId);
+      return;
+    }
+    try {
+      const catMap = { 'Residential': 'residential', 'Society / RWA': 'rwa', 'Commercial': 'commercial', 'Industrial': 'industrial' };
+      const custType = catMap[lead.category] || 'residential';
+      const kwp = Number(lead.capacityKw) || (lead.monthlyBill ? Math.max(2, Math.round((lead.monthlyBill / 1100) * 2) / 2) : 5);
+      const custTitle = lead.company ? (lead.company + ' (' + lead.name + ')') : lead.name;
+      const addr = [lead.address, lead.city].filter(Boolean).join(', ');
+      const res = await api.createProposal({
+        status: 'draft',
+        title: custTitle + ' — ' + kwp + ' kWp',
+        form: {
+          custName: custTitle,
+          custAddress: addr,
+          capacity: String(kwp),
+          customerType: custType,
+          prepName: lead.assignedName || (user && user.name) || ''
+        }
+      });
+      const createdId = res && res.proposal && res.proposal.id;
+      const createdRef = (res && res.proposal && res.proposal.ref) || 'Solar Quotation';
+      if (createdId) {
+        await saveCrmLeadUpdate(lead.id, {
+          stage: ['Won', 'Negotiation'].includes(lead.stage) ? lead.stage : 'Quoted',
+          capacityKw: lead.capacityKw || kwp,
+          linkedProposalId: createdId,
+          timelineEntry: { type: 'quote', text: 'Converted to 15-page Solar Quotation (' + createdRef + ')' }
+        });
+        toast('Lead converted to Solar Quotation ' + createdRef, 'ok');
+        openInStudio(createdId);
+      }
+    } catch (err) {
+      toast((err && err.message) || 'Could not create quotation from lead', 'err');
+    }
+  }
+
+  async function handoffCrmLeadToAmc(leadId) {
+    const lead = crmState.leads.find((l) => l.id === leadId);
+    if (!lead) return;
+    try {
+      const res = await api.createAmc({
+        customerName: lead.company || lead.name,
+        siteName: (lead.company || lead.name) + ' Solar Plant',
+        phone: lead.phone || lead.whatsapp || '',
+        location: [lead.address, lead.city].filter(Boolean).join(', '),
+        capacityKw: String(lead.capacityKw || ''),
+        subsidy: lead.category === 'Residential' ? 'Subsidy' : 'Non-subsidy',
+        amcStatus: 'Active',
+        serviceScope: 'Cleaning + Visit',
+        visitFreq: 'Quarterly',
+        planType: 'Comprehensive',
+        status: 'active',
+        notes: 'Handed off from CRM Lead ' + (lead.leadCode || lead.name)
+      });
+      const amcId = res && res.contract && res.contract.id;
+      if (amcId) {
+        await saveCrmLeadUpdate(lead.id, {
+          linkedAmcId: amcId,
+          timelineEntry: { type: 'amc', text: 'Commissioned plant handed off to AMC & Maintenance fleet' }
+        });
+        toast('Site onboarded to AMC & Maintenance!', 'ok');
+      }
+    } catch (err) {
+      toast((err && err.message) || 'Could not create AMC site', 'err');
+    }
+  }
+
+  function exportCrmLeadsCsv() {
+    const rows = crmFilteredLeads();
+    const headers = ['LeadCode', 'Name', 'Company', 'Phone', 'Email', 'City', 'Source', 'Category', 'CapacityKw', 'MonthlyBill', 'EstimatedValue', 'Stage', 'Priority', 'Owner'];
+    const escCsv = (v) => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+    const lines = [headers.join(',')].concat(rows.map((l) => [
+      l.leadCode, l.name, l.company, l.phone, l.email, l.city, l.source, l.category,
+      l.capacityKw, l.monthlyBill, l.estimatedValue, l.stage, l.priority, l.assignedName
+    ].map(escCsv).join(',')));
+    const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'ktm-crm-leads-' + new Date().toISOString().slice(0, 10) + '.csv';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    toast('Exported ' + rows.length + ' leads to CSV', 'ok');
+  }
+
+  function bindCrmEventsOnce() {
+    if (crmEventsBound) return;
+    crmEventsBound = true;
+
+    const closeDlg = (id) => { const d = $(id); if (d) { if (typeof d.close === 'function') d.close(); else d.removeAttribute('open'); } };
+    $('crmLeadDlgClose')?.addEventListener('click', () => closeDlg('crmLeadDialog'));
+    $('crmLeadCancel')?.addEventListener('click', () => closeDlg('crmLeadDialog'));
+    $('crm360Close')?.addEventListener('click', () => closeDlg('crm360Dialog'));
+    $('crmCampDlgClose')?.addEventListener('click', () => closeDlg('crmCampaignDialog'));
+    $('crmCampCancel')?.addEventListener('click', () => closeDlg('crmCampaignDialog'));
+    $('crmAutoDlgClose')?.addEventListener('click', () => closeDlg('crmAutoDialog'));
+    $('crmAutoCancel')?.addEventListener('click', () => closeDlg('crmAutoDialog'));
+    $('crmChannelDlgClose')?.addEventListener('click', () => closeDlg('crmChannelDialog'));
+    $('crmChannelCancel')?.addEventListener('click', () => closeDlg('crmChannelDialog'));
+
+    /* Delegated clicks inside #crmOsRoot and #crm360Dialog */
+    const handleCrmClick = async (e) => {
+      const stopWrap = e.target.closest('[data-crm-stop]');
+      const tabBtn = e.target.closest('[data-crm-tab]');
+      if (tabBtn) { crmState.tab = tabBtn.dataset.crmTab; renderCrmWorkspace(); return; }
+
+      const goTab = e.target.closest('[data-crm-go-tab]');
+      if (goTab) { crmState.tab = goTab.dataset.crmGoTab; renderCrmWorkspace(); return; }
+
+      const goPanel = e.target.closest('[data-go-panel]');
+      if (goPanel) { showPanel(goPanel.dataset.goPanel); return; }
+
+      const srcBtn = e.target.closest('[data-crm-filter-source]');
+      if (srcBtn) {
+        crmState.sourceFilter = srcBtn.dataset.crmFilterSource;
+        crmState.stageFilter = 'All';
+        crmState.tab = 'leads';
+        renderCrmWorkspace();
+        return;
+      }
+
+      const stPill = e.target.closest('[data-crm-stage-pill]');
+      if (stPill) { crmState.stageFilter = stPill.dataset.crmStagePill; renderCrmWorkspace(); return; }
+
+      const viewBtn = e.target.closest('[data-crm-view]');
+      if (viewBtn) { crmState.leadsView = viewBtn.dataset.crmView; renderCrmWorkspace(); return; }
+
+      const actBtn = e.target.closest('[data-crm-action]');
+      if (actBtn) {
+        const act = actBtn.dataset.crmAction;
+        if (act === 'new-lead') openCrmLeadModal(null);
+        else if (act === 'new-campaign') openCrmCampaignModal(null);
+        else if (act === 'new-automation') openCrmAutoModal();
+        else if (act === 'export-csv') exportCrmLeadsCsv();
+        else if (act === 'import-csv') $('crmCsvFileInput')?.click();
+        return;
+      }
+
+      const convBtn = e.target.closest('[data-crm-convert]');
+      if (convBtn) { e.stopPropagation(); await convertCrmLeadToProposal(convBtn.dataset.crmConvert); return; }
+
+      const amcBtn = e.target.closest('[data-crm-amc]');
+      if (amcBtn) { e.stopPropagation(); await handoffCrmLeadToAmc(amcBtn.dataset.crmAmc); return; }
+
+      const moveBtn = e.target.closest('[data-crm-move-id]');
+      if (moveBtn) {
+        e.stopPropagation();
+        await saveCrmLeadUpdate(moveBtn.dataset.crmMoveId, { stage: moveBtn.dataset.crmMoveStage });
+        toast('Moved lead to ' + moveBtn.dataset.crmMoveStage, 'ok');
+        return;
+      }
+
+      const editLeadBtn = e.target.closest('[data-crm-edit-lead]');
+      if (editLeadBtn) {
+        const ld = crmState.leads.find((l) => l.id === editLeadBtn.dataset.crmEditLead);
+        closeDlg('crm360Dialog');
+        if (ld) openCrmLeadModal(ld);
+        return;
+      }
+
+      const delLeadBtn = e.target.closest('[data-crm-del-lead]');
+      if (delLeadBtn) {
+        const id = delLeadBtn.dataset.crmDelLead;
+        if (crmState.fallbackLocal) {
+          crmState.leads = crmState.leads.filter((l) => l.id !== id);
+          crmLocalSave();
+        } else {
+          await api.deleteCrmLead(id);
+          crmState.leads = crmState.leads.filter((l) => l.id !== id);
+        }
+        closeDlg('crm360Dialog');
+        renderCrmWorkspace();
+        toast('Lead removed', 'ok');
+        return;
+      }
+
+      const editCampBtn = e.target.closest('[data-crm-edit-camp]');
+      if (editCampBtn) {
+        const c = crmState.campaigns.find((x) => x.id === editCampBtn.dataset.crmEditCamp);
+        if (c) openCrmCampaignModal(c);
+        return;
+      }
+
+      const togCampBtn = e.target.closest('[data-crm-toggle-camp]');
+      if (togCampBtn) {
+        const c = crmState.campaigns.find((x) => x.id === togCampBtn.dataset.crmToggleCamp);
+        if (c) {
+          const nextSt = c.status === 'Active' ? 'Paused' : 'Active';
+          if (!crmState.fallbackLocal) await api.updateCrmCampaign(c.id, { status: nextSt });
+          c.status = nextSt;
+          crmLocalSave();
+          renderCrmWorkspace();
+        }
+        return;
+      }
+
+      const delCampBtn = e.target.closest('[data-crm-del-camp]');
+      if (delCampBtn) {
+        const cid = delCampBtn.dataset.crmDelCamp;
+        if (!crmState.fallbackLocal) await api.deleteCrmCampaign(cid);
+        crmState.campaigns = crmState.campaigns.filter((x) => x.id !== cid);
+        crmLocalSave();
+        renderCrmWorkspace();
+        toast('Campaign deleted', 'ok');
+        return;
+      }
+
+      const delAutoBtn = e.target.closest('[data-crm-del-auto]');
+      if (delAutoBtn) {
+        const aid = delAutoBtn.dataset.crmDelAuto;
+        if (!crmState.fallbackLocal) await api.deleteCrmAutomation(aid);
+        crmState.automations = crmState.automations.filter((x) => x.id !== aid);
+        crmLocalSave();
+        renderCrmWorkspace();
+        toast('Automation rule removed', 'ok');
+        return;
+      }
+
+      const copyUtm = e.target.closest('[data-crm-copy-utm]');
+      if (copyUtm) {
+        const txt = $('crmUtmPreview')?.textContent || '';
+        navigator.clipboard?.writeText(txt).catch(() => {});
+        toast('Tracked UTM link copied to clipboard', 'ok');
+        return;
+      }
+
+      const copyWh = e.target.closest('[data-crm-copy-webhook]');
+      if (copyWh) {
+        const url = window.location.origin + '/api/crm/intake?key=' + encodeURIComponent(crmState.intakeKey || '');
+        navigator.clipboard?.writeText(url).catch(() => {});
+        toast('Webhook intake URL copied', 'ok');
+        return;
+      }
+
+      const rotKey = e.target.closest('[data-crm-rotate-key]');
+      if (rotKey) {
+        if (!crmState.fallbackLocal) {
+          const r = await api.saveCrmTargets({ rotateIntakeKey: true });
+          if (r && r.intakeKey) crmState.intakeKey = r.intakeKey;
+        } else {
+          crmState.intakeKey = 'ktm_local_' + Date.now().toString(36);
+          crmLocalSave();
+        }
+        renderCrmWorkspace();
+        toast('Webhook key rotated', 'ok');
+        return;
+      }
+
+      const cfgBtn = e.target.closest('[data-crm-config-provider]');
+      if (cfgBtn) {
+        const prov = cfgBtn.getAttribute('data-crm-config-provider');
+        if (window.StudioConnections?.openProvider) {
+          await window.StudioConnections.openProvider(prov);
+        } else {
+          openCrmChannelModal(prov);
+        }
+        return;
+      }
+
+      const syncImBtn = e.target.closest('[data-crm-sync-im]');
+      if (syncImBtn) {
+        try {
+          toast('Connecting to IndiaMART Pull API v2...', 'ok');
+          const r = await api.crmSyncIndiaMart();
+          if (r && r.channelConfigs) crmState.channelConfigs = r.channelConfigs;
+          await refreshCrmPanel(true);
+          toast('IndiaMART sync complete: ' + (r.synced || 0) + ' new, ' + (r.skippedDuplicates || 0) + ' duplicates skipped', 'ok');
+        } catch (err) {
+          toast((err && err.message) || 'IndiaMART sync failed', 'err');
+        }
+        return;
+      }
+
+      const sendWabaBtn = e.target.closest('[data-crm-send-waba]');
+      if (sendWabaBtn) {
+        const lid = sendWabaBtn.getAttribute('data-crm-send-waba');
+        const msg = String($('crm360NoteText')?.value || '').trim();
+        if (!msg) {
+          toast('Type your WhatsApp message in the box first', 'err');
+          $('crm360NoteText')?.focus();
+          return;
+        }
+        try {
+          await api.crmSendWhatsApp({ leadId: lid, message: msg });
+          if ($('crm360NoteText')) $('crm360NoteText').value = '';
+          await refreshCrmPanel(true);
+          toast('Sent via WhatsApp Business Cloud API!', 'ok');
+        } catch (err) {
+          toast((err && err.message) || 'WhatsApp Cloud API send failed', 'err');
+        }
+        return;
+      }
+
+      const testIntake = e.target.closest('[data-crm-test-intake]');
+      if (testIntake) {
+        const ch = testIntake.dataset.crmTestIntake;
+        const payload = {
+          name: ch + ' Solar Enquiry',
+          company: 'Pune Rooftop Inquiry',
+          phone: '+91 98220 00111',
+          city: 'Pune',
+          source: ch,
+          category: ch === 'TradeIndia' ? 'Industrial' : 'Residential',
+          capacityKw: ch === 'TradeIndia' ? 50 : 6,
+          monthlyBill: ch === 'TradeIndia' ? 65000 : 7200,
+          note: 'Live channel intake verification from ' + ch
+        };
+        try {
+          if (!crmState.fallbackLocal && crmState.intakeKey) {
+            await api.sendCrmIntake(crmState.intakeKey, payload);
+            await refreshCrmPanel(true);
+          } else if (!crmState.fallbackLocal) {
+            const r = await api.createCrmLead(payload);
+            if (r && r.lead) crmState.leads.unshift(r.lead);
+            renderCrmWorkspace();
+          } else {
+            crmState.leads.unshift(Object.assign({ id: 'ld_' + Date.now(), leadCode: 'LD-' + String(crmState.leads.length + 1).padStart(3, '0'), stage: 'New', priority: 'Warm', estimatedValue: crmEstimateValue(payload.capacityKw, payload.monthlyBill), timeline: [{ id: 'tl_1', type: 'intake', text: 'Captured via ' + ch, byName: ch, createdAt: new Date().toISOString() }], createdAt: new Date().toISOString() }, payload));
+            crmLocalSave();
+            renderCrmWorkspace();
+          }
+          toast('Captured live enquiry from ' + ch + '!', 'ok');
+        } catch (err) {
+          toast((err && err.message) || 'Intake test failed', 'err');
+        }
+        return;
+      }
+
+      if (stopWrap) return;
+      const open360 = e.target.closest('[data-crm-open-360]');
+      if (open360) {
+        renderCrm360Modal(open360.getAttribute('data-crm-open-360'));
+      }
+    };
+
+    $('crmOsRoot')?.addEventListener('click', handleCrmClick);
+    $('crm360Dialog')?.addEventListener('click', handleCrmClick);
+
+    /* HTML5 Kanban Drag-and-Drop across Pipeline Columns */
+    $('crmOsRoot')?.addEventListener('dragstart', (e) => {
+      const card = e.target.closest('[data-crm-drag-id]');
+      if (!card) return;
+      const lid = card.getAttribute('data-crm-drag-id');
+      crmState.dragLeadId = lid;
+      card.classList.add('is-dragging');
+      if (e.dataTransfer) {
+        e.dataTransfer.effectAllowed = 'move';
+        try { e.dataTransfer.setData('text/plain', lid); } catch (_) {}
+      }
+    });
+    $('crmOsRoot')?.addEventListener('dragend', (e) => {
+      const card = e.target.closest('[data-crm-drag-id]');
+      if (card) card.classList.remove('is-dragging');
+      document.querySelectorAll('.crm-kanban-col.is-drag-over').forEach((c) => c.classList.remove('is-drag-over'));
+    });
+    $('crmOsRoot')?.addEventListener('dragover', (e) => {
+      const col = e.target.closest('[data-crm-stage-col]');
+      if (!col) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+      col.classList.add('is-drag-over');
+    });
+    $('crmOsRoot')?.addEventListener('dragleave', (e) => {
+      const col = e.target.closest('[data-crm-stage-col]');
+      if (col && (!e.relatedTarget || !col.contains(e.relatedTarget))) {
+        col.classList.remove('is-drag-over');
+      }
+    });
+    $('crmOsRoot')?.addEventListener('drop', async (e) => {
+      const col = e.target.closest('[data-crm-stage-col]');
+      if (!col) return;
+      e.preventDefault();
+      col.classList.remove('is-drag-over');
+      const lid = (e.dataTransfer && e.dataTransfer.getData('text/plain')) || crmState.dragLeadId;
+      crmState.dragLeadId = '';
+      const nextStage = col.getAttribute('data-crm-stage-col');
+      if (!lid || !nextStage) return;
+      const lead = crmState.leads.find((l) => l.id === lid);
+      if (!lead || lead.stage === nextStage) return;
+      const patch = { stage: nextStage };
+      await saveCrmLeadUpdate(lid, patch);
+      toast('Moved ' + (lead.name || 'lead') + ' → ' + nextStage, 'ok');
+    });
+
+    /* Filter inputs & toggles inside #crmOsRoot */
+    $('crmOsRoot')?.addEventListener('input', (e) => {
+      if (e.target.id === 'crmSearchInput') {
+        crmState.search = e.target.value;
+        const pos = e.target.selectionStart;
+        renderCrmWorkspace();
+        const el = $('crmSearchInput');
+        if (el) { el.focus(); try { el.setSelectionRange(pos, pos); } catch (_) {} }
+      } else if (['crmUtmUrl', 'crmUtmSource', 'crmUtmMedium', 'crmUtmCamp'].includes(e.target.id)) {
+        crmState.utmUrl = $('crmUtmUrl')?.value || 'https://ktmenergyexperts.com/';
+        crmState.utmSource = $('crmUtmSource')?.value || 'facebook';
+        crmState.utmMedium = $('crmUtmMedium')?.value || 'paid_social';
+        crmState.utmCampaign = $('crmUtmCamp')?.value || 'solar';
+        const prev = $('crmUtmPreview');
+        if (prev) {
+          prev.textContent = crmState.utmUrl.replace(/\/?$/, '/') +
+            '?utm_source=' + encodeURIComponent(crmState.utmSource) +
+            '&utm_medium=' + encodeURIComponent(crmState.utmMedium) +
+            '&utm_campaign=' + encodeURIComponent(crmState.utmCampaign);
+        }
+      }
+    });
+
+    $('crmOsRoot')?.addEventListener('change', async (e) => {
+      if (e.target.id === 'crmFilterSource') { crmState.sourceFilter = e.target.value; renderCrmWorkspace(); }
+      else if (e.target.id === 'crmFilterCategory') { crmState.categoryFilter = e.target.value; renderCrmWorkspace(); }
+      else if (e.target.id === 'crmFilterOwner') { crmState.ownerFilter = e.target.value; renderCrmWorkspace(); }
+      else if (e.target.dataset && e.target.dataset.crmToggleAuto) {
+        const aid = e.target.dataset.crmToggleAuto;
+        const enabled = !!e.target.checked;
+        if (!crmState.fallbackLocal) await api.updateCrmAutomation(aid, { enabled });
+        const hit = crmState.automations.find((a) => a.id === aid);
+        if (hit) hit.enabled = enabled;
+        crmLocalSave();
+        renderCrmWorkspace();
+        toast('Automation ' + (enabled ? 'enabled' : 'paused'), 'ok');
+      }
+    });
+
+    /* Targets form & 360 note form */
+    $('crmOsRoot')?.addEventListener('submit', async (e) => {
+      if (e.target.id === 'crmTargetsForm') {
+        e.preventDefault();
+        const payload = {
+          monthlyRevenueTarget: Number($('crmTargetRev')?.value) || 0,
+          monthlyKwTarget: Number($('crmTargetKw')?.value) || 0,
+          monthlyDealsTarget: Number($('crmTargetDeals')?.value) || 0
+        };
+        if (!crmState.fallbackLocal) await api.saveCrmTargets(payload);
+        crmState.targets = Object.assign({}, crmState.targets, payload);
+        crmLocalSave();
+        renderCrmWorkspace();
+        toast('Monthly sales targets saved', 'ok');
+      }
+    });
+
+    $('crm360Dialog')?.addEventListener('submit', async (e) => {
+      if (e.target.id === 'crm360NoteForm') {
+        e.preventDefault();
+        const txt = String($('crm360NoteText')?.value || '').trim();
+        const tp = $('crm360NoteType')?.value || 'note';
+        if (!txt || !crmState.activeLeadId) return;
+        await saveCrmLeadUpdate(crmState.activeLeadId, { timelineEntry: { type: tp, text: txt } });
+        toast('Activity logged on customer timeline', 'ok');
+      }
+    });
+
+    /* Lead Form submit */
+    $('crmLeadForm')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const editId = $('crmLeadId').value;
+      const ownerSel = $('crmLeadOwner');
+      const assignedTo = ownerSel ? ownerSel.value : '';
+      const assignedName = ownerSel && ownerSel.selectedOptions[0] ? ownerSel.selectedOptions[0].textContent : '';
+      const payload = {
+        name: $('crmLeadName').value.trim(),
+        company: $('crmLeadCompany').value.trim(),
+        phone: $('crmLeadPhone').value.trim(),
+        whatsapp: $('crmLeadWhatsapp').value.trim(),
+        email: $('crmLeadEmail').value.trim(),
+        city: $('crmLeadCity').value.trim(),
+        address: $('crmLeadAddress').value.trim(),
+        source: $('crmLeadSource').value,
+        campaignId: $('crmLeadCampaign').value,
+        category: $('crmLeadCategory').value,
+        priority: $('crmLeadPriority').value,
+        capacityKw: Number($('crmLeadKw').value) || 0,
+        monthlyBill: Number($('crmLeadBill').value) || 0,
+        estimatedValue: Number($('crmLeadValue').value) || 0,
+        stage: $('crmLeadStage').value,
+        assignedTo,
+        assignedName,
+        nextFollowupAt: $('crmLeadFollowup').value ? new Date($('crmLeadFollowup').value).toISOString() : '',
+        nextAction: $('crmLeadNote').value.trim(),
+        note: $('crmLeadNote').value.trim()
+      };
+      try {
+        if (editId) {
+          await saveCrmLeadUpdate(editId, payload);
+          toast('Lead updated', 'ok');
+        } else if (crmState.fallbackLocal) {
+          const now = new Date().toISOString();
+          crmState.leads.unshift(Object.assign({
+            id: 'ld_' + Date.now(),
+            leadCode: 'LD-' + String(crmState.leads.length + 1).padStart(3, '0'),
+            estimatedValue: payload.estimatedValue || crmEstimateValue(payload.capacityKw, payload.monthlyBill),
+            timeline: [{ id: 'tl_1', type: 'created', text: 'Lead created via ' + payload.source, byName: (user && user.name) || 'Team', createdAt: now }],
+            createdAt: now,
+            updatedAt: now
+          }, payload));
+          crmLocalSave();
+          renderCrmWorkspace();
+          toast('New lead added to CRM', 'ok');
+        } else {
+          await api.createCrmLead(payload);
+          await refreshCrmPanel(true);
+          toast('New lead saved & automation rules checked', 'ok');
+        }
+        closeDlg('crmLeadDialog');
+      } catch (err) {
+        toast((err && err.message) || 'Failed to save lead', 'err');
+      }
+    });
+
+    /* Campaign Form submit */
+    $('crmCampForm')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const editId = $('crmCampId').value;
+      const payload = {
+        name: $('crmCampName').value.trim(),
+        channel: $('crmCampChannel').value,
+        status: $('crmCampStatus').value,
+        budget: Number($('crmCampBudget').value) || 0,
+        spend: Number($('crmCampSpend').value) || 0,
+        impressions: Number($('crmCampImpressions').value) || 0,
+        clicks: Number($('crmCampClicks').value) || 0,
+        startDate: $('crmCampStart').value,
+        endDate: $('crmCampEnd').value,
+        utmSource: $('crmCampUtmSource').value.trim(),
+        utmCampaign: $('crmCampUtmName').value.trim(),
+        notes: $('crmCampNotes').value.trim()
+      };
+      try {
+        if (editId) {
+          if (!crmState.fallbackLocal) {
+            const r = await api.updateCrmCampaign(editId, payload);
+            const idx = crmState.campaigns.findIndex((c) => c.id === editId);
+            if (idx >= 0 && r && r.campaign) crmState.campaigns[idx] = r.campaign;
+          } else {
+            const idx = crmState.campaigns.findIndex((c) => c.id === editId);
+            if (idx >= 0) crmState.campaigns[idx] = Object.assign({}, crmState.campaigns[idx], payload);
+          }
+          toast('Campaign updated', 'ok');
+        } else if (!crmState.fallbackLocal) {
+          const r = await api.createCrmCampaign(payload);
+          if (r && r.campaign) crmState.campaigns.unshift(r.campaign);
+          toast('Campaign launched!', 'ok');
+        } else {
+          crmState.campaigns.unshift(Object.assign({ id: 'cmp_' + Date.now(), createdAt: new Date().toISOString() }, payload));
+          toast('Campaign launched!', 'ok');
+        }
+        crmLocalSave();
+        closeDlg('crmCampaignDialog');
+        renderCrmWorkspace();
+      } catch (err) {
+        toast((err && err.message) || 'Failed to save campaign', 'err');
+      }
+    });
+
+    /* Automation Form submit */
+    $('crmAutoForm')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const ownSel = $('crmAutoOwner');
+      const payload = {
+        name: $('crmAutoName').value.trim(),
+        triggerEvent: $('crmAutoTrigger').value,
+        conditionSource: $('crmAutoSource').value,
+        conditionCategory: $('crmAutoCategory').value,
+        minBill: Number($('crmAutoMinBill').value) || 0,
+        actionType: $('crmAutoActionType').value,
+        actionValue: $('crmAutoValue').value.trim(),
+        actionOwnerId: ownSel ? ownSel.value : '',
+        actionOwnerName: ownSel && ownSel.selectedOptions[0] && ownSel.value ? ownSel.selectedOptions[0].textContent : '',
+        enabled: true
+      };
+      try {
+        if (!crmState.fallbackLocal) {
+          const r = await api.createCrmAutomation(payload);
+          if (r && r.automation) crmState.automations.push(r.automation);
+        } else {
+          crmState.automations.push(Object.assign({ id: 'cauto_' + Date.now(), runsCount: 0 }, payload));
+        }
+        crmLocalSave();
+        closeDlg('crmAutoDialog');
+        renderCrmWorkspace();
+        toast('Workflow automation created', 'ok');
+      } catch (err) {
+        toast((err && err.message) || 'Failed to save automation', 'err');
+      }
+    });
+
+    /* Channel API Config Form submit */
+    $('crmChannelForm')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const provider = $('crmChannelProvider')?.value || '';
+      if (!provider) return;
+      const payload = {
+        provider,
+        enabled: !!$('crmConnEnabled')?.checked
+      };
+      if (provider === 'indiamart') {
+        payload.crmKey = $('crmConnImKey')?.value.trim() || '';
+      } else if (provider === 'meta') {
+        payload.verifyToken = $('crmConnMetaVerify')?.value.trim() || '';
+        payload.pageId = $('crmConnMetaPageId')?.value.trim() || '';
+        payload.pageAccessToken = $('crmConnMetaToken')?.value.trim() || '';
+      } else if (provider === 'googleAds') {
+        payload.webhookKey = $('crmConnGoogleKey')?.value.trim() || '';
+      } else if (provider === 'whatsapp') {
+        payload.verifyToken = $('crmConnWaVerify')?.value.trim() || '';
+        payload.phoneNumberId = $('crmConnWaPhoneId')?.value.trim() || '';
+        payload.businessPhone = $('crmConnWaPhone')?.value.trim() || '';
+        payload.accessToken = $('crmConnWaToken')?.value.trim() || '';
+      } else if (provider === 'website') {
+        payload.allowedOrigins = $('crmConnWebOrigins')?.value.trim() || '*';
+      }
+      try {
+        if (!crmState.fallbackLocal) {
+          const r = await api.crmSaveConnection(payload);
+          if (r && r.channelConfigs) crmState.channelConfigs = r.channelConfigs;
+        }
+        closeDlg('crmChannelDialog');
+        renderCrmWorkspace();
+        toast('Saved ' + provider + ' API credentials', 'ok');
+      } catch (err) {
+        toast((err && err.message) || 'Could not save API configuration', 'err');
+      }
+    });
+
+    /* CSV Import */
+    $('crmCsvFileInput')?.addEventListener('change', async (e) => {
+      const file = e.target.files && e.target.files[0];
+      e.target.value = '';
+      if (!file) return;
+      try {
+        const text = await file.text();
+        const lines = text.split(/\r?\n/).filter((ln) => ln.trim());
+        if (lines.length < 2) { toast('CSV needs a header row and at least 1 lead row', 'err'); return; }
+        const splitCsv = (ln) => ln.split(',').map((s) => s.replace(/^"|"$/g, '').trim());
+        const hdr = splitCsv(lines[0]).map((h) => h.toLowerCase());
+        const idxOf = (names) => hdr.findIndex((h) => names.some((n) => h.includes(n)));
+        const iName = idxOf(['name', 'customer', 'contact']);
+        const iComp = idxOf(['company', 'society', 'org']);
+        const iPhone = idxOf(['phone', 'mobile', 'whatsapp', 'contact']);
+        const iEmail = idxOf(['email']);
+        const iCity = idxOf(['city', 'location', 'area']);
+        const iSrc = idxOf(['source', 'channel']);
+        const iCat = idxOf(['category', 'segment', 'type']);
+        const iKw = idxOf(['kw', 'capacity']);
+        const iBill = idxOf(['bill']);
+        const batch = [];
+        for (let r = 1; r < lines.length; r++) {
+          const cols = splitCsv(lines[r]);
+          const nm = iName >= 0 ? cols[iName] : cols[0];
+          const ph = iPhone >= 0 ? cols[iPhone] : (cols[1] || '');
+          if (!nm && !ph) continue;
+          batch.push({
+            name: nm || 'Imported Lead',
+            company: iComp >= 0 ? cols[iComp] : '',
+            phone: ph,
+            email: iEmail >= 0 ? cols[iEmail] : '',
+            city: iCity >= 0 ? cols[iCity] : '',
+            source: (iSrc >= 0 && cols[iSrc]) ? cols[iSrc] : 'CSV Import',
+            category: (iCat >= 0 && cols[iCat]) ? cols[iCat] : 'Residential',
+            capacityKw: iKw >= 0 ? (parseFloat(cols[iKw]) || 0) : 0,
+            monthlyBill: iBill >= 0 ? (parseFloat(cols[iBill]) || 0) : 0
+          });
+        }
+        if (!batch.length) { toast('No valid lead rows found in CSV', 'err'); return; }
+        if (!crmState.fallbackLocal) {
+          const res = await api.importCrmLeads({ leads: batch });
+          await refreshCrmPanel(true);
+          toast('Imported ' + ((res && res.imported) || batch.length) + ' leads into CRM!', 'ok');
+        } else {
+          batch.forEach((b, idx) => {
+            crmState.leads.unshift(Object.assign({ id: 'ld_' + Date.now() + '_' + idx, leadCode: 'LD-' + String(crmState.leads.length + 1).padStart(3, '0'), stage: 'New', priority: 'Warm', timeline: [], createdAt: new Date().toISOString() }, b));
+          });
+          crmLocalSave();
+          renderCrmWorkspace();
+          toast('Imported ' + batch.length + ' leads!', 'ok');
+        }
+      } catch (err) {
+        toast((err && err.message) || 'CSV import failed', 'err');
+      }
+    });
+  }
+
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', boot);
+    document.addEventListener('DOMContentLoaded', () => { boot(); setTimeout(initQuoteSummaryEnhancer, 0); });
   } else {
     boot();
+    setTimeout(initQuoteSummaryEnhancer, 0);
   }
 })();

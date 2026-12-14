@@ -1931,6 +1931,65 @@
         });
         y += gap;
       });
+      /* Burn the site name on the right side of the photo so the office can
+         tell which site it belongs to at a glance, independent of the bottom
+         strip (date, place, GPS) that is already printed there. */
+      var siteName = (meta && meta.site) ? String(meta.site).trim() : '';
+      if (siteName) {
+        var badgeMaxW = Math.round(w * 0.44);
+        ctx.shadowColor = 'rgba(0, 0, 0, 0.9)';
+        ctx.shadowBlur = Math.round(base * 1.1);
+        ctx.shadowOffsetY = Math.max(1, Math.round(base * 0.1));
+        ctx.font = '700 ' + base + 'px' + FONT;
+        var badgeLines = wrapText(ctx, siteName, badgeMaxW, 2);
+        var placeText = (meta && meta.place) ? String(meta.place).trim() : '';
+        var placeLines = [];
+        if (placeText && placeText !== siteName) {
+          ctx.font = '600 ' + small + 'px' + FONT;
+          placeLines = wrapText(ctx, placeText, badgeMaxW, 1);
+        }
+        var lineH = Math.round(base * 1.22);
+        var smallLineH = Math.round(small * 1.22);
+        var badgeH = pad + badgeLines.length * lineH + (placeLines.length ? gap + placeLines.length * smallLineH : 0) + pad;
+        var badgeW = 0;
+        ctx.font = '700 ' + base + 'px' + FONT;
+        badgeLines.forEach(function (l) { badgeW = Math.max(badgeW, ctx.measureText(l).width); });
+        ctx.font = '600 ' + small + 'px' + FONT;
+        placeLines.forEach(function (l) { badgeW = Math.max(badgeW, ctx.measureText(l).width); });
+        badgeW += pad * 2;
+        var bx = w - badgeW - pad;
+        var by = pad;
+        /* soft scrim behind the text so it stays readable over any background */
+        ctx.fillStyle = 'rgba(6, 12, 24, 0.34)';
+        if (ctx.roundRect) {
+          ctx.beginPath();
+          ctx.roundRect(bx, by, badgeW, badgeH, Math.round(base * 0.6));
+          ctx.fill();
+        } else {
+          ctx.fillRect(bx, by, badgeW, badgeH);
+        }
+        var ty = by + pad + base;
+        ctx.font = '700 ' + base + 'px' + FONT;
+        ctx.lineWidth = Math.max(2.5, Math.round(base * 0.19));
+        ctx.strokeStyle = 'rgba(4, 9, 18, 0.55)';
+        badgeLines.forEach(function (line) {
+          ctx.strokeText(line, bx + pad, ty);
+          ctx.fillStyle = '#ffffff';
+          ctx.fillText(line, bx + pad, ty);
+          ty += lineH;
+        });
+        if (placeLines.length) {
+          ty += gap - Math.round(base * 0.1);
+          ctx.font = '600 ' + small + 'px' + FONT;
+          ctx.lineWidth = Math.max(2, Math.round(small * 0.19));
+          placeLines.forEach(function (line) {
+            ctx.strokeText(line, bx + pad, ty);
+            ctx.fillStyle = 'rgba(255,255,255,0.92)';
+            ctx.fillText(line, bx + pad, ty);
+            ty += smallLineH;
+          });
+        }
+      }
       ctx.shadowColor = 'transparent';
       ctx.shadowBlur = 0;
       ctx.shadowOffsetY = 0;

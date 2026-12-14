@@ -405,8 +405,8 @@
       const qs = new URLSearchParams();
       Object.keys(params || {}).forEach((key) => {
         const value = params[key];
-        if (value === undefined || value === null || value === '' || value === 'all') return;
-        qs.set(key, String(value));
+        if (value === undefined || value === null || value === '' || value === false || value === 'all') return;
+        qs.set(key, value === true ? '1' : String(value));
       });
       const suffix = qs.toString();
       return request('GET', '/api/amc' + (suffix ? '?' + suffix : ''));

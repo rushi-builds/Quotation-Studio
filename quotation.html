@@ -1685,5 +1685,56 @@ fill="#fff"/><path fill="#25d366" d="m79 434 25.7-93.9a181.1 181.2 0 1170.3 68.7
 <script src="assets/js/proposal-v2.js?v=pv2-7"></script>
 <script src="assets/js/proposal-review.js?v=review-live-items1"></script>
 
+<script>
+(function () {
+  function patch() {
+    var jsPDF = window.jspdf && window.jspdf.jsPDF;
+    if (!jsPDF || !jsPDF.prototype || jsPDF.prototype.__qsDrivePatched) return;
+    var orig = jsPDF.prototype.save;
+    jsPDF.prototype.save = function (filename) {
+      var doc = this;
+      /* Start the browser download first so saving the PDF is never held up by
+         the Drive upload. The upload then runs in the background. */
+      var result = orig.call(this, filename);
+      setTimeout(function () {
+        try {
+          var s = (window.Render && window.Render.lastState) || {};
+          var el = document.getElementById('statusMsg');
+          if (el) el.textContent = 'Saving to Drive - KTM Proposals...';
+          var pdfData = doc.output('datauristring');
+          var payload = {
+            pdf: pdfData,
+            customer: s.custName || '',
+            location: s.custAddress || '',
+            capacity: s.capacity || '',
+            date: s.propDate || '',
+            ref: s.propRef || ''
+          };
+          if (window.PlatformAPI && typeof window.PlatformAPI.request === 'function') {
+            window.PlatformAPI.request('POST', '/api/quotation-drive', payload)
+              .then(function (r) {
+                var status = document.getElementById('statusMsg');
+                if (r && r.uploaded) { console.info('[Drive] quotation saved:', r.url || r.name); if (status) status.textContent = 'Saved to Drive - KTM Proposals.'; }
+                else if (r && r.duplicate) { console.info('[Drive] quotation already saved:', r.url || r.name); if (status) status.textContent = 'Already in Drive - KTM Proposals.'; }
+                else { console.warn('[Drive] quotation not saved:', r && r.reason); if (status) status.textContent = 'Drive save skipped: ' + ((r && r.reason) || 'unknown'); }
+              })
+              .catch(function (e) {
+                console.warn('[Drive] quotation upload failed:', e && e.message);
+                var status = document.getElementById('statusMsg');
+                if (!status) return;
+                status.textContent = (e && e.status === 401) ? 'Sign in to save this PDF to Drive.' : 'Drive save failed: ' + ((e && e.message) || 'unknown');
+              });
+          }
+        } catch (e) { console.warn('[Drive] quotation upload skipped:', e && e.message); }
+      }, 0);
+      return result;
+    };
+    jsPDF.prototype.__qsDrivePatched = true;
+  }
+  if (document.readyState === 'complete') patch();
+  else window.addEventListener('load', patch);
+  setTimeout(patch, 1500);
+})();
+</script>
 </body>
 </html>
