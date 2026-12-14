@@ -33,7 +33,7 @@ The fact lines are kept short on purpose. Each must stay within two lines (and i
 
 Four rows: In monsoon rain, Space below, Underside, Rainwater. The claims are the ones the page already made (panel gaps of 15–20 mm, visible clamps and loose conduits, splash over the parapet); only the words are shorter. The 15–20 mm gap is inherited from the previous page and is a typical mid-clamp gap; it was not re-measured for this change.
 
-The rain row says how the roof works ("Sealed joints lead the rain into the gutters") rather than promising a result. The approved template text in `additional-systems.js` says the design intent is rain protection, "not a blanket leak-free guarantee", and excludes lifetime leak-free performance and invented warranty periods. Nothing on the page states a warranty period, a guarantee, "100 %", or a test standard. A warranty appears only when the preparer types one.
+The rain row reads "Dry floor below the roof". The owner approved that line (14 December 2026): the page needs lines that sell, and none may be untrue. It says what the roof is built to do, as the title ("Engineered to keep every drop outside.") and the hero ("Dry living space below.") already do. For one day (PR #181) the row read "Sealed joints lead the rain into the gutters"; that was put back. The approved template text in `additional-systems.js` still says the design intent is rain protection, "not a blanket leak-free guarantee", and excludes lifetime leak-free performance and invented warranty periods. So the page states no warranty period, no guarantee, no "100 %" and no test standard, and the scope block says the water-test criteria are confirmed in writing after the site survey. A warranty appears only when the preparer types one.
 
 ## Scope block
 
