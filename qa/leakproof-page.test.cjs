@@ -186,7 +186,7 @@ check('quotation, share and portal load the same versions of the four files this
     check('comparison: four rows in result words', () => {
       assert.deepEqual(def.compare.map(r => r[0]), ['In monsoon rain', 'Space below', 'Underside', 'Rainwater']);
       for (const row of def.compare) assert.ok(row.length === 3 && row.every(Boolean), row.join(' | '));
-      assert.equal(def.compare[0][2], 'Sealed joints lead the rain into the gutters', 'the rain row says how, not a guarantee');
+      assert.equal(def.compare[0][2], 'Dry floor below the roof', 'the rain row is the line the owner approved');
     });
     check('scope: three included lines, two not included, and the survey line', () => {
       assert.equal(def.included.length, 3);
@@ -382,7 +382,7 @@ check('quotation, share and portal load the same versions of the four files this
       for (const label of ['12,000 litres', '12 tonnes', '120 m² covered area × 100 mm of rain', '₹2,50,000', '120 m²', '5 years on structure and sealing', 'LED strip lights below the roof are part of this offer.']) assert.equal(locked(label), true, label);
     });
     check('Document Studio: the wording can be edited', () => {
-      for (const label of ['Up to 2.5 °C', '2-in-1', 'In monsoon rain', 'Sealed joints lead the rain into the gutters', 'SCOPE OF THE LEAK-PROOF ROOF', 'Support frame and sealed roofing assembly', 'Existing roof or slab repairs and hidden defects', 'Quoted separately', 'Project note']) assert.equal(locked(label), false, label);
+      for (const label of ['Up to 2.5 °C', '2-in-1', 'In monsoon rain', 'Dry floor below the roof', 'SCOPE OF THE LEAK-PROOF ROOF', 'Support frame and sealed roofing assembly', 'Existing roof or slab repairs and hidden defects', 'Quoted separately', 'Project note']) assert.equal(locked(label), false, label);
     });
     check('Document Studio: text and block keys are unique, and ticks are not offered as removable blocks', () => {
       assert.equal(new Set(studio.texts.map(t => t.key)).size, studio.texts.length);

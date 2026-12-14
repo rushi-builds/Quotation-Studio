@@ -196,7 +196,7 @@
    +'</aside>'
    +'<section class="lp-compare-band">'
     +'<div class="lp-compare-head"><span data-pv2-authored="1">WHY IT STANDS APART</span><span data-pv2-authored="1">STANDARD ELEVATED SOLAR</span><span data-pv2-authored="1">KTM LEAK-PROOF SOLAR ROOF</span></div>'
-    +cmpRow('In monsoon rain','Rain drips through the 15–20 mm panel gaps','Sealed joints lead the rain into the gutters')
+    +cmpRow('In monsoon rain','Rain drips through the 15–20 mm panel gaps','Dry floor below the roof')
     +cmpRow('Space below','Wet and unusable while it rains','Usable in every season')
     +cmpRow('Underside','Visible clamps and loose conduits','Clean finish, cabling routed out of sight')
     +cmpRow('Rainwater','Splashes over the parapet and slab','Collected and piped away, ready to harvest')
