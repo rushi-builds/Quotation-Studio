@@ -445,7 +445,13 @@ Cloudflare project settings, which only the account owner can see:
 
 ### Deploying by hand (always works)
 
+Bring the folder up to date first. A deploy publishes the whole site from the
+folder it runs in. A folder that is behind `main` puts an old site over the new
+one, and `check-live.cjs` still passes, because it compares production with that
+same folder.
+
 ```bash
+git fetch origin && git status      # must be up to date with origin/main, with nothing to commit
 cd platform/cloudflare
 npm install
 node sync-public.js
@@ -453,3 +459,37 @@ npx wrangler login          # once per machine
 npx wrangler deploy -c wrangler.git.toml
 node ../../scripts/check-live.cjs   # confirm production is now this code
 ```
+
+## When the live site keeps going back to another build
+
+One Worker serves everything: the pages, the scripts and the API. A deploy
+replaces all of it. When two copies of the project are deployed to
+`qs-studio-rushi`, the live site is whichever copy was deployed last. Work that
+exists in only one copy leaves the live site each time the other is deployed.
+
+This was found on 13-14 December 2026. A build from `main` went live about two
+minutes after each merge. A build from another copy replaced it at least three
+times that night (by 18:40, 18:52 and 18:55 UTC) and again by the next morning,
+with no push to this repository in between. The quotation then showed the two
+general system pages for a leak-proof roof, as it did before 12 December.
+
+That other build is not in this repository, in any branch:
+
+| Look at | Build from `main` | The other build |
+|---|---|---|
+| `/api/health` | has `release` (`"version":"v2.6.8"` that night) | no `release`; one more binding, `DRIVE_RELAY` |
+| `/sw.js` | `var CACHE = 'ktm-field-v5';` | `var BUILD = 'v1.22';` and `var CACHE = 'ktm-field-v5-' + BUILD;` |
+| `/assets/js/field.js` | no `captureGuardUntil` | `captureGuardUntil` and photo drafts (`ktmFieldDraft.`) |
+| `/assets/js/document-studio.js` | has `ensureLeakproofPage` | no leak-proof page |
+
+So that copy holds Field App work that `main` does not have, and its Worker and
+quotation files are those of the first week of December.
+
+To see which build is live, open `/api/health`: `release` is there only in a
+build from `main`. `node scripts/check-live.cjs` shows the same thing as STALE
+files.
+
+The repair is one source. The other copy's work comes into this repository
+through a branch and a pull request, and nothing is deployed from that copy
+until it contains `main`. Until then each side's deploy removes the other
+side's work from the live site.
