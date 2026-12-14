@@ -7,7 +7,10 @@
    next time they open the app (or come back to it), and the cache is only the
    offline fallback. A new worker activates immediately and the page reloads
    itself once, so nobody is ever left on an old build. */
-var CACHE = 'ktm-field-v5';
+/* The build id is stamped in on every deploy, so the file bytes change and the
+   phone always finds a new worker. Old caches are deleted on activate. */
+var BUILD = '__FIELD_BUILD__';
+var CACHE = 'ktm-field-v5-' + BUILD;
 var SHELL = [
   '/field.html',
   '/assets/css/field.css',

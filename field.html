@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>KTM Field · AMC visits</title>
 <meta name="theme-color" content="#0F1B33">
-<meta name="description" content="Site engineers: see today's AMC visits and cleanings, start them, add site photos and close the work — even without network.">
+<meta name="description" content="Site engineers: see today's AMC visits and cleanings, start them, add site photos and close the work, even without network.">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -15,12 +15,16 @@
 <link rel="icon" type="image/x-icon" href="/favicon.ico?v=20261130-transparent-max">
 <link rel="icon" type="image/png" sizes="192x192" href="/assets/images/app-icon-192.png">
 <link rel="apple-touch-icon" sizes="180x180" href="/assets/images/apple-touch-icon.png">
+<meta name="app-build" content="v1.31">
 <link rel="stylesheet" href="/assets/css/field.css">
 <script>
   /* Paint the saved theme before the first frame so a dark-theme phone never
      flashes white on open. */
   try {
-    var t = localStorage.getItem('ktmFieldTheme') || 'system';
+    var t = localStorage.getItem('ktmFieldTheme') || 'light';
+    /* Phones that opened the old build saved 'system', which turned the app dark
+       on a dark phone. Go back to plain white until the user picks otherwise. */
+    if (t === 'system' && !localStorage.getItem('ktmFieldTheme.migrated')) t = 'light';
     if (t === 'system') t = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
     document.documentElement.setAttribute('data-theme', t === 'dark' ? 'dark' : 'light');
   } catch (e) {}
@@ -29,6 +33,41 @@
 <body>
 
 <div id="booting" class="booting"><span class="spin"></span> Loading…</div>
+
+<!-- First open in a phone browser: this link installs the app. Nothing else
+     shows until the app is installed, or the engineer chooses the browser. -->
+<section id="installGate" class="gate install-gate" hidden>
+  <div class="gate-card">
+    <div class="gate-logo"><span class="logo-mark"><img src="/assets/images/ktm-logo-field-trim.png" alt="KTM Energy Experts"></span></div>
+    <h1 id="igTitle">Install KTM Field</h1>
+    <p id="igText" class="muted">This link installs the KTM Field app on your phone. After the install, sign in with your office account.</p>
+    <ol id="igSteps" class="ig-steps" hidden></ol>
+    <button id="igInstall" class="btn primary" type="button">Install app</button>
+    <button id="igOpen" class="btn primary" type="button" hidden>Open KTM Field app</button>
+    <button id="igHow" class="btn ghost" type="button">How to install</button>
+    <button id="igSkip" class="btn ghost" type="button">Continue in browser</button>
+    <p id="igNote" class="gate-note">Installed once, the app opens from the home screen and works without network.</p>
+  </div>
+</section>
+
+<!-- First sign-in: the four permissions the app runs on. Nothing opens until
+     they are allowed, so a photo, a location or the offline copy never fails
+     in the middle of a site visit. -->
+<section id="gate" class="gate" hidden>
+  <div class="gate-card">
+    <div class="gate-logo"><span class="logo-mark"><img src="/assets/images/ktm-logo-field-trim.png" alt="KTM Energy Experts"></span></div>
+    <h1>Set up KTM Field</h1>
+    <p class="muted">Allow these once, then the app works even without network.</p>
+    <ul id="gateList" class="gate-list"></ul>
+    <p class="gate-note">
+      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v6c0 4.4-3 7.6-7 9-4-1.4-7-4.6-7-9V6z"/><path d="M9 12l2 2 4-4"/></svg>
+      Your data is safe. Access is used only to store your site work on this phone and in your own account.
+    </p>
+    <button type="button" id="gateAll" class="btn primary">Allow all</button>
+    <button type="button" id="gateContinue" class="btn ghost" disabled>Continue</button>
+    <p id="gateHint" class="gate-hint muted">Allow all four to continue.</p>
+  </div>
+</section>
 
 <section id="login" class="login" hidden>
   <div class="login-card">
@@ -41,6 +80,10 @@
       <button class="btn primary" type="submit" id="loginBtn">Sign in</button>
       <p id="loginError" class="error" hidden></p>
     </form>
+    <p class="admin-note">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 4 5v6c0 5.3 3.4 9.7 8 11 4.6-1.3 8-5.7 8-11V5l-8-3zm-1 13.2-3-3 1.4-1.4 1.6 1.6 3.8-3.8L16.2 10z"/></svg>
+      <span>Accounts are managed by your administration. Contact them for any account-related issues.</span>
+    </p>
     <button id="loginInstall" class="btn ghost small install-link" type="button">Install this app on your phone</button>
   </div>
 </section>
@@ -69,7 +112,7 @@
   <section id="installCard" class="install" hidden>
     <div class="install-txt">
       <b>Install KTM Field</b>
-      <span id="installHint">Add it to your home screen — it then opens like an app, even without network.</span>
+      <span id="installHint">Add it to your home screen - it then opens like an app, even without network.</span>
     </div>
     <div class="install-row">
       <button id="installBtn" class="btn primary small" type="button">Install app</button>
@@ -222,6 +265,8 @@
   <span>A new version of KTM Field is ready.</span>
   <button id="updateNow" class="btn primary small" type="button">Update</button>
 </div>
+
+<span id="appBuild" class="app-build">v1.31</span>
 
 <div id="toast" class="toast" hidden></div>
 
