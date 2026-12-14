@@ -482,14 +482,78 @@ That other build is not in this repository, in any branch:
 | `/assets/js/field.js` | no `captureGuardUntil` | `captureGuardUntil` and photo drafts (`ktmFieldDraft.`) |
 | `/assets/js/document-studio.js` | has `ensureLeakproofPage` | no leak-proof page |
 
-So that copy holds Field App work that `main` does not have, and its Worker and
-quotation files are those of the first week of December.
+So that copy held Field App work that `main` did not have, and its Worker and
+quotation files were those of the first week of December.
+
+On 14 December the Field App work was brought into `main`: the four field files
+(`field.html`, `assets/js/field.js`, `assets/css/field.css`, `sw.js`) from the
+branch `freebuff/field-on-main`, which starts from `main` and carries nothing
+else of that copy. Since then the `/sw.js` and `/assets/js/field.js` rows above
+no longer tell the two builds apart. `/api/health` still does.
 
 To see which build is live, open `/api/health`: `release` is there only in a
 build from `main`. `node scripts/check-live.cjs` shows the same thing as STALE
 files.
 
-The repair is one source. The other copy's work comes into this repository
-through a branch and a pull request, and nothing is deployed from that copy
-until it contains `main`. Until then each side's deploy removes the other
-side's work from the live site.
+The repair is one source, and that source is `main`. Work done in another copy
+comes in through a branch that starts from the current `main` and carries only
+its own files. Cloudflare builds the live site from `main` after the merge.
+Nothing is deployed from a folder on a laptop: a folder that is behind `main`
+takes every page it holds an older copy of back with it.
+
+Three parts of that copy were not brought over. They are kept on the branch
+`freebuff/field-app` (commit `5526de8`):
+
+- Field photos and database backups sent to Google Drive
+  (`uploadFieldPhotoToDrive`, `backupDatabaseToDrive`). On `main` a field photo
+  is stored with its work entry in the database.
+- The `/api/quotation-drive` route with the `DRIVE_RELAY` service binding.
+  `main` has its own proposal-to-Drive sync (`/api/proposals/<id>/drive-sync`).
+- A restyled account menu in the dashboard.
+
+## The field app's build number
+
+The field app (`/field`) shows a build number in its corner. It compares that
+number with the server when it opens, when the phone comes back to it, and once
+a minute while it stays open. When the two differ it offers the new version.
+The cache of its service worker is named after the same number.
+
+The number is not stored anywhere. `sync-public.js` works it out in every
+build: the version written in `field.html`
+(`<meta name="app-build" content="v1.31">`) and the first six characters of a
+hash of the four field files, for example `v1.31-bba25d`. It writes that value
+into the copy it ships: the meta and the badge in `field.html`, and
+`__FIELD_BUILD__` in `sw.js`. The source files keep `v1.31` and the
+placeholder.
+
+So a change to the field app gives a new number, and a merge that touches only
+other pages gives the same number. Phones do not reload for work on the
+quotation or the dashboard. Raise the version in `field.html` (the meta and the
+badge) when the app changes in a way people should be able to name. The hash
+covers every other change.
+
+When a new build is live, a phone that has the app open and idle loads it by
+itself. A phone with a visit form open, a photo pending or a field in focus
+keeps its screen and shows "Update". A build that changes only other pages does
+neither.
+
+`/assets/js/field.js` and `/assets/css/field.css` are sent with
+`Cache-Control: no-cache`, so a phone asks the server on every load and does
+not run a new page with an old script. Other assets keep their caching.
+
+The two rules in `_headers` each start with `! Cache-Control`. Cloudflare joins
+the values of all rules that match a file, so without that line the field
+script went out as `public, max-age=300, stale-while-revalidate=86400,
+no-cache`. The `! ` line removes the value set by `/assets/*`, and it only does
+so when it stands below that rule.
+
+Before 14 December 2026 the field script was cached for five minutes and
+reused for a day while the browser fetched the new one. A phone that used the
+field app before that date can therefore open the new page with the old script
+once more: the old app shows, and the next open shows the new one. From then
+on the phone holds the script under the `no-cache` rule.
+
+`node scripts/check-live.cjs` expects the stamped `field.html` and `sw.js` from
+production, and reports the cache header of the field script and stylesheet.
+`qa/field-build-stamp.test.cjs` builds the package in a temporary folder and
+checks each point above.

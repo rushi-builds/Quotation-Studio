@@ -125,9 +125,15 @@ fs.writeFileSync(path.join(PUB, '_headers'),
   '  Cache-Control: public, max-age=86400, stale-while-revalidate=86400\n' +
   '/assets/*\n' +
   '  Cache-Control: public, max-age=300, stale-while-revalidate=86400\n' +
+  /* The field app's script and stylesheet are checked with the server on every
+     load, so a phone never runs a new page with an older script. When two rules
+     match one file their values are joined into one header, so the value from
+     /assets/* is taken off first ("! "). That only works below that rule. */
   '/assets/js/field.js\n' +
+  '  ! Cache-Control\n' +
   '  Cache-Control: no-cache\n' +
   '/assets/css/field.css\n' +
+  '  ! Cache-Control\n' +
   '  Cache-Control: no-cache\n' +
   '/\n' +
   '  Cache-Control: public, max-age=0, must-revalidate\n');
