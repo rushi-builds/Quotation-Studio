@@ -21,6 +21,10 @@
   var QUEUE_KEY = 'ktmFieldQueue.v1';
   var MAX_PHOTOS = 6;
   var THEME_KEY = 'ktmFieldTheme';
+  /* A photo picker can hand the phone back with a fresh page (Android does it
+     when the camera app takes the memory). For a short while after a pick the
+     app never reloads itself, so the shot the engineer just took is not lost. */
+  var captureGuardUntil = 0;
   /* One colour per person, picked from their name, so the avatar in the header
      is stable without storing anything: RD is always the same red for Rushikesh. */
   var AVATAR_COLORS = ['#F2811D', '#2E6FD9', '#7B3FE4', '#0E9F6E', '#D9455F', '#0B8AA8', '#B8791A', '#5B5BD6'];
@@ -35,20 +39,31 @@
   function paintThemeSeg() {
     var seg = $('#pfTheme');
     if (!seg) return;
-    var active = state.theme || 'system';
+    var active = state.theme || 'light';
     Array.prototype.forEach.call(seg.querySelectorAll('button'), function (b) {
       b.classList.toggle('on', b.getAttribute('data-theme') === active);
     });
   }
   function applyTheme(pref) {
-    var next = pref || 'system';
+    var next = pref || 'light';
     state.theme = next;
-    try { localStorage.setItem(THEME_KEY, next); } catch (_) {}
+    try { localStorage.setItem(THEME_KEY, next); localStorage.setItem(THEME_KEY + '.migrated', '1'); } catch (_) {}
     document.documentElement.setAttribute('data-theme', resolvedTheme(next));
     paintThemeSeg();
   }
   function readThemePref() {
-    try { return localStorage.getItem(THEME_KEY) || 'system'; } catch (_) { return 'system'; }
+    /* Default is plain white. Dark comes only when the user picks it. Phones
+       from the old build have 'system' saved: they go back to white once. */
+    try {
+      var saved = localStorage.getItem(THEME_KEY);
+      if (!saved) return 'light';
+      if (saved === 'system' && !localStorage.getItem(THEME_KEY + '.migrated')) {
+        localStorage.setItem(THEME_KEY, 'light');
+        localStorage.setItem(THEME_KEY + '.migrated', '1');
+        return 'light';
+      }
+      return saved;
+    } catch (_) { return 'light'; }
   }
 
   function initialsOf(name) {
@@ -92,6 +107,7 @@
     tab: 'today',
     current: null,
     photos: [],
+    draft: null,
     busy: false
   };
 
@@ -183,6 +199,166 @@
     renderQueue();
   }
 
+  /* ---------- photo draft ---------- */
+  /* Photos and the note live in memory while the visit is open, so a reload
+     (an update, or Android reclaiming the page after the camera) used to wipe
+     them. They are now saved against the visit and put back on reopen. */
+  var DRAFT_PREFIX = 'ktmFieldDraft.';
+  function draftKeyOf(id) { return DRAFT_PREFIX + id; }
+  function readDraft(id) {
+    try { return JSON.parse(localStorage.getItem(draftKeyOf(id)) || 'null'); } catch (_) { return null; }
+  }
+  function clearDraft(id) {
+    try { localStorage.removeItem(draftKeyOf(id)); } catch (_) {}
+  }
+  function saveDraft() {
+    var t = state.current;
+    if (!t) return;
+    var noteEl = $('#workNote');
+    var draft = { at: new Date().toISOString(), photos: state.photos, note: noteEl ? noteEl.value : '', checklist: {} };
+    document.querySelectorAll('[data-chk]').forEach(function (sel) {
+      draft.checklist[sel.getAttribute('data-chk')] = sel.value;
+    });
+    try { localStorage.setItem(draftKeyOf(t.id), JSON.stringify(draft)); }
+    catch (_) { /* a full phone only costs the draft, never the visit */ }
+  }
+
+  /* ---------- first-run permissions ---------- */
+  /* The app only works when the phone lets it take a photo, read the gallery,
+     place the visit and keep a copy on the device. The first open asks for all
+     four, says plainly what each is for, and does not go further until every
+     one is answered. */
+  var PERM_KEY = 'ktmFieldPerms.v1';
+  var gateRows = [
+    { key: 'camera', title: 'Camera', why: 'For site photos and proof of work.', ask: 'Allow camera' },
+    { key: 'photos', title: 'Photos & gallery', why: 'To attach pictures already on this phone.', ask: 'Allow photos' },
+    { key: 'location', title: 'Location', why: 'To mark where the visit was done.', ask: 'Allow location' },
+    { key: 'storage', title: 'Storage', why: 'To keep your work on the phone without network.', ask: 'Allow storage' }
+  ];
+  var gateState = { camera: 'idle', photos: 'idle', location: 'idle', storage: 'idle' };
+  var gateIcons = {
+    camera: '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l1.6-2h6.8L17 8h3a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1Z"/><circle cx="12" cy="13" r="3.2"/></svg>',
+    photos: '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8.5" cy="9.5" r="1.6"/><path d="m4 17 5-5 3.5 3.5L16 12l4 4"/></svg>',
+    location: '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s7-5.4 7-11a7 7 0 1 0-14 0c0 5.6 7 11 7 11Z"/><circle cx="12" cy="10" r="2.6"/></svg>',
+    storage: '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="6" rx="7.5" ry="3"/><path d="M4.5 6v6c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3V6"/><path d="M4.5 12v6c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3v-6"/></svg>'
+  };
+  var gateAfter = null;
+
+  function permsAccepted() {
+    try {
+      var raw = JSON.parse(localStorage.getItem(PERM_KEY) || 'null');
+      return !!(raw && raw.done);
+    } catch (_) { return false; }
+  }
+  function markPermsAccepted() {
+    try { localStorage.setItem(PERM_KEY, JSON.stringify({ done: true, at: new Date().toISOString() })); } catch (_) {}
+  }
+  function gateRowHtml(row) {
+    var st = gateState[row.key];
+    var label = st === 'allowed' ? 'Allowed' : st === 'denied' ? 'Retry' : row.ask;
+    var why = st === 'denied'
+      ? 'Blocked. Allow it in the phone settings, then tap Retry.'
+      : row.why;
+    return '<li class="gate-row ' + st + '">' +
+      '<span class="gate-ico" aria-hidden="true">' + (gateIcons[row.key] || '') + '</span>' +
+      '<span class="gate-txt"><b>' + esc(row.title) + '</b><small>' + esc(why) + '</small></span>' +
+      '<button type="button" class="gate-btn" data-allow="' + row.key + '"' +
+        (st === 'allowed' ? ' disabled' : '') + '>' + esc(label) + '</button>' +
+      '</li>';
+  }
+  function paintGate() {
+    var list = $('#gateList');
+    if (!list) return;
+    list.innerHTML = gateRows.map(gateRowHtml).join('');
+    var ready = gateRows.every(function (r) { return gateState[r.key] === 'allowed'; });
+    var cont = $('#gateContinue');
+    if (cont) cont.disabled = !ready;
+    var hint = $('#gateHint');
+    if (hint) hint.textContent = ready ? 'All set. Continue to the app.' : 'Allow all four to continue.';
+  }
+  function setGate(key, st) {
+    gateState[key] = st;
+    paintGate();
+  }
+  function gateAsk(key) {
+    if (gateState[key] === 'allowed') return Promise.resolve();
+    if (key === 'camera') return gateCamera();
+    if (key === 'location') return gateLocation();
+    if (key === 'storage') return gateStorage();
+    return gatePhotos();
+  }
+  function gateCamera() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      setGate('camera', 'allowed');
+      return Promise.resolve();
+    }
+    return navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false })
+      .then(function (stream) {
+        stream.getTracks().forEach(function (t) { t.stop(); });
+        setGate('camera', 'allowed');
+      })
+      .catch(function (err) {
+        /* No camera on this device is not a refusal: nothing to allow. */
+        var blocked = err && err.name === 'NotAllowedError';
+        setGate('camera', blocked ? 'denied' : 'allowed');
+      });
+  }
+  function gateLocation() {
+    if (!navigator.geolocation) {
+      setGate('location', 'allowed');
+      return Promise.resolve();
+    }
+    return new Promise(function (resolve) {
+      navigator.geolocation.getCurrentPosition(
+        function () { setGate('location', 'allowed'); resolve(); },
+        function () { setGate('location', 'denied'); resolve(); },
+        { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 }
+      );
+    });
+  }
+  function gateStorage() {
+    var ok = false;
+    try {
+      localStorage.setItem('ktmFieldStoreCheck', '1');
+      ok = localStorage.getItem('ktmFieldStoreCheck') === '1';
+      localStorage.removeItem('ktmFieldStoreCheck');
+    } catch (_) { ok = false; }
+    if (!ok) {
+      setGate('storage', 'denied');
+      toast('Phone storage is blocked. Turn off private browsing, then tap Retry.', 'bad');
+      return Promise.resolve();
+    }
+    var done = function () { setGate('storage', 'allowed'); };
+    if (navigator.storage && navigator.storage.persist) {
+      return navigator.storage.persist().then(done).catch(done);
+    }
+    done();
+    return Promise.resolve();
+  }
+  function gatePhotos() {
+    /* The browser has no separate gallery permission: the picker itself asks
+       when a photo is added later. So "Allow photos" only records the answer.
+       Opening the picker here made the phone look like it was uploading. */
+    setGate('photos', 'allowed');
+    return Promise.resolve();
+  }
+  function openGate(done) {
+    gateAfter = done;
+    if ($('#booting')) $('#booting').hidden = true;
+    /* The gate owns the screen: hide the sign-in form and the app behind it. */
+    $('#login').hidden = true;
+    $('#app').hidden = true;
+    paintGate();
+    $('#gate').hidden = false;
+  }
+  function gateFinish() {
+    markPermsAccepted();
+    $('#gate').hidden = true;
+    var fn = gateAfter;
+    gateAfter = null;
+    if (fn) fn();
+  }
+
   /* ---------- boot ---------- */
   function registerSW() {
     if (!('serviceWorker' in navigator)) return;
@@ -204,16 +380,22 @@
       if (state.user && navigator.onLine !== false && $('#sheet').hidden) load().catch(function () {});
     });
 
+    /* On the very first open there is no worker yet. Its first claim fires the
+       same event as a real update, so only a page that already had one reacts. */
+    var hadController = !!navigator.serviceWorker.controller;
     var reloading = false;
     navigator.serviceWorker.addEventListener('controllerchange', function () {
-      if (reloading) return;
+      if (reloading || !hadController) return;
       reloading = true;
       var reloadedAt = 0;
       try { reloadedAt = Number(sessionStorage.getItem('ktmFieldReloadedAt') || 0) || 0; } catch (_) {}
       /* This page was already freshly loaded after an update: nothing to do. */
       if (reloadedAt && Date.now() - reloadedAt < 20000) return;
-      /* New build took over: load it right away unless the engineer is busy. */
-      if (!$('#sheet').hidden || !$('#installHelp').hidden ||
+      /* New build took over: load it right away unless the engineer is busy.
+         A just-taken photo or an open form is never thrown away for it. */
+      if (Date.now() < captureGuardUntil || state.photos.length > 0) { showUpdateBar(); return; }
+      if (!$('#sheet').hidden || !$('#installHelp').hidden || !$('#gate').hidden ||
+          ($('#installGate') && !$('#installGate').hidden) ||
           (document.activeElement && /INPUT|TEXTAREA/.test(document.activeElement.tagName))) {
         showUpdateBar();
         return;
@@ -223,19 +405,71 @@
     });
   }
 
-  function showUpdateBar() { $('#updateBar').hidden = false; }
+  var pageBuild = (function () {
+    var m = document.querySelector('meta[name="app-build"]');
+    return m ? String(m.getAttribute('content') || '') : '';
+  })();
+  var buildCheckedAt = 0;
+
+  function paintBuild() {
+    var el = $('#appBuild');
+    if (el && pageBuild) el.textContent = pageBuild;
+  }
+
+  /* A phone can hold an old page for a long time, and a worker whose bytes did
+     not change is never reported as an update. So the build number is compared
+     with the server on open and every time the engineer comes back to the app. */
+  function checkBuild(force) {
+    if (!pageBuild || navigator.onLine === false) return;
+    if (!force && Date.now() - buildCheckedAt < 12000) return;
+    buildCheckedAt = Date.now();
+    /* The page itself is the version source: it is always served, and the build
+       stamp already sits in its head. */
+    fetch('/field.html?ts=' + Date.now(), { cache: 'no-store', credentials: 'same-origin' })
+      .then(function (r) { return r.ok ? r.text() : ''; })
+      .then(function (html) {
+        var m = /<meta name="app-build" content="([^"]+)"/.exec(html || '');
+        if (m && m[1] && m[1] !== pageBuild) showUpdateBar(m[1]);
+      })
+      .catch(function () {});
+  }
+
+  function showUpdateBar(version) {
+    var bar = $('#updateBar');
+    if (!bar || !bar.hidden) return;
+    if (version) {
+      var label = bar.querySelector('span');
+      if (label) label.textContent = 'New version ' + version + ' is ready.';
+    }
+    bar.hidden = false;
+  }
 
   function boot() {
     applyTheme(readThemePref());
+    paintBuild();
+    checkBuild(true);
+    window.addEventListener('focus', function () { checkBuild(); });
+    /* A phone that sits open all day still gets the new version within a minute. */
+    setInterval(function () { if (document.visibilityState === 'visible') checkBuild(); }, 60000);
+    document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState === 'visible') checkBuild();
+    });
     registerSW();
     wireStatic();
-
     updateNet();
+
+    /* Opening the link in a phone browser stops at the install screen first.
+       The app itself (opened from the home screen icon) skips it. */
+    if (openInstallGate()) return;
+    startSession();
+  }
+
+  function startSession() {
     api('/auth/me').then(function (me) {
       state.user = me.user;
-      applyTheme((me.user && me.user.theme) || readThemePref());
-      showApp();
-      return load();
+      var serverTheme = me.user && me.user.theme;
+      applyTheme(serverTheme === 'dark' || serverTheme === 'light' ? serverTheme : readThemePref());
+      return afterAuth();
     }).catch(function () {
       var cached = readCache();
       if (cached && navigator.onLine === false) {
@@ -248,6 +482,23 @@
       }
     }).then(function () {
       $('#booting').hidden = true;
+    });
+  }
+
+  /* Camera, gallery, location and storage are asked once, after sign in, so
+     nothing fails halfway through a site visit. */
+  function afterAuth() {
+    if (permsAccepted()) {
+      showApp();
+      return load();
+    }
+    $('#booting').hidden = true;
+    return new Promise(function (resolve) {
+      openGate(function () {
+        showApp();
+        load().catch(function () {});
+        resolve();
+      });
     });
   }
 
@@ -382,7 +633,7 @@
     $('#queueList').innerHTML = items.map(function (q) {
       return '<li class="' + (q.error ? 'failed' : '') + '"><span class="dot"></span><span>' +
         esc(q.label || 'Work update') +
-        '<small>' + (q.error ? 'Rejected: ' + esc(q.error) : 'Saved on this phone — will sync when online') + '</small>' +
+        '<small>' + (q.error ? 'Rejected: ' + esc(q.error) : 'Saved on this phone - will sync when online') + '</small>' +
         '</span></li>';
     }).join('');
     render();
@@ -409,7 +660,9 @@
   /* ---------- sheet ---------- */
   function openSheet(task) {
     state.current = task;
-    state.photos = [];
+    var draft = readDraft(task.id);
+    state.draft = draft || null;
+    state.photos = draft && Array.isArray(draft.photos) ? draft.photos : [];
     $('#sheetTitle').textContent = task.siteName || task.customerName || 'Site';
     $('#sheetSub').textContent = [task.siteCode, task.type, dayLabel(task.scheduledDate)].filter(Boolean).join(' · ');
     renderSheet();
@@ -420,6 +673,7 @@
     $('#sheet').hidden = true;
     state.current = null;
     state.photos = [];
+    state.draft = null;
     document.body.style.overflow = '';
   }
 
@@ -449,7 +703,7 @@
       '<div><span class="k">Complete by</span><span class="v">' + esc(dayLabel(due)) + (dur > 1 ? ' (' + dur + 'd)' : '') + '</span></div>' +
       '<div><span class="k">Status</span><span class="v">' + esc(t.status) + '</span></div>' +
       '<div><span class="k">Visit type</span><span class="v">' + esc(t.type) + '</span></div>' +
-      '<div><span class="k">Capacity</span><span class="v">' + esc(t.capacityKw ? t.capacityKw + ' kWp' : '—') + '</span></div>' +
+      '<div><span class="k">Capacity</span><span class="v">' + esc(t.capacityKw ? t.capacityKw + ' kWp' : '-') + '</span></div>' +
       '<div><span class="k">Engineer</span><span class="v">' + esc(t.assignedName || 'Unassigned') + '</span></div>' +
       '<div><span class="k">Visible in app</span><span class="v">' + esc(visTxt) + '</span></div>' +
       '</div>';
@@ -471,7 +725,7 @@
         if (e.holdReason) bits.push('Reason: ' + esc(e.holdReason));
         if (e.photoCount) bits.push(e.photoCount + ' photo' + (e.photoCount > 1 ? 's' : ''));
         return '<li><div><b>' + esc(kindLabel(e.kind)) + ' · ' + esc(e.byName || '') + ' · ' + esc(timeOf(e.at)) +
-          '</b><p>' + (bits.join(' · ') || '—') + '</p></div></li>';
+          '</b>' + (bits.length ? '<p>' + bits.join(' · ') + '</p>' : '') + '</div></li>';
       }).join('') + '</ul>';
     }
 
@@ -528,6 +782,17 @@
       '<textarea id="workNote" placeholder="What was done, parts used, anything the office should know"></textarea></div>';
 
     renderPhotos();
+    /* A draft from a reloaded page comes back exactly as it was left. */
+    var draft = state.draft;
+    if (draft) {
+      if (draft.note && $('#workNote')) $('#workNote').value = draft.note;
+      if (draft.checklist) {
+        document.querySelectorAll('[data-chk]').forEach(function (sel) {
+          var v = draft.checklist[sel.getAttribute('data-chk')];
+          if (v && !sel.disabled) sel.value = v;
+        });
+      }
+    }
     $('#sheetActions').innerHTML =
       '<button class="btn primary" data-act="submit-complete" type="button">Submit completion</button>' +
       '<button class="btn ghost" data-act="back" type="button">Back</button>';
@@ -538,6 +803,9 @@
     if (!grid) return;
     grid.innerHTML = state.photos.map(function (p, i) {
       return '<div class="photo"><img alt="Site photo ' + (i + 1) + '" src="' + p.dataUrl + '">' +
+        '<button type="button" class="photo-save" data-save-photo="' + i + '" aria-label="Save photo to phone" title="Save to phone">' +
+          '<svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="m7 11 5 5 5-5"/><path d="M5 20h14"/></svg>' +
+        '</button>' +
         '<button type="button" data-drop-photo="' + i + '" aria-label="Remove photo">✕</button></div>';
     }).join('') + (state.photos.length < MAX_PHOTOS
       ? '<label class="photo-add">Add<input id="photoInput" type="file" accept="image/*" capture="environment" hidden></label>'
@@ -549,13 +817,36 @@
   function onPhotoPicked(ev) {
     var file = ev.target.files && ev.target.files[0];
     if (!file) return;
+    captureGuardUntil = Date.now() + 180000;
     toast('Preparing photo…');
     compress(file).then(function (dataUrl) {
       state.photos.push({ label: 'Site', caption: '', dataUrl: dataUrl });
       renderPhotos();
+      saveDraft();
     }).catch(function () {
       toast('That photo could not be read.', 'bad');
     });
+  }
+
+  /* The camera inside the app hands the shot to the app only: no browser can
+     write into the phone gallery. This sends the same full JPEG to the phone's
+     Downloads folder, which Android Photos and most gallery apps list. */
+  function savePhotoToPhone(dataUrl, index) {
+    if (!dataUrl) return;
+    var t = state.current || {};
+    var code = String(t.siteCode || 'site').replace(/[^A-Za-z0-9]+/g, '') || 'site';
+    var name = 'KTM-' + code + '-' + todayISO().replace(/-/g, '') + '-' + (Number(index) + 1) + '.jpg';
+    try {
+      var a = document.createElement('a');
+      a.href = dataUrl;
+      a.download = name;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      toast('Saved to phone downloads', 'good');
+    } catch (_) {
+      toast('This phone did not allow the save.', 'bad');
+    }
   }
 
   function compress(file) {
@@ -620,7 +911,7 @@
     items.push({ id: 'q' + Date.now() + Math.random().toString(16).slice(2, 6), payload: payload, label: label, createdAt: new Date().toISOString() });
     writeQueue(items);
     setOffline(!navigator.onLine);
-    toast('Saved on the phone — will sync when online', 'good');
+    toast('Saved on the phone - will sync when online', 'good');
   }
 
   function flushQueue() {
@@ -668,6 +959,9 @@
       toast('Add a photo or a short note before closing the visit.', 'bad');
       return;
     }
+    /* The visit is on its way (sent or queued), so the draft has done its job. */
+    clearDraft(t.id);
+    state.draft = null;
     submitWork({
       taskId: t.id,
       kind: 'complete',
@@ -700,8 +994,7 @@
         body: { email: $('#loginEmail').value.trim(), password: $('#loginPass').value }
       }).then(function (res) {
         state.user = res.user;
-        showApp();
-        return load();
+        return afterAuth();
       }).catch(function (e) {
         err.textContent = e.message || 'Could not sign in.';
         err.hidden = false;
@@ -865,10 +1158,18 @@
 
     $('#sheet').addEventListener('click', function (ev) {
       if (ev.target.closest('[data-close]')) { closeSheet(); return; }
+      var save = ev.target.closest('[data-save-photo]');
+      if (save) {
+        var idx = Number(save.getAttribute('data-save-photo'));
+        var pic = state.photos[idx];
+        if (pic) savePhotoToPhone(pic.dataUrl, idx);
+        return;
+      }
       var drop = ev.target.closest('[data-drop-photo]');
       if (drop) {
         state.photos.splice(Number(drop.getAttribute('data-drop-photo')), 1);
         renderPhotos();
+        saveDraft();
         return;
       }
       var btn = ev.target.closest('[data-act]');
@@ -883,6 +1184,28 @@
       else if (act === 'submit-hold') submitHold();
     });
 
+    /* Permissions gate: rows are re-rendered as each answer lands, so the
+       buttons are handled here once by delegation. */
+    if ($('#gateList')) {
+      $('#gateList').addEventListener('click', function (ev) {
+        var btn = ev.target.closest('[data-allow]');
+        if (btn && !btn.disabled) gateAsk(btn.getAttribute('data-allow'));
+      });
+      $('#gateAll').addEventListener('click', function () {
+        ['camera', 'location', 'storage', 'photos'].reduce(function (chain, key) {
+          return chain.then(function () { return gateAsk(key); });
+        }, Promise.resolve());
+      });
+      $('#gateContinue').addEventListener('click', gateFinish);
+    }
+
+    /* The note and the checklist are kept with the photos, so a reload puts
+       the whole form back instead of an empty one. */
+    $('#sheet').addEventListener('input', function (ev) {
+      if (!state.current) return;
+      if (ev.target.id === 'workNote' || ev.target.closest('[data-chk]')) saveDraft();
+    });
+
     syncInstallCard();
     window.addEventListener('beforeinstallprompt', function (ev) {
       ev.preventDefault();
@@ -892,8 +1215,16 @@
     window.addEventListener('appinstalled', function () {
       deferredInstall = null;
       $('#installCard').hidden = true;
-      try { localStorage.setItem('ktmFieldInstalled', '1'); } catch (_) {}
+      markInstalled();
+      var gate = $('#installGate');
+      if (gate && !gate.hidden) installDone();
     });
+    if ($('#igInstall')) {
+      $('#igInstall').addEventListener('click', igInstallClick);
+      $('#igHow').addEventListener('click', openInstallHelp);
+      $('#igOpen').addEventListener('click', openInstallHelp);
+      $('#igSkip').addEventListener('click', continueInBrowser);
+    }
     $('#installBtn').addEventListener('click', promptInstall);
     $('#copyLinkBtn').addEventListener('click', copyAppLink);
     $('#loginInstall').addEventListener('click', openInstallHelp);
@@ -903,7 +1234,9 @@
     $('#updateNow').addEventListener('click', function () {
       $('#updateBar').hidden = true;
       try { sessionStorage.setItem('ktmFieldReloadedAt', String(Date.now())); } catch (_) {}
-      location.reload();
+      /* A plain reload may come straight from the browser cache, so the page is
+         opened with a new URL that the cache cannot answer. */
+      location.replace(location.pathname + '?u=' + Date.now());
     });
     $('#installClose').addEventListener('click', function () {
       $('#installCard').hidden = true;
@@ -929,10 +1262,112 @@
   }
   function isIos() { return /iphone|ipad|ipod/i.test(navigator.userAgent); }
 
+  /* ---------- install first, then sign in ---------- */
+  var INSTALL_KEY = 'ktmFieldInstalled';
+
+  function installedMark() {
+    try { return localStorage.getItem(INSTALL_KEY) === '1'; } catch (_) { return false; }
+  }
+  function markInstalled() {
+    try { localStorage.setItem(INSTALL_KEY, '1'); } catch (_) {}
+  }
+
+  /* true = the install screen is open and the app waits behind it. */
+  function openInstallGate() {
+    var gate = $('#installGate');
+    if (!gate) return false;
+    /* Opened from the home screen icon: this is the installed app. */
+    if (isStandalone()) { markInstalled(); return false; }
+    if (installedMark()) { paintInstalledScreen(); return true; }
+    paintInstallScreen();
+    return true;
+  }
+
+  function paintInstallScreen() {
+    $('#installGate').hidden = false;
+    $('#booting').hidden = true;
+    $('#igTitle').textContent = 'Install KTM Field';
+    $('#igText').textContent = 'This link installs the KTM Field app on your phone. After the install, sign in with your office account.';
+    $('#igSteps').hidden = true;
+    $('#igInstall').hidden = false;
+    $('#igOpen').hidden = true;
+    $('#igSkip').hidden = false;
+    var how = $('#igHow');
+    how.hidden = false;
+    how.textContent = 'How to install';
+    $('#igNote').hidden = false;
+    if (isIos()) $('#igInstall').textContent = 'Install app';
+  }
+
+  function paintInstalledScreen() {
+    $('#installGate').hidden = false;
+    $('#booting').hidden = true;
+    $('#igTitle').textContent = 'KTM Field is installed';
+    $('#igText').textContent = 'This phone already has the app. Open the KTM Field icon on your home screen to use it.';
+    $('#igSteps').hidden = true;
+    $('#igInstall').hidden = true;
+    $('#igOpen').hidden = false;
+    $('#igSkip').hidden = false;
+    $('#igSkip').textContent = 'Continue in browser';
+    var how = $('#igHow');
+    how.hidden = true;
+    $('#igNote').hidden = true;
+  }
+
+  function installDone() {
+    markInstalled();
+    var gate = $('#installGate');
+    if (gate) gate.hidden = true;
+    $('#booting').hidden = true;
+    try { sessionStorage.setItem('ktmFieldInstallNote', '1'); } catch (_) {}
+    startSession();
+  }
+
+  /* The engineer chose the browser instead of a home screen icon: the next
+     open shows the install screen again, not "already installed". */
+  function continueInBrowser() {
+    var gate = $('#installGate');
+    if (gate) gate.hidden = true;
+    $('#booting').hidden = true;
+    startSession();
+  }
+
+  function igInstallClick() {
+    if (deferredInstall) {
+      var prompt = deferredInstall;
+      deferredInstall = null;
+      prompt.prompt();
+      if (prompt.userChoice) {
+        prompt.userChoice.then(function (res) {
+          if (res && res.outcome === 'accepted') installDone();
+        }).catch(function () {});
+      }
+      return;
+    }
+    /* Chrome sends its install prompt a moment after load. Wait for it, then
+       fall back to the written steps (iPhone, or a browser that hides it). */
+    if (isIos()) { openInstallHelp(); return; }
+    var btn = $('#igInstall');
+    if (btn) { btn.disabled = true; btn.textContent = 'Preparing install…'; }
+    var waited = 0;
+    var timer = setInterval(function () {
+      waited += 250;
+      if (deferredInstall) {
+        clearInterval(timer);
+        if (btn) { btn.disabled = false; btn.textContent = 'Install app'; }
+        igInstallClick();
+      } else if (waited >= 3000) {
+        clearInterval(timer);
+        if (btn) { btn.disabled = false; btn.textContent = 'Install app'; }
+        openInstallHelp();
+      }
+    }, 250);
+  }
+
   function syncInstallCard() {
     var card = $('#installCard');
     if (!card) return;
-    if (isStandalone()) { card.hidden = true; return; }
+    if (isStandalone() || installedMark()) { card.hidden = true; return; }
     try {
       /* Hiding the card is not forever: it comes back after three days, so a
          phone that skipped it once still gets a chance to install. */
@@ -963,7 +1398,7 @@
     var steps;
     if (isIos()) {
       steps = '<ol>' +
-        '<li>Open this page in <b>Safari</b> — Chrome on iPhone cannot install it.</li>' +
+        '<li>Open this page in <b>Safari</b> - Chrome on iPhone cannot install it.</li>' +
         '<li>Tap the <b>Share</b> button (square with an arrow, bottom of the screen).</li>' +
         '<li>Scroll down and tap <b>Add to Home Screen</b>, then <b>Add</b>.</li>' +
         '</ol>' +
@@ -974,7 +1409,7 @@
         '<li>Tap the <b>⋮</b> menu at the top right.</li>' +
         '<li>Tap <b>Install app</b> (or <b>Add to Home screen</b>), then <b>Install</b>.</li>' +
         '</ol>' +
-        '<p class="muted">Already installed? The KTM Field icon is on your home screen — open it from there.</p>';
+        '<p class="muted">Already installed? The KTM Field icon is on your home screen - open it from there.</p>';
     }
     return steps +
       '<div class="link-box"><span>' + appLink() + '</span></div>' +
@@ -999,7 +1434,7 @@
       prompt.prompt();
       if (prompt.userChoice) {
         prompt.userChoice.then(function (res) {
-          if (res && res.outcome === 'accepted') $('#installCard').hidden = true;
+          if (res && res.outcome === 'accepted') { $('#installCard').hidden = true; markInstalled(); }
         }).catch(function () {});
       }
       return;

@@ -34,7 +34,7 @@ function publicParity(sourceRoot, publicRoot, files = PARITY_FILES) {
       fs.readFileSync(source).equals(fs.readFileSync(output)) };
   });
 }
-function buildPublic(sourceRoot) {
+function buildPublic(sourceRoot, options = {}) {
   const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'qs-public-package-'));
   const cleanup = () => fs.rmSync(workspace, { recursive: true, force: true });
   try {
@@ -52,6 +52,9 @@ function buildPublic(sourceRoot) {
       'scripts/build-gallery-catalog.cjs',
       'docs/storage-catalogue.md'
     ]) copy(relative);
+    // The field app is not part of the default fixture. A test that needs it
+    // names its files here; everything above stays exactly as it was.
+    for (const relative of options.extra || []) copy(relative);
     const log = execFileSync(process.execPath, [path.join(workspace, 'platform/cloudflare/sync-public.js')], {
       cwd: workspace, encoding: 'utf8', timeout: 30000
     });

@@ -2,6 +2,7 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 
 const HERE = __dirname;
 const ROOT = path.resolve(HERE, '../..');
@@ -58,6 +59,52 @@ for (const f of files) {
   if (fs.existsSync(src)) copyFile(src, path.join(PUB, f));
 }
 copyDir(path.join(ROOT, 'assets'), path.join(PUB, 'assets'));
+/* The field app carries one build stamp. Phones reload when it changes, so it
+   must change only with the field app itself: the version in field.html plus a
+   short hash of the four field files. Other pages merge all day and never
+   move it, and no timestamp or counter can drift between two builds. */
+function fieldBuild() {
+  const metaPath = path.join(PUB, 'field.html');
+  const swPath = path.join(PUB, 'sw.js');
+  /* qa/public-package.cjs builds a package without the field app: skip it. */
+  if (!fs.existsSync(metaPath) || !fs.existsSync(swPath)) return null;
+  const parts = [
+    path.join(ROOT, 'field.html'),
+    path.join(ROOT, 'assets/js/field.js'),
+    path.join(ROOT, 'assets/css/field.css'),
+    path.join(ROOT, 'sw.js')
+  ];
+  const hash = crypto.createHash('sha1');
+  for (const p of parts) {
+    /* A Windows checkout and the Linux build are the same app, so the stamp
+       ignores CR: line endings must never move it. */
+    const body = fs.existsSync(p) ? fs.readFileSync(p, 'utf8').replace(/\r\n/g, '\n') : '';
+    hash.update(body, 'utf8');
+    hash.update('|');
+  }
+  const meta = fs.readFileSync(metaPath, 'utf8');
+  const found = /<meta name="app-build" content="([^"]+)">/.exec(meta);
+  const base = (found && found[1] ? found[1] : 'v0').split('-')[0];
+  return base + '-' + hash.digest('hex').slice(0, 6);
+}
+
+function stampFieldBuild() {
+  try {
+    const value = fieldBuild();
+    if (!value) return;
+    const metaPath = path.join(PUB, 'field.html');
+    const html = fs.readFileSync(metaPath, 'utf8')
+      .replace(/(<meta name="app-build" content=")[^"]*(")/, '$1' + value + '$2')
+      .replace(/(<span id="appBuild"[^>]*>)[^<]*(<\/span>)/, '$1' + value + '$2');
+    fs.writeFileSync(metaPath, html, 'utf8');
+    const swPath = path.join(PUB, 'sw.js');
+    const sw = fs.readFileSync(swPath, 'utf8').split('__FIELD_BUILD__').join(value);
+    fs.writeFileSync(swPath, sw, 'utf8');
+  } catch (_) { /* the stamp is a nicety: never break a build over it */ }
+}
+
+stampFieldBuild();
+
 
 /* Workers Static Assets honours a Pages-style _headers file. Portal links
    carry ?t= bearer tokens: never send them as Referer to third parties, and
@@ -78,6 +125,16 @@ fs.writeFileSync(path.join(PUB, '_headers'),
   '  Cache-Control: public, max-age=86400, stale-while-revalidate=86400\n' +
   '/assets/*\n' +
   '  Cache-Control: public, max-age=300, stale-while-revalidate=86400\n' +
+  /* The field app's script and stylesheet are checked with the server on every
+     load, so a phone never runs a new page with an older script. When two rules
+     match one file their values are joined into one header, so the value from
+     /assets/* is taken off first ("! "). That only works below that rule. */
+  '/assets/js/field.js\n' +
+  '  ! Cache-Control\n' +
+  '  Cache-Control: no-cache\n' +
+  '/assets/css/field.css\n' +
+  '  ! Cache-Control\n' +
+  '  Cache-Control: no-cache\n' +
   '/\n' +
   '  Cache-Control: public, max-age=0, must-revalidate\n');
 

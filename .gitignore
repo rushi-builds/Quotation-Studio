@@ -54,3 +54,8 @@ platform/local-server/secrets/
 # Vercel CLI state + stray logs (never part of the app)
 .vercel/
 *.log
+
+# Local live-deploy trees and screenshot proof (never part of the repo)
+.prod-build/
+.qs-review/
+/_*.png
