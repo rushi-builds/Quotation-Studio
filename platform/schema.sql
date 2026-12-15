@@ -474,7 +474,8 @@ CREATE TABLE IF NOT EXISTS amc_work_entries (
   note            TEXT NOT NULL DEFAULT '',
   hold_reason     TEXT NOT NULL DEFAULT '',
   checklist_json  TEXT NOT NULL DEFAULT '{}',
-  photos_json     TEXT NOT NULL DEFAULT '[]'
+  photos_json     TEXT NOT NULL DEFAULT '[]',
+  photo_count     INTEGER
 );
 CREATE UNIQUE INDEX IF NOT EXISTS one_complete_per_amc_task ON amc_work_entries(task_id) WHERE kind='complete';
 CREATE INDEX IF NOT EXISTS idx_amc_work_task ON amc_work_entries(task_id);

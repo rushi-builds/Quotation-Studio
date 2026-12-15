@@ -188,9 +188,9 @@ test('Sales & CRM: one customer once, real prices, no second lead by accident, s
       const before = await card(page, 'Open Deals');
       assert.equal(before.value, '3');
       assert.equal(before.sub, inr(ashaEstimate + meeraEstimate + quotePrice) + ' pipeline');
-      assert.equal(before.note, '2 leads + 1 quotation with no lead');
+      assert.equal(before.note, '2 enquiries + 1 quotation with no enquiry');
       const notice = page.locator('#crmOsRoot .crm-notice');
-      assert.match(await notice.textContent(), /1 quotation carries the same customer name as a lead/);
+      assert.match(await notice.textContent(), /1 quotation carries the same customer name as an enquiry/);
 
       /* "Review & link" leads to the row; linking asks first. */
       await notice.locator('button').click();

@@ -224,7 +224,8 @@ const AMC_WORK_DDL = `CREATE TABLE IF NOT EXISTS amc_work_entries (
   note            TEXT NOT NULL DEFAULT '',
   hold_reason     TEXT NOT NULL DEFAULT '',
   checklist_json  TEXT NOT NULL DEFAULT '{}',
-  photos_json     TEXT NOT NULL DEFAULT '[]'
+  photos_json     TEXT NOT NULL DEFAULT '[]',
+  photo_count     INTEGER
 )`;
 const AMC_AUDIT_DDL = `CREATE TABLE IF NOT EXISTS amc_audit_logs (
   id              INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -279,6 +280,9 @@ const AMC_MIGRATE_COLS = [
   ['amc_tasks', 'visible_names_json', "TEXT NOT NULL DEFAULT '[]'"],
   ['amc_work_entries', 'site_id', "TEXT NOT NULL DEFAULT ''"],
   ['amc_work_entries', 'hold_reason', "TEXT NOT NULL DEFAULT ''"],
+  /* How many photos the entry carries. Lets the work list count photos without
+     reading the photos themselves. Empty on entries made before the column. */
+  ['amc_work_entries', 'photo_count', 'INTEGER'],
   ['amc_audit_logs', 'by_role', "TEXT NOT NULL DEFAULT ''"],
   ['amc_audit_logs', 'entity', "TEXT NOT NULL DEFAULT ''"],
   ['amc_audit_logs', 'summary', "TEXT NOT NULL DEFAULT ''"],
@@ -398,6 +402,9 @@ function amcCanUserActOnTaskRow(taskRow, user, userPerms, canAdmin) {
   return false;
 }
 const amcSchemasReady = new WeakSet();
+/* Databases where amc_work_entries.photo_count is known to exist. A column
+   that could not be added must not take the AMC screens down with it. */
+const amcPhotoCountReady = new WeakSet();
 async function ensureAmcSchema(db) {
   if (amcSchemasReady.has(db)) return;
   await run(db, AMC_TABLE_DDL);
@@ -416,6 +423,10 @@ async function ensureAmcSchema(db) {
     }
   }
   for (const idx of AMC_INDEXES) await run(db, idx);
+  try {
+    const workCols = await all(db, 'PRAGMA table_info(amc_work_entries)');
+    if ((workCols || []).some((r) => r.name === 'photo_count')) amcPhotoCountReady.add(db);
+  } catch (_) {}
   amcSchemasReady.add(db);
 }
 
@@ -951,7 +962,10 @@ function publicAmcWorkEntry(w, siteLookup) {
     summary: w.note || (w.hold_reason ? 'Hold: ' + w.hold_reason : actionLabel),
     holdReason: w.hold_reason || '',
     checklist,
-    photos: Array.isArray(photos) ? photos : []
+    photos: Array.isArray(photos) ? photos : [],
+    /* The work list is read without the photos (loadAmcBundle); the number
+       then comes from the query. */
+    photoCount: (Array.isArray(photos) && photos.length) || Number(w.photo_count) || 0
   };
 }
 function publicAmcTask(t, siteLookup, workByTask, todayStr) {
@@ -969,7 +983,7 @@ function publicAmcTask(t, siteLookup, workByTask, todayStr) {
   const visibleNames = amcParseStringArray(t.visible_names_json);
   const effectiveDue = dueDate || planned;
   const isOverdue = Boolean(effectiveDue && effectiveDue < todayStr && status !== 'Done');
-  const photosCount = entries.reduce((sum, e) => sum + ((e.photos && e.photos.length) || 0), 0);
+  const photosCount = entries.reduce((sum, e) => sum + (Number(e.photoCount) || (e.photos && e.photos.length) || 0), 0);
   return {
     id: t.id,
     siteId: t.site_id,
@@ -1005,7 +1019,7 @@ function publicAmcTask(t, siteLookup, workByTask, todayStr) {
     /* The same entries already travel in the photo-free work list; keep this copy light too. */
     entries: entries.map((e) => Object.assign({}, e, {
       photos: [],
-      photoCount: Array.isArray(e.photos) ? e.photos.length : 0
+      photoCount: Number(e.photoCount) || (Array.isArray(e.photos) ? e.photos.length : 0)
     }))
   };
 }
@@ -4676,6 +4690,544 @@ async function recycleReportSlotInGoogleDrive(db, env, reportRow) {
   } catch (_) {}
 }
 
+/* ---------------- AMC field photos -> Google Drive ----------------
+   Every photo an engineer attaches to a visit is also saved as an image file in
+   the company Drive folder "KTM Field Photos". The copy in the database stays:
+   the dashboard and the field app read it, and a later retry is made from it.
+
+   Who uploads:
+   1. The company Google account, when its sign-in is configured as the secrets
+      GOOGLE_OAUTH_CLIENT_ID, GOOGLE_OAUTH_CLIENT_SECRET and
+      GOOGLE_OAUTH_REFRESH_TOKEN. There is no limit then.
+   2. Otherwise the service account. Google gives a service account no storage
+      in a personal Drive, so it cannot create a file with content. It takes an
+      empty file that a person made in the pool folder (a "slot"), writes the
+      photo into it and moves it to the photo folder. One slot per photo; when
+      none is left the photo waits, and nothing is lost.
+
+   Only one upload run works at a time. It holds a lease row, so two requests
+   never fill the same slot. A run is short and is started in the background:
+   after a visit update with photos, and from the work-list request when
+   something waits. After a fault that will not go away by itself it pauses. */
+const DEFAULT_FIELD_PHOTOS_DRIVE_FOLDER_ID = '1WzBad32QNnY_QE0ZedaKRFelGeQkXpOb';
+const DEFAULT_FIELD_PHOTOS_DRIVE_POOL_FOLDER_ID = '1ql9h_kYPQ_w4BbnwGbvY0pTuO4lhwU7x';
+const FIELD_PHOTO_SLOT_PREFIX = '__qs_photo_slot_';
+const FIELD_PHOTOS_LEASE_MS = 120 * 1000;
+const FIELD_PHOTOS_RUN_BUDGET_MS = 20 * 1000;
+const FIELD_PHOTOS_MAX_PER_RUN = 8;
+const FIELD_PHOTOS_MAX_ATTEMPTS = 5;
+const FIELD_PHOTOS_POLL_GAP_MS = 60 * 1000;
+const FIELD_PHOTOS_SEED_BATCH = 40;
+const FIELD_PHOTOS_DDL = [
+  `CREATE TABLE IF NOT EXISTS amc_photo_drive_files (
+    entry_id      TEXT NOT NULL,
+    photo_index   INTEGER NOT NULL,
+    status        TEXT NOT NULL DEFAULT 'pending',
+    drive_file_id TEXT NOT NULL DEFAULT '',
+    file_name     TEXT NOT NULL DEFAULT '',
+    web_view_link TEXT NOT NULL DEFAULT '',
+    error         TEXT NOT NULL DEFAULT '',
+    attempts      INTEGER NOT NULL DEFAULT 0,
+    entry_at      TEXT NOT NULL DEFAULT '',
+    updated_at    TEXT NOT NULL,
+    PRIMARY KEY (entry_id, photo_index)
+  )`,
+  'CREATE INDEX IF NOT EXISTS idx_amc_photo_drive_status ON amc_photo_drive_files(status, entry_at)',
+  `CREATE TABLE IF NOT EXISTS amc_photo_drive_state (
+    id             INTEGER PRIMARY KEY CHECK (id = 1),
+    lease_until    TEXT NOT NULL DEFAULT '',
+    cooldown_until TEXT NOT NULL DEFAULT '',
+    seeded_at      TEXT NOT NULL DEFAULT '',
+    last_run_at    TEXT NOT NULL DEFAULT '',
+    last_synced_at TEXT NOT NULL DEFAULT '',
+    last_error     TEXT NOT NULL DEFAULT '',
+    last_error_at  TEXT NOT NULL DEFAULT '',
+    slots_only     INTEGER NOT NULL DEFAULT 0
+  )`,
+  'INSERT OR IGNORE INTO amc_photo_drive_state (id) VALUES (1)'
+];
+const fieldPhotosSchemaReady = new WeakSet();
+const driveUserTokenCache = { key: '', token: '', expiresAt: 0 };
+let fieldPhotosLastPollMs = 0;
+
+function fieldPhotosDriveConfig(env) {
+  const pick = (value, fallback) => {
+    const s = String(value || '').trim();
+    return /^[A-Za-z0-9_-]{10,200}$/.test(s) ? s : fallback;
+  };
+  const folderId = pick(env && env.GOOGLE_DRIVE_PHOTO_FOLDER_ID, DEFAULT_FIELD_PHOTOS_DRIVE_FOLDER_ID);
+  return {
+    folderId,
+    folderUrl: 'https://drive.google.com/drive/folders/' + folderId,
+    poolFolderId: pick(env && env.FIELD_PHOTOS_DRIVE_POOL_FOLDER_ID, DEFAULT_FIELD_PHOTOS_DRIVE_POOL_FOLDER_ID)
+  };
+}
+
+function driveUserOAuthConfig(env) {
+  const clientId = String((env && env.GOOGLE_OAUTH_CLIENT_ID) || '').trim();
+  const clientSecret = String((env && env.GOOGLE_OAUTH_CLIENT_SECRET) || '').trim();
+  const refreshToken = String((env && env.GOOGLE_OAUTH_REFRESH_TOKEN) || '').trim();
+  return clientId && clientSecret && refreshToken ? { clientId, clientSecret, refreshToken } : null;
+}
+
+/* 'user' = the company account uploads, 'service_account' = slots, 'off' = no Drive access at all. */
+function fieldPhotosDriveMode(env) {
+  if (env && env.FIELD_PHOTOS_DRIVE_DISABLED === '1') return 'off';
+  if (driveUserOAuthConfig(env)) return 'user';
+  if (parseDriveServiceAccount(env)) return 'service_account';
+  return 'off';
+}
+
+async function mintDriveUserToken(cfg, fetchImpl) {
+  const cacheKey = cfg.clientId + '|' + createHash('sha256').update(cfg.refreshToken).digest('hex').slice(0, 16);
+  if (driveUserTokenCache.key === cacheKey && driveUserTokenCache.token && driveUserTokenCache.expiresAt > Date.now()) {
+    return driveUserTokenCache.token;
+  }
+  const res = await fetchImpl('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    signal: driveAbortSignal(12000),
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      client_id: cfg.clientId,
+      client_secret: cfg.clientSecret,
+      refresh_token: cfg.refreshToken,
+      grant_type: 'refresh_token'
+    })
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.access_token) {
+    throw new Error('Google sign-in for Drive failed (' + res.status + '): ' + (data.error_description || data.error || 'unknown'));
+  }
+  driveUserTokenCache.key = cacheKey;
+  driveUserTokenCache.token = data.access_token;
+  driveUserTokenCache.expiresAt = Date.now() + Math.max(60, Number(data.expires_in || 3600) - 300) * 1000;
+  return data.access_token;
+}
+
+async function ensureFieldPhotosTable(db) {
+  if (fieldPhotosSchemaReady.has(db)) return;
+  for (const sql of FIELD_PHOTOS_DDL) await run(db, sql);
+  fieldPhotosSchemaReady.add(db);
+}
+
+/* Photos are named so that the folder sorts by site, then by day:
+   S-011_P-P-Bafna-158-KW_2026-12-15_1047_After.jpg (date and time in IST). */
+function buildFieldPhotoFileName(meta) {
+  const at = new Date(meta && meta.at ? meta.at : Date.now());
+  const ist = new Date((Number.isFinite(at.getTime()) ? at.getTime() : Date.now()) + 330 * 60 * 1000);
+  const two = (n) => String(n).padStart(2, '0');
+  const date = ist.getUTCFullYear() + '-' + two(ist.getUTCMonth() + 1) + '-' + two(ist.getUTCDate());
+  const time = two(ist.getUTCHours()) + two(ist.getUTCMinutes());
+  const code = String((meta && meta.siteCode) || '').replace(/[^A-Za-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 24) || 'SITE';
+  const site = String((meta && meta.siteName) || '').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'Site';
+  const label = String((meta && meta.label) || '').replace(/[^A-Za-z]+/g, '') || 'Site';
+  const n = (Number(meta && meta.index) || 0) + 1;
+  const mime = String((meta && meta.mime) || '');
+  const ext = mime === 'image/png' ? 'png' : mime === 'image/webp' ? 'webp' : 'jpg';
+  return code + '_' + site + '_' + date + '_' + time + '_' + label + (n > 1 ? '-' + n : '') + '.' + ext;
+}
+
+function decodeFieldPhotoDataUrl(dataUrl) {
+  const m = /^data:(image\/(?:jpeg|jpg|png|webp));base64,([A-Za-z0-9+/=]+)$/i.exec(String(dataUrl || '').trim());
+  if (!m) return null;
+  const mime = m[1].toLowerCase() === 'image/jpg' ? 'image/jpeg' : m[1].toLowerCase();
+  const buf = Buffer.from(m[2], 'base64');
+  if (!buf.length || buf.length > 6 * 1024 * 1024) return null;
+  return { mime, bytes: new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength) };
+}
+
+async function driveErrorText(res) {
+  const body = res ? await res.json().catch(() => ({})) : {};
+  const message = String((body && body.error && (body.error.message || body.error_description)) || '');
+  return { message: message || (res ? 'HTTP ' + res.status : 'no answer'), raw: JSON.stringify(body || {}) };
+}
+
+/* One photo. Returns { ok: true, fileId, webViewLink, fileName, via } or
+   { ok: false, reason, error, stop }. stop = the same fault will meet every
+   other photo too, so the run ends and nothing is counted against this one. */
+async function uploadFieldPhotoToDrive(env, auth, photo, meta, opts = {}) {
+  const fetchImpl = opts.fetch || fetch;
+  const cfg = fieldPhotosDriveConfig(env);
+  const authHeaders = { Authorization: 'Bearer ' + auth.token };
+  const fileName = buildFieldPhotoFileName(Object.assign({}, meta, { mime: photo.mime }));
+  const appProperties = {
+    qsSource: 'ktm-field',
+    qsEntryId: String(meta.entryId || ''),
+    qsPhotoIndex: String(Number(meta.index) || 0),
+    qsSiteCode: String(meta.siteCode || '').slice(0, 60)
+  };
+  const description = [
+    [meta.siteCode, meta.siteName].filter(Boolean).join(' '),
+    meta.action || '',
+    meta.byName ? 'by ' + meta.byName : '',
+    meta.caption || ''
+  ].filter(Boolean).join(' · ').slice(0, 400);
+  const fileFields = 'id,name,webViewLink,size';
+  const done = (file, via) => ({
+    ok: true,
+    fileId: String(file.id),
+    fileName: file.name || fileName,
+    webViewLink: file.webViewLink || ('https://drive.google.com/file/d/' + file.id + '/view'),
+    via
+  });
+  const uploadInto = async (fileId, moveQuery) => {
+    const mp = buildDriveMultipartGeneric({ name: fileName, mimeType: photo.mime, description, appProperties }, photo.bytes, photo.mime);
+    return fetchImpl(
+      'https://www.googleapis.com/upload/drive/v3/files/' + encodeURIComponent(fileId) +
+      '?uploadType=multipart&supportsAllDrives=true' + (moveQuery || '') + '&fields=' + fileFields,
+      { method: 'PATCH', headers: { ...authHeaders, 'Content-Type': mp.contentType }, body: mp.body, signal: driveAbortSignal(20000) }
+    ).catch(() => null);
+  };
+
+  /* 1. Already there? A run can end after the upload and before the note in the
+        database. A file with our marks and no content is a slot that was moved
+        but never filled: it is filled now instead of taking a second one. */
+  const q = "'" + escapeDriveQueryStr(cfg.folderId) + "' in parents and trashed = false and " +
+    "appProperties has { key='qsEntryId' and value='" + escapeDriveQueryStr(appProperties.qsEntryId) + "' } and " +
+    "appProperties has { key='qsPhotoIndex' and value='" + escapeDriveQueryStr(appProperties.qsPhotoIndex) + "' }";
+  const seenRes = await fetchImpl(
+    'https://www.googleapis.com/drive/v3/files?q=' + encodeURIComponent(q) +
+    '&supportsAllDrives=true&includeItemsFromAllDrives=true&pageSize=5&fields=files(' + fileFields + ')',
+    { headers: authHeaders, signal: driveAbortSignal(10000) }
+  ).catch(() => null);
+  if (!seenRes) return { ok: false, reason: 'DRIVE_UNREACHABLE', error: 'Google Drive did not answer.', stop: true };
+  if (!seenRes.ok) {
+    const e = await driveErrorText(seenRes);
+    return {
+      ok: false,
+      reason: seenRes.status === 401 ? 'DRIVE_AUTH_FAILED' : seenRes.status === 404 ? 'DRIVE_FOLDER_NOT_FOUND' : 'DRIVE_LIST_FAILED',
+      error: e.message,
+      stop: true
+    };
+  }
+  const seen = await seenRes.json().catch(() => ({}));
+  const seenFiles = Array.isArray(seen.files) ? seen.files : [];
+  const filled = seenFiles.find((f) => f && f.id && Number(f.size || 0) > 0);
+  if (filled) return done(filled, 'found');
+  const hollow = seenFiles.find((f) => f && f.id);
+  if (hollow) {
+    const res = await uploadInto(hollow.id, '');
+    if (res && res.ok) return done(await res.json().catch(() => ({ id: hollow.id })), 'refilled');
+    const e = await driveErrorText(res);
+    return { ok: false, reason: 'DRIVE_SLOT_FAILED', error: e.message, stop: true };
+  }
+
+  /* 2. Create the file. The company account can; a service account cannot. */
+  if (!opts.slotsOnly) {
+    const mp = buildDriveMultipartGeneric(
+      { name: fileName, parents: [cfg.folderId], mimeType: photo.mime, description, appProperties },
+      photo.bytes, photo.mime
+    );
+    const res = await fetchImpl(
+      'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&supportsAllDrives=true&fields=' + fileFields,
+      { method: 'POST', headers: { ...authHeaders, 'Content-Type': mp.contentType }, body: mp.body, signal: driveAbortSignal(20000) }
+    ).catch(() => null);
+    if (!res) return { ok: false, reason: 'DRIVE_UNREACHABLE', error: 'Google Drive did not answer.', stop: true };
+    if (res.ok) {
+      const created = await res.json().catch(() => ({}));
+      if (created && created.id) return done(created, 'created');
+      return { ok: false, reason: 'DRIVE_CREATE_FAILED', error: 'Google Drive returned no file id.', stop: false };
+    }
+    const e = await driveErrorText(res);
+    const noStorage = res.status === 403 && (/storageQuotaExceeded|do not have storage quota/i.test(e.message) || e.raw.includes('storageQuotaExceeded'));
+    if (!noStorage) {
+      return {
+        ok: false,
+        reason: res.status === 401 ? 'DRIVE_AUTH_FAILED' : res.status === 404 ? 'DRIVE_FOLDER_NOT_FOUND' : 'DRIVE_CREATE_FAILED',
+        error: e.message,
+        stop: res.status === 401 || res.status === 403 || res.status === 404 || res.status === 429 || res.status >= 500
+      };
+    }
+    if (auth.mode === 'user') {
+      return { ok: false, reason: 'DRIVE_STORAGE_FULL', error: 'The Google account has no storage left. ' + e.message, stop: true };
+    }
+  }
+
+  /* 3. Service account: fill an empty file from the pool and move it over.
+        Same two requests as the proposal and report sync. */
+  const slotQ = "'" + escapeDriveQueryStr(cfg.poolFolderId) + "' in parents and trashed = false and name contains '" + FIELD_PHOTO_SLOT_PREFIX + "'";
+  const slotRes = await fetchImpl(
+    'https://www.googleapis.com/drive/v3/files?q=' + encodeURIComponent(slotQ) +
+    '&supportsAllDrives=true&includeItemsFromAllDrives=true&orderBy=createdTime%20asc&pageSize=1&fields=files(id,name)',
+    { headers: authHeaders, signal: driveAbortSignal(10000) }
+  ).catch(() => null);
+  if (!slotRes || !slotRes.ok) {
+    const e = await driveErrorText(slotRes);
+    return { ok: false, reason: 'DRIVE_POOL_UNREADABLE', error: e.message, stop: true, slotsOnly: true };
+  }
+  const slotData = await slotRes.json().catch(() => ({}));
+  const slot = Array.isArray(slotData.files) && slotData.files[0];
+  if (!slot || !slot.id) {
+    return {
+      ok: false,
+      reason: 'NO_FREE_SLOT',
+      error: 'No empty photo file is left in the Drive pool folder. Photos wait in the database until more are added or the company Google account is connected.',
+      stop: true,
+      slotsOnly: true
+    };
+  }
+  const moveParams = '&addParents=' + encodeURIComponent(cfg.folderId) + '&removeParents=' + encodeURIComponent(cfg.poolFolderId);
+  const moveRes = await fetchImpl(
+    'https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(slot.id) + '?supportsAllDrives=true' + moveParams + '&fields=id,parents',
+    {
+      method: 'PATCH',
+      headers: { ...authHeaders, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: fileName, description, appProperties }),
+      signal: driveAbortSignal(15000)
+    }
+  ).catch(() => null);
+  const moved = Boolean(moveRes && moveRes.ok);
+  const claimRes = await uploadInto(slot.id, moved ? '' : moveParams);
+  if (claimRes && claimRes.ok) {
+    const out = done(await claimRes.json().catch(() => ({ id: slot.id })), 'slot');
+    out.slotsOnly = true;
+    return out;
+  }
+  const e = await driveErrorText(claimRes);
+  return { ok: false, reason: 'DRIVE_SLOT_FAILED', error: e.message, stop: true, slotsOnly: true };
+}
+
+/* Lists the photos of work entries that have no row yet, newest first. New
+   entries get their rows when they are saved; this covers the photos taken
+   before the Drive copy existed and any entry whose rows were not written. */
+async function seedFieldPhotoRows(db, limit) {
+  /* Entries saved since the count column exist are found by the number alone;
+     only older ones need a look at their photos. */
+  const counted = amcPhotoCountReady.has(db);
+  const rows = await all(
+    db,
+    `SELECT e.id, e.at,
+            ${counted ? 'COALESCE(e.photo_count, ' : '('}CASE WHEN e.photos_json IS NULL OR e.photos_json IN ('', '[]') THEN 0
+                 ELSE COALESCE(json_array_length(e.photos_json), 0) END) AS n
+       FROM amc_work_entries e
+      WHERE NOT EXISTS (SELECT 1 FROM amc_photo_drive_files f WHERE f.entry_id = e.id)
+        AND ${counted ? "(e.photo_count > 0 OR (e.photo_count IS NULL AND e.photos_json NOT IN ('', '[]')))" : "e.photos_json NOT IN ('', '[]')"}
+      ORDER BY e.at DESC
+      LIMIT ?`,
+    limit
+  );
+  for (const r of rows) await enqueueFieldPhotoRows(db, r.id, Number(r.n) || 0, r.at);
+  return rows.length;
+}
+
+async function enqueueFieldPhotoRows(db, entryId, count, entryAt) {
+  await ensureFieldPhotosTable(db);
+  const n = Math.min(6, Math.max(0, Number(count) || 0));
+  if (!n) return;
+  const ts = nowISO();
+  const stmts = [];
+  for (let i = 0; i < n; i += 1) {
+    stmts.push(db.prepare(
+      `INSERT OR IGNORE INTO amc_photo_drive_files (entry_id, photo_index, status, entry_at, updated_at)
+       VALUES (?, ?, 'pending', ?, ?)`
+    ).bind(entryId, i, entryAt || ts, ts));
+  }
+  await db.batch(stmts);
+}
+
+/* One upload run. opts.force = also run during a pause (the "Sync now" button).
+   opts.poll = called from a plain read; it must cost next to nothing when
+   there is no work, so it looks before it takes the lease. */
+async function drainFieldPhotosToDrive(db, env, opts = {}) {
+  const mode = fieldPhotosDriveMode(env);
+  if (mode === 'off') return { ran: false, reason: 'NOT_CONFIGURED' };
+  const fetchImpl = opts.fetch || (env && env.FIELD_PHOTOS_FETCH) || fetch;
+  await ensureFieldPhotosTable(db);
+  const startedMs = Date.now();
+  const now = new Date(startedMs).toISOString();
+  /* Entries whose rows were never written are looked for once a day. */
+  const dayAgo = new Date(startedMs - 24 * 3600 * 1000).toISOString();
+  const waitingSql = "SELECT entry_id, photo_index, attempts FROM amc_photo_drive_files " +
+    "WHERE status = 'pending' OR (status = 'failed' AND attempts < ?) " +
+    'ORDER BY entry_at DESC, entry_id ASC, photo_index ASC LIMIT ?';
+
+  if (opts.poll) {
+    const st = await one(db, 'SELECT seeded_at, cooldown_until, lease_until FROM amc_photo_drive_state WHERE id = 1');
+    if (st && (st.lease_until > now || st.cooldown_until > now)) return { ran: false, reason: 'BUSY_OR_PAUSED' };
+    if (st && st.seeded_at > dayAgo) {
+      const any = await all(db, waitingSql, FIELD_PHOTOS_MAX_ATTEMPTS, 1);
+      if (!any.length) return { ran: false, reason: 'NOTHING_WAITING' };
+    }
+  }
+
+  const lease = await run(
+    db,
+    'UPDATE amc_photo_drive_state SET lease_until = ? WHERE id = 1 AND lease_until < ? AND (cooldown_until < ? OR ? = 1)',
+    new Date(startedMs + FIELD_PHOTOS_LEASE_MS).toISOString(), now, now, opts.force ? 1 : 0
+  );
+  if (!(lease && lease.meta && Number(lease.meta.changes) > 0)) return { ran: false, reason: 'BUSY_OR_PAUSED' };
+
+  const out = { ran: true, mode, uploaded: 0, failed: 0, listed: 0, stopped: '', error: '' };
+  let fault = null;
+  let slotsOnly = false;
+  let seededAll = false;
+  try {
+    const state = await one(db, 'SELECT seeded_at, slots_only FROM amc_photo_drive_state WHERE id = 1');
+    slotsOnly = mode === 'service_account' && Boolean(state && Number(state.slots_only));
+    if (!(state && state.seeded_at > dayAgo)) {
+      out.listed = await seedFieldPhotoRows(db, FIELD_PHOTOS_SEED_BATCH);
+      seededAll = out.listed < FIELD_PHOTOS_SEED_BATCH;
+    }
+
+    const limit = Math.max(1, Math.min(FIELD_PHOTOS_MAX_PER_RUN, Number(opts.limit) || FIELD_PHOTOS_MAX_PER_RUN));
+    const waiting = await all(db, waitingSql, FIELD_PHOTOS_MAX_ATTEMPTS, limit);
+    if (waiting.length) {
+      let auth = null;
+      try {
+        const user = driveUserOAuthConfig(env);
+        auth = user
+          ? { token: await mintDriveUserToken(user, fetchImpl), mode: 'user' }
+          : { token: await mintProposalsDriveToken(parseDriveServiceAccount(env), fetchImpl), mode: 'service_account' };
+      } catch (err) {
+        /* No answer from Google is tried again soon. An answer that says no
+           (expired sign-in, bad key) needs a person, so the pause is long. */
+        const said = (err && err.message) || 'Could not sign in to Google Drive.';
+        const noAnswer = Boolean(err) && (err.name === 'AbortError' || err.name === 'TypeError' || /network|fetch failed|aborted|timed? ?out/i.test(said));
+        fault = { reason: noAnswer ? 'DRIVE_UNREACHABLE' : 'DRIVE_AUTH_FAILED', error: said, longPause: !noAnswer };
+      }
+      const entryCache = new Map();
+      for (const w of auth ? waiting : []) {
+        if (Date.now() - startedMs > FIELD_PHOTOS_RUN_BUDGET_MS) { out.stopped = 'TIME'; break; }
+        let entry = entryCache.get(w.entry_id);
+        if (entry === undefined) {
+          const row = await one(
+            db,
+            `SELECT e.id, e.kind, e.at, e.by_name, e.photos_json, s.site_code, s.site_name, s.customer_name
+               FROM amc_work_entries e LEFT JOIN amc_contracts s ON s.id = e.site_id
+              WHERE e.id = ?`,
+            w.entry_id
+          );
+          let photos = [];
+          try { photos = row ? JSON.parse(row.photos_json || '[]') : []; } catch (_) { photos = []; }
+          entry = row ? { row, photos: Array.isArray(photos) ? photos : [] } : null;
+          entryCache.set(w.entry_id, entry);
+        }
+        const stamp = nowISO();
+        if (!entry) {
+          /* The visit was deleted in the office: nothing to upload any more. */
+          await run(db, 'DELETE FROM amc_photo_drive_files WHERE entry_id = ?', w.entry_id);
+          continue;
+        }
+        const raw = entry.photos[Number(w.photo_index)];
+        const photo = raw ? decodeFieldPhotoDataUrl(raw.dataUrl) : null;
+        if (!photo) {
+          await run(
+            db,
+            "UPDATE amc_photo_drive_files SET status = 'failed', attempts = ?, error = ?, updated_at = ? WHERE entry_id = ? AND photo_index = ?",
+            FIELD_PHOTOS_MAX_ATTEMPTS, 'The stored photo cannot be read.', stamp, w.entry_id, w.photo_index
+          );
+          out.failed += 1;
+          continue;
+        }
+        const res = await uploadFieldPhotoToDrive(env, auth, photo, {
+          entryId: entry.row.id,
+          index: Number(w.photo_index),
+          at: entry.row.at,
+          siteCode: entry.row.site_code || '',
+          siteName: entry.row.site_name || entry.row.customer_name || '',
+          label: raw.label || 'Site',
+          caption: raw.caption || '',
+          action: entry.row.kind === 'complete' ? 'Completed' : entry.row.kind === 'start' ? 'Started' : entry.row.kind === 'hold' ? 'On hold' : 'Resumed',
+          byName: entry.row.by_name || ''
+        }, { fetch: fetchImpl, slotsOnly });
+        if (res.slotsOnly) slotsOnly = true;
+        if (res.ok) {
+          await run(
+            db,
+            `UPDATE amc_photo_drive_files
+                SET status = 'synced', drive_file_id = ?, file_name = ?, web_view_link = ?, error = '', updated_at = ?
+              WHERE entry_id = ? AND photo_index = ?`,
+            res.fileId, res.fileName, res.webViewLink, stamp, w.entry_id, w.photo_index
+          );
+          out.uploaded += 1;
+          continue;
+        }
+        if (res.stop) {
+          fault = { reason: res.reason, error: res.error, longPause: res.reason === 'NO_FREE_SLOT' || res.reason === 'DRIVE_AUTH_FAILED' || res.reason === 'DRIVE_STORAGE_FULL' || res.reason === 'DRIVE_FOLDER_NOT_FOUND' };
+          break;
+        }
+        await run(
+          db,
+          "UPDATE amc_photo_drive_files SET status = 'failed', attempts = attempts + 1, error = ?, updated_at = ? WHERE entry_id = ? AND photo_index = ?",
+          String(res.reason + ': ' + (res.error || '')).slice(0, 300), stamp, w.entry_id, w.photo_index
+        );
+        out.failed += 1;
+      }
+    }
+  } catch (err) {
+    fault = { reason: 'RUN_FAILED', error: (err && err.message) || 'The photo upload run failed.', longPause: false };
+  }
+
+  /* Give the lease back and write down how it went. A fault that needs a
+     person (no slot left, sign-in refused) pauses for 30 minutes, any other
+     for 5, so a broken setup is not retried on every request. */
+  const endedMs = Date.now();
+  const ended = new Date(endedMs).toISOString();
+  if (fault) { out.stopped = fault.reason; out.error = fault.error || ''; }
+  try {
+    await run(
+      db,
+      `UPDATE amc_photo_drive_state
+          SET lease_until = '',
+              last_run_at = ?,
+              seeded_at = CASE WHEN ? = 1 THEN ? ELSE seeded_at END,
+              slots_only = ?,
+              last_synced_at = CASE WHEN ? > 0 THEN ? ELSE last_synced_at END,
+              cooldown_until = ?,
+              last_error = ?,
+              last_error_at = CASE WHEN ? <> '' THEN ? ELSE last_error_at END
+        WHERE id = 1`,
+      ended,
+      seededAll ? 1 : 0, ended,
+      slotsOnly ? 1 : 0,
+      out.uploaded, ended,
+      fault ? new Date(endedMs + (fault.longPause ? 30 : 5) * 60 * 1000).toISOString() : '',
+      fault ? String(fault.reason + ': ' + (fault.error || '')).slice(0, 400) : '',
+      fault ? fault.reason : '', ended
+    );
+  } catch (_) {}
+  return out;
+}
+
+/* What the office sees: how many photos are in Drive, how many wait, and why. */
+async function fieldPhotosDriveStatus(db, env) {
+  const mode = fieldPhotosDriveMode(env);
+  const cfg = fieldPhotosDriveConfig(env);
+  const status = {
+    mode,
+    configured: mode !== 'off',
+    folderUrl: cfg.folderUrl,
+    synced: 0,
+    waiting: 0,
+    failed: 0,
+    lastSyncedAt: '',
+    lastError: '',
+    lastErrorAt: '',
+    pausedUntil: ''
+  };
+  if (mode === 'off') return status;
+  try {
+    await ensureFieldPhotosTable(db);
+    const counts = await all(
+      db,
+      `SELECT CASE WHEN status = 'synced' THEN 'synced'
+                   WHEN status = 'failed' AND attempts >= ? THEN 'failed'
+                   ELSE 'waiting' END AS bucket, COUNT(*) AS n
+         FROM amc_photo_drive_files GROUP BY bucket`,
+      FIELD_PHOTOS_MAX_ATTEMPTS
+    );
+    for (const c of counts) status[c.bucket] = Number(c.n) || 0;
+    const st = await one(db, 'SELECT * FROM amc_photo_drive_state WHERE id = 1');
+    if (st) {
+      status.lastSyncedAt = st.last_synced_at || '';
+      status.lastError = st.last_error || '';
+      status.lastErrorAt = st.last_error ? (st.last_error_at || '') : '';
+      status.pausedUntil = st.cooldown_until > nowISO() ? st.cooldown_until : '';
+    }
+  } catch (_) {}
+  return status;
+}
+
 function renderPublicSolarEnquiryHtml() {
   return `<!DOCTYPE html>
 <html lang="en">
@@ -8054,7 +8606,18 @@ async function handleApi(request, env, url, ctx) {
              site_code ASC`
         ),
         all(db, 'SELECT * FROM amc_tasks ORDER BY planned_date ASC, created_at DESC'),
-        all(db, 'SELECT * FROM amc_work_entries ORDER BY at DESC LIMIT 500'),
+        /* Without photos_json. Each entry can carry about 1 MB of photos, and
+           this list is read on every AMC request: 500 entries with their photos
+           do not fit in a Worker's memory. Photos are fetched per visit by
+           GET /api/amc/work. Only the count is needed here. */
+        all(
+          db,
+          `SELECT id, uid, task_id, site_id, kind, work_date, at, by_name, note, hold_reason, checklist_json,
+                  '[]' AS photos_json,
+                  ${amcPhotoCountReady.has(db) ? 'COALESCE(photo_count, ' : '('}CASE WHEN photos_json IS NULL OR photos_json IN ('', '[]') THEN 0
+                       ELSE COALESCE(json_array_length(photos_json), 0) END) AS photo_count
+             FROM amc_work_entries ORDER BY at DESC LIMIT 500`
+        ),
         all(db, 'SELECT * FROM amc_audit_logs ORDER BY id DESC LIMIT 400'),
         all(db, 'SELECT * FROM users ORDER BY name ASC'),
         loadAmcExcelConfig(db, env)
@@ -8549,6 +9112,31 @@ async function handleApi(request, env, url, ctx) {
       }
     }
 
+    /* Field photos -> Drive, after the answer has left. 'poll' comes from a
+       plain read and is let through once a minute per running Worker. */
+    function scheduleFieldPhotosDrain(reason) {
+      if (!ctx || typeof ctx.waitUntil !== 'function') return;
+      if (fieldPhotosDriveMode(env) === 'off') return;
+      /* Outside the Workers runtime (the automated tests run the Worker in
+         Node) a request must not start calls to Google by itself. There the
+         run starts only when a stand-in for Google is passed in. */
+      const onWorkers = typeof navigator !== 'undefined' && navigator && navigator.userAgent === 'Cloudflare-Workers';
+      if (!onWorkers && !(env && env.FIELD_PHOTOS_FETCH)) return;
+      const poll = reason === 'poll';
+      if (poll) {
+        const gap = env && env.FIELD_PHOTOS_POLL_GAP_MS != null ? Number(env.FIELD_PHOTOS_POLL_GAP_MS) || 0 : FIELD_PHOTOS_POLL_GAP_MS;
+        if (Date.now() - fieldPhotosLastPollMs < gap) return;
+        fieldPhotosLastPollMs = Date.now();
+      }
+      /* Starts a moment later, so the answer to this request is built first. */
+      const wait = env && env.FIELD_PHOTOS_START_DELAY_MS != null ? Number(env.FIELD_PHOTOS_START_DELAY_MS) || 0 : 250;
+      const later = (async () => {
+        if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+        return drainFieldPhotosToDrive(db, env, { poll });
+      })().catch(() => {});
+      try { ctx.waitUntil(later); } catch (_) {}
+    }
+
     function scheduleAmcAutoPush(reason) {
       if (!env || (!env.GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON && !env.AMC_SYNC_FETCH)) return;
       if (!ctx || typeof ctx.waitUntil !== 'function') return;
@@ -8574,6 +9162,7 @@ async function handleApi(request, env, url, ctx) {
         await syncAmcAutoIfNeeded({ forceCheck: url.searchParams.get('fresh') === '1', maxAgeMs: 10000 });
       }
       const bundle = await loadAmcBundle();
+      scheduleFieldPhotosDrain('poll');
       const statusQ = String(url.searchParams.get('status') || '').trim();
       const amcQ = String(url.searchParams.get('amc') || '').trim();
       const planQ = String(url.searchParams.get('plan') || '').trim();
@@ -8602,9 +9191,11 @@ async function handleApi(request, env, url, ctx) {
         .filter((e) => seesAllAmcTasks || !e.taskId || visibleTaskIds.has(e.taskId))
         .map((e) => Object.assign({}, e, {
           photos: [],
-          photoCount: Array.isArray(e.photos) ? e.photos.length : 0
+          photoCount: Number(e.photoCount) || (Array.isArray(e.photos) ? e.photos.length : 0)
         }));
+      const drivePhotos = await fieldPhotosDriveStatus(db, env);
       return json({
+        drivePhotos,
         contracts,
         sites: contracts,
         tasks: visibleTasks,
@@ -9183,6 +9774,14 @@ async function handleApi(request, env, url, ctx) {
       });
     }
 
+    /* Field photos -> Drive: run one upload batch now and say how it went. */
+    if (parts[0] === 'amc' && parts[1] === 'drive' && parts[2] === 'photos' && parts[3] === 'sync' && parts.length === 4 && method === 'POST') {
+      if (!canAdmin && !canAmcSitesWrite) return json({ error: 'Your role cannot start the Drive photo sync.' }, 403);
+      await ensureAmcSeeded(db, user.name);
+      const runResult = await drainFieldPhotosToDrive(db, env, { force: true });
+      return json({ ok: true, run: runResult, drivePhotos: await fieldPhotosDriveStatus(db, env) });
+    }
+
     /* Work photos load on demand per task or entryIds so GET /api/amc stays lean. */
     if (parts[0] === 'amc' && parts[1] === 'work' && parts.length === 2 && method === 'GET') {
       await ensureAmcSeeded(db, user.name);
@@ -9202,7 +9801,26 @@ async function handleApi(request, env, url, ctx) {
       }
       const siteRows = await all(db, 'SELECT * FROM amc_contracts');
       const siteLookup = new Map(siteRows.map((r) => { const s = publicAmc(r); return [s.id, s]; }));
-      return json({ workEntries: rows.map((w) => publicAmcWorkEntry(w, siteLookup)) });
+      const workEntries = rows.map((w) => publicAmcWorkEntry(w, siteLookup));
+      /* Where each photo sits in Drive, once it has been copied there. */
+      if (workEntries.length && fieldPhotosDriveMode(env) !== 'off') {
+        try {
+          await ensureFieldPhotosTable(db);
+          const ids = workEntries.map((w) => w.id);
+          const links = await all(
+            db,
+            `SELECT entry_id, photo_index, web_view_link, file_name FROM amc_photo_drive_files
+              WHERE status = 'synced' AND entry_id IN (${ids.map(() => '?').join(',')})
+              ORDER BY photo_index ASC`,
+            ...ids
+          );
+          for (const w of workEntries) {
+            w.drivePhotos = links.filter((l) => l.entry_id === w.id)
+              .map((l) => ({ index: Number(l.photo_index) || 0, url: l.web_view_link, name: l.file_name }));
+          }
+        } catch (_) {}
+      }
+      return json({ workEntries });
     }
 
     if (parts[0] === 'amc' && parts[1] === 'work' && parts.length === 2 && method === 'POST') {
@@ -9309,9 +9927,13 @@ async function handleApi(request, env, url, ctx) {
         const batchRes = await db.batch([
           db.prepare('UPDATE amc_tasks SET status=?, hold_reason=?, started_at=?, completed_at=?, updated_by_name=?, updated_at=? WHERE id=? AND status=?')
             .bind(nextStatus, nextHoldReason, startedAt, completedAt, user.name, ts, task.id, task.status),
-          db.prepare(`INSERT INTO amc_work_entries (id, uid, task_id, site_id, kind, work_date, at, by_name, note, hold_reason, checklist_json, photos_json)
+          amcPhotoCountReady.has(db)
+            ? db.prepare(`INSERT INTO amc_work_entries (id, uid, task_id, site_id, kind, work_date, at, by_name, note, hold_reason, checklist_json, photos_json, photo_count)
+                      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE changes() > 0`)
+              .bind(entryId, user.id, task.id, site.id, kind, workDate, ts, user.name, note, holdReason, JSON.stringify(checklist), JSON.stringify(cleanPhotos), cleanPhotos.length)
+            : db.prepare(`INSERT INTO amc_work_entries (id, uid, task_id, site_id, kind, work_date, at, by_name, note, hold_reason, checklist_json, photos_json)
                       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE changes() > 0`)
-            .bind(entryId, user.id, task.id, site.id, kind, workDate, ts, user.name, note, holdReason, JSON.stringify(checklist), JSON.stringify(cleanPhotos))
+              .bind(entryId, user.id, task.id, site.id, kind, workDate, ts, user.name, note, holdReason, JSON.stringify(checklist), JSON.stringify(cleanPhotos))
         ]);
         const changed = batchRes && batchRes[0] && batchRes[0].meta ? Number(batchRes[0].meta.changes || 0) : 0;
         if (!changed) return json({ error: 'This task was just updated by someone else. Please refresh and try again.' }, 409);
@@ -9341,6 +9963,11 @@ async function handleApi(request, env, url, ctx) {
       await logActivity(db, request, user, 'amc.work_' + kind, 'amc_task', task.id, site.site_name || site.customer_name, actLabel);
       await touchSyncState(db, 'amc');
       scheduleAmcAutoPush('work.' + kind);
+      if (cleanPhotos.length) {
+        /* The visit is saved. The Drive copy must never fail it. */
+        try { await enqueueFieldPhotoRows(db, entryId, cleanPhotos.length, ts); } catch (_) {}
+        scheduleFieldPhotosDrain('work');
+      }
 
       const bundle = await loadAmcBundle();
       const visibleTasks = bundle.tasks.filter((x) => amcCanUserSeeTask(x, user, userPerms, canAdmin));

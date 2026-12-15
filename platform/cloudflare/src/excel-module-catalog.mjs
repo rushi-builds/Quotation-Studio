@@ -1973,12 +1973,13 @@ export function buildAmcWorkbookRows({ sites = [], tasks = [], workEntries = [],
   ];
   workEntries.forEach((w, idx) => {
     const chk = w.checklist && typeof w.checklist === "object" ? w.checklist : {};
-    const photos = Array.isArray(w.photos) ? w.photos : [];
+    /* The work list arrives without the photos themselves; it carries their number. */
+    const photoCount = Number(w.photoCount) || (Array.isArray(w.photos) ? w.photos.length : 0);
     workRows.push([
       idx + 1,
       w.id || "", w.taskId || "", w.siteCode || "", w.siteName || "", w.action || "",
       w.summary || "", w.holdReason || "", chk.modules || "", chk.inverter || "",
-      chk.acdb || "", chk.earthing || "", photos.length, w.byName || "", w.at || ""
+      chk.acdb || "", chk.earthing || "", photoCount, w.byName || "", w.at || ""
     ]);
   });
 
