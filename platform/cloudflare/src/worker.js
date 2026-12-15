@@ -9113,13 +9113,24 @@ async function handleApi(request, env, url, ctx) {
     function scheduleFieldPhotosDrain(reason) {
       if (!ctx || typeof ctx.waitUntil !== 'function') return;
       if (fieldPhotosDriveMode(env) === 'off') return;
+      /* Outside the Workers runtime (the automated tests run the Worker in
+         Node) a request must not start calls to Google by itself. There the
+         run starts only when a stand-in for Google is passed in. */
+      const onWorkers = typeof navigator !== 'undefined' && navigator && navigator.userAgent === 'Cloudflare-Workers';
+      if (!onWorkers && !(env && env.FIELD_PHOTOS_FETCH)) return;
       const poll = reason === 'poll';
       if (poll) {
         const gap = env && env.FIELD_PHOTOS_POLL_GAP_MS != null ? Number(env.FIELD_PHOTOS_POLL_GAP_MS) || 0 : FIELD_PHOTOS_POLL_GAP_MS;
         if (Date.now() - fieldPhotosLastPollMs < gap) return;
         fieldPhotosLastPollMs = Date.now();
       }
-      try { ctx.waitUntil(drainFieldPhotosToDrive(db, env, { poll }).catch(() => {})); } catch (_) {}
+      /* Starts a moment later, so the answer to this request is built first. */
+      const wait = env && env.FIELD_PHOTOS_START_DELAY_MS != null ? Number(env.FIELD_PHOTOS_START_DELAY_MS) || 0 : 250;
+      const later = (async () => {
+        if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+        return drainFieldPhotosToDrive(db, env, { poll });
+      })().catch(() => {});
+      try { ctx.waitUntil(later); } catch (_) {}
     }
 
     function scheduleAmcAutoPush(reason) {

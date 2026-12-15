@@ -175,7 +175,8 @@ function makeOffice(extraEnv = {}, opts = {}) {
     },
     ASSETS: { fetch: () => new Response('x') },
     FIELD_PHOTOS_FETCH: drive.fetch,
-    FIELD_PHOTOS_POLL_GAP_MS: 0
+    FIELD_PHOTOS_POLL_GAP_MS: 0,
+    FIELD_PHOTOS_START_DELAY_MS: 0
   }, extraEnv);
   const ts = new Date().toISOString();
   const exp = new Date(Date.now() + 864e5).toISOString();
