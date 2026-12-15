@@ -7624,7 +7624,7 @@ async function handleApi(request, env, url, ctx) {
       const body = method === 'POST' ? await readBody(request) : Object.fromEntries(url.searchParams.entries());
       const name = String(body.name || body.sender_name || body.full_name || body.customer_name || '').trim().slice(0, 140);
       const phone = String(body.phone || body.sender_mobile || body.mobile || body.whatsapp || '').trim().slice(0, 40);
-      if (!name && !phone) return json({ error: 'Lead name or phone is required' }, 400, corsHeaders);
+      if (!name && !phone) return json({ error: 'Enquiry name or phone is required' }, 400, corsHeaders);
       const source = String(body.source || body.channel || url.searchParams.get('source') || 'Webhook').trim().slice(0, 60) || 'Webhook';
       const srcLower = source.toLowerCase();
       if ((srcLower.includes('justdial') && cfg.justdial && cfg.justdial.enabled === false) ||
@@ -11592,7 +11592,7 @@ async function handleApi(request, env, url, ctx) {
         const messageText = String(body.message || '').trim().slice(0, 1000);
         if (!leadId || !messageText) return json({ error: 'leadId and message are required' }, 400);
         const leadRow = await one(db, 'SELECT * FROM crm_leads WHERE id = ? AND (' + OWN_SCOPE + ' OR assigned_to = ?)', leadId, scope, user.id, user.id);
-        if (!leadRow) return json({ error: 'Lead not found' }, 404);
+        if (!leadRow) return json({ error: 'Enquiry not found' }, 404);
         const cfg = await loadCrmChannelConfigs(db);
         const phoneId = String((cfg.whatsapp && cfg.whatsapp.phoneNumberId) || '').trim();
         const waToken = String((cfg.whatsapp && cfg.whatsapp.accessToken) || '').trim();
@@ -11601,7 +11601,7 @@ async function handleApi(request, env, url, ctx) {
         }
         const digits = String(leadRow.whatsapp || leadRow.phone || '').replace(/\D+/g, '');
         const toPhone = digits.length === 10 ? ('91' + digits) : digits;
-        if (!toPhone) return json({ error: 'Lead does not have a valid phone/WhatsApp number.' }, 400);
+        if (!toPhone) return json({ error: 'Enquiry does not have a valid phone/WhatsApp number.' }, 400);
         const waRes = await fetch('https://graph.facebook.com/v20.0/' + encodeURIComponent(phoneId) + '/messages', {
           method: 'POST',
           headers: { Authorization: 'Bearer ' + waToken, 'Content-Type': 'application/json' },
@@ -11629,11 +11629,11 @@ async function handleApi(request, env, url, ctx) {
       }
 
       if (parts[1] === 'leads' && parts.length === 2 && method === 'POST') {
-        if (!canWrite && !canAdmin) return json({ error: 'Your role cannot create CRM leads.' }, 403);
+        if (!canWrite && !canAdmin) return json({ error: 'Your role cannot create CRM enquiries.' }, 403);
         const body = await readBody(request);
         const name = String(body.name || '').trim().slice(0, 140);
         const company = String(body.company || '').trim().slice(0, 140);
-        if (!name && !company) return json({ error: 'Lead contact name or customer name is required.' }, 400);
+        if (!name && !company) return json({ error: 'Enquiry contact name or customer name is required.' }, 400);
         /* The same mobile number twice is nearly always the same customer twice.
            Every lead is checked, not only the ones this user can see: two people
            working one customer is the case this is here for. The answer names the
@@ -11645,7 +11645,7 @@ async function handleApi(request, env, url, ctx) {
         if (sameNumberLead && body.allowDuplicate !== true) {
           const mayOpen = scope === null || sameNumberLead.owner_id === user.id || sameNumberLead.assigned_to === user.id;
           return json({
-            error: 'This mobile number is already on lead ' + (sameNumberLead.lead_code || '') +
+            error: 'This mobile number is already on enquiry ' + (sameNumberLead.lead_code || '') +
               (mayOpen
                 ? '. Open that lead, or save this one as a separate lead.'
                 : (sameNumberLead.assigned_name ? ', with ' + sameNumberLead.assigned_name : '') + '. Speak to them, or save this one as a separate lead.'),
@@ -11676,7 +11676,7 @@ async function handleApi(request, env, url, ctx) {
         const initTimeline = [{
           id: uid('tl'),
           type: 'created',
-          text: 'Lead created via ' + (body.source || 'Website') + (initNote ? ' — ' + initNote : ''),
+          text: 'Enquiry created via ' + (body.source || 'Website') + (initNote ? ' — ' + initNote : ''),
           byName: user.name || user.email || 'Team',
           createdAt: stamp
         }];
@@ -11684,7 +11684,7 @@ async function handleApi(request, env, url, ctx) {
           initTimeline.unshift({
             id: uid('tl'),
             type: 'note',
-            text: 'Saved as a separate lead: ' + (sameNumberLead.lead_code || 'another lead') + ' has the same mobile number',
+            text: 'Saved as a separate enquiry: ' + (sameNumberLead.lead_code || 'another lead') + ' has the same mobile number',
             byName: user.name || user.email || 'Team',
             createdAt: stamp
           });
@@ -11744,10 +11744,10 @@ async function handleApi(request, env, url, ctx) {
       }
 
       if (parts[1] === 'leads' && parts[2] === 'import' && parts.length === 3 && method === 'POST') {
-        if (!canWrite && !canAdmin) return json({ error: 'Your role cannot import CRM leads.' }, 403);
+        if (!canWrite && !canAdmin) return json({ error: 'Your role cannot import CRM enquiries.' }, 403);
         const body = await readBody(request);
         const items = Array.isArray(body.leads) ? body.leads.slice(0, 200) : [];
-        if (!items.length) return json({ error: 'Provide at least one lead row to import.' }, 400);
+        if (!items.length) return json({ error: 'Provide at least one enquiry row to import.' }, 400);
         const created = [];
         let skippedDuplicates = 0;
         const stamp = nowISO();
@@ -11829,14 +11829,14 @@ async function handleApi(request, env, url, ctx) {
           'SELECT * FROM crm_leads WHERE id = ? AND (' + OWN_SCOPE + ' OR assigned_to = ?)',
           leadId, scope, user.id, user.id
         );
-        if (!existing) return json({ error: 'Lead not found' }, 404);
+        if (!existing) return json({ error: 'Enquiry not found' }, 404);
         if (method === 'DELETE') {
-          if (!canAdmin && existing.owner_id !== user.id) return json({ error: 'Only admins or the lead creator can delete leads.' }, 403);
+          if (!canAdmin && existing.owner_id !== user.id) return json({ error: 'Only admins or the enquiry creator can delete enquiries.' }, 403);
           await run(db, 'DELETE FROM crm_leads WHERE id = ?', leadId);
           await touchSyncState(db, 'crm');
           return json({ ok: true, id: leadId });
         }
-        if (!canWrite && !canAdmin) return json({ error: 'Your role cannot edit CRM leads.' }, 403);
+        if (!canWrite && !canAdmin) return json({ error: 'Your role cannot edit CRM enquiries.' }, 403);
         const body = await readBody(request);
         const stamp = nowISO();
         const prevStage = existing.stage;

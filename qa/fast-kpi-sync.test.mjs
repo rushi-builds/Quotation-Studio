@@ -264,7 +264,7 @@ await test('Overview #homeBody renders multi-pillar Solar EPC Command Center (So
 
   const text = home.textContent;
   assert.ok(text.includes('Solar Sites & AMC Fleet'), 'Includes Solar Sites & AMC Fleet module');
-  assert.ok(text.includes('Sales, Leads & Channels'), 'Includes Sales, Leads & Channels module');
+  assert.ok(text.includes('Sales, Enquiries & Channels'), 'Includes Sales, Leads & Channels module');
   assert.ok(text.includes('Inverters, PV & BESS Tech'), 'Includes Inverters, PV & BESS Tech clean-tech module');
   assert.ok(text.includes('Project Gallery & Reviews'), 'Includes Project Gallery & Reviews module');
   assert.ok(text.includes('Studio AI & Live Alerts'), 'Includes Studio AI & Live Alerts module');
@@ -385,7 +385,8 @@ await test('Quotation See Summary modal renders real customer, location, kWp, mo
   const menuEl = w.document.querySelector('#propTableBody details.row-menu .row-menu-list');
   assert.ok(menuEl, 'Quotation row renders 3-dots .row-menu-list');
   const menuButtons = [...menuEl.querySelectorAll('button[data-act]')].map((b) => b.getAttribute('data-act'));
-  assert.equal(menuButtons[0], 'dl', 'Download quotation is at the top of 3-dots menu');
+  assert.equal(menuButtons[0], 'view', 'View quotation is at the top of 3-dots menu');
+  assert.equal(menuButtons[1], 'dl', 'Download quotation comes right after View quotation');
   assert.equal(menuButtons[menuButtons.length - 1], 'del', 'Delete quotation is at the bottom of 3-dots menu');
   assert.ok(!menuButtons.includes('pub'), 'Manage versions & links clutter is removed from 3-dots menu');
   const statusSel = menuEl.querySelector('select.row-status-select[data-row-status-id="p_real"]');

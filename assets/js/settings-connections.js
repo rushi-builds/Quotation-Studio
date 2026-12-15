@@ -29,7 +29,7 @@
     {
       id: 'whatsapp', provider: 'whatsapp', sourceName: 'WhatsApp', brandName: 'WhatsApp',
       name: 'WhatsApp Business', category: 'Messaging', freeReady: true,
-      description: '1-click Solar EPC stage WhatsApp templates active free today + official Meta WaBa Cloud API slot for two-way lead sync.'
+      description: '1-click Solar EPC stage WhatsApp templates active free today + official Meta WaBa Cloud API slot for two-way enquiry sync.'
     },
     {
       id: 'instagram', provider: 'meta', sourceName: 'Instagram', brandName: 'Instagram',
@@ -59,7 +59,7 @@
     {
       id: 'justdial', provider: 'justdial', sourceName: 'JustDial', brandName: '',
       name: 'JustDial & Local Directory Push', category: 'Marketplaces', freeReady: true,
-      description: 'Instant webhook endpoint for JustDial, TradeIndia & local solar directory leads with automatic mobile deduplication.'
+      description: 'Instant webhook endpoint for JustDial, TradeIndia & local solar directory enquiries with automatic mobile deduplication.'
     },
     {
       id: 'google-forms', provider: 'googleForms', sourceName: 'Google Forms', brandName: '',
@@ -282,7 +282,7 @@
     if (serviceId === 'justdial') {
       const url = intakeBase + '?source=JustDial&key=' + encodeURIComponent(key);
       return {
-        label: 'JustDial / TradeIndia Lead Push Payload Format (POST or GET Query Params)',
+        label: 'JustDial / TradeIndia Enquiry Push Payload Format (POST or GET Query Params)',
         code: `POST ${url}\nContent-Type: application/json\n\n{\n  "leadid": "JD-99812",\n  "name": "Vikram Shinde",\n  "mobile": "+91 98220 44110",\n  "city": "Pimpri-Chinchwad, Pune",\n  "category": "Commercial",\n  "subject": "25 kWp rooftop solar plant enquiry"\n}`
       };
     }
@@ -367,7 +367,7 @@
         <label class="sc-api-field">IndiaMART CRM Pull Key (glusr_crm_key) ${im.hasKey ? '(' + esc(im.maskedKey || im.crmKeyMasked) + ' saved)' : ''}
           <input type="password" name="crmKey" placeholder="${esc(im.maskedKey || 'Paste glusr_crm_key from seller.indiamart.com → Lead Manager → CRM API')}" autocomplete="off" ${disAttr} />
         </label>
-        ${im.lastSyncAt ? `<div style="font-size:11px;color:var(--muted);">Last synced: ${esc(new Date(im.lastSyncAt).toLocaleString('en-IN'))} (${Number(im.lastSyncCount) || 0} new leads)</div>` : ''}
+        ${im.lastSyncAt ? `<div style="font-size:11px;color:var(--muted);">Last synced: ${esc(new Date(im.lastSyncAt).toLocaleString('en-IN'))} (${Number(im.lastSyncCount) || 0} new enquiries)</div>` : ''}
         ${im.lastError ? `<div style="font-size:11px;color:#dc2626;font-weight:600;">Last API message: ${esc(im.lastError)}</div>` : ''}
         ${im.hasKey ? `<label class="sc-api-check"><input type="checkbox" name="clearSecret" ${disAttr} /> Clear saved IndiaMART API key</label>` : ''}
         <label class="sc-api-check"><input type="checkbox" name="enabled" ${im.enabled !== false ? 'checked' : ''} ${disAttr} /> Enable IndiaMART Lead Pull Connector</label>`;
@@ -394,7 +394,7 @@
         <label class="sc-api-field">Allowed Website CORS Origins (* allows all your landing pages, or comma-separated domains)
           <input type="text" name="allowedOrigins" value="${esc(wb.allowedOrigins || '*')}" ${disAttr} />
         </label>
-        <label class="sc-api-check"><input type="checkbox" name="enabled" ${wb.enabled !== false ? 'checked' : ''} ${disAttr} /> Enable Website &amp; /enquiry Lead Capture</label>`;
+        <label class="sc-api-check"><input type="checkbox" name="enabled" ${wb.enabled !== false ? 'checked' : ''} ${disAttr} /> Enable Website &amp; /enquiry Form Capture</label>`;
     } else if (service.id === 'google-forms') {
       const gf = c.googleForms || {};
       fieldsHtml = `
@@ -408,7 +408,7 @@
         <label class="sc-api-field">Gmail Filter / Label Hint
           <input type="text" name="forwardingLabel" value="${esc(gm.forwardingLabel || 'Solar Leads')}" ${disAttr} />
         </label>
-        <label class="sc-api-check"><input type="checkbox" name="enabled" ${gm.enabled !== false ? 'checked' : ''} ${disAttr} /> Enable Free Gmail Lead Auto-Parser Intake</label>`;
+        <label class="sc-api-check"><input type="checkbox" name="enabled" ${gm.enabled !== false ? 'checked' : ''} ${disAttr} /> Enable Free Gmail Enquiry Auto-Parser Intake</label>`;
     } else if (service.id === 'outlook') {
       const ol = c.outlook || {};
       fieldsHtml = `
@@ -422,7 +422,7 @@
         <label class="sc-api-field">LinkedIn Company Page URL
           <input type="url" name="companyPage" value="${esc(li.companyPage || '')}" placeholder="https://www.linkedin.com/company/..." ${disAttr} />
         </label>
-        <label class="sc-api-check"><input type="checkbox" name="enabled" ${li.enabled !== false ? 'checked' : ''} ${disAttr} /> Enable LinkedIn Lead Webhook &amp; UTM Tracking</label>`;
+        <label class="sc-api-check"><input type="checkbox" name="enabled" ${li.enabled !== false ? 'checked' : ''} ${disAttr} /> Enable LinkedIn Enquiry Webhook &amp; UTM Tracking</label>`;
     } else if (service.id === 'google-calendar') {
       const gc = c.googleCalendar || {};
       fieldsHtml = `
@@ -475,7 +475,7 @@
           <button type="button" class="btn btn-secondary" data-close-connection>Close</button>
           ${service.id === 'solar-enquiry' ? `<a class="btn btn-secondary" href="${esc(origin + '/enquiry')}" target="_blank" rel="noopener">Open Live /enquiry Page ↗</a>` : ''}
           ${service.id === 'drive-reports' ? `<a class="btn btn-secondary" href="${esc(connState.reportsDriveUrl || DEFAULT_DRIVE_REPORTS_URL)}" target="_blank" rel="noopener">Open KTM Reports in Drive ↗</a>` : ''}
-          ${service.id === 'indiamart' && canEdit ? `<button type="button" class="btn btn-secondary" data-sc-sync-indiamart>Sync IndiaMART Leads</button>` : ''}
+          ${service.id === 'indiamart' && canEdit ? `<button type="button" class="btn btn-secondary" data-sc-sync-indiamart>Sync IndiaMART Enquiries</button>` : ''}
           ${canEdit && connState.intakeKey && ['justdial', 'website', 'google-forms', 'gmail', 'outlook', 'linkedin'].includes(service.id) ? `<button type="button" class="btn btn-secondary" data-sc-test-intake="${esc(service.sourceName)}">Send Test Enquiry</button>` : ''}
           ${canEdit && ['justdial', 'website'].includes(service.id) ? `<button type="button" class="btn btn-secondary" data-sc-rotate-key>Rotate Key</button>` : ''}
           ${canEdit ? '<button type="submit" class="btn btn-primary">Save Settings &amp; Keys</button>' : '<button type="button" class="btn btn-primary" disabled>Owner / Admin required</button>'}
@@ -577,7 +577,7 @@
           const r = await window.PlatformAPI.crmSyncIndiaMart();
           if (r?.channelConfigs) connState.configs = r.channelConfigs;
           renderCards();
-          toast(`IndiaMART synced ${r?.synced || 0} new leads (${r?.skippedDuplicates || 0} duplicates skipped)!`);
+          toast(`IndiaMART synced ${r?.synced || 0} new enquiries (${r?.skippedDuplicates || 0} duplicates skipped)!`);
           document.dispatchEvent(new CustomEvent('qs:workspace-sync', { detail: { scope: 'crm' } }));
           window.dispatchEvent(new CustomEvent('qs:connections-updated'));
         } catch (err) {

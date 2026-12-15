@@ -138,7 +138,7 @@
       if ($('menuUserEmail')) $('menuUserEmail').textContent = u.email || '';
     }
     if ($('homeDate')) $('homeDate').textContent = now.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'short', year: 'numeric' });
-    if ($('homeSub')) $('homeSub').textContent = 'Quotations, leads, plant maintenance and daily follow-ups.';
+    if ($('homeSub')) $('homeSub').textContent = 'Quotations, enquiries, plant maintenance and daily follow-ups.';
 
     const kpi = (ic, c, label, val, hint, act) => '<button type="button" class="kpi2 ' + c + '" ' + act + '><span class="kic">' + svg(ic) + '</span><span><i>' + label + '</i><b>' + val + '</b><em>' + hint + '</em></span></button>';
     const reportValue = X.report && X.report.value;
@@ -161,7 +161,7 @@
     const kpis =
       kpi(SOLAR_ICON.fleet, 'c-emerald', 'Solar fleet & AMC sites', amcTotalSites > 0 ? amcTotalSites : active.length, amcTotalSites > 0 ? (amcActiveSites + ' active AMC' + (amcNeedsVerify > 0 ? ' · ' + amcNeedsVerify + ' verify' : '') + (amcFleetKw > 0 ? ' · ' + Math.round(amcFleetKw) + ' kWp' : '')) : (P.length + ' solar projects in workspace'), go('go', 'amc')) +
       kpi(ICON.proposals, 'c-violet', 'Total quotations', failures.has('report') && !P.length ? '—' : totalQuotes, quoteHint, go('go', 'proposals')) +
-      kpi(SOLAR_ICON.megaphone, 'c-blue', 'Sales & customer reach', failures.has('report') ? (openCrmLeads.length + waiting.length) : signalTotal, openCrmLeads.length ? (openCrmLeads.length + ' open leads · ' + hotCrmLeads.length + ' hot · ' + (eng.surveyRequests || 0) + ' surveys') : ((eng.surveyRequests || 0) + ' surveys · ' + (eng.linkOpens || 0) + ' portal opens · ' + waiting.length + ' sent'), go('go', 'sales')) +
+      kpi(SOLAR_ICON.megaphone, 'c-blue', 'Sales & customer reach', failures.has('report') ? (openCrmLeads.length + waiting.length) : signalTotal, openCrmLeads.length ? (openCrmLeads.length + ' open enquiries · ' + hotCrmLeads.length + ' hot · ' + (eng.surveyRequests || 0) + ' surveys') : ((eng.surveyRequests || 0) + ' surveys · ' + (eng.linkOpens || 0) + ' portal opens · ' + waiting.length + ' sent'), go('go', 'sales')) +
       kpi(SOLAR_ICON.radar, 'c-amber', 'Live alerts & queue', alertTotal, failures.has('tasks') ? 'Unable to load' : (totalOverdueFollowups + ' overdue follow-ups · ' + amcOverdueVisits + ' overdue site visits'), go('tasks', 'today'));
 
     const hubTile = (tone, tag, title, desc, pill, ic, act) =>
@@ -181,7 +181,7 @@
       '<div class="cmd-section-head"><span>QUICK ACCESS</span><button type="button" class="vall" ' + go('go', 'gallery') + '>Project Gallery &amp; Reviews →</button></div>' +
       '<div class="cmd-launchpad">' +
         hubTile('emerald', 'O&M · Fleet', 'Solar Sites & AMC Fleet', 'Site master, cleaning & field visits', amcTotalSites ? (amcActiveSites + '/' + amcTotalSites + ' Active') : 'Site Master', SOLAR_ICON.fleet, go('go', 'amc')) +
-        hubTile('blue', 'CRM · Pipeline', 'Sales, Leads & Channels', 'Enquiries, surveys & deal tracking', openCrmLeads.length ? (openCrmLeads.length + ' Open Leads') : (waiting.length ? (waiting.length + ' In Review') : 'Live CRM'), SOLAR_ICON.growth, go('go', 'sales')) +
+        hubTile('blue', 'CRM · Pipeline', 'Sales, Enquiries & Channels', 'Enquiries, surveys & deal tracking', openCrmLeads.length ? (openCrmLeads.length + ' Open Enquiries') : (waiting.length ? (waiting.length + ' In Review') : 'Live CRM'), SOLAR_ICON.growth, go('go', 'sales')) +
         hubTile('amber', 'Equipment', 'Inverters, PV & BESS Tech', 'Modules, inverters & battery storage', modCount + ' PV · ' + invCount + ' Inv', SOLAR_ICON.inverter, 'data-href="quotation.html"') +
         hubTile('violet', 'Quotations', 'Proposal & Pricing Studio', 'System sizing, subsidy & PDF export', active.length + ' Active', ICON.proposals, go('go', 'proposals')) +
         hubTile('teal', 'Reports', 'KTM Branded Reports', 'Executive summaries & Google Drive archive', 'Google Drive', ICON['exec-reports'], go('go', 'exec-reports')) +
@@ -190,7 +190,7 @@
 
     const prow = (n, t, s, act, c) => '<button type="button" class="prow" ' + act + '><b class="pn ' + c + '">' + n + '</b><span><strong>' + t + '</strong><i>' + s + '</i></span><u>›</u></button>';
     const prio =
-      prow(failures.has('tasks') ? '—' : totalOverdueFollowups, 'Overdue follow-ups', overdueCrmLeads.length ? (overdueCrmLeads.length + ' leads · ' + overdue.length + ' tasks past due') : 'Calls & reminders past due', overdueCrmLeads.length && !overdue.length ? go('go', 'sales') : go('tasks', 'overdue'), 'r') +
+      prow(failures.has('tasks') ? '—' : totalOverdueFollowups, 'Overdue follow-ups', overdueCrmLeads.length ? (overdueCrmLeads.length + ' enquiries · ' + overdue.length + ' tasks past due') : 'Calls & reminders past due', overdueCrmLeads.length && !overdue.length ? go('go', 'sales') : go('tasks', 'overdue'), 'r') +
       prow(amcOverdueVisits || amcOpenVisits, amcOverdueVisits > 0 ? 'Overdue AMC visits' : 'Scheduled AMC visits', amcOverdueVisits > 0 ? 'Site visits needing dispatch' : 'Upcoming cleaning & service checks', amcOverdueVisits > 0 ? 'data-amc-overdue="1"' : go('go', 'amc'), amcOverdueVisits > 0 ? 'r' : 'a') +
       prow(waiting.length, 'Proposals with customers', 'Sent, viewed or in negotiation', go('status', 'waiting'), 'v') +
       prow(failures.has('notes') ? '—' : unread, 'Unread notifications', failures.has('notes') ? 'Unable to load' : 'Portal opens, feedback & alerts', go('go', 'activity'), 'b');
@@ -254,7 +254,7 @@
       .map((l) => ({
         kind: 'crm',
         id: l.id,
-        title: (l.nextAction || ('Follow up with ' + (l.name || 'Solar Lead'))),
+        title: (l.nextAction || ('Follow up with ' + (l.name || 'Solar Enquiry'))),
         dueAt: l.nextFollowupAt,
         overdue: Date.parse(l.nextFollowupAt) < now.getTime(),
         lead: l
@@ -342,7 +342,7 @@
     const hr = e.target.closest('#homeBody [data-href]'); if (hr) { const dest = hr.getAttribute('data-href'); if (dest === 'quotation.html' && typeof D.openStudio === 'function') D.openStudio(); else location.href = dest; return; }
     const ai = e.target.closest('#homeBody [data-ai-open]'); if (ai) { if ($('assistantPanel')?.hidden) $('assistantLauncher')?.click(); $('assistantPrompt')?.focus(); return; }
   });
-  $('btnNewFollowup').addEventListener('click', () => { D.showTasks('all'); setTimeout(() => $('taskTitle') && $('taskTitle').focus(), 50); });
+  $('btnNewFollowup').addEventListener('click', () => { if (typeof D.openCrmNewEnquiry === 'function') D.openCrmNewEnquiry(); else D.show('sales'); });
   const gs = $('gSearch'), searchBox = $('gResults');
   let results = [], activeResult = -1;
   const pages = [['home','Overview'],['proposals','Quotations'],['amc','AMC & Maintenance'],['sales','Sales & CRM'],['tasks','Follow-ups'],['activity','Customer activity'],['feedback','Feedback'],['send','Sharing'],['gallery','Project gallery'],['finance','Finance & Billing'],['exec-reports','Reports'],['reports','Analytics'],['settings','Settings']];
@@ -356,7 +356,7 @@
     const writable = !!(D.user() && D.canEdit && D.canEdit());
     const galleryWritable = !!(D.user() && (D.canGalleryWrite ? D.canGalleryWrite() : writable));
     const amcWritable = !!(D.user() && (D.canAmcWrite ? D.canAmcWrite() : writable));
-    const rows = pages.map(([id,label])=>({label,detail:'Page',keywords:id+' '+({home:'dashboard workspace',proposals:'quotes proposals customers customer',amc:'amc maintenance annual service contract solar plant visit',sales:'sales crm leads pipeline action desk pulse business workspace enquiry',tasks:'tasks reminders pending calls',activity:'notifications timeline events',feedback:'feedback comments ratings inbox',send:'send whatsapp email share customer',gallery:'photos images portfolio projects',finance:'finance billing gst invoice proforma receipt payment milestone gstr itc tax','exec-reports':'reports branded ktm logo google drive pdf executive summary crm amc finance export',reports:'reports business summary analytics',settings:'account profile preferences'}[id]||''),run:()=>D.show(id)}));
+    const rows = pages.map(([id,label])=>({label,detail:'Page',keywords:id+' '+({home:'dashboard workspace',proposals:'quotes proposals customers customer',amc:'amc maintenance annual service contract solar plant visit',sales:'sales crm leads enquiries enquiry pipeline action desk pulse business workspace enquiry',tasks:'tasks reminders pending calls',activity:'notifications timeline events',feedback:'feedback comments ratings inbox',send:'send whatsapp email share customer',gallery:'photos images portfolio projects',finance:'finance billing gst invoice proforma receipt payment milestone gstr itc tax','exec-reports':'reports branded ktm logo google drive pdf executive summary crm amc finance export',reports:'reports business summary analytics',settings:'account profile preferences'}[id]||''),run:()=>D.show(id)}));
     rows.push(
       {label:'Log out',detail:'Sign out of your account',keywords:'logout log out signout sign out exit account session',run:()=>$('btnLogout').click()},
       {label:'Forgot password',detail:'Open sign-in password recovery',keywords:'forgot fogot forget reset recover password login bhool',run:()=>{location.href='index.html#forgotPassword';}},
@@ -396,7 +396,7 @@
     const actionRows=commands();
     const recordRows=[
       ...D.proposals().map(p=>({label:p.customer||p.title||'Untitled quotation',detail:'Quotation · '+(p.ref||'No reference')+' · '+(p.capacity?p.capacity+' kWp':'No size'),keywords:[p.title,p.ref,p.capacity,p.status,'quotation proposal customer'].join(' '),run:()=>D.open(p.id)})),
-      ...(Array.isArray(X.crmLeads)?X.crmLeads:[]).map(l=>({label:(l.leadCode?l.leadCode+' · ':'')+(l.name||l.company||'Solar Lead'),detail:'CRM Lead · '+(l.stage||'New')+(l.city?' · '+l.city:'')+(l.capacityKw?' · '+l.capacityKw+' kWp':''),keywords:[l.leadCode,l.name,l.company,l.phone,l.city,l.source,l.stage,'crm lead enquiry'].join(' '),run:()=>{if(D.openCrmLead360)D.openCrmLead360(l.id);else D.show('sales');}})),
+      ...(Array.isArray(X.crmLeads)?X.crmLeads:[]).map(l=>({label:(l.leadCode?l.leadCode+' · ':'')+(l.name||l.company||'Solar Enquiry'),detail:'CRM Enquiry · '+(l.stage||'New')+(l.city?' · '+l.city:'')+(l.capacityKw?' · '+l.capacityKw+' kWp':''),keywords:[l.leadCode,l.name,l.company,l.phone,l.city,l.source,l.stage,'crm lead enquiry'].join(' '),run:()=>{if(D.openCrmLead360)D.openCrmLead360(l.id);else D.show('sales');}})),
       ...((D.amcContracts&&D.amcContracts())||[]).map(c=>({label:(c.siteCode?c.siteCode+' · ':'')+(c.siteName||c.customerName||'AMC site'),detail:'AMC · '+(c.amcStatus||'Site')+(c.location?' · '+c.location:''),keywords:[c.siteCode,c.siteName,c.customerName,c.location,c.amcStatus,'amc site plant'].join(' '),run:()=>{if(D.showAmcSite)D.showAmcSite(c.siteCode||c.siteName||c.customerName||'');else D.show('amc');}})),
       ...X.tasks.map(t=>({label:t.title,detail:'Follow-up · '+(t.status||'open'),keywords:[t.notes,t.status,'task followup reminder'].join(' '),run:()=>D.showTasks(t.status==='done'?'done':'all', t.id)})),
       ...X.notes.map(n=>({label:n.title,detail:'Notification',keywords:[n.body,'notification activity'].join(' '),run:()=>D.show('activity')}))

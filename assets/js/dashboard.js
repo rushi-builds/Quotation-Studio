@@ -1067,7 +1067,7 @@
         '<div class="task-copy">' +
           '<h3>' + escapeHtml(l.name + (l.capacityKw ? ' · ' + l.capacityKw + ' kWp' : '')) + '</h3>' +
           '<div class="task-meta">' +
-            '<span class="badge" style="background:rgba(249,115,22,0.12);color:#c2410c;">CRM · ' + escapeHtml(l.stage || 'Lead') + '</span>' +
+            '<span class="badge" style="background:rgba(249,115,22,0.12);color:#c2410c;">CRM · ' + escapeHtml(l.stage || 'Enquiry') + '</span>' +
             '<span class="' + (isLate ? 'late' : '') + '">' + escapeHtml(dueState + ' · ' + fmtDate(l.nextFollowupAt)) + '</span>' +
             '<span>' + escapeHtml([l.source, l.city].filter(Boolean).join(' · ')) + '</span>' +
             '<button type="button" class="text-link" data-open-crm-fu="' + escapeHtml(l.id) + '">Open Customer 360° →</button>' +
@@ -5525,6 +5525,13 @@
         showPanel('sales');
         await refreshCrmPanel();
         if (leadId) renderCrm360Modal(leadId);
+      },
+      /* Home "+ New enquiry": open Sales & CRM on the enquiries list and pop the blank enquiry form. */
+      openCrmNewEnquiry: async () => {
+        showPanel('sales');
+        crmState.tab = 'leads';
+        await refreshCrmPanel();
+        openCrmLeadModal(null);
       }
     });
   }
@@ -10129,7 +10136,7 @@
           at: Date.parse(l.nextFollowupAt) || 0,
           time: crmIstTime(l.nextFollowupAt) || 'Follow-up',
           title: l.name + (l.capacityKw ? ' · ' + l.capacityKw + ' kWp' : ''),
-          sub: [l.stage === 'Site Survey' ? '' : (l.stage || 'Lead'), l.source || 'CRM', l.city].filter(Boolean).join(' · '),
+          sub: [l.stage === 'Site Survey' ? '' : (l.stage || 'Enquiry'), l.source || 'CRM', l.city].filter(Boolean).join(' · '),
           kind: l.stage === 'Site Survey' ? 'Site Survey' : 'Follow-up',
           color: '#f97316',
           leadId: l.id,
@@ -10315,9 +10322,9 @@
             '</div>' +
             '<div class="crm-cal-agenda-foot">' +
               (m.unscheduledCount
-                ? '<button type="button" class="crm-link-btn" data-crm-go-tab="leads">' + crmPlural(m.unscheduledCount, 'open lead') + ' with no follow-up date</button>'
+                ? '<button type="button" class="crm-link-btn" data-crm-go-tab="leads">' + crmPlural(m.unscheduledCount, 'open enquiry', 'open enquiries') + ' with no follow-up date</button>'
                 : '<small>Times in India time (IST)</small>') +
-              '<button type="button" class="crm-mini-btn is-quote" data-crm-cal-schedule="' + escapeHtml(crmState.calDay) + '">+ Lead for this day</button>' +
+              '<button type="button" class="crm-mini-btn is-quote" data-crm-cal-schedule="' + escapeHtml(crmState.calDay) + '">+ Enquiry for this day</button>' +
             '</div>' +
           '</div>' +
         '</div>' +
@@ -10388,7 +10395,7 @@
             '<span>' + cnt + ' (' + pct + '%)</span>' +
           '</button>';
         }).join('')
-      : '<div class="crm-empty-note">Add or capture your first enquiry to see where leads come from.</div>';
+      : '<div class="crm-empty-note">Add or capture your first enquiry to see where enquiries come from.</div>';
 
     /* This month against the three targets set on Pipeline & Targets. */
     const targetRow = (label, done, target, doneText, targetText) => {
@@ -10407,14 +10414,14 @@
       targetRow('Deals won', m.month.wonCount, t.monthlyDealsTarget, String(m.month.wonCount), String(Math.round(Number(t.monthlyDealsTarget) || 0)));
 
     const split = (leadsN, quotesN) => (quotesN
-      ? '<div class="crm-solid-kpi-note">' + crmPlural(leadsN, 'lead') + ' + ' + crmPlural(quotesN, 'quotation') + ' with no lead</div>'
+      ? '<div class="crm-solid-kpi-note">' + crmPlural(leadsN, 'enquiry', 'enquiries') + ' + ' + crmPlural(quotesN, 'quotation') + ' with no enquiry</div>'
       : '');
 
     return (
       /* Row 1: the book at a glance - every deal is in exactly one of Open, Won, Lost */
       '<div class="crm-solid-kpis">' +
         '<button type="button" class="crm-solid-kpi is-orange" data-crm-go-tab="leads">' +
-          '<div class="crm-solid-kpi-top"><span class="crm-solid-kpi-label">Total Leads</span><span class="crm-solid-kpi-icon">' + CRM_ICO.users + '</span></div>' +
+          '<div class="crm-solid-kpi-top"><span class="crm-solid-kpi-label">Total Enquiries</span><span class="crm-solid-kpi-icon">' + CRM_ICO.users + '</span></div>' +
           '<div class="crm-solid-kpi-val">' + m.totalLeads + '</div>' +
           '<div class="crm-solid-kpi-sub">' + (m.totalKw ? (crmKwText(m.totalKw) + ' kWp enquired') : 'Captured enquiries') + '</div>' +
         '</button>' +
@@ -10449,7 +10456,7 @@
 
       (m.linkHints.size
         ? '<div class="crm-notice">' +
-            '<span><strong>' + crmPlural(m.linkHints.size, 'quotation') + '</strong> ' + (m.linkHints.size === 1 ? 'carries' : 'carry') + ' the same customer name as a lead but ' + (m.linkHints.size === 1 ? 'is' : 'are') + ' not linked to it, so ' + (m.linkHints.size === 1 ? 'that customer counts' : 'those customers count') + ' twice above.</span>' +
+            '<span><strong>' + crmPlural(m.linkHints.size, 'quotation') + '</strong> ' + (m.linkHints.size === 1 ? 'carries' : 'carry') + ' the same customer name as an enquiry but ' + (m.linkHints.size === 1 ? 'is' : 'are') + ' not linked to it, so ' + (m.linkHints.size === 1 ? 'that customer counts' : 'those customers count') + ' twice above.</span>' +
             '<button type="button" class="crm-btn-soft" data-crm-go-tab="sales">Review &amp; link</button>' +
           '</div>'
         : '') +
@@ -10477,11 +10484,11 @@
       '<div class="crm-charts-split" id="crmCalendarSection">' +
         renderCrmCalendarCard(m) +
         '<div class="crm-panel-card">' +
-          '<div class="crm-card-head"><div><h3>Lead Channels</h3></div></div>' +
+          '<div class="crm-card-head"><div><h3>Enquiry Channels</h3></div></div>' +
           '<div class="crm-donut-layout">' +
             '<div class="crm-donut-svg-wrap">' +
               '<svg width="154" height="154" viewBox="0 0 154 154">' + arcsHtml + '</svg>' +
-              '<div class="crm-donut-center"><strong>' + srcTotal + '</strong><span>' + (srcTotal === 1 ? 'Lead' : 'Leads') + '</span></div>' +
+              '<div class="crm-donut-center"><strong>' + srcTotal + '</strong><span>' + (srcTotal === 1 ? 'Enquiry' : 'Enquiries') + '</span></div>' +
             '</div>' +
             '<div class="crm-source-list">' + srcLegendHtml + '</div>' +
           '</div>' +
@@ -10561,7 +10568,7 @@
                 '</div>' +
               '</div>';
             }).join('')
-          : '<div class="crm-kanban-empty">' + (boardStages.length === 1 ? 'No leads in this stage match the filters' : 'Drop a lead here') + '</div>';
+          : '<div class="crm-kanban-empty">' + (boardStages.length === 1 ? 'No enquiries in this stage match the filters' : 'Drop an enquiry here') + '</div>';
 
         return '<div class="crm-kanban-col" data-crm-stage-col="' + escapeHtml(st) + '">' +
           '<div class="crm-kanban-col-head"><strong>' + escapeHtml(st) + ' (' + colLeads.length + ')</strong><span class="crm-kanban-col-meta">' + formatInrCompact(colVal) + '</span></div>' +
@@ -10596,7 +10603,7 @@
             '</tr>';
           }).join('') +
           '</tbody></table></div></div>'
-        : '<div class="crm-panel-card crm-empty-note">No leads match these filters. Clear a filter, or use <strong>+ Add Lead</strong>.</div>';
+        : '<div class="crm-panel-card crm-empty-note">No enquiries match these filters. Clear a filter, or use <strong>+ Add Enquiry</strong>.</div>';
     }
 
     return (
@@ -10609,7 +10616,7 @@
             '<select id="crmFilterOwner" class="crm-filter-select" aria-label="Owner">' + ownerOptions + '</select>' +
           '</div>' +
           '<div class="crm-filter-group crm-filter-actions">' +
-            '<div class="crm-seg" role="group" aria-label="Lead view">' +
+            '<div class="crm-seg" role="group" aria-label="Enquiry view">' +
               '<button type="button" class="crm-seg-btn' + (crmState.leadsView === 'kanban' ? ' is-active' : '') + '" data-crm-view="kanban" aria-pressed="' + (crmState.leadsView === 'kanban') + '">Board</button>' +
               '<button type="button" class="crm-seg-btn' + (crmState.leadsView === 'table' ? ' is-active' : '') + '" data-crm-view="table" aria-pressed="' + (crmState.leadsView === 'table') + '">List</button>' +
             '</div>' +
@@ -10665,7 +10672,7 @@
     );
     const teamBody = repRows.length || quoteOnly.count
       ? repRows.map((r) => teamRow('', escapeHtml(r.name), r.leads, r.pipelineVal, r.won, r.wonVal)).join('') +
-        (quoteOnly.count ? teamRow('is-note', 'Quotations with no lead <small>(' + quoteOnly.count + ')</small>', '—', quoteOnly.pipelineVal, quoteOnly.won, quoteOnly.wonVal) : '') +
+        (quoteOnly.count ? teamRow('is-note', 'Quotations with no enquiry <small>(' + quoteOnly.count + ')</small>', '—', quoteOnly.pipelineVal, quoteOnly.won, quoteOnly.wonVal) : '') +
         teamRow('is-total', 'Total', m.totalLeads, m.pipelineValue, m.wonCount, m.wonValue)
       : '<tr><td colspan="5" class="crm-empty-note">No team data yet.</td></tr>';
 
@@ -10698,7 +10705,7 @@
     const lostReasonRows = Array.from(lostReasonsMap.entries()).sort((a, b) => b[1].count - a[1].count);
     const lostCardHtml = lostLeads.length
       ? '<div class="crm-panel-card">' +
-          '<div class="crm-card-head"><div><h3>Lost / Drop-Off Analytics (' + lostLeads.length + ')</h3><p>Primary reasons recorded on lost enquiries.</p></div><button type="button" class="crm-btn-soft" data-crm-stage-jump="Lost">Review Lost Leads →</button></div>' +
+          '<div class="crm-card-head"><div><h3>Lost / Drop-Off Analytics (' + lostLeads.length + ')</h3><p>Primary reasons recorded on lost enquiries.</p></div><button type="button" class="crm-btn-soft" data-crm-stage-jump="Lost">Review Lost Enquiries →</button></div>' +
           '<div class="crm-target-list">' +
             lostReasonRows.map(([reason, info]) => {
               const pct = Math.round((info.count / lostLeads.length) * 100);
@@ -10713,7 +10720,7 @@
 
     return (
       '<div class="crm-flow-steps">' +
-        '<div class="crm-flow-step"><b>01 · ENQUIRY</b><strong>Capture Lead</strong><span>' + crmPlural(stepCounts.capture, 'new enquiry', 'new enquiries') + '</span></div>' +
+        '<div class="crm-flow-step"><b>01 · ENQUIRY</b><strong>Capture Enquiry</strong><span>' + crmPlural(stepCounts.capture, 'new enquiry', 'new enquiries') + '</span></div>' +
         '<div class="crm-flow-step"><b>02 · QUALIFY</b><strong>Assign &amp; Call</strong><span>' + stepCounts.qualify + ' in contact</span></div>' +
         '<div class="crm-flow-step"><b>03 · SURVEY</b><strong>Rooftop Check</strong><span>' + crmPlural(stepCounts.survey, 'site survey') + '</span></div>' +
         '<div class="crm-flow-step"><b>04 · PROPOSAL</b><strong>Solar Quotation</strong><span>' + stepCounts.quote + ' quoted or negotiating</span></div>' +
@@ -10722,8 +10729,8 @@
 
       '<div class="crm-charts-split">' +
         '<div class="crm-panel-card">' +
-          '<div class="crm-card-head"><div><h3>Team Performance</h3><p>Pipeline is every open deal; a lead and its quotation count once.</p></div></div>' +
-          '<div class="crm-table-wrap"><table class="crm-table crm-team-table"><thead><tr><th>Team Member</th><th>Leads</th><th>Pipeline</th><th>Won</th><th>Won Value</th></tr></thead><tbody>' +
+          '<div class="crm-card-head"><div><h3>Team Performance</h3><p>Pipeline is every open deal; an enquiry and its quotation count once.</p></div></div>' +
+          '<div class="crm-table-wrap"><table class="crm-table crm-team-table"><thead><tr><th>Team Member</th><th>Enquiries</th><th>Pipeline</th><th>Won</th><th>Won Value</th></tr></thead><tbody>' +
             teamBody +
           '</tbody></table></div>' +
         '</div>' +
@@ -10745,7 +10752,7 @@
           (m.linkHints.size ? '<p>' + crmPlural(m.linkHints.size, 'quotation') + ' below ' + (m.linkHints.size === 1 ? 'has' : 'have') + ' the same customer name as a lead. Link ' + (m.linkHints.size === 1 ? 'it' : 'them') + ' so the customer counts once.</p>' : '') +
         '</div><button type="button" class="crm-btn-soft" data-go-panel="proposals">All Quotations →</button></div>' +
         (handoffLeads.length
-          ? '<div class="crm-table-wrap"><table class="crm-table crm-stack"><thead><tr><th>Lead</th><th>Stage</th><th>kWp</th><th>Quotation</th><th>Next Step</th></tr></thead><tbody>' +
+          ? '<div class="crm-table-wrap"><table class="crm-table crm-stack"><thead><tr><th>Enquiry</th><th>Stage</th><th>kWp</th><th>Quotation</th><th>Next Step</th></tr></thead><tbody>' +
             handoffLeads.map((l) => {
               const p = l.linkedProposalId ? propMap.get(l.linkedProposalId) : null;
               const hint = !l.linkedProposalId ? m.linkHints.get(l.id) : null;
@@ -10774,7 +10781,7 @@
               '</tr>';
             }).join('') +
             '</tbody></table></div>'
-          : '<div class="crm-empty-note">A lead appears here once it is quoted. Use <strong>Create quotation</strong> on any lead in <strong>Leads &amp; Kanban</strong>.</div>') +
+          : '<div class="crm-empty-note">An enquiry appears here once it is quoted. Use <strong>Create quotation</strong> on any enquiry in <strong>Enquiries &amp; Kanban</strong>.</div>') +
       '</div>'
     );
   }
@@ -10835,18 +10842,18 @@
     return (
       '<div class="crm-solid-kpis">' +
         '<div class="crm-solid-kpi is-slate is-static"><div class="crm-solid-kpi-top"><span class="crm-solid-kpi-label">Total Ad Spend</span><span class="crm-solid-kpi-icon">₹</span></div><div class="crm-solid-kpi-val">' + formatInrCompact(totalSpend) + '</div><div class="crm-solid-kpi-sub">Planned budget: ' + formatInrCompact(totalBudget) + '</div></div>' +
-        '<div class="crm-solid-kpi is-orange is-static"><div class="crm-solid-kpi-top"><span class="crm-solid-kpi-label">Campaign Leads</span><span class="crm-solid-kpi-icon">' + CRM_ICO.megaphone + '</span></div><div class="crm-solid-kpi-val">' + campaignLeads + '</div><div class="crm-solid-kpi-sub">of ' + crmPlural(crmState.leads.length, 'lead') + ' in all</div></div>' +
-        '<div class="crm-solid-kpi is-blue is-static"><div class="crm-solid-kpi-top"><span class="crm-solid-kpi-label">Avg Cost / Lead</span><span class="crm-solid-kpi-icon">' + CRM_ICO.target + '</span></div><div class="crm-solid-kpi-val">' + (avgCpl ? ('₹' + avgCpl.toLocaleString('en-IN')) : '—') + '</div><div class="crm-solid-kpi-sub">Ad spend ÷ campaign leads</div></div>' +
+        '<div class="crm-solid-kpi is-orange is-static"><div class="crm-solid-kpi-top"><span class="crm-solid-kpi-label">Campaign Enquiries</span><span class="crm-solid-kpi-icon">' + CRM_ICO.megaphone + '</span></div><div class="crm-solid-kpi-val">' + campaignLeads + '</div><div class="crm-solid-kpi-sub">of ' + crmPlural(crmState.leads.length, 'enquiry', 'enquiries') + ' in all</div></div>' +
+        '<div class="crm-solid-kpi is-blue is-static"><div class="crm-solid-kpi-top"><span class="crm-solid-kpi-label">Avg Cost / Enquiry</span><span class="crm-solid-kpi-icon">' + CRM_ICO.target + '</span></div><div class="crm-solid-kpi-val">' + (avgCpl ? ('₹' + avgCpl.toLocaleString('en-IN')) : '—') + '</div><div class="crm-solid-kpi-sub">Ad spend ÷ campaign enquiries</div></div>' +
         '<div class="crm-solid-kpi is-green is-static"><div class="crm-solid-kpi-top"><span class="crm-solid-kpi-label">Campaign Pipeline</span><span class="crm-solid-kpi-icon">' + CRM_ICO.trend + '</span></div><div class="crm-solid-kpi-val">' + formatInrCompact(totalMktPipe) + '</div><div class="crm-solid-kpi-sub">Open deals · ' + crmPlural(activeCamps, 'active campaign') + '</div></div>' +
       '</div>' +
 
       '<div class="crm-panel-card">' +
         '<div class="crm-card-head">' +
-          '<div><h3>Marketing Campaigns</h3><p>A lead counts under one campaign: the one chosen on the lead, else the campaign running on its channel that day.</p></div>' +
+          '<div><h3>Marketing Campaigns</h3><p>An enquiry counts under one campaign: the one chosen on the enquiry, else the campaign running on its channel that day.</p></div>' +
           '<button type="button" class="crm-btn-orange" data-crm-action="new-campaign">+ Campaign</button>' +
         '</div>' +
         (campStats.length
-          ? '<div class="crm-table-wrap"><table class="crm-table crm-stack"><thead><tr><th>Campaign</th><th>Channel</th><th>Status</th><th>Spend / Budget</th><th>Clicks (CTR)</th><th>Leads</th><th>Cost / Lead</th><th>Open Pipeline</th><th>Actions</th></tr></thead><tbody>' +
+          ? '<div class="crm-table-wrap"><table class="crm-table crm-stack"><thead><tr><th>Campaign</th><th>Channel</th><th>Status</th><th>Spend / Budget</th><th>Clicks (CTR)</th><th>Enquiries</th><th>Cost / Enquiry</th><th>Open Pipeline</th><th>Actions</th></tr></thead><tbody>' +
             campStats.map(({ camp: c, leadsCount, wonCount, pipe, cpl, ctr }) => (
               '<tr>' +
                 '<td><strong>' + escapeHtml(c.name) + '</strong>' + (c.utmCampaign ? '<br><small class="crm-cell-sub">utm: ' + escapeHtml(c.utmCampaign) + '</small>' : '') + '</td>' +
@@ -10925,28 +10932,28 @@
         return c.phoneNumberId && c.hasAccessToken ? live('API connected') : { cls: 'partial', text: 'Click-to-chat only' };
       }
       if (ch.provider === 'indiamart') {
-        if (received || c.lastSyncAt) return live('Receiving leads');
+        if (received || c.lastSyncAt) return live('Receiving enquiries');
         return c.hasKey ? live('API connected') : idle('Not connected');
       }
       if (ch.provider === 'meta') {
-        if (received) return live('Receiving leads');
+        if (received) return live('Receiving enquiries');
         return c.hasPageToken || c.hasAccessToken ? live('Connected') : idle('Not connected');
       }
-      return received ? live('Receiving leads') : idle('Not receiving yet');
+      return received ? live('Receiving enquiries') : idle('Not receiving yet');
     };
 
     const cards = CRM_CHANNELS_CATALOG.map((ch) => {
       const count = crmState.leads.filter((l) => crmCanonicalSource(l.source).toLowerCase() === ch.key.toLowerCase()).length;
       const st = status(ch);
       return '<div class="crm-channel-card">' +
-        '<div class="crm-channel-state"><span class="crm-conn-pill ' + st.cls + '">' + escapeHtml(st.text) + '</span><span class="crm-channel-count">' + crmPlural(count, 'lead') + '</span></div>' +
+        '<div class="crm-channel-state"><span class="crm-conn-pill ' + st.cls + '">' + escapeHtml(st.text) + '</span><span class="crm-channel-count">' + crmPlural(count, 'enquiry', 'enquiries') + '</span></div>' +
         '<div><strong class="crm-channel-name">' + escapeHtml(ch.name) + '</strong><div class="crm-channel-tag"><i style="background:' + ch.color + ';"></i>' + escapeHtml(ch.tag) + '</div></div>' +
         '<p class="crm-channel-desc">' + escapeHtml(ch.desc) + '</p>' +
         '<div class="crm-channel-actions">' +
           (ch.key === 'Solar Enquiry Page' ? '<button type="button" class="crm-mini-btn is-quote" data-crm-action="share-enquiry">Share link / QR</button><a class="crm-mini-btn" href="' + escapeHtml(publicEnquiryUrl) + '" target="_blank" rel="noopener">Open page</a>' : '') +
           (ch.key === 'IndiaMART' ? '<button type="button" class="crm-mini-btn is-wa" data-crm-sync-im="1">Sync IndiaMART</button>' : '') +
           (ch.provider && ch.key !== 'Solar Enquiry Page' ? '<button type="button" class="crm-mini-btn is-quote" data-crm-config-provider="' + escapeHtml(ch.provider) + '">' + (st.cls === 'live' ? 'Settings' : 'Connect') + '</button>' : '') +
-          '<button type="button" class="crm-mini-btn" data-crm-filter-source="' + escapeHtml(ch.key) + '">View leads</button>' +
+          '<button type="button" class="crm-mini-btn" data-crm-filter-source="' + escapeHtml(ch.key) + '">View enquiries</button>' +
         '</div>' +
       '</div>';
     }).join('');
@@ -10954,7 +10961,7 @@
     return (
       '<div class="crm-panel-card">' +
         '<div class="crm-card-head">' +
-          '<div><h3>Lead Channels &amp; Integrations</h3><p>Connect enquiry pages, ad channels and webhooks.</p></div>' +
+          '<div><h3>Enquiry Channels &amp; Integrations</h3><p>Connect enquiry pages, ad channels and webhooks.</p></div>' +
           '<div class="crm-head-actions">' +
             '<button type="button" class="crm-btn-soft" data-open-connections="1">Connections →</button>' +
             (key ? '<button type="button" class="crm-btn-soft" data-crm-test-intake="1">Verify Webhook</button><button type="button" class="crm-btn-soft" data-crm-copy-webhook="1">Copy Webhook</button><button type="button" class="crm-btn-soft" data-crm-rotate-key="1">Rotate Key</button>' : '') +
@@ -11042,12 +11049,12 @@
           '<button type="button" class="crm-btn-soft" data-crm-action="share-enquiry">Share /enquiry</button>' +
           '<button type="button" class="crm-btn-soft crm-wide-only" data-go-panel="exec-reports">Reports ↗</button>' +
           '<button type="button" class="crm-btn-soft crm-wide-only" data-crm-action="new-campaign">+ Campaign</button>' +
-          '<button type="button" class="crm-btn-orange" data-crm-action="new-lead">+ Add Lead</button>' +
+          '<button type="button" class="crm-btn-orange" data-crm-action="new-lead">+ Add Enquiry</button>' +
         '</div>' +
       '</div>' +
       '<nav class="crm-nav-tabs" aria-label="CRM and Marketing sections">' +
         '<button type="button" class="crm-nav-tab' + (crmState.tab === 'overview' ? ' is-active' : '') + '" data-crm-tab="overview">Overview</button>' +
-        '<button type="button" class="crm-nav-tab' + (crmState.tab === 'leads' ? ' is-active' : '') + '" data-crm-tab="leads">Leads &amp; Kanban <span class="crm-nav-badge">' + crmState.leads.length + '</span></button>' +
+        '<button type="button" class="crm-nav-tab' + (crmState.tab === 'leads' ? ' is-active' : '') + '" data-crm-tab="leads">Enquiries &amp; Kanban <span class="crm-nav-badge">' + crmState.leads.length + '</span></button>' +
         '<button type="button" class="crm-nav-tab' + (crmState.tab === 'sales' ? ' is-active' : '') + '" data-crm-tab="sales">Pipeline &amp; Targets</button>' +
         '<button type="button" class="crm-nav-tab' + (crmState.tab === 'marketing' ? ' is-active' : '') + '" data-crm-tab="marketing">Campaigns <span class="crm-nav-badge">' + crmState.campaigns.length + '</span></button>' +
         '<button type="button" class="crm-nav-tab' + (crmState.tab === 'channels' ? ' is-active' : '') + '" data-crm-tab="channels">Channels</button>' +
@@ -11104,15 +11111,15 @@
     box.classList.toggle('is-deciding', !!(match && deciding));
     if (!match) { box.hidden = true; box.innerHTML = ''; return; }
     const editing = !!($('crmLeadId') && $('crmLeadId').value);
-    const who = [match.leadCode, match.name].filter(Boolean).join(' · ') || 'another lead';
+    const who = [match.leadCode, match.name].filter(Boolean).join(' · ') || 'another enquiry';
     const where = [match.stage, match.assignedName ? 'with ' + match.assignedName : ''].filter(Boolean).join(', ');
     box.hidden = false;
     box.innerHTML =
-      '<div class="crm-dup-text"><strong>' + (editing ? 'Another lead has this mobile number.' : 'This mobile number is already on a lead.') + '</strong> ' +
-        escapeHtml(who) + (where ? ' — ' + escapeHtml(where) : '') + (match.id ? '' : ' (not one of your leads)') + '.</div>' +
+      '<div class="crm-dup-text"><strong>' + (editing ? 'Another enquiry has this mobile number.' : 'This mobile number is already on a lead.') + '</strong> ' +
+        escapeHtml(who) + (where ? ' — ' + escapeHtml(where) : '') + (match.id ? '' : ' (not one of your enquiries)') + '.</div>' +
       '<div class="crm-dup-actions">' +
-        (match.id ? '<button type="button" class="crm-mini-btn is-quote" data-crm-dup-open="' + escapeHtml(match.id) + '">Open that lead</button>' : '') +
-        (deciding && !editing ? '<button type="button" class="crm-mini-btn" data-crm-dup-allow="1">Save as a separate lead</button>' : '') +
+        (match.id ? '<button type="button" class="crm-mini-btn is-quote" data-crm-dup-open="' + escapeHtml(match.id) + '">Open that enquiry</button>' : '') +
+        (deciding && !editing ? '<button type="button" class="crm-mini-btn" data-crm-dup-allow="1">Save as a separate enquiry</button>' : '') +
       '</div>';
     if (deciding) {
       /* The keyboard lands on the safe answer; never on "save a second one". */
@@ -11135,7 +11142,7 @@
     populateCrmDialogSelects(editLead ? editLead.campaignId : '', editLead ? editLead.assignedTo : '');
     crmLeadDup.allowedFor = '';
     crmRenderLeadDupAlert(null);
-    $('crmLeadDlgTitle').textContent = editLead ? ('Edit Lead · ' + (editLead.leadCode || editLead.name)) : 'Add New Solar Lead';
+    $('crmLeadDlgTitle').textContent = editLead ? ('Edit Enquiry · ' + (editLead.leadCode || editLead.name)) : 'Add New Solar Enquiry';
     $('crmLeadId').value = editLead ? editLead.id : '';
     $('crmLeadName').value = editLead ? (editLead.name || '') : '';
     $('crmLeadCompany').value = editLead ? (editLead.company || '') : '';
@@ -11241,7 +11248,7 @@
         '<label>IndiaMART CRM Key (glusr_crm_key)<input type="password" id="crmConnImKey" class="input" placeholder="' + escapeHtml(im.crmKeyMasked || 'Paste glusr_crm_key from IndiaMART Seller Panel → Lead Manager') + '" /></label>' +
         '<label style="flex-direction:row;align-items:center;gap:8px;"><input type="checkbox" id="crmConnEnabled"' + (im.enabled || im.hasKey ? ' checked' : '') + ' /> Enable IndiaMART CRM Pull Connector</label>' +
         (im.lastError ? '<div style="font-size:11.5px;color:#dc2626;">Last sync error: ' + escapeHtml(im.lastError) + '</div>' : '') +
-        (im.lastSyncAt ? '<div style="font-size:11.5px;color:#059669;">Last synced: ' + escapeHtml(crmWhen(im.lastSyncAt)) + ' (' + (im.lastSyncCount || 0) + ' new leads)</div>' : '');
+        (im.lastSyncAt ? '<div style="font-size:11.5px;color:#059669;">Last synced: ' + escapeHtml(crmWhen(im.lastSyncAt)) + ' (' + (im.lastSyncCount || 0) + ' new enquiries)</div>' : '');
     } else if (provider === 'meta') {
       const mt = cfg.meta || {};
       const cbUrl = origin + '/api/crm/webhooks/meta?token=' + encodeURIComponent(mt.verifyToken || '');
@@ -11266,7 +11273,7 @@
       const wa = cfg.whatsapp || {};
       const waUrl = origin + '/api/crm/webhooks/whatsapp?token=' + encodeURIComponent(wa.verifyToken || '');
       $('crmChannelDlgTitle').textContent = 'WhatsApp Business Cloud API (WaBa)';
-      $('crmChannelDlgSub').textContent = 'Receive customer WhatsApp replies onto lead timelines & send outbound Cloud API messages from Customer 360°.';
+      $('crmChannelDlgSub').textContent = 'Receive customer WhatsApp replies onto enquiry timelines & send outbound Cloud API messages from Customer 360°.';
       fields.innerHTML =
         '<div><span style="font-size:12px;font-weight:700;">WhatsApp Cloud Webhook URL</span><div class="crm-conn-url-box"><code>' + escapeHtml(waUrl) + '</code></div></div>' +
         '<label>Webhook Verify Token<input type="text" id="crmConnWaVerify" class="input" value="' + escapeHtml(wa.verifyToken || '') + '" /></label>' +
@@ -11285,7 +11292,7 @@
       const webUrl = origin + '/api/crm/intake?source=Website&key=' + encodeURIComponent(key);
       const snippet = '<form onsubmit="event.preventDefault();fetch(\'' + webUrl + '\',{method:\'POST\',headers:{\'Content-Type\':\'application/json\'},body:JSON.stringify({name:this.name.value,phone:this.phone.value,city:this.city.value,monthlyBill:this.bill.value,source:\'Website\'})}).then(()=>alert(\'Solar enquiry submitted!\'))">\n  <input name="name" placeholder="Your Name" required />\n  <input name="phone" placeholder="Mobile Number" required />\n  <input name="city" placeholder="City / Society" />\n  <input name="bill" type="number" placeholder="Monthly Electricity Bill (₹)" />\n  <button type="submit">Get Free Solar Quote</button>\n</form>';
       $('crmChannelDlgTitle').textContent = 'Website Solar Lead Form & CORS API';
-      $('crmChannelDlgSub').textContent = 'Embed this HTML snippet on any external website or WordPress landing page to stream leads directly into CRM.';
+      $('crmChannelDlgSub').textContent = 'Embed this HTML snippet on any external website or WordPress landing page to stream enquiries directly into CRM.';
       fields.innerHTML =
         '<div><span style="font-size:12px;font-weight:700;">CORS POST Endpoint</span><div class="crm-conn-url-box"><code>' + escapeHtml(webUrl) + '</code></div></div>' +
         '<label>Allowed CORS Origins<input type="text" id="crmConnWebOrigins" class="input" value="' + escapeHtml((cfg.website && cfg.website.allowedOrigins) || '*') + '" /></label>' +
@@ -11372,7 +11379,7 @@
     body.innerHTML =
       '<div style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;padding-right:28px;">' +
         '<div>' +
-          '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;"><span class="crm-badge src-pill">' + escapeHtml(lead.leadCode || 'LEAD') + '</span>' + crmStageBadge(lead.stage) + '<span class="crm-badge prio-' + escapeHtml(lead.priority) + '">' + escapeHtml(lead.priority) + ' priority</span><span class="crm-badge kw-pill">' + escapeHtml(lead.source) + '</span></div>' +
+          '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;"><span class="crm-badge src-pill">' + escapeHtml(lead.leadCode || 'ENQUIRY') + '</span>' + crmStageBadge(lead.stage) + '<span class="crm-badge prio-' + escapeHtml(lead.priority) + '">' + escapeHtml(lead.priority) + ' priority</span><span class="crm-badge kw-pill">' + escapeHtml(lead.source) + '</span></div>' +
           '<h2 id="crm360Title" style="margin:6px 0 2px;">' + escapeHtml(lead.name) + (crmDistinctCompany(lead) ? ' · ' + escapeHtml(crmDistinctCompany(lead)) : '') + '</h2>' +
           '<p class="sub" style="margin:0;">' + escapeHtml([crmLeadPlace(lead), lead.phone, lead.email].filter(Boolean).join(' · ') || 'Customer 360° Profile') + '</p>' +
         '</div>' +
@@ -11522,11 +11529,11 @@
           linkedProposalId: createdId,
           timelineEntry: { type: 'quote', text: 'Quotation created (' + createdRef + ')' }
         });
-        toast('Quotation ' + createdRef + ' created for this lead', 'ok');
+        toast('Quotation ' + createdRef + ' created for this enquiry', 'ok');
         openInStudio(createdId);
       }
     } catch (err) {
-      toast((err && err.message) || 'Could not create quotation from lead', 'err');
+      toast((err && err.message) || 'Could not create quotation from enquiry', 'err');
     }
   }
 
@@ -11547,10 +11554,10 @@
     const label = quote.ref || quote.title || 'This quotation';
     const stage = crmStageAfterLinking(lead, quote);
     const yes = await confirmDialog({
-      title: 'Link this quotation to the lead?',
+      title: 'Link this quotation to the enquiry?',
       body: label + (quote.customer ? ' (' + quote.customer + ')' : '') + ' will be linked to ' + [lead.leadCode, lead.name].filter(Boolean).join(' · ') +
         ', and the two will count as one deal.' +
-        (stage !== lead.stage ? ' The lead moves from ' + lead.stage + ' to ' + stage + '.' : ' The lead stays in ' + lead.stage + '.'),
+        (stage !== lead.stage ? ' The enquiry moves from ' + lead.stage + ' to ' + stage + '.' : ' The enquiry stays in ' + lead.stage + '.'),
       confirm: 'Link',
       cancel: 'Cancel'
     });
@@ -11571,8 +11578,8 @@
     const quote = (Array.isArray(allProposals) ? allProposals : []).find((p) => p && p.id === lead.linkedProposalId);
     const label = (quote && (quote.ref || quote.title)) || 'the quotation';
     const yes = await confirmDialog({
-      title: 'Unlink the quotation from this lead?',
-      body: 'The quotation ' + label + ' is not deleted. It will no longer follow this lead, and the two will count as separate deals. The lead stays in ' + lead.stage + '.',
+      title: 'Unlink the quotation from this enquiry?',
+      body: 'The quotation ' + label + ' is not deleted. It will no longer follow this enquiry, and the two will count as separate deals. The enquiry stays in ' + lead.stage + '.',
       confirm: 'Unlink',
       cancel: 'Cancel'
     });
@@ -11601,7 +11608,7 @@
         visitFreq: 'Quarterly',
         planType: 'Comprehensive',
         status: 'active',
-        notes: 'Handed off from CRM Lead ' + (lead.leadCode || lead.name)
+        notes: 'Handed off from CRM Enquiry ' + (lead.leadCode || lead.name)
       });
       const amcId = res && res.contract && res.contract.id;
       if (amcId) {
@@ -11631,7 +11638,7 @@
     document.body.appendChild(a);
     a.click();
     a.remove();
-    toast('Exported ' + rows.length + ' leads to CSV', 'ok');
+    toast('Exported ' + rows.length + ' enquiries to CSV', 'ok');
   }
 
   function bindCrmEventsOnce() {
@@ -11811,7 +11818,7 @@
           setTimeout(() => $('crm360LostReasonSelect')?.focus(), 60);
           toast('Moved to Lost — select a reason for funnel analytics', 'ok');
         } else {
-          toast('Moved lead to ' + mStage, 'ok');
+          toast('Moved enquiry to ' + mStage, 'ok');
         }
         return;
       }
@@ -11829,10 +11836,10 @@
         const id = delLeadBtn.dataset.crmDelLead;
         const targetLead = crmState.leads.find((l) => l.id === id);
         const ok = await confirmDialog({
-          title: 'Delete lead?',
-          body: 'Remove "' + ((targetLead && targetLead.name) || 'this lead') + '" from Sales & CRM? Quotations linked to it will remain in Quotations.',
-          confirm: 'Delete lead',
-          cancel: 'Keep lead'
+          title: 'Delete enquiry?',
+          body: 'Remove "' + ((targetLead && targetLead.name) || 'this enquiry') + '" from Sales & CRM? Quotations linked to it will remain in Quotations.',
+          confirm: 'Delete enquiry',
+          cancel: 'Keep enquiry'
         });
         if (!ok) return;
         if (crmState.fallbackLocal) {
@@ -11844,7 +11851,7 @@
         }
         closeDlg('crm360Dialog');
         renderCrmWorkspace();
-        toast('Lead removed', 'ok');
+        toast('Enquiry removed', 'ok');
         return;
       }
 
@@ -11874,7 +11881,7 @@
         const targetCamp = crmState.campaigns.find((x) => x.id === cid);
         const ok = await confirmDialog({
           title: 'Delete campaign?',
-          body: 'Delete campaign "' + ((targetCamp && targetCamp.name) || 'this campaign') + '"? Existing leads attributed to it will stay in CRM.',
+          body: 'Delete campaign "' + ((targetCamp && targetCamp.name) || 'this campaign') + '"? Existing enquiries attributed to it will stay in CRM.',
           confirm: 'Delete campaign',
           cancel: 'Cancel'
         });
@@ -11957,7 +11964,7 @@
           const data = await res.json().catch(() => ({}));
           if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
           await refreshCrmPanel(true);
-          toast(data.duplicate ? 'Webhook verified (merged into existing verification lead)!' : 'Webhook verified — enquiry captured!', 'ok');
+          toast(data.duplicate ? 'Webhook verified (merged into existing verification enquiry)!' : 'Webhook verified — enquiry captured!', 'ok');
         } catch (err) {
           toast((err && err.message) || 'Webhook verification failed', 'err');
         }
@@ -12097,9 +12104,9 @@
       if (nextStage === 'Lost' && !lead.lostReason) {
         renderCrm360Modal(lid);
         setTimeout(() => $('crm360LostReasonSelect')?.focus(), 60);
-        toast('Moved ' + (lead.name || 'lead') + ' → Lost — select a reason', 'ok');
+        toast('Moved ' + (lead.name || 'enquiry') + ' → Lost — select a reason', 'ok');
       } else {
-        toast('Moved ' + (lead.name || 'lead') + ' → ' + nextStage, 'ok');
+        toast('Moved ' + (lead.name || 'enquiry') + ' → ' + nextStage, 'ok');
       }
     });
 
@@ -12246,24 +12253,24 @@
       try {
         if (editId) {
           await saveCrmLeadUpdate(editId, payload);
-          toast('Lead updated', 'ok');
+          toast('Enquiry updated', 'ok');
         } else if (crmState.fallbackLocal) {
           const now = new Date().toISOString();
           crmState.leads.unshift(Object.assign({
             id: 'ld_' + Date.now(),
             leadCode: 'LD-' + String(crmState.leads.length + 1).padStart(3, '0'),
             estimatedValue: payload.estimatedValue || crmEstimateValue(payload.capacityKw, payload.monthlyBill),
-            timeline: [{ id: 'tl_1', type: 'created', text: 'Lead created via ' + payload.source, byName: (user && user.name) || 'Team', createdAt: now }],
+            timeline: [{ id: 'tl_1', type: 'created', text: 'Enquiry created via ' + payload.source, byName: (user && user.name) || 'Team', createdAt: now }],
             createdAt: now,
             updatedAt: now
           }, payload));
           crmLocalSave();
           renderCrmWorkspace();
-          toast('New lead added to CRM', 'ok');
+          toast('New enquiry added to CRM', 'ok');
         } else {
           await api.createCrmLead(separateOk ? Object.assign({ allowDuplicate: true }, payload) : payload);
           await refreshCrmPanel(true);
-          toast('New lead saved', 'ok');
+          toast('New enquiry saved', 'ok');
         }
         crmLeadDup.allowedFor = '';
         closeDlg('crmLeadDialog');
@@ -12273,7 +12280,7 @@
           crmRenderLeadDupAlert(err.data.duplicate || {}, true);
           return;
         }
-        toast((err && err.message) || 'Failed to save lead', 'err');
+        toast((err && err.message) || 'Failed to save enquiry', 'err');
       }
     });
 
@@ -12400,7 +12407,7 @@
       try {
         const rawText = (await file.text()).replace(/^\uFEFF/, '');
         const lines = rawText.split(/\r?\n/).filter((ln) => ln.trim());
-        if (lines.length < 2) { toast('CSV needs a header row and at least 1 lead row', 'err'); return; }
+        if (lines.length < 2) { toast('CSV needs a header row and at least 1 enquiry row', 'err'); return; }
         const parseCsvLine = (ln) => {
           const out = [];
           let cur = '';
@@ -12446,7 +12453,7 @@
           const rawStage = iStage >= 0 ? (cols[iStage] || '') : '';
           const rawPrio = iPrio >= 0 ? (cols[iPrio] || '') : '';
           batch.push({
-            name: nm || 'Imported Lead',
+            name: nm || 'Imported Enquiry',
             company: iComp >= 0 ? (cols[iComp] || '') : '',
             phone: ph,
             email: iEmail >= 0 ? (cols[iEmail] || '') : '',
@@ -12460,19 +12467,19 @@
             priority: ['Hot', 'Warm', 'Cold'].includes(rawPrio) ? rawPrio : ''
           });
         }
-        if (!batch.length) { toast('No valid lead rows found in CSV', 'err'); return; }
+        if (!batch.length) { toast('No valid enquiry rows found in CSV', 'err'); return; }
         if (!crmState.fallbackLocal) {
           const res = await api.importCrmLeads({ leads: batch });
           await refreshCrmPanel(true);
           const skipped = Number(res && res.skippedDuplicates) || 0;
-          toast('Imported ' + ((res && res.imported) || 0) + ' leads' + (skipped ? (' (' + skipped + ' duplicate mobiles skipped)') : '') + '!', 'ok');
+          toast('Imported ' + ((res && res.imported) || 0) + ' enquiries' + (skipped ? (' (' + skipped + ' duplicate mobiles skipped)') : '') + '!', 'ok');
         } else {
           batch.forEach((b, idx) => {
             crmState.leads.unshift(Object.assign({ id: 'ld_' + Date.now() + '_' + idx, leadCode: 'LD-' + String(crmState.leads.length + 1).padStart(3, '0'), stage: b.stage || 'New', priority: b.priority || 'Warm', timeline: [], createdAt: new Date().toISOString() }, b));
           });
           crmLocalSave();
           renderCrmWorkspace();
-          toast('Imported ' + batch.length + ' leads!', 'ok');
+          toast('Imported ' + batch.length + ' enquiries!', 'ok');
         }
       } catch (err) {
         toast((err && err.message) || 'CSV import failed', 'err');
@@ -13561,7 +13568,7 @@
       html += '</optgroup>';
     }
     if (Array.isArray(crmState.leads) && crmState.leads.length) {
-      html += '<optgroup label="Sales & CRM Leads / Deals">';
+      html += '<optgroup label="Sales & CRM Enquiries / Deals">';
       crmState.leads.slice(0, 40).forEach((l) => {
         const lbl = (l.leadCode ? l.leadCode + ' · ' : '') + l.name + ' [' + l.stage + ']' + (l.capacityKw ? ' · ' + l.capacityKw + ' kWp' : '');
         html += '<option value="lead:' + escapeHtml(l.id) + '">' + escapeHtml(lbl) + '</option>';
@@ -14604,8 +14611,8 @@
   let execReportsBound = false;
 
   const EXEC_REPORT_SUITES = [
-    { key: 'executive', label: 'Executive Summary', title: 'KTM Solar EPC — Executive Summary', sub: 'Performance overview across CRM leads, quotations, AMC fleet and billing.' },
-    { key: 'crm', label: 'CRM & Leads', title: 'CRM & Lead Pipeline Report', sub: 'Enquiries by channel, conversion rates and active deal pipeline.' },
+    { key: 'executive', label: 'Executive Summary', title: 'KTM Solar EPC — Executive Summary', sub: 'Performance overview across CRM enquiries, quotations, AMC fleet and billing.' },
+    { key: 'crm', label: 'CRM & Enquiries', title: 'CRM & Enquiry Pipeline Report', sub: 'Enquiries by channel, conversion rates and active deal pipeline.' },
     { key: 'proposals', label: 'Quotations', title: 'Solar Quotations & Capacity Report', sub: 'Issued vs accepted solar capacity (kWp), segment mix and portal opens.' },
     { key: 'amc', label: 'AMC & O&M', title: 'AMC Fleet & Maintenance Report', sub: 'Managed solar sites, capacity under care and scheduled service visits.' },
     { key: 'finance', label: 'Finance & GST', title: 'Finance, Billing & GST Report', sub: 'Tax billing, customer collections, receivables and GST ledger summary.' }
@@ -14794,7 +14801,7 @@
       const convPct = leads.length ? Math.round((wonLeads.length / leads.length) * 100) : 0;
       kpis = [
         { label: 'Total Solar Enquiries', val: String(leads.length), sub: hotLeads.length + ' Hot priority active', tone: 'orange' },
-        { label: 'Active Lead Demand', val: leadKw.toFixed(1).replace(/\.0$/, '') + ' kWp', sub: formatInrCompact(leadPipeVal) + ' est. pipeline', tone: 'blue' },
+        { label: 'Active Enquiry Demand', val: leadKw.toFixed(1).replace(/\.0$/, '') + ' kWp', sub: formatInrCompact(leadPipeVal) + ' est. pipeline', tone: 'blue' },
         { label: 'Converted Deals', val: wonLeads.length + ' (' + convPct + '%)', sub: lostLeads.length + ' marked Lost', tone: 'emerald' },
         { label: 'Marketing Spend', val: formatInrCompact((crmState.campaigns || []).reduce((s, c) => s + (Number(c.spend) || 0), 0)), sub: (crmState.campaigns || []).length + ' tracked campaigns', tone: 'slate' }
       ];
@@ -14811,10 +14818,10 @@
       const maxSrc = Math.max(1, ...(srcEntries.map((e) => e[1].count)));
       barsTitle = 'Channel-Wise Enquiry Volume & Conversion Mix';
       bars = srcEntries.length
-        ? srcEntries.map(([src, st]) => ({ label: src, valText: st.count + ' leads · ' + st.won + ' won (' + st.kw.toFixed(1).replace(/\.0$/, '') + ' kWp)', pct: Math.round((st.count / maxSrc) * 100) }))
-        : [{ label: 'No enquiries in selected period', valText: '0 leads', pct: 4 }];
+        ? srcEntries.map(([src, st]) => ({ label: src, valText: st.count + ' enquiries · ' + st.won + ' won (' + st.kw.toFixed(1).replace(/\.0$/, '') + ' kWp)', pct: Math.round((st.count / maxSrc) * 100) }))
+        : [{ label: 'No enquiries in selected period', valText: '0 enquiries', pct: 4 }];
       tableTitle = 'CRM Pipeline Register & Lost-Reason Audit';
-      headers = ['Lead Code', 'Customer / Site', 'Channel', 'Segment', 'kWp', 'Stage', 'Owner', 'Est. Value / Lost Reason'];
+      headers = ['Enquiry Code', 'Customer / Site', 'Channel', 'Segment', 'kWp', 'Stage', 'Owner', 'Est. Value / Lost Reason'];
       rows = leads.slice(0, 60).map((l) => [
         l.leadCode || '—',
         l.name + (l.city ? ' (' + l.city + ')' : ''),
@@ -14913,7 +14920,7 @@
     } else {
       /* Executive Master Summary */
       kpis = [
-        { label: 'CRM Leads & Demand', val: leads.length + ' Leads', sub: leadKw.toFixed(1).replace(/\.0$/, '') + ' kWp · ' + wonLeads.length + ' Won', tone: 'orange' },
+        { label: 'CRM Enquiries & Demand', val: leads.length + ' Enquiries', sub: leadKw.toFixed(1).replace(/\.0$/, '') + ' kWp · ' + wonLeads.length + ' Won', tone: 'orange' },
         { label: 'Solar Quotations', val: props.length + ' Quotes', sub: quotedKw.toFixed(1).replace(/\.0$/, '') + ' kWp (' + acceptedProps.length + ' accepted)', tone: 'blue' },
         { label: 'AMC Managed Fleet', val: activeAmc.length + ' Plants', sub: amcKw.toFixed(1).replace(/\.0$/, '') + ' kWp under O&M', tone: 'emerald' },
         { label: 'Billed vs Collected', val: formatInrCompact(collectedInr), sub: 'of ' + formatInrCompact(billedInr) + ' GST billed', tone: 'slate' }
@@ -14921,7 +14928,7 @@
       const maxExec = Math.max(1, leadPipeVal, quotedInr, billedInr, collectedInr);
       barsTitle = 'End-to-End Solar EPC Commercial Funnel (INR Value)';
       bars = [
-        { label: '1. Active CRM Lead Pipeline', valText: formatInrCompact(leadPipeVal) + ' (' + leads.length + ' enquiries)', pct: Math.round((leadPipeVal / maxExec) * 100) },
+        { label: '1. Active CRM Enquiry Pipeline', valText: formatInrCompact(leadPipeVal) + ' (' + leads.length + ' enquiries)', pct: Math.round((leadPipeVal / maxExec) * 100) },
         { label: '2. Engineering Quotations Issued', valText: formatInrCompact(quotedInr) + ' (' + props.length + ' proposals)', pct: Math.round((quotedInr / maxExec) * 100) },
         { label: '3. GST Tax Invoices Billed', valText: formatInrCompact(billedInr) + ' (' + taxInvs.length + ' invoices)', pct: Math.round((billedInr / maxExec) * 100) },
         { label: '4. Realized Bank / UPI Collections', valText: formatInrCompact(collectedInr), pct: Math.round((collectedInr / maxExec) * 100) }
@@ -14929,7 +14936,7 @@
       tableTitle = 'Executive Cross-Module Performance Matrix';
       headers = ['Business Pillar', 'Primary Volume', 'Solar Capacity', 'Commercial Value', 'Key Operational Status'];
       rows = [
-        ['Sales & Lead CRM', leads.length + ' Enquiries', leadKw.toFixed(1).replace(/\.0$/, '') + ' kWp', formatInrCompact(leadPipeVal), hotLeads.length + ' Hot · ' + wonLeads.length + ' Won · ' + lostLeads.length + ' Lost'],
+        ['Sales & Enquiry CRM', leads.length + ' Enquiries', leadKw.toFixed(1).replace(/\.0$/, '') + ' kWp', formatInrCompact(leadPipeVal), hotLeads.length + ' Hot · ' + wonLeads.length + ' Won · ' + lostLeads.length + ' Lost'],
         ['Proposal Studio', props.length + ' Quotations', quotedKw.toFixed(1).replace(/\.0$/, '') + ' kWp', formatInrCompact(quotedInr), acceptedProps.length + ' Customer-Accepted Proposals'],
         ['AMC & Plant O&M', amcs.length + ' Contracts', amcKw.toFixed(1).replace(/\.0$/, '') + ' kWp', 'Recurring O&M', activeAmc.length + ' Active Commissioned Rooftops'],
         ['Finance & GST Billing', taxInvs.length + ' Tax Invoices', '—', formatInrCompact(billedInr), formatInrCompact(collectedInr) + ' Collected · ' + formatInrCompact(dueInr) + ' Due'],
