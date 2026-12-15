@@ -5580,6 +5580,8 @@
   let amcEngineers = [];
   let amcSummary = { totalSites: 0, total: 0, active: 0, activeAmc: 0, noAmc: 0, needsVerification: 0, missingDetails: 0, serviceDueThisMonth: 0, overdueVisits: 0, openTasks: 0, inProgressTasks: 0, holdTasks: 0, doneTasks: 0, expiringSoon: 0 };
   let amcExcelSync = { configured: false, status: 'unconfigured', remoteChanged: false, dashboardChanged: false };
+  /* Field photos -> Google Drive ("KTM Field Photos"), as reported by GET /api/amc. */
+  let amcDrivePhotos = null;
   let editingAmcId = null;
   let editingAmcTaskId = null;
   let workingTaskId = null;
@@ -6064,6 +6066,57 @@
     const d = new Date(ms);
     const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
     return d.getDate() + ' ' + months[d.getMonth()] + ' ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+  }
+
+  /* A chip beside the Excel one: how many field photos are in the Drive folder
+     and how many still wait. Built from the server's own numbers; it is absent
+     when Drive is not set up. The reason for a wait is in the tooltip. */
+  function renderAmcDrivePhotos() {
+    const excelCard = $('amcExcelCard');
+    if (!excelCard || !excelCard.parentNode) return;
+    let card = $('amcDrivePhotosCard');
+    const st = amcDrivePhotos;
+    if (!st || !st.configured) { if (card) card.remove(); return; }
+    if (!card) {
+      card = document.createElement('div');
+      card.id = 'amcDrivePhotosCard';
+      card.style.marginLeft = 'auto';
+      excelCard.parentNode.insertBefore(card, excelCard);
+    }
+    const synced = Number(st.synced) || 0;
+    const waiting = Number(st.waiting) || 0;
+    const failed = Number(st.failed) || 0;
+    const warn = waiting > 0 || failed > 0;
+    const why = /NO_FREE_SLOT/.test(st.lastError || '') ? 'the Drive pool has no empty file left'
+      : /DRIVE_AUTH_FAILED/.test(st.lastError || '') ? 'the Google sign-in failed'
+      : /DRIVE_STORAGE_FULL/.test(st.lastError || '') ? 'the Google account is full'
+      : st.lastError ? 'Drive did not accept them yet' : '';
+    card.className = 'amc-excel-card ' + (warn ? 'is-warn' : 'is-ok');
+    card.textContent = '';
+    const link = document.createElement('a');
+    link.className = 'amc-excel-status-link';
+    link.href = st.folderUrl || '#';
+    link.target = '_blank';
+    link.rel = 'noopener';
+    link.style.paddingRight = '6px';
+    link.title = (warn
+      ? (why ? 'Waiting: ' + why + '.' : 'They are sent within a minute.') + ' The photos are safe in the database.'
+      : 'Field photos are copied to the Drive folder KTM Field Photos.') + ' Click to open the folder.';
+    const text = document.createElement('span');
+    text.className = 'amc-excel-chip-text';
+    const title = document.createElement('strong');
+    title.textContent = 'Photos in Drive';
+    const meta = document.createElement('span');
+    meta.className = 'amc-excel-last-sync';
+    meta.textContent = synced + (waiting ? ' · ' + waiting + ' waiting' : '') + (failed ? ' · ' + failed + ' failed' : '');
+    text.appendChild(title);
+    text.appendChild(meta);
+    const dot = document.createElement('span');
+    dot.className = 'amc-sync-dot ' + (warn ? 'is-warn' : 'is-ok');
+    dot.setAttribute('aria-hidden', 'true');
+    link.appendChild(text);
+    link.appendChild(dot);
+    card.appendChild(link);
   }
 
   function renderAmcExcelState() {
@@ -7088,6 +7141,8 @@
       if (Array.isArray(r && r.engineers)) amcEngineers = r.engineers;
       amcSummary = (r && r.summary) || amcSummary;
       if (r && r.excelSync) amcExcelSync = r.excelSync;
+      amcDrivePhotos = (r && r.drivePhotos) || null;
+      renderAmcDrivePhotos();
       if (!amcTabInitialized) {
         amcTabInitialized = true;
         const fieldWorkerOnly = canAmcWorkRecord() && !canAmcSitesWrite() && !canAmcTasksAssign();
