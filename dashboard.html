@@ -329,7 +329,7 @@
                   id="btnNewFollowup"
                   class="btn btn-secondary"
                 >
-                  Add follow-up
+                  + New enquiry
                 </button>
               </div>
             </div>
@@ -2707,8 +2707,8 @@
 
     <!-- CRM: New / Edit Lead Dialog -->
     <dialog id="crmLeadDialog" class="member-dialog crm-dialog" aria-labelledby="crmLeadDlgTitle">
-      <button type="button" class="dlg-close" id="crmLeadDlgClose" aria-label="Close lead form">&times;</button>
-      <h2 id="crmLeadDlgTitle">Add New Solar Lead</h2>
+      <button type="button" class="dlg-close" id="crmLeadDlgClose" aria-label="Close enquiry form">&times;</button>
+      <h2 id="crmLeadDlgTitle">Add New Solar Enquiry</h2>
       <p class="sub">Capture enquiry details, channel attribution, solar sizing &amp; follow-up owner.</p>
       <form id="crmLeadForm" class="crm-form-grid">
         <input type="hidden" id="crmLeadId" value="" />
@@ -2734,7 +2734,7 @@
         <label class="crm-span-2">Site address
           <input type="text" id="crmLeadAddress" class="input" placeholder="Full rooftop / site location" />
         </label>
-        <label>Lead source / Channel
+        <label>Enquiry source / Channel
           <select id="crmLeadSource" class="input">
             <option value="WhatsApp">WhatsApp Business</option>
             <option value="Solar Enquiry Page">Solar Enquiry Page (/enquiry)</option>
@@ -2742,11 +2742,11 @@
             <option value="Instagram">Instagram DM / Reels Ads</option>
             <option value="Google Ads">Google Search &amp; Local Ads</option>
             <option value="IndiaMART">IndiaMART Marketplace</option>
-            <option value="JustDial">JustDial Solar Leads</option>
+            <option value="JustDial">JustDial Solar Enquiries</option>
             <option value="LinkedIn">LinkedIn B2B &amp; Industrial</option>
             <option value="Website">Website / Quick Calculator</option>
             <option value="Google Forms">Google Forms / Sheets</option>
-            <option value="Gmail">Gmail Lead Forwarder</option>
+            <option value="Gmail">Gmail Enquiry Forwarder</option>
             <option value="Outlook">Microsoft Outlook / 365</option>
             <option value="Society Camp">Housing Society / RWA Camp</option>
             <option value="Channel Partner">Dealer / Architect / Partner</option>
@@ -2818,7 +2818,7 @@
         </label>
         <div class="dc-actions crm-span-2">
           <button type="button" id="crmLeadCancel" class="btn btn-ghost">Cancel</button>
-          <button type="submit" id="crmLeadSave" class="btn btn-primary">Save Lead</button>
+          <button type="submit" id="crmLeadSave" class="btn btn-primary">Save Enquiry</button>
         </div>
       </form>
     </dialog>
@@ -2907,18 +2907,18 @@
     <dialog id="crmAutoDialog" class="member-dialog crm-dialog" aria-labelledby="crmAutoDlgTitle">
       <button type="button" class="dlg-close" id="crmAutoDlgClose" aria-label="Close automation form">&times;</button>
       <h2 id="crmAutoDlgTitle">Create Workflow Automation Rule</h2>
-      <p class="sub">Run instant assignment, priority escalation &amp; follow-up timers whenever leads arrive or move stage.</p>
+      <p class="sub">Run instant assignment, priority escalation &amp; follow-up timers whenever enquiries arrive or move stage.</p>
       <form id="crmAutoForm" class="crm-form-grid">
         <label class="crm-span-2">Rule name *
-          <input type="text" id="crmAutoName" class="input" required placeholder="e.g. Auto-assign Commercial Google Ads leads" />
+          <input type="text" id="crmAutoName" class="input" required placeholder="e.g. Auto-assign Commercial Google Ads enquiries" />
         </label>
         <label>When this happens (Trigger)
           <select id="crmAutoTrigger" class="input">
-            <option value="lead.created">New Lead Captured / Created</option>
-            <option value="lead.stage_changed">Lead Pipeline Stage Changes</option>
+            <option value="lead.created">New Enquiry Captured / Created</option>
+            <option value="lead.stage_changed">Enquiry Pipeline Stage Changes</option>
           </select>
         </label>
-        <label>If Lead Source matches
+        <label>If Enquiry Source matches
           <select id="crmAutoSource" class="input">
             <option value="All">All Channels</option>
             <option value="Solar Enquiry Page,Website">Solar Enquiry Page &amp; Website</option>
@@ -3223,8 +3223,8 @@
 
     <div id="toast" role="status"></div>
       <script defer src="assets/js/platform-api.js?v=resume-guard1"></script>
-      <script defer src="assets/js/dashboard.js?v=crm-only2"></script>
-      <script defer src="assets/js/dashboard-home.js?v=studio-reopen1"></script>
+      <script defer src="assets/js/dashboard.js?v=enquiry1"></script>
+      <script defer src="assets/js/dashboard-home.js?v=enquiry1"></script>
     <script defer src="assets/js/finance.js?v=finance-fixes1"></script>
     <script defer src="assets/js/equipment.js?v=workspace7-ai4"></script>
     <script defer src="assets/js/assistant-actions.js?v=workspace7-ai4"></script>
@@ -3233,7 +3233,7 @@
       <script defer src="assets/js/pulse/quote-summary.js"></script>
       <script defer src="assets/js/pulse/pulse-brand.js"></script>
       <script defer src="assets/js/feedback-inbox.js?v=fast-kpi1"></script>
-      <script defer src="assets/js/settings-connections.js?v=crm-only1"></script>
+      <script defer src="assets/js/settings-connections.js?v=enquiry1"></script>
       <script defer src="assets/js/workspace-access.js?v=crm-only1"></script>
       <script defer src="assets/js/oauth-ui.js?v=oauth1"></script>
 </body>

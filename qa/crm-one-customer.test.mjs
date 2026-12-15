@@ -302,7 +302,7 @@ test('Sales & CRM: one customer once, real prices, no second lead by accident, s
       assert.equal((await leadsOnServer()).length, before, 'Nothing was saved yet');
       assert.deepEqual(
         (await page.locator('#crmLeadDupAlert button').allTextContents()).map((s) => s.trim()),
-        ['Open that lead', 'Save as a separate lead']
+        ['Open that enquiry', 'Save as a separate enquiry']
       );
 
       /* A second lead is a decision, and the timeline keeps it. */
@@ -314,7 +314,7 @@ test('Sales & CRM: one customer once, real prices, no second lead by accident, s
       const after = await leadsOnServer();
       assert.equal(after.length, before + 1);
       const separate = after.find((l) => l.name === 'Meera J');
-      assert.ok(separate.timeline.some((e) => /Saved as a separate lead: .* has the same mobile number/.test(e.text)));
+      assert.ok(separate.timeline.some((e) => /Saved as a separate enquiry: .* has the same mobile number/.test(e.text)));
 
       /* "Open that lead" goes to the customer instead. */
       await page.click('#crmOsRoot [data-crm-action="new-lead"]');
@@ -383,7 +383,7 @@ test('Sales & CRM: one customer once, real prices, no second lead by accident, s
       await goTab(page, 'channels');
       const pills = (await page.locator('#crmOsRoot .crm-channel-card .crm-conn-pill').allTextContents()).map((s) => s.trim());
       assert.ok(pills.length >= 8, 'Every channel shows a status');
-      const allowed = new Set(['Entered by hand', 'Page is live', 'Switched off', 'API connected', 'Click-to-chat only', 'Receiving leads', 'Connected', 'Not connected', 'Not receiving yet']);
+      const allowed = new Set(['Entered by hand', 'Page is live', 'Switched off', 'API connected', 'Click-to-chat only', 'Receiving enquiries', 'Connected', 'Not connected', 'Not receiving yet']);
       pills.forEach((p) => assert.ok(allowed.has(p), 'Unexpected channel status: ' + p));
       assert.equal(pills.includes('Active'), false);
       const google = page.locator('#crmOsRoot .crm-channel-card', { hasText: 'Google Ads Lead Form Webhook' });
@@ -500,7 +500,7 @@ test('Sales & CRM: one customer once, real prices, no second lead by accident, s
         const badge = document.getElementById('salesNavBadge');
         return !!document.querySelector('#homeBody .hgrid') && !!badge && !badge.hidden && badge.textContent.trim() === String(count);
       }, open);
-      assert.match(await returning.locator('#homeBody').innerText(), new RegExp('\\b' + open + ' open leads\\b'), 'Home counts the open leads');
+      assert.match(await returning.locator('#homeBody').innerText(), new RegExp('\\b' + open + ' open enquiries\\b'), 'Home counts the open leads');
       assert.deepEqual(askedWho, [], 'The dashboard took the user from the first page; it did not ask who is signed in');
       await returning.context().close();
     });
