@@ -10749,7 +10749,7 @@
 
       '<div class="crm-panel-card">' +
         '<div class="crm-card-head"><div><h3>Quotation &amp; AMC Handoff</h3>' +
-          (m.linkHints.size ? '<p>' + crmPlural(m.linkHints.size, 'quotation') + ' below ' + (m.linkHints.size === 1 ? 'has' : 'have') + ' the same customer name as a lead. Link ' + (m.linkHints.size === 1 ? 'it' : 'them') + ' so the customer counts once.</p>' : '') +
+          (m.linkHints.size ? '<p>' + crmPlural(m.linkHints.size, 'quotation') + ' below ' + (m.linkHints.size === 1 ? 'has' : 'have') + ' the same customer name as an enquiry. Link ' + (m.linkHints.size === 1 ? 'it' : 'them') + ' so the customer counts once.</p>' : '') +
         '</div><button type="button" class="crm-btn-soft" data-go-panel="proposals">All Quotations →</button></div>' +
         (handoffLeads.length
           ? '<div class="crm-table-wrap"><table class="crm-table crm-stack"><thead><tr><th>Enquiry</th><th>Stage</th><th>kWp</th><th>Quotation</th><th>Next Step</th></tr></thead><tbody>' +
@@ -10781,7 +10781,7 @@
               '</tr>';
             }).join('') +
             '</tbody></table></div>'
-          : '<div class="crm-empty-note">An enquiry appears here once it is quoted. Use <strong>Create quotation</strong> on any enquiry in <strong>Enquiries &amp; Kanban</strong>.</div>') +
+          : '<div class="crm-empty-note">An enquiry appears here once it is quoted. Use <strong>Create quotation</strong> on any enquiry in <strong>All Enquiries</strong>.</div>') +
       '</div>'
     );
   }
@@ -11054,7 +11054,7 @@
       '</div>' +
       '<nav class="crm-nav-tabs" aria-label="CRM and Marketing sections">' +
         '<button type="button" class="crm-nav-tab' + (crmState.tab === 'overview' ? ' is-active' : '') + '" data-crm-tab="overview">Overview</button>' +
-        '<button type="button" class="crm-nav-tab' + (crmState.tab === 'leads' ? ' is-active' : '') + '" data-crm-tab="leads">Enquiries &amp; Kanban <span class="crm-nav-badge">' + crmState.leads.length + '</span></button>' +
+        '<button type="button" class="crm-nav-tab' + (crmState.tab === 'leads' ? ' is-active' : '') + '" data-crm-tab="leads">All Enquiries <span class="crm-nav-badge">' + crmState.leads.length + '</span></button>' +
         '<button type="button" class="crm-nav-tab' + (crmState.tab === 'sales' ? ' is-active' : '') + '" data-crm-tab="sales">Pipeline &amp; Targets</button>' +
         '<button type="button" class="crm-nav-tab' + (crmState.tab === 'marketing' ? ' is-active' : '') + '" data-crm-tab="marketing">Campaigns <span class="crm-nav-badge">' + crmState.campaigns.length + '</span></button>' +
         '<button type="button" class="crm-nav-tab' + (crmState.tab === 'channels' ? ' is-active' : '') + '" data-crm-tab="channels">Channels</button>' +
@@ -11115,7 +11115,7 @@
     const where = [match.stage, match.assignedName ? 'with ' + match.assignedName : ''].filter(Boolean).join(', ');
     box.hidden = false;
     box.innerHTML =
-      '<div class="crm-dup-text"><strong>' + (editing ? 'Another enquiry has this mobile number.' : 'This mobile number is already on a lead.') + '</strong> ' +
+      '<div class="crm-dup-text"><strong>' + (editing ? 'Another enquiry has this mobile number.' : 'This mobile number is already on an enquiry.') + '</strong> ' +
         escapeHtml(who) + (where ? ' — ' + escapeHtml(where) : '') + (match.id ? '' : ' (not one of your enquiries)') + '.</div>' +
       '<div class="crm-dup-actions">' +
         (match.id ? '<button type="button" class="crm-mini-btn is-quote" data-crm-dup-open="' + escapeHtml(match.id) + '">Open that enquiry</button>' : '') +

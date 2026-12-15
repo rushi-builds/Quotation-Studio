@@ -188,9 +188,9 @@ test('Sales & CRM: one customer once, real prices, no second lead by accident, s
       const before = await card(page, 'Open Deals');
       assert.equal(before.value, '3');
       assert.equal(before.sub, inr(ashaEstimate + meeraEstimate + quotePrice) + ' pipeline');
-      assert.equal(before.note, '2 leads + 1 quotation with no lead');
+      assert.equal(before.note, '2 enquiries + 1 quotation with no enquiry');
       const notice = page.locator('#crmOsRoot .crm-notice');
-      assert.match(await notice.textContent(), /1 quotation carries the same customer name as a lead/);
+      assert.match(await notice.textContent(), /1 quotation carries the same customer name as an enquiry/);
 
       /* "Review & link" leads to the row; linking asks first. */
       await notice.locator('button').click();
@@ -289,7 +289,7 @@ test('Sales & CRM: one customer once, real prices, no second lead by accident, s
       /* Told while typing, however the number is written. */
       await page.fill('#crmLeadPhone', '098900-77889');
       await page.waitForSelector('#crmLeadDupAlert:not([hidden])');
-      assert.match((await page.locator('#crmLeadDupAlert').textContent()).replace(/\s+/g, ' '), /already on a lead.*Meera Joshi/);
+      assert.match((await page.locator('#crmLeadDupAlert').textContent()).replace(/\s+/g, ' '), /already on an enquiry.*Meera Joshi/);
       await page.fill('#crmLeadPhone', '90000 11111');
       await page.waitForSelector('#crmLeadDupAlert[hidden]', { state: 'attached' });
       await page.fill('#crmLeadWhatsapp', '+91 98900 77889');

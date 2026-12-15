@@ -3404,7 +3404,7 @@ function insertLocalInboundCrmLead(db, payload) {
       owner_id: notifyOwner,
       proposal_id: row.linked_proposal_id || null,
       kind: 'lead_alert',
-      title: 'New Solar Lead (' + row.lead_code + '): ' + row.name,
+      title: 'New Solar Enquiry (' + row.lead_code + '): ' + row.name,
       body: row.source + (row.city ? ' · ' + row.city : '') + (row.capacity_kw ? ' · ' + row.capacity_kw + ' kWp' : '')
     });
     touchSyncState(db, 'notifications');
@@ -5440,7 +5440,7 @@ async function handleApi(req, res, url) {
             if (!name && !phone && !leadgenId) continue;
             const isIg = String(val.platform || body.object || '').toLowerCase().includes('ig') || String(body.object || '').toLowerCase() === 'instagram';
             const ins = insertLocalInboundCrmLead(db, {
-              name: name || ('Meta Lead ' + leadgenId.slice(-6)),
+              name: name || ('Meta Enquiry ' + leadgenId.slice(-6)),
               company: fMap.company_name || fMap.company || '',
               phone,
               email: fMap.email || '',
@@ -5484,7 +5484,7 @@ async function handleApi(req, res, url) {
       if (!name && !phone) return sendJson(res, 400, { error: 'Google Ads payload missing FULL_NAME and PHONE_NUMBER' });
       const leadId = String(body.lead_id || '').trim();
       const ins = insertLocalInboundCrmLead(db, {
-        name: name || 'Google Ads Lead',
+        name: name || 'Google Ads Enquiry',
         company: colMap.COMPANY_NAME || '',
         phone,
         email: colMap.EMAIL || colMap.WORK_EMAIL || '',
@@ -9246,8 +9246,8 @@ async function handleApi(req, res, url) {
           return sendJson(res, 409, {
             error: 'This mobile number is already on enquiry ' + (sameNumberLead.lead_code || '') +
               (mayOpen
-                ? '. Open that lead, or save this one as a separate lead.'
-                : (sameNumberLead.assigned_name ? ', with ' + sameNumberLead.assigned_name : '') + '. Speak to them, or save this one as a separate lead.'),
+                ? '. Open that enquiry, or save this one as a separate enquiry.'
+                : (sameNumberLead.assigned_name ? ', with ' + sameNumberLead.assigned_name : '') + '. Speak to them, or save this one as a separate enquiry.'),
             code: 'duplicate_lead',
             duplicate: {
               id: mayOpen ? sameNumberLead.id : '',
@@ -9315,7 +9315,7 @@ async function handleApi(req, res, url) {
           row.timeline.unshift({
             id: uid('tl'),
             type: 'note',
-            text: 'Saved as a separate enquiry: ' + (sameNumberLead.lead_code || 'another lead') + ' has the same mobile number',
+            text: 'Saved as a separate enquiry: ' + (sameNumberLead.lead_code || 'another enquiry') + ' has the same mobile number',
             byName: user.name || user.email || 'Team',
             createdAt: stamp
           });
@@ -9376,7 +9376,7 @@ async function handleApi(req, res, url) {
             assigned_to: user.id,
             assigned_name: user.name || '',
             next_followup_at: '',
-            next_action: 'Imported lead qualification',
+            next_action: 'Imported enquiry qualification',
             linked_proposal_id: '',
             linked_amc_id: '',
             lost_reason: '',
