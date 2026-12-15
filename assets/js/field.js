@@ -194,9 +194,58 @@
   function readQueue() {
     try { return JSON.parse(localStorage.getItem(QUEUE_KEY) || '[]'); } catch (_) { return []; }
   }
+  /* false = the phone refused to store it (its storage is full). The caller
+     must not tell the engineer that the work is saved. */
   function writeQueue(items) {
-    try { localStorage.setItem(QUEUE_KEY, JSON.stringify(items)); } catch (_) {}
+    var stored = true;
+    try { localStorage.setItem(QUEUE_KEY, JSON.stringify(items)); } catch (_) { stored = false; }
     renderQueue();
+    return stored;
+  }
+
+  /* ---------- work that waits on the phone ---------- */
+  /* Without network a tap is saved on the phone and sent later. The visit still
+     has to move on in the app: after "Start work" the engineer must be able to
+     complete it, also without network. So each waiting update is applied to the
+     copy of the visit that the screens show. The data from the server is not
+     changed here; once the updates are sent, the server's answer replaces it.
+     An update the server refused is not applied. */
+  var QUEUE_STEP = {
+    start: ['Scheduled', 'In progress'],
+    hold: ['In progress', 'Hold'],
+    resume: ['Hold', 'In progress'],
+    complete: ['In progress', 'Done']
+  };
+  function sendable(items) {
+    return items.filter(function (q) { return q && !q.error && q.payload && q.payload.taskId; });
+  }
+  function withQueued(tasks) {
+    var waiting = sendable(readQueue());
+    if (!waiting.length) return tasks;
+    return tasks.map(function (t) {
+      var mine = waiting.filter(function (q) { return q.payload.taskId === t.id; });
+      if (!mine.length) return t;
+      var shown = {};
+      Object.keys(t).forEach(function (k) { shown[k] = t[k]; });
+      mine.forEach(function (q) {
+        var step = QUEUE_STEP[q.payload.kind];
+        if (!step || shown.status !== step[0]) return;
+        shown.status = step[1];
+        shown.holdReason = q.payload.kind === 'hold' ? String(q.payload.holdReason || '') : '';
+        if (q.payload.kind === 'start' && !shown.startedAt) shown.startedAt = q.createdAt;
+        if (q.payload.kind === 'complete') shown.completedAt = q.createdAt;
+      });
+      return shown;
+    });
+  }
+  /* One update has reached the server: move the visit on in memory as well, so
+     the next waiting update of the same visit still fits while it is sent. */
+  function markSent(payload) {
+    var step = payload && QUEUE_STEP[payload.kind];
+    if (!step) return;
+    state.tasks.forEach(function (t) {
+      if (t.id === payload.taskId && t.status === step[0]) t.status = step[1];
+    });
   }
 
   /* ---------- photo draft ---------- */
@@ -551,10 +600,11 @@
 
   /* Engineers see their own visits plus visits shared with them or Everyone; managers and View-All see everything. */
   function visibleTasks() {
+    var all = withQueued(state.tasks);
     var canSeeAll = state.permissions && (state.permissions.canFieldViewAll || state.permissions.canTasksAssign || state.permissions.isBoss);
-    if (canSeeAll) return state.tasks;
+    if (canSeeAll) return all;
     var myId = state.user && state.user.id;
-    return state.tasks.filter(function (t) {
+    return all.filter(function (t) {
       if (t.visibilityMode === 'everyone') return true;
       if (Array.isArray(t.visibleTo) && myId && t.visibleTo.indexOf(myId) !== -1) return true;
       return Boolean(t.assignedTo && t.assignedTo === myId);
@@ -634,7 +684,9 @@
       return '<li class="' + (q.error ? 'failed' : '') + '"><span class="dot"></span><span>' +
         esc(q.label || 'Work update') +
         '<small>' + (q.error ? 'Rejected: ' + esc(q.error) : 'Saved on this phone - will sync when online') + '</small>' +
-        '</span></li>';
+        '</span>' +
+        (q.error ? '<button type="button" class="q-drop" data-drop="' + esc(q.id) + '">Remove</button>' : '') +
+        '</li>';
     }).join('');
     render();
   }
@@ -642,7 +694,7 @@
   /* ---------- network state ---------- */
   function setOffline(offline) {
     var bar = $('#netbar');
-    var queued = readQueue().length;
+    var queued = sendable(readQueue()).length;
     if (!offline) {
       bar.hidden = !queued;
       if (queued) bar.textContent = queued + ' update' + (queued > 1 ? 's' : '') + ' waiting to sync…';
@@ -726,6 +778,15 @@
         if (e.photoCount) bits.push(e.photoCount + ' photo' + (e.photoCount > 1 ? 's' : ''));
         return '<li><div><b>' + esc(kindLabel(e.kind)) + ' · ' + esc(e.byName || '') + ' · ' + esc(timeOf(e.at)) +
           '</b>' + (bits.length ? '<p>' + bits.join(' · ') + '</p>' : '') + '</div></li>';
+      }).join('') + '</ul>';
+    }
+
+    var waiting = readQueue().filter(function (q) { return q && q.payload && q.payload.taskId === t.id; });
+    if (waiting.length) {
+      body += '<ul class="timeline">' + waiting.map(function (q) {
+        return '<li><div><b>' + esc(kindLabel(q.payload.kind)) + ' · ' + esc(timeOf(q.createdAt)) + '</b><p>' +
+          (q.error ? 'Not accepted: ' + esc(q.error) : 'Saved on this phone. It is sent when the network is back.') +
+          '</p></div></li>';
       }).join('') + '</ul>';
     }
 
@@ -884,60 +945,79 @@
   }
 
   /* ---------- actions ---------- */
+  /* Resolves with 'sent' or 'queued'. Rejects when the update is neither sent
+     nor stored: the server refused it, or the phone has no room left. The open
+     form then stays as it is, so nothing typed or photographed is lost. */
   function submitWork(payload, label) {
-    if (state.busy) return Promise.resolve();
+    if (state.busy) return Promise.resolve('busy');
     state.busy = true;
     var finish = function () { state.busy = false; };
+    var keep = function () {
+      if (!enqueue(payload, label)) throw new Error('Not saved');
+      /* The visit has moved on, on this phone. Close the form like a sent one;
+         the list and the next open of the visit show the new state. */
+      closeSheet();
+      return 'queued';
+    };
     if (!navigator.onLine) {
-      enqueue(payload, label);
-      finish();
-      return Promise.resolve();
+      try { var how = keep(); finish(); return Promise.resolve(how); }
+      catch (e) { finish(); return Promise.reject(e); }
     }
     return api('/amc/work', { method: 'POST', body: payload }).then(function () {
       toast('Saved', 'good');
       closeSheet();
-      return load();
-    }).catch(function (err) {
+      return load().then(function () { return 'sent'; });
+    }, function (err) {
       if (err.status && err.status >= 400 && err.status < 500) {
         toast(err.message, 'bad');
         throw err;
       }
-      enqueue(payload, label);
-    }).then(finish, function (e) { finish(); throw e; });
+      return keep();
+    }).then(function (how) { finish(); return how; }, function (e) { finish(); throw e; });
   }
 
   function enqueue(payload, label) {
     var items = readQueue();
     items.push({ id: 'q' + Date.now() + Math.random().toString(16).slice(2, 6), payload: payload, label: label, createdAt: new Date().toISOString() });
-    writeQueue(items);
+    if (!writeQueue(items)) {
+      toast('Phone storage is full. Go online so the saved work is sent, then try again.', 'bad');
+      return false;
+    }
     setOffline(!navigator.onLine);
     toast('Saved on the phone - will sync when online', 'good');
+    return true;
   }
 
+  /* Sends the waiting updates in the order they were made, one run at a time.
+     An update the server refused stays in the list with its reason and is not
+     sent again. It must never keep this running: before, one refused update
+     made the app fetch the work list from the server again and again without
+     a pause, for as long as it was open. */
+  var flushing = null;
   function flushQueue() {
-    var items = readQueue();
+    if (flushing) return flushing.catch(function () {});
+    var items = sendable(readQueue());
     if (!items.length || !navigator.onLine) { renderQueue(); return Promise.resolve(); }
     var chain = Promise.resolve();
     items.forEach(function (item) {
       chain = chain.then(function () {
-        if (item.error) return;
         return api('/amc/work', { method: 'POST', body: item.payload }).then(function () {
-          var left = readQueue().filter(function (q) { return q.id !== item.id; });
-          writeQueue(left);
-        }).catch(function (err) {
-          if (err.status && err.status >= 400 && err.status < 500) {
-            var list = readQueue().map(function (q) {
-              if (q.id === item.id) q.error = err.message;
-              return q;
-            });
-            writeQueue(list);
-          } else {
-            throw err;
-          }
+          markSent(item.payload);
+          writeQueue(readQueue().filter(function (q) { return q.id !== item.id; }));
+        }, function (err) {
+          if (!(err.status && err.status >= 400 && err.status < 500)) throw err;
+          writeQueue(readQueue().map(function (q) {
+            if (q.id === item.id) q.error = err.message;
+            return q;
+          }));
         });
       });
     });
-    return chain.then(function () { return load(); }).catch(function () {
+    var done = function () { flushing = null; };
+    flushing = chain.then(done, function (e) { done(); throw e; });
+    /* The work list is read once more. load() comes back here, and by then only
+       refused updates can be left; those are not sendable, so it stops. */
+    return flushing.then(function () { return load(); }).catch(function () {
       setOffline(true);
     });
   }
@@ -959,17 +1039,23 @@
       toast('Add a photo or a short note before closing the visit.', 'bad');
       return;
     }
-    /* The visit is on its way (sent or queued), so the draft has done its job. */
-    clearDraft(t.id);
+    if (state.busy) return;
+    /* The draft and the waiting update share the phone's storage, so the draft
+       goes first to make room. If the visit is then neither sent nor stored,
+       the draft is written back from the form, which is still open. */
+    var id = t.id;
+    clearDraft(id);
     state.draft = null;
     submitWork({
-      taskId: t.id,
+      taskId: id,
       kind: 'complete',
       workDate: todayISO(),
       note: note,
       checklist: checklist,
       photos: state.photos
-    }, 'Completed ' + t.siteName).catch(function () {});
+    }, 'Completed ' + t.siteName).catch(function () {
+      if (state.current && state.current.id === id) saveDraft();
+    });
   }
 
   function submitHold() {
@@ -1152,7 +1238,7 @@
     $('#list').addEventListener('click', function (ev) {
       var card = ev.target.closest('[data-task]');
       if (!card) return;
-      var task = state.tasks.find(function (t) { return t.id === card.getAttribute('data-task'); });
+      var task = withQueued(state.tasks).find(function (t) { return t.id === card.getAttribute('data-task'); });
       if (task) openSheet(task);
     });
 
@@ -1244,6 +1330,13 @@
     });
 
     $('#retryQueue').addEventListener('click', function () { flushQueue(); });
+    $('#queueList').addEventListener('click', function (ev) {
+      var drop = ev.target.closest('[data-drop]');
+      if (!drop) return;
+      if (!window.confirm('Remove this update from the phone? Its note and photos are deleted.')) return;
+      writeQueue(readQueue().filter(function (q) { return q.id !== drop.getAttribute('data-drop'); }));
+      updateNet();
+    });
     window.addEventListener('online', function () { updateNet(); flushQueue(); });
     window.addEventListener('offline', function () { updateNet(); });
     document.addEventListener('keydown', function (ev) {

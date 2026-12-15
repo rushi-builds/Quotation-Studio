@@ -214,7 +214,12 @@ input:focus, select:focus, textarea:focus {
 .queue li { font-size: 13px; color: var(--ink-soft); display: flex; gap: 8px; align-items: flex-start; }
 .queue li .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--brand); margin-top: 7px; flex: none; }
 .queue li.failed .dot { background: var(--bad); }
-.queue li small { display: block; color: var(--bad); }
+.queue li small { display: block; color: var(--ink-soft); }
+.queue li.failed small { color: var(--bad); }
+.queue li .q-drop {
+  margin-left: auto; flex: none; border: 0; background: none; padding: 2px 0 2px 10px;
+  font: inherit; font-size: 12px; color: var(--ink-soft); text-decoration: underline; cursor: pointer;
+}
 
 /* ---------- sheet ---------- */
 .sheet { position: fixed; inset: 0; z-index: 40; display: flex; flex-direction: column; justify-content: flex-end; }
