@@ -94,18 +94,23 @@
       <span class="logo-orb"><img src="/assets/images/ktm-logo-field-trim.png" alt="KTM Energy Experts"></span>
       <span class="brand-sub">Field</span>
     </div>
-    <button id="userChip" class="user-chip" type="button" aria-label="Profile and settings">
-      <span class="avatar" id="userAvatar">–</span>
-      <span class="user-name" id="userName">…</span>
-    </button>
+    <div class="topbar-actions">
+      <button id="refreshBtn" class="top-icon" type="button" aria-label="Refresh work" title="Refresh work">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.5-4.5L4 8"/><path d="M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14.5 4.5L20 16"/><path d="M20 20v-4h-4"/></svg>
+      </button>
+      <button id="userChip" class="user-chip" type="button" aria-label="Profile and settings">
+        <span class="avatar" id="userAvatar">–</span>
+        <span class="user-name" id="userName">…</span>
+      </button>
+    </div>
   </header>
 
   <div id="netbar" class="netbar" hidden></div>
 
   <nav class="tabs" role="tablist">
-    <button class="tab on" data-tab="today" role="tab">Today</button>
-    <button class="tab" data-tab="open" role="tab">Open</button>
-    <button class="tab" data-tab="done" role="tab">Done</button>
+    <button class="tab on" data-tab="today" role="tab" aria-selected="true">Today</button>
+    <button class="tab" data-tab="open" role="tab" aria-selected="false">Open</button>
+    <button class="tab" data-tab="done" role="tab" aria-selected="false">Done</button>
     <button class="tab tab-schedule" id="btnFieldSchedule" type="button" hidden>+ Schedule</button>
   </nav>
 
@@ -120,6 +125,14 @@
     </div>
     <button id="installClose" class="install-x" type="button" aria-label="Dismiss">✕</button>
   </section>
+
+  <div id="summary" class="summary" hidden></div>
+
+  <div id="skeleton" class="skeleton" hidden aria-hidden="true">
+    <div class="skel-card"><span class="skel skel-sm"></span><span class="skel skel-lg"></span><span class="skel skel-row"></span><span class="skel skel-row short"></span></div>
+    <div class="skel-card"><span class="skel skel-sm"></span><span class="skel skel-lg"></span><span class="skel skel-row"></span><span class="skel skel-row short"></span></div>
+    <div class="skel-card"><span class="skel skel-sm"></span><span class="skel skel-lg"></span><span class="skel skel-row"></span><span class="skel skel-row short"></span></div>
+  </div>
 
   <main id="list" class="list"></main>
   <p id="empty" class="empty" hidden></p>
@@ -268,7 +281,7 @@
 
 <span id="appBuild" class="app-build">v1.32</span>
 
-<div id="toast" class="toast" hidden></div>
+<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
 <script src="/assets/js/field.js" defer></script>
 </body>
