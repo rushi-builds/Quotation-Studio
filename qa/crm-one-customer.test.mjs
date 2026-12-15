@@ -289,7 +289,7 @@ test('Sales & CRM: one customer once, real prices, no second lead by accident, s
       /* Told while typing, however the number is written. */
       await page.fill('#crmLeadPhone', '098900-77889');
       await page.waitForSelector('#crmLeadDupAlert:not([hidden])');
-      assert.match((await page.locator('#crmLeadDupAlert').textContent()).replace(/\s+/g, ' '), /already on a lead.*Meera Joshi/);
+      assert.match((await page.locator('#crmLeadDupAlert').textContent()).replace(/\s+/g, ' '), /already on an enquiry.*Meera Joshi/);
       await page.fill('#crmLeadPhone', '90000 11111');
       await page.waitForSelector('#crmLeadDupAlert[hidden]', { state: 'attached' });
       await page.fill('#crmLeadWhatsapp', '+91 98900 77889');

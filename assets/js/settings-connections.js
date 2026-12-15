@@ -611,7 +611,7 @@
           const data = await res.json().catch(() => ({}));
           if (!res.ok || !data.ok) throw new Error(data.error || 'Webhook verification failed');
           await refresh();
-          toast(`${src} webhook verified → Lead ${data.lead?.leadCode || ''} captured!`);
+          toast(`${src} webhook verified → Enquiry ${data.lead?.leadCode || ''} captured!`);
           document.dispatchEvent(new CustomEvent('qs:workspace-sync', { detail: { scope: 'crm' } }));
           window.dispatchEvent(new CustomEvent('qs:connections-updated'));
         } catch (err) {
