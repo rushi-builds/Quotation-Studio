@@ -354,7 +354,7 @@ test('Worker: the same mobile number never makes a second lead by accident', asy
      but only as a decision, and the timeline says so. */
   const separate = await call('POST', '/api/crm/leads', { name: 'Mr Kulkarni', phone: '9822012345', allowDuplicate: true }, 'tok-sales');
   assert.equal(separate.status, 201);
-  assert.ok(separate.json.lead.timeline.some((t) => /separate lead: LD-001/.test(t.text)), 'The timeline records that a second lead was chosen');
+  assert.ok(separate.json.lead.timeline.some((t) => /separate enquiry: LD-001/.test(t.text)), 'The timeline records that a second lead was chosen');
   assert.equal(leadCount(), 2);
 
   /* Import: the known number is skipped, the new one is taken. */
@@ -452,7 +452,7 @@ test('Playwright Chromium E2E: AtMyTip-style CRM, Kanban, Campaigns, Channels & 
     assert.equal(await page.locator('#crmOsRoot .crm-solid-kpi').count(), 4);
     assert.deepEqual(
       await page.locator('#crmOsRoot .crm-solid-kpi .crm-solid-kpi-label').allTextContents(),
-      ['Total Leads', 'Open Deals', 'Won', 'Lost']
+      ['Total Enquiries', 'Open Deals', 'Won', 'Lost']
     );
     assert.equal(await page.locator('#crmOsRoot .crm-micro-card').count(), 4);
     assert.equal(await page.locator('#crmOsRoot .crm-quick-tile').count(), 0);

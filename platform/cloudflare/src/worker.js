@@ -5079,7 +5079,11 @@ async function drainFieldPhotosToDrive(db, env, opts = {}) {
           ? { token: await mintDriveUserToken(user, fetchImpl), mode: 'user' }
           : { token: await mintProposalsDriveToken(parseDriveServiceAccount(env), fetchImpl), mode: 'service_account' };
       } catch (err) {
-        fault = { reason: 'DRIVE_AUTH_FAILED', error: (err && err.message) || 'Could not sign in to Google Drive.', longPause: true };
+        /* No answer from Google is tried again soon. An answer that says no
+           (expired sign-in, bad key) needs a person, so the pause is long. */
+        const said = (err && err.message) || 'Could not sign in to Google Drive.';
+        const noAnswer = Boolean(err) && (err.name === 'AbortError' || err.name === 'TypeError' || /network|fetch failed|aborted|timed? ?out/i.test(said));
+        fault = { reason: noAnswer ? 'DRIVE_UNREACHABLE' : 'DRIVE_AUTH_FAILED', error: said, longPause: !noAnswer };
       }
       const entryCache = new Map();
       for (const w of auth ? waiting : []) {

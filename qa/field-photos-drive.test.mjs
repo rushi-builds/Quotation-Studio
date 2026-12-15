@@ -364,6 +364,7 @@ const istStamp = (iso) => {
   ok('the visit is saved', w.res.s === 201);
   ok('the photo waits; it is not counted as a failed try', o2.rows(w.entryId)[0].status === 'pending' && o2.rows(w.entryId)[0].attempts === 0, JSON.stringify(o2.rows(w.entryId)));
   ok('the office sees that the sign-in failed, and a pause', st.waiting === 1 && /DRIVE_AUTH_FAILED/.test(st.lastError) && /expired or revoked/.test(st.lastError) && !!st.pausedUntil, JSON.stringify(st));
+  ok('a refused sign-in needs a person: the pause is long', new Date(st.pausedUntil).getTime() - Date.now() > 20 * 60 * 1000, st.pausedUntil);
   o2.drive.refreshTokenValid = true;
   const again = await o2.syncNow();
   ok('once the sign-in works again, "Sync now" uploads it', again.j.run.uploaded === 1 && again.j.drivePhotos.waiting === 0 && !again.j.drivePhotos.lastError, JSON.stringify(again.j));
@@ -383,6 +384,17 @@ const istStamp = (iso) => {
   o.drive.down = false;
   const again = await o.syncNow();
   ok('it goes through when Google is back', again.j.run.uploaded === 1 && o.drive.inFolder(PHOTO_FOLDER).length === 1);
+
+  /* the same, but Google is already silent when the Worker signs in */
+  const other = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs8', format: 'pem' });
+  const o3 = makeOffice({ GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON: JSON.stringify({ client_email: 'second@ktm-quotation-studio.iam.gserviceaccount.com', private_key: other }) });
+  o3.drive.addSlot(1);
+  o3.drive.down = true;
+  const v3 = await o3.visit([photo('n2', 'Site')]);
+  await o3.settle();
+  const st3 = await o3.status();
+  ok('no answer at sign-in: the photo waits, uncharged', v3.res.s === 201 && o3.rows(v3.entryId)[0].status === 'pending' && o3.rows(v3.entryId)[0].attempts === 0, JSON.stringify(o3.rows(v3.entryId)));
+  ok('it is reported as no answer, not as a refused sign-in, and retried soon', /DRIVE_UNREACHABLE/.test(st3.lastError) && new Date(st3.pausedUntil).getTime() - Date.now() < 6 * 60 * 1000, JSON.stringify(st3));
 
   console.log('# no Drive access configured');
   const off = makeOffice({});
