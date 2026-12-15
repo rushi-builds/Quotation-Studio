@@ -48,7 +48,10 @@
     var next = pref || 'light';
     state.theme = next;
     try { localStorage.setItem(THEME_KEY, next); localStorage.setItem(THEME_KEY + '.migrated', '1'); } catch (_) {}
-    document.documentElement.setAttribute('data-theme', resolvedTheme(next));
+    var mode = resolvedTheme(next);
+    document.documentElement.setAttribute('data-theme', mode);
+    var meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', mode === 'dark' ? '#0A1120' : '#0F1B33');
     paintThemeSeg();
   }
   function readThemePref() {
@@ -87,6 +90,7 @@
     el.textContent = '';
     var img = document.createElement('img');
     img.alt = name;
+    img.decoding = 'async';
     img.src = url;
     img.onerror = function () { el.textContent = initialsOf(name); };
     el.appendChild(img);
@@ -108,7 +112,9 @@
     current: null,
     photos: [],
     draft: null,
-    busy: false
+    busy: false,
+    loaded: false,
+    photoBusy: 0
   };
 
   function pad(n) { return String(n).padStart(2, '0'); }
@@ -125,6 +131,10 @@
     return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) {
       return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
     });
+  }
+  /* A small tap buzz on phones that allow it. Never throws on the others. */
+  function haptic(ms) {
+    try { if (navigator.vibrate) navigator.vibrate(ms || 8); } catch (_) {}
   }
   function timeOf(iso) {
     if (!iso) return '';
@@ -561,11 +571,21 @@
   function showLogin() {
     $('#app').hidden = true;
     $('#login').hidden = false;
+    state.loaded = false;
+    state.tasks = [];
+    state.entries = [];
+    state.photos = [];
+    showSkeleton(false);
+    var listEl = $('#list');
+    if (listEl) listEl.innerHTML = '';
+    var sumBox = $('#summary');
+    if (sumBox) sumBox.hidden = true;
     $('#loginEmail').focus();
   }
 
   /* ---------- data ---------- */
   function applyBundle(bundle) {
+    state.loaded = true;
     state.tasks = bundle.tasks || [];
     state.entries = bundle.workEntries || [];
     state.engineers = bundle.engineers || [];
@@ -593,6 +613,17 @@
         applyBundle(cached);
         setOffline(true);
       } else {
+        state.loaded = true;
+        showSkeleton(false);
+        var sumBox = $('#summary');
+        if (sumBox) sumBox.hidden = true;
+        var listEl = $('#list');
+        if (listEl) listEl.innerHTML = '';
+        var emptyEl = $('#empty');
+        if (emptyEl) {
+          emptyEl.innerHTML = emptyHtml('cloud', 'Could not load your work', 'Check your network, then tap the refresh button at the top.');
+          emptyEl.hidden = false;
+        }
         toast(err.message || 'Could not load your work.', 'bad');
       }
     });
@@ -629,8 +660,65 @@
   }
 
   /* ---------- rendering ---------- */
+  var EMPTY_ICONS = {
+    today: '<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4M16 3v4M3 10h18"/><path d="m9 15 2 2 4-4"/></svg>',
+    open: '<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 4h8a2 2 0 0 1 2 2v14l-6-3-6 3V6a2 2 0 0 1 2-2Z"/></svg>',
+    done: '<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m8.5 12.2 2.4 2.4 4.6-4.8"/></svg>',
+    cloud: '<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M4 4l16 16"/><path d="M9 12h6"/></svg>'
+  };
+  function emptyHtml(icon, title, text) {
+    return '<span class="empty-ico" aria-hidden="true">' + (EMPTY_ICONS[icon] || EMPTY_ICONS.today) + '</span>' +
+      '<b>' + esc(title) + '</b><small>' + esc(text) + '</small>';
+  }
+  function showSkeleton(on) {
+    var sk = $('#skeleton');
+    if (!sk) return;
+    sk.hidden = !on;
+    if (on) {
+      var list = $('#list');
+      if (list) list.innerHTML = '';
+      var empty = $('#empty');
+      if (empty) empty.hidden = true;
+    }
+  }
+  function playListSwap() {
+    var list = $('#list');
+    if (!list || !state.loaded) return;
+    list.classList.remove('list-swap');
+    void list.offsetWidth;
+    list.classList.add('list-swap');
+  }
+  function swapSheetBody() {
+    var body = $('#sheetBody');
+    if (!body) return;
+    body.classList.remove('panel-in');
+    void body.offsetWidth;
+    body.classList.add('panel-in');
+  }
+  function setActionBusy(on) {
+    Array.prototype.forEach.call(document.querySelectorAll('#sheetActions .btn'), function (b) {
+      b.disabled = !!on;
+      var primary = b.classList.contains('primary');
+      if (on) {
+        if (primary) {
+          b.classList.add('is-busy');
+          if (!b.getAttribute('data-label')) b.setAttribute('data-label', b.textContent);
+          b.textContent = 'Saving…';
+        }
+      } else {
+        b.classList.remove('is-busy');
+        var label = b.getAttribute('data-label');
+        if (label) { b.textContent = label; b.removeAttribute('data-label'); }
+      }
+    });
+  }
   function render() {
     var list = $('#list');
+    if (!state.loaded) {
+      showSkeleton(true);
+      return;
+    }
+    showSkeleton(false);
     var items = tasksForTab();
     var pending = readQueue();
     list.innerHTML = items.map(function (t) {
@@ -646,7 +734,7 @@
       if (t.isOverdue) chips.push('<span class="chip overdue">Overdue</span>');
       if (queued) chips.push('<span class="chip progress">Waiting to sync</span>');
       if (t.photosCount) chips.push('<span class="chip">' + t.photosCount + ' photo' + (t.photosCount > 1 ? 's' : '') + '</span>');
-      return '<button class="card" data-task="' + esc(t.id) + '" type="button">' +
+      return '<button class="card st-' + statusClass(t.status) + '" data-task="' + esc(t.id) + '" type="button">' +
         '<div class="card-top"><div>' +
           '<div class="site-code">' + esc(t.siteCode || 'Site') + '</div>' +
           '<h3>' + esc(t.siteName || t.customerName || 'Site visit') + '</h3>' +
@@ -660,12 +748,29 @@
         '</div></button>';
     }).join('');
 
-    $('#empty').hidden = items.length > 0;
+    renderSummary(items);
+    var empty = $('#empty');
+    empty.hidden = items.length > 0;
     if (!items.length) {
-      $('#empty').textContent = state.tab === 'done'
-        ? 'No completed visits yet.'
-        : state.tab === 'today' ? 'Nothing due today. Open the “Open” tab for later visits.' : 'No open visits.';
+      if (state.tab === 'done') empty.innerHTML = emptyHtml('done', 'No completed visits yet', 'Visits you close show here with their photos and notes.');
+      else if (state.tab === 'today') empty.innerHTML = emptyHtml('today', 'All clear for today', 'Nothing due today. Open the Open tab for later visits.');
+      else empty.innerHTML = emptyHtml('open', 'No open visits', 'Visits scheduled by the office show here.');
     }
+  }
+
+  function renderSummary(items) {
+    var box = $('#summary');
+    if (!box) return;
+    if (state.tab !== 'today') { box.hidden = true; return; }
+    var total = items.length;
+    var overdue = items.filter(function (t) { return t.isOverdue; }).length;
+    var queued = sendable(readQueue()).length;
+    if (!total && !queued) { box.hidden = true; return; }
+    box.hidden = false;
+    box.innerHTML =
+      '<div class="stat"><span class="stat-k">Due today</span><b class="stat-v">' + total + '</b></div>' +
+      '<div class="stat' + (overdue ? ' stat-bad' : '') + '"><span class="stat-k">Overdue</span><b class="stat-v">' + overdue + '</b></div>' +
+      '<div class="stat' + (queued ? ' stat-warn' : '') + '"><span class="stat-k">To sync</span><b class="stat-v">' + queued + '</b></div>';
   }
 
   function statusClass(status) {
@@ -805,6 +910,9 @@
         esc(t.completedAt ? timeOf(t.completedAt) + ' · ' + new Date(t.completedAt).toLocaleDateString() : '') + '</p>';
     }
     $('#sheetActions').innerHTML = actions;
+    var sb = $('#sheetBody');
+    if (sb) sb.scrollTop = 0;
+    swapSheetBody();
   }
 
   function kindLabel(kind) {
@@ -857,20 +965,25 @@
     $('#sheetActions').innerHTML =
       '<button class="btn primary" data-act="submit-complete" type="button">Submit completion</button>' +
       '<button class="btn ghost" data-act="back" type="button">Back</button>';
+    var sb = $('#sheetBody');
+    if (sb) sb.scrollTop = 0;
+    swapSheetBody();
   }
 
   function renderPhotos() {
     var grid = $('#photoGrid');
     if (!grid) return;
     grid.innerHTML = state.photos.map(function (p, i) {
-      return '<div class="photo"><img alt="Site photo ' + (i + 1) + '" src="' + p.dataUrl + '">' +
+      return '<div class="photo"><img alt="Site photo ' + (i + 1) + '" src="' + p.dataUrl + '" loading="lazy" decoding="async">' +
         '<button type="button" class="photo-save" data-save-photo="' + i + '" aria-label="Save photo to phone" title="Save to phone">' +
           '<svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="m7 11 5 5 5-5"/><path d="M5 20h14"/></svg>' +
         '</button>' +
         '<button type="button" data-drop-photo="' + i + '" aria-label="Remove photo">✕</button></div>';
-    }).join('') + (state.photos.length < MAX_PHOTOS
-      ? '<label class="photo-add">Add<input id="photoInput" type="file" accept="image/*" capture="environment" hidden></label>'
-      : '');
+    }).join('') +
+      (state.photoBusy ? '<div class="photo photo-busy" role="status" aria-label="Preparing photo"><span class="spin"></span></div>' : '') +
+      (state.photos.length < MAX_PHOTOS
+        ? '<label class="photo-add">Add<input id="photoInput" type="file" accept="image/*" capture="environment" hidden></label>'
+        : '');
     var input = $('#photoInput');
     if (input) input.addEventListener('change', onPhotoPicked);
   }
@@ -879,12 +992,18 @@
     var file = ev.target.files && ev.target.files[0];
     if (!file) return;
     captureGuardUntil = Date.now() + 180000;
+    state.photoBusy += 1;
+    renderPhotos();
     toast('Preparing photo…');
     compress(file).then(function (dataUrl) {
       state.photos.push({ label: 'Site', caption: '', dataUrl: dataUrl });
+      state.photoBusy = Math.max(0, state.photoBusy - 1);
       renderPhotos();
       saveDraft();
+      toast('Photo added', 'good');
     }).catch(function () {
+      state.photoBusy = Math.max(0, state.photoBusy - 1);
+      renderPhotos();
       toast('That photo could not be read.', 'bad');
     });
   }
@@ -942,6 +1061,9 @@
     $('#sheetActions').innerHTML =
       '<button class="btn warn" data-act="submit-hold" type="button">Put on hold</button>' +
       '<button class="btn ghost" data-act="back" type="button">Back</button>';
+    var sb = $('#sheetBody');
+    if (sb) sb.scrollTop = 0;
+    swapSheetBody();
   }
 
   /* ---------- actions ---------- */
@@ -951,7 +1073,9 @@
   function submitWork(payload, label) {
     if (state.busy) return Promise.resolve('busy');
     state.busy = true;
-    var finish = function () { state.busy = false; };
+    setActionBusy(true);
+    haptic(10);
+    var finish = function () { state.busy = false; setActionBusy(false); };
     var keep = function () {
       if (!enqueue(payload, label)) throw new Error('Not saved');
       /* The visit has moved on, on this phone. Close the form like a sent one;
@@ -1091,6 +1215,20 @@
     });
 
     $('#userChip').addEventListener('click', openProfile);
+    var refreshBtn = $('#refreshBtn');
+    if (refreshBtn) {
+      refreshBtn.addEventListener('click', function () {
+        if (refreshBtn.classList.contains('is-spinning')) return;
+        refreshBtn.classList.add('is-spinning');
+        haptic(6);
+        load().then(function () {
+          var off = $('#netbar') && $('#netbar').classList.contains('off');
+          toast(off ? 'Offline - showing saved work' : 'Work is up to date', off ? '' : 'good');
+        }).catch(function () {}).then(function () {
+          refreshBtn.classList.remove('is-spinning');
+        });
+      });
+    }
     $('#profile').addEventListener('click', function (ev) {
       if (ev.target.closest('[data-close]')) closeProfile();
     });
@@ -1110,11 +1248,18 @@
     }
 
     document.querySelectorAll('.tab[data-tab]').forEach(function (tab) {
+      tab.setAttribute('aria-selected', tab.classList.contains('on') ? 'true' : 'false');
       tab.addEventListener('click', function () {
-        document.querySelectorAll('.tab[data-tab]').forEach(function (t) { t.classList.remove('on'); });
+        document.querySelectorAll('.tab[data-tab]').forEach(function (t) {
+          t.classList.remove('on');
+          t.setAttribute('aria-selected', 'false');
+        });
         tab.classList.add('on');
+        tab.setAttribute('aria-selected', 'true');
         state.tab = tab.getAttribute('data-tab');
+        haptic(6);
         render();
+        playListSwap();
       });
     });
 
@@ -1206,7 +1351,9 @@
           ? Array.prototype.map.call(document.querySelectorAll('#fSchedMembersList input[type="checkbox"]:checked'), function (cb) { return cb.value; })
           : (assignedTo ? [assignedTo] : []);
         var btn = $('#fSchedSave');
+        if (btn.disabled) return;
         btn.disabled = true;
+        btn.textContent = 'Scheduling…';
         api('/amc/tasks', {
           method: 'POST',
           body: {
@@ -1231,6 +1378,7 @@
           toast((err && err.message) || 'Could not schedule visit', 'bad');
         }).then(function () {
           btn.disabled = false;
+          btn.textContent = 'Schedule';
         });
       });
     }
@@ -1239,7 +1387,7 @@
       var card = ev.target.closest('[data-task]');
       if (!card) return;
       var task = withQueued(state.tasks).find(function (t) { return t.id === card.getAttribute('data-task'); });
-      if (task) openSheet(task);
+      if (task) { haptic(8); openSheet(task); }
     });
 
     $('#sheet').addEventListener('click', function (ev) {
@@ -1342,6 +1490,7 @@
     document.addEventListener('keydown', function (ev) {
       if (ev.key === 'Escape' && !$('#profile').hidden) { closeProfile(); return; }
       if (ev.key === 'Escape' && !$('#installHelp').hidden) { closeInstallHelp(); return; }
+      if (ev.key === 'Escape' && $('#scheduleSheet') && !$('#scheduleSheet').hidden) { closeScheduleSheet(); return; }
       if (ev.key === 'Escape' && !$('#sheet').hidden) closeSheet();
     });
   }
@@ -1594,6 +1743,8 @@
     el.textContent = message;
     el.className = 'toast' + (kind ? ' ' + kind : '');
     el.hidden = false;
+    void el.offsetWidth;
+    el.classList.add('show');
     clearTimeout(toastTimer);
     toastTimer = setTimeout(function () { el.hidden = true; }, kind === 'bad' ? 4200 : 2200);
   }
