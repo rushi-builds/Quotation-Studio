@@ -520,10 +520,10 @@ The cache of its service worker is named after the same number.
 
 The number is not stored anywhere. `sync-public.js` works it out in every
 build: the version written in `field.html`
-(`<meta name="app-build" content="v1.31">`) and the first six characters of a
-hash of the four field files, for example `v1.31-bba25d`. It writes that value
+(`<meta name="app-build" content="v1.32">`) and the first six characters of a
+hash of the four field files, for example `v1.32-4c1f0a`. It writes that value
 into the copy it ships: the meta and the badge in `field.html`, and
-`__FIELD_BUILD__` in `sw.js`. The source files keep `v1.31` and the
+`__FIELD_BUILD__` in `sw.js`. The source files keep the plain version and the
 placeholder.
 
 So a change to the field app gives a new number, and a merge that touches only
