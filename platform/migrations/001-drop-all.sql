@@ -11,6 +11,7 @@ PRAGMA foreign_keys = OFF;
 
 DROP TABLE IF EXISTS gallery_blobs;
 DROP TABLE IF EXISTS gallery;
+DROP TABLE IF EXISTS task_events;
 DROP TABLE IF EXISTS tasks;
 DROP TABLE IF EXISTS sends;
 DROP TABLE IF EXISTS portal_events;

@@ -57,6 +57,7 @@
           else if (key === 'report') X.report = r.value;
           else if (key === 'activity') X.activity = r.value.activity || r.value.events || [];
           else X[key] = r.value[key] || [];
+          if (key === 'tasks' && D.syncTasks) D.syncTasks(r.value);
         });
         render();
       }
@@ -190,7 +191,7 @@
 
     const prow = (n, t, s, act, c) => '<button type="button" class="prow" ' + act + '><b class="pn ' + c + '">' + n + '</b><span><strong>' + t + '</strong><i>' + s + '</i></span><u>›</u></button>';
     const prio =
-      prow(failures.has('tasks') ? '—' : totalOverdueFollowups, 'Overdue follow-ups', overdueCrmLeads.length ? (overdueCrmLeads.length + ' enquiries · ' + overdue.length + ' tasks past due') : 'Calls & reminders past due', overdueCrmLeads.length && !overdue.length ? go('go', 'sales') : go('tasks', 'overdue'), 'r') +
+      prow(failures.has('tasks') ? '—' : totalOverdueFollowups, 'Overdue tasks & follow-ups', overdueCrmLeads.length ? (overdueCrmLeads.length + ' enquiries · ' + overdue.length + ' tasks past due') : 'Tasks, calls & reminders past due', overdueCrmLeads.length && !overdue.length ? go('go', 'sales') : go('tasks', 'overdue'), 'r') +
       prow(amcOverdueVisits || amcOpenVisits, amcOverdueVisits > 0 ? 'Overdue AMC visits' : 'Scheduled AMC visits', amcOverdueVisits > 0 ? 'Site visits needing dispatch' : 'Upcoming cleaning & service checks', amcOverdueVisits > 0 ? 'data-amc-overdue="1"' : go('go', 'amc'), amcOverdueVisits > 0 ? 'r' : 'a') +
       prow(waiting.length, 'Proposals with customers', 'Sent, viewed or in negotiation', go('status', 'waiting'), 'v') +
       prow(failures.has('notes') ? '—' : unread, 'Unread notifications', failures.has('notes') ? 'Unable to load' : 'Portal opens, feedback & alerts', go('go', 'activity'), 'b');
@@ -259,17 +260,32 @@
         overdue: Date.parse(l.nextFollowupAt) < now.getTime(),
         lead: l
       }));
-    const taskQueueItems = open.map((t) => ({
+    /* "My tasks today": tasks assigned to me, my enquiry follow-ups and my
+       (AMC) visits — overdue and due-today first. */
+    const mineOpen = open.filter((t) => !t.assigneeId || t.assigneeId === u.id);
+    const taskQueueItems = mineOpen.map((t) => ({
       kind: 'task',
       id: t.id,
       title: t.title,
       dueAt: t.dueAt,
       overdue: !!t.overdue,
-      proposalId: t.proposalId
+      proposalId: t.proposalId,
+      priority: t.priority || 'normal',
+      stage: t.stage || 'todo',
+      canWork: t.can ? !!t.can.work : !!(D.canEdit && D.canEdit()),
+      from: t.assignedById && t.assignedById !== u.id ? (t.assignedByName || '') : ''
     }));
-    const fu = taskQueueItems.concat(crmQueueItems)
-      .sort((a,b) => (Date.parse(a.dueAt) || Infinity) - (Date.parse(b.dueAt) || Infinity))
-      .slice(0, 5);
+    const amcMine = ((D.amcTasks && D.amcTasks()) || [])
+      .filter((a) => a && a.status !== 'Done' && a.assignedTo === u.id)
+      .map((a) => {
+        const due = String(a.dueDate || a.scheduledDate || '').slice(0, 10);
+        return { kind: 'amc', id: a.id, title: '(AMC) ' + (a.type || 'Visit') + ' · ' + (a.siteName || a.customerName || 'AMC site'), dueAt: due ? due + 'T23:59:59' : null, overdue: !!(due && due < now.toISOString().slice(0, 10)), amc: a };
+      });
+    const todayEnd = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999).getTime();
+    const rank = (t) => (t.overdue ? 0 : (Date.parse(t.dueAt) <= todayEnd ? 1 : 2));
+    const fu = taskQueueItems.concat(crmQueueItems, amcMine)
+      .sort((a,b) => rank(a) - rank(b) || (Date.parse(a.dueAt) || Infinity) - (Date.parse(b.dueAt) || Infinity))
+      .slice(0, 6);
     const fuHtml = fu.length
       ? '<div class="cmd-task-grid">' + fu.map((t) => {
           if (t.kind === 'crm') {
@@ -287,21 +303,37 @@
               '</div>'
             );
           }
+          if (t.kind === 'amc') {
+            return (
+              '<div class="cmd-task-card' + (t.overdue ? ' is-overdue' : '') + '">' +
+                '<div class="cmd-task-main">' +
+                  '<button type="button" class="record-link cmd-task-title" data-go="tasks">' + esc(t.title) + '</button>' +
+                  '<div class="cmd-task-sub">' +
+                    '<span class="cmd-due-pill' + (t.overdue ? ' late' : '') + '">' + esc(dueLabel(t.dueAt)) + '</span>' +
+                    '<span>' + esc(t.amc.status || 'Scheduled') + (t.amc.location ? ' · ' + esc(t.amc.location) : '') + '</span>' +
+                  '</div>' +
+                '</div>' +
+              '</div>'
+            );
+          }
           const p = byId(t.proposalId);
+          const prio = t.priority === 'urgent' || t.priority === 'high' ? '<span class="tchip prio-' + esc(t.priority) + '">' + (t.priority === 'urgent' ? 'Urgent' : 'High') + '</span>' : '';
           return (
             '<div class="cmd-task-card' + (t.overdue ? ' is-overdue' : '') + '">' +
               '<div class="cmd-task-main">' +
                 '<button type="button" class="record-link cmd-task-title" data-task-focus="' + esc(t.id) + '">' + esc(t.title) + '</button>' +
                 '<div class="cmd-task-sub">' +
                   '<span class="cmd-due-pill' + (t.overdue ? ' late' : '') + '">' + esc(dueLabel(t.dueAt)) + '</span>' +
-                  (p ? '<button type="button" class="cmd-cust-link" ' + go('open', p.id) + '>' + esc(cust(p)) + (p.ref ? ' · ' + esc(p.ref) : '') + '</button>' : '<span>General workspace follow-up</span>') +
+                  prio +
+                  (t.stage === 'in_progress' ? '<span class="tchip stage-in_progress">In progress</span>' : t.stage === 'on_hold' ? '<span class="tchip stage-on_hold">On hold</span>' : '') +
+                  (p ? '<button type="button" class="cmd-cust-link" ' + go('open', p.id) + '>' + esc(cust(p)) + (p.ref ? ' · ' + esc(p.ref) : '') + '</button>' : (t.from ? '<span>From ' + esc(t.from) + '</span>' : '<span>General task</span>')) +
                 '</div>' +
               '</div>' +
-              ((D.canEdit && D.canEdit()) ? '<button type="button" class="btn btn-secondary btn-sm" data-done="' + esc(t.id) + '">Complete</button>' : '') +
+              (t.canWork ? '<button type="button" class="btn btn-secondary btn-sm" data-done="' + esc(t.id) + '">Complete</button>' : '') +
             '</div>'
           );
         }).join('') + '</div>'
-      : empty('All clear — no pending follow-ups in your queue.');
+      : empty('All clear — nothing waiting on you today.');
 
     const problem = key => '<div class="home-error" role="status">Unable to load ' + esc(key) + '. <button type="button" class="vall" data-retry>Retry</button></div>';
     const errorNote = failures.size ? '<div class="home-error" role="status">Some data is unavailable. <button type="button" class="vall" data-retry>Retry</button></div>' : '';
@@ -309,10 +341,10 @@
       '<div class="kpis">' + kpis + '</div>' +
       launchpad +
       '<div class="hgrid">' +
-        card('Smart alerts & priority radar', 'Follow-ups', go('tasks', 'all'), prio, '') +
+        card('Smart alerts & priority radar', 'Tasks', go('tasks', 'all'), prio, '') +
         card('Customer & marketing signals', 'Activity', go('go', 'activity'), failures.has('activity') ? problem('customer activity') : actHtml, '') +
         card('Engineering tech stack & active projects', 'Sales & CRM', go('go', 'sales'), '<div class="cmd-split-body">' + techMatrix + dealsCol + '</div>', 'w2') +
-        card('Today’s follow-up & dispatch queue', 'View all', go('tasks', 'all'), failures.has('tasks') ? problem('follow-ups') : fuHtml, 'w2') +
+        card('My tasks today', 'Open Tasks', go('tasks', 'all'), failures.has('tasks') ? problem('tasks') : fuHtml, 'w2') +
       '</div>';
     document.dispatchEvent(new CustomEvent('qs:workspace-updated'));
     if (root.__h === html) return; root.__h = html; root.innerHTML = html;
@@ -326,7 +358,7 @@
     const record = e.target.closest('#homeBody [data-task-focus]'); if (record) { D.showTasks('all', record.dataset.taskFocus); return; }
     const task = e.target.closest('#homeBody [data-tasks]'); if (task) { D.showTasks(task.dataset.tasks); return; }
     const done = e.target.closest('#homeBody [data-done]');
-    if (done) { e.stopPropagation(); done.disabled = true; try { await api.updateTask(done.getAttribute('data-done'), { status: 'done' }); D.toast('Follow-up completed', 'ok'); await D.refresh(); } catch (err) { D.toast(err.message || 'Could not complete task', 'err'); done.disabled = false; } return; }
+    if (done) { e.stopPropagation(); done.disabled = true; try { await api.updateTask(done.getAttribute('data-done'), { status: 'done' }); D.toast('Task completed', 'ok'); await D.refresh(); } catch (err) { D.toast(err.message || 'Could not complete task', 'err'); done.disabled = false; } return; }
     const t = e.target.closest('#homeBody [data-open],#bellDrop [data-open]'); if (t) { D.open(t.getAttribute('data-open')); return; }
     const s = e.target.closest('#homeBody [data-status]'); if (s) { D.filterStatus(s.getAttribute('data-status')); return; }
     const ao = e.target.closest('#homeBody [data-amc-overdue]'); if (ao) { if (D.showAmcOverdue) D.showAmcOverdue(); else D.show('amc'); return; }
@@ -345,7 +377,7 @@
   $('btnNewFollowup').addEventListener('click', () => { if (typeof D.openCrmNewEnquiry === 'function') D.openCrmNewEnquiry(); else D.show('sales'); });
   const gs = $('gSearch'), searchBox = $('gResults');
   let results = [], activeResult = -1;
-  const pages = [['home','Overview'],['proposals','Quotations'],['amc','AMC & Maintenance'],['sales','Sales & CRM'],['tasks','Follow-ups'],['activity','Customer activity'],['feedback','Feedback'],['send','Sharing'],['gallery','Project gallery'],['finance','Finance & Billing'],['exec-reports','Reports'],['reports','Analytics'],['settings','Settings']];
+  const pages = [['home','Overview'],['proposals','Quotations'],['amc','AMC & Maintenance'],['sales','Sales & CRM'],['tasks','Tasks'],['activity','Customer activity'],['feedback','Feedback'],['send','Sharing'],['gallery','Project gallery'],['finance','Finance & Billing'],['exec-reports','Reports'],['reports','Analytics'],['settings','Settings']];
   function settings(tab) {
     if (D.showSettings) { D.showSettings(tab); return; }
     D.show('settings');
@@ -369,7 +401,7 @@
     );
     if(writable) rows.unshift(
       {label:'New quotation',detail:'Create a quotation in Studio',keywords:'new quotation proposal quote create add banana',run:()=>$('btnNewProposal').click()},
-      {label:'New follow-up',detail:'Create a task or reminder',keywords:'new task followup follow up reminder add create',run:()=>{D.showTasks('all');$('taskTitle').focus();}}
+      {label:'New task',detail:'Create or assign a task',keywords:'new task followup follow up reminder add create',run:()=>{D.showTasks('all');$('taskTitle').focus();}}
     );
     if(galleryWritable) rows.unshift(
       {label:'Upload photo',detail:'Project gallery',keywords:'upload image photo gallery project',run:()=>{D.show('gallery');if(D.openGalleryUploadDrawer)D.openGalleryUploadDrawer(true);else $('galleryFile')?.focus();}}
@@ -398,7 +430,7 @@
       ...D.proposals().map(p=>({label:p.customer||p.title||'Untitled quotation',detail:'Quotation · '+(p.ref||'No reference')+' · '+(p.capacity?p.capacity+' kWp':'No size'),keywords:[p.title,p.ref,p.capacity,p.status,'quotation proposal customer'].join(' '),run:()=>D.open(p.id)})),
       ...(Array.isArray(X.crmLeads)?X.crmLeads:[]).map(l=>({label:(l.leadCode?l.leadCode+' · ':'')+(l.name||l.company||'Solar Enquiry'),detail:'CRM Enquiry · '+(l.stage||'New')+(l.city?' · '+l.city:'')+(l.capacityKw?' · '+l.capacityKw+' kWp':''),keywords:[l.leadCode,l.name,l.company,l.phone,l.city,l.source,l.stage,'crm lead enquiry'].join(' '),run:()=>{if(D.openCrmLead360)D.openCrmLead360(l.id);else D.show('sales');}})),
       ...((D.amcContracts&&D.amcContracts())||[]).map(c=>({label:(c.siteCode?c.siteCode+' · ':'')+(c.siteName||c.customerName||'AMC site'),detail:'AMC · '+(c.amcStatus||'Site')+(c.location?' · '+c.location:''),keywords:[c.siteCode,c.siteName,c.customerName,c.location,c.amcStatus,'amc site plant'].join(' '),run:()=>{if(D.showAmcSite)D.showAmcSite(c.siteCode||c.siteName||c.customerName||'');else D.show('amc');}})),
-      ...X.tasks.map(t=>({label:t.title,detail:'Follow-up · '+(t.status||'open'),keywords:[t.notes,t.status,'task followup reminder'].join(' '),run:()=>D.showTasks(t.status==='done'?'done':'all', t.id)})),
+      ...X.tasks.map(t=>({label:t.title,detail:'Task · '+(t.stageLabel||t.status||'open')+(t.assigneeName&&t.assigneeId!==(D.user()||{}).id?' · '+t.assigneeName:''),keywords:[t.notes,t.status,'task followup reminder'].join(' '),run:()=>D.showTasks(t.status==='done'?'done':'all', t.id)})),
       ...X.notes.map(n=>({label:n.title,detail:'Notification',keywords:[n.body,'notification activity'].join(' '),run:()=>D.show('activity')}))
     ];
     const match=r=>words.every(w=>normalise(r.label+' '+r.detail+' '+r.keywords).includes(w));

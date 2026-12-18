@@ -147,7 +147,7 @@ try {
 let scopeSites = 0, badBinds = [], rawLeft = 0;
 eachDbCall(worker, ({ inner, line }) => {
   const lifted = inner.replace(/\(\? IS NULL OR (?:[a-z]+\.)?owner_id = \?\)/g, '');
-  if (lifted.includes('owner_id = ?') && !inner.includes('UPDATE amc_contracts SET owner_id = ?')) rawLeft++;
+  if (lifted.includes('owner_id = ?') && !inner.includes('UPDATE amc_contracts SET owner_id = ?') && !inner.includes('UPDATE tasks SET owner_id = ?')) rawLeft++;
   if (!inner.includes('OWN_SCOPE')) return;
   scopeSites++;
   const args = splitArgs(inner);

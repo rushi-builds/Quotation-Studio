@@ -55,6 +55,23 @@ const inboxModule = import('../feedback-inbox.mjs');
 const galleryCatalogModule = import('../cloudflare/src/gallery-catalog.mjs');
 const workspaceStoreModule = import('../workspace-access-store.mjs');
 const excelCatalogModule = import('../cloudflare/src/excel-module-catalog.mjs').catch(() => null);
+/* Tasks Manager rules, shared with the Cloudflare Worker. The ARS task keys are
+   appended once the module has loaded (before the first request is handled). */
+const taskCoreModule = import('../task-core.mjs');
+let taskCore = null;
+async function ensureTaskCore() {
+  if (taskCore) return taskCore;
+  const tc = await taskCoreModule;
+  if (!taskCore) {
+    for (const key of tc.TASK_PERMISSION_KEYS) if (!ARS_PERMISSION_KEYS.includes(key)) ARS_PERMISSION_KEYS.push(key);
+    for (const meta of tc.TASK_PERMISSION_META) if (!ARS_PERMISSIONS_META.some((m) => m.key === meta.key)) ARS_PERMISSIONS_META.push(meta);
+    for (const [roleKey, defs] of Object.entries(tc.TASK_ROLE_DEFAULTS)) if (ARS_ROLE_DEFAULTS[roleKey]) Object.assign(ARS_ROLE_DEFAULTS[roleKey], defs);
+    for (const [deptKey, defs] of Object.entries(tc.TASK_DEPT_DEFAULTS)) ARS_DEPT_DEFAULTS[deptKey] = Object.assign({}, ARS_DEPT_DEFAULTS[deptKey] || {}, defs);
+    taskCore = tc;
+  }
+  return taskCore;
+}
+taskCoreModule.then(() => ensureTaskCore()).catch(() => {});
 let assistantLimiter;
 const SESSION_DAYS = 30;
 /* "Remember me" is OFF by default (owner decision, 2026-10-10): the sign-in
@@ -1234,6 +1251,7 @@ function publicNotification(n) {
 }
 
 function publicTask(t) {
+  if (taskCore) return taskCore.publicTaskRow(t);
   const due = t.due_at ? Date.parse(t.due_at) : null;
   const overdue = t.status === 'open' && due != null && due < Date.now();
   return {
@@ -4161,6 +4179,7 @@ function proposalStatusError(status) {
 
 /* ---------- API handlers ---------- */
 async function handleApi(req, res, url) {
+  await ensureTaskCore();
   const db = loadDb();
   const method = req.method || 'GET';
   const parts = url.pathname.replace(/^\/api\/?/, '').split('/').filter(Boolean);
@@ -7143,7 +7162,7 @@ async function handleApi(req, res, url) {
     const accessStore = accessStorage.localAccessStore(loadDb,saveDb,accessActor,{
       companyMetrics:async()=>{const d=loadDb();return accessStorage.companyMetrics(d.proposals,d.tasks);},
       companyFinance:async()=>accessStorage.quotedFinance(loadDb().proposals,proposalQuotedValue),
-      companyFollowups:async()=>loadDb().tasks.map(publicTask).sort((a,b)=>String(a.dueAt||'9999').localeCompare(String(b.dueAt||'9999'))).slice(0,200)
+      companyFollowups:async()=>loadDb().tasks.filter((t)=>!t.deleted_at).map(publicTask).sort((a,b)=>String(a.dueAt||'9999').localeCompare(String(b.dueAt||'9999'))).slice(0,200)
     });
     if(parts[0]==='workspace'){
       if(method==='POST'&&!req.headers.authorization&&!req.headers['x-qs-session'])return sendJson(res,403,{error:'Sign in again before changing access.',code:'SESSION_HEADER_REQUIRED'});
@@ -8113,110 +8132,175 @@ async function handleApi(req, res, url) {
       return sendJson(res, 200, { activity: list, events: list });
     }
 
+    /* ---------- Tasks Manager (mirror of the Worker; rules in platform/task-core.mjs) ---------- */
+    const taskCap = parts[0] === 'tasks' ? taskCore.taskCapabilities(userPerms, permissionRole(user)) : null;
+    const taskPeople = () => {
+      const map = new Map();
+      for (const u of (db.users || [])) {
+        if (!u || !u.id) continue;
+        map.set(u.id, { id: u.id, name: u.name || '', department: u.department || '', role: u.role || '', disabled: Number(u.disabled || 0) === 1 });
+      }
+      return map;
+    };
+    const taskSettings = () => taskCore.normalizeTaskSettings((db.app_settings && db.app_settings[taskCore.TASK_SETTINGS_KEY]) || {});
+    const taskCtx = () => ({ user: { id: user.id, name: user.name || user.email || '' }, cap: taskCap, people: taskPeople(), settings: taskSettings(), uid, now: nowISO() });
+    const visibleTask = (id) => {
+      const row = (db.tasks || []).find((t) => t.id === id);
+      return row && taskCore.taskRowRights(row, user.id, taskCap).see ? row : null;
+    };
+    const pushTaskEvents = (events) => {
+      if (!Array.isArray(db.task_events)) db.task_events = [];
+      for (const e of events || []) db.task_events.push(e);
+    };
+    const taskIsAdmin = () => canPower || ['owner', 'admin'].includes(permissionRole(user));
+    const taskAccess = (settings) => ({
+      use: taskCap.writer && (taskCap.use || taskCap.manage),
+      create: taskCap.writer && (taskCap.create || taskCap.manage),
+      assign: taskCap.writer && (taskCap.assign || taskCap.manage),
+      viewTeam: taskCap.teamView,
+      manage: taskCap.writer && taskCap.manage,
+      del: taskCap.writer && taskCap.del,
+      settings: taskIsAdmin(),
+      managementCheck: !!(settings && settings.managementCheck)
+    });
+
+    if (parts[0] === 'tasks' && parts[1] === 'settings' && parts.length === 2) {
+      const settings = taskSettings();
+      if (method === 'GET') return sendJson(res, 200, { settings });
+      if (method === 'PUT') {
+        if (!taskIsAdmin()) return sendJson(res, 403, { error: 'Only Owner or Admin can change task settings.' });
+        const body = await readBody(req);
+        const next = taskCore.normalizeTaskSettings(Object.assign({}, settings, { managementCheck: body.managementCheck === true }));
+        if (!db.app_settings || typeof db.app_settings !== 'object') db.app_settings = {};
+        db.app_settings[taskCore.TASK_SETTINGS_KEY] = next;
+        logActivity(db, req, user, 'task.settings', 'task', '', 'Task settings', 'Management check ' + (next.managementCheck ? 'on' : 'off'));
+        touchSyncState(db, 'tasks');
+        saveDb(db);
+        return sendJson(res, 200, { settings: next });
+      }
+    }
+
     if (parts[0] === 'tasks' && parts.length === 1 && method === 'GET') {
       const status = url.searchParams.get('status') || '';
-      let list = (db.tasks || []).filter((t) => inScope(scope, t));
-      if (status) list = list.filter((t) => t.status === status);
+      const wantDeleted = url.searchParams.get('deleted') === '1';
+      let list = (db.tasks || []).filter((t) => taskCore.taskRowRights(t, user.id, taskCap).see && (wantDeleted ? !!t.deleted_at : !t.deleted_at));
+      if (wantDeleted) list = list.filter((t) => taskCore.taskRowRights(t, user.id, taskCap).del);
+      if (status) list = list.filter((t) => taskCore.publicTaskRow(t).status === status);
       list = list.slice().sort((a, b) => {
         const ad = a.due_at || '9999';
         const bd = b.due_at || '9999';
-        if (a.status !== b.status) return a.status === 'open' ? -1 : 1;
+        const ao = taskCore.publicTaskRow(a).status === 'open';
+        const bo = taskCore.publicTaskRow(b).status === 'open';
+        if (ao !== bo) return ao ? -1 : 1;
         return String(ad).localeCompare(String(bd));
       });
-      return sendJson(res, 200, { tasks: list.map(publicTask) });
+      const people = taskPeople();
+      return sendJson(res, 200, {
+        tasks: list.map((t) => taskCore.publicTaskFor(t, people, user.id, taskCap)),
+        people: [...people.values()].filter((p) => !p.disabled).map((p) => ({ id: p.id, name: p.name, department: p.department })),
+        access: taskAccess(taskSettings())
+      });
     }
 
     if (parts[0] === 'tasks' && parts.length === 1 && method === 'POST') {
-      if (!canWrite) return sendJson(res, 403, { error: 'Your role can view tasks but cannot create them.' });
       const body = await readBody(req);
-      const title = String(body.title || '').trim();
-      if (!title) return sendJson(res, 400, { error: 'Task title is required' });
-      let dueAt = null;
-      if (body.dueAt) {
-        const t = Date.parse(body.dueAt);
-        if (!Number.isFinite(t)) return sendJson(res, 400, { error: 'Invalid due date' });
-        dueAt = new Date(t).toISOString();
-      } else if (body.dueInDays != null) {
-        const d = Number(body.dueInDays);
-        if (!Number.isFinite(d) || d < 0) return sendJson(res, 400, { error: 'Invalid dueInDays' });
-        dueAt = new Date(Date.now() + d * 864e5).toISOString();
-      }
+      const ctxT = taskCtx();
+      const made = taskCore.buildTaskCreate(body, ctxT);
+      if (made.error) return sendJson(res, made.status, { error: made.error });
       if (body.proposalId) {
         const p = (db.proposals || []).find((x) => x.id === body.proposalId && inScope(scope, x));
         if (!p) return sendJson(res, 404, { error: 'Proposal not found for this task' });
+        made.row.proposal_id = body.proposalId;
       }
-      const task = {
-        id: uid('tsk'),
-        owner_id: user.id,
-        proposal_id: body.proposalId || null,
-        title: title.slice(0, 200),
-        notes: String(body.notes || '').slice(0, 2000),
-        due_at: dueAt,
-        status: 'open',
-        created_at: nowISO(),
-        updated_at: nowISO(),
-        completed_at: null
-      };
-      db.tasks.push(task);
-      logActivity(db, req, user, 'task.created', 'task', task.id, task.title, dueAt ? 'Due ' + dueAt.slice(0, 10) : '');
+      db.tasks.push(made.row);
+      pushTaskEvents(made.events);
+      const assignee = made.row.assignee_id !== user.id ? ' · for ' + ((ctxT.people.get(made.row.assignee_id) || {}).name || 'team member') : '';
+      logActivity(db, req, user, 'task.created', 'task', made.row.id, made.row.title, (made.row.due_at ? 'Due ' + made.row.due_at.slice(0, 10) : '') + assignee);
       touchSyncState(db, 'tasks');
       saveDb(db);
-      return sendJson(res, 201, { task: publicTask(task) });
+      return sendJson(res, 201, { task: taskCore.publicTaskFor(made.row, ctxT.people, user.id, taskCap) });
+    }
+
+    if (parts[0] === 'tasks' && parts[1] && parts[2] === 'history' && parts.length === 3 && method === 'GET') {
+      const row = visibleTask(parts[1]);
+      if (!row) return sendJson(res, 404, { error: 'Task not found' });
+      const events = (db.task_events || []).filter((e) => e.task_id === row.id).sort((a, b) => String(a.at).localeCompare(String(b.at)));
+      return sendJson(res, 200, {
+        task: taskCore.publicTaskFor(row, taskPeople(), user.id, taskCap),
+        events: events.map(taskCore.publicTaskEvent),
+        stageDurations: taskCore.taskStageDurations(row, events)
+      });
+    }
+
+    if (parts[0] === 'tasks' && parts[1] && parts[2] === 'comments' && parts.length === 3 && method === 'POST') {
+      const row = visibleTask(parts[1]);
+      if (!row) return sendJson(res, 404, { error: 'Task not found' });
+      const body = await readBody(req);
+      const ctxT = taskCtx();
+      const out = taskCore.buildTaskComment(row, body, ctxT);
+      if (out.error) return sendJson(res, out.status, { error: out.error });
+      pushTaskEvents(out.events);
+      row.updated_at = ctxT.now;
+      touchSyncState(db, 'tasks');
+      saveDb(db);
+      return sendJson(res, 201, { event: taskCore.publicTaskEvent(out.events[0]) });
+    }
+
+    if (parts[0] === 'tasks' && parts[1] && parts[2] === 'restore' && parts.length === 3 && method === 'POST') {
+      const row = visibleTask(parts[1]);
+      if (!row) return sendJson(res, 404, { error: 'Task not found' });
+      const ctxT = taskCtx();
+      const out = taskCore.buildTaskRestore(row, ctxT);
+      if (out.error) return sendJson(res, out.status, { error: out.error });
+      Object.assign(row, out.next);
+      pushTaskEvents(out.events);
+      logActivity(db, req, user, 'task.restored', 'task', row.id, row.title || row.id, '');
+      touchSyncState(db, 'tasks');
+      saveDb(db);
+      return sendJson(res, 200, { task: taskCore.publicTaskFor(row, ctxT.people, user.id, taskCap) });
     }
 
     if (parts[0] === 'tasks' && parts[1] && parts.length === 2 && method === 'PUT') {
-      if (!canWrite) return sendJson(res, 403, { error: 'Your role can view tasks but cannot update them.' });
-      const task = (db.tasks || []).find((t) => t.id === parts[1] && inScope(scope, t));
+      const task = visibleTask(parts[1]);
       if (!task) return sendJson(res, 404, { error: 'Task not found' });
       const body = await readBody(req);
-      if (body.title != null) {
-        const title = String(body.title).trim();
-        if (!title) return sendJson(res, 400, { error: 'Task title cannot be empty' });
-        task.title = title.slice(0, 200);
-      }
-      if (body.notes != null) task.notes = String(body.notes).slice(0, 2000);
+      const ctxT = taskCtx();
+      const out = taskCore.buildTaskUpdate(task, body, ctxT);
+      if (out.error) return sendJson(res, out.status, { error: out.error });
       if (body.proposalId !== undefined) {
         const proposalId = body.proposalId == null ? '' : String(body.proposalId).trim();
         const existingProposalId = task.proposal_id == null ? '' : String(task.proposal_id);
-        /* Keep an existing link when the task is editable but that proposal is
-           no longer visible to this user. New/replacement links must be in scope. */
-        if (proposalId && proposalId !== existingProposalId &&
-            !(db.proposals || []).some((p) => p.id === proposalId && inScope(scope, p))) {
-          return sendJson(res, 404, { error: 'Proposal not found for this task' });
-        }
-        task.proposal_id = proposalId || null;
-      }
-      if (body.dueAt !== undefined) {
-        if (body.dueAt === null || body.dueAt === '') task.due_at = null;
-        else {
-          const t = Date.parse(body.dueAt);
-          if (!Number.isFinite(t)) return sendJson(res, 400, { error: 'Invalid due date' });
-          task.due_at = new Date(t).toISOString();
+        if (proposalId !== existingProposalId) {
+          if (!out.rights.edit) return sendJson(res, 403, { error: 'Only the person who created this task (or Management) can change its details.' });
+          /* Keep an existing link when that proposal is no longer visible; new links must be in scope. */
+          if (proposalId && !(db.proposals || []).some((p) => p.id === proposalId && inScope(scope, p))) {
+            return sendJson(res, 404, { error: 'Proposal not found for this task' });
+          }
+          out.next.proposal_id = proposalId || null;
+          out.next.updated_at = ctxT.now;
+          out.events.push({ id: uid('tev'), task_id: task.id, at: ctxT.now, actor_id: user.id, actor_name: ctxT.user.name, kind: 'edited', from_value: '', to_value: '', detail: proposalId ? 'Linked a quotation' : 'Removed the quotation link' });
         }
       }
-      const prevTaskStatus = task.status;
-      if (body.status) {
-        if (!['open', 'done', 'cancelled'].includes(body.status)) {
-          return sendJson(res, 400, { error: 'Invalid task status' });
-        }
-        task.status = body.status;
-        if (body.status === 'done') task.completed_at = nowISO();
-        if (body.status === 'open') task.completed_at = null;
-      }
-      task.updated_at = nowISO();
-      if (body.status && body.status !== prevTaskStatus) {
-        logActivity(db, req, user, 'task.updated', 'task', task.id, task.title, (prevTaskStatus || 'open') + ' -> ' + task.status);
+      const prevStage = taskCore.taskStageOf(task);
+      const prevStatus = task.status || 'open';
+      Object.assign(task, out.next);
+      pushTaskEvents(out.events);
+      if (out.statusChanged || prevStage !== taskCore.taskStageOf(task)) {
+        logActivity(db, req, user, 'task.updated', 'task', task.id, task.title, prevStatus + ' -> ' + task.status + (task.stage ? ' (' + (taskCore.TASK_STAGE_LABELS[task.stage] || task.stage) + ')' : ''));
       }
       touchSyncState(db, 'tasks');
       saveDb(db);
-      return sendJson(res, 200, { task: publicTask(task) });
+      return sendJson(res, 200, { task: taskCore.publicTaskFor(task, ctxT.people, user.id, taskCap) });
     }
 
     if (parts[0] === 'tasks' && parts[1] && parts.length === 2 && method === 'DELETE') {
-      if (!canWrite) return sendJson(res, 403, { error: 'Your role can view tasks but cannot delete them.' });
-      const gone = (db.tasks || []).find((t) => t.id === parts[1] && inScope(scope, t));
+      const gone = visibleTask(parts[1]);
       if (!gone) return sendJson(res, 404, { error: 'Task not found' });
-      db.tasks = (db.tasks || []).filter((t) => !(t.id === parts[1] && inScope(scope, t)));
+      const ctxT = taskCtx();
+      const out = taskCore.buildTaskDelete(gone, ctxT);
+      if (out.error) return sendJson(res, out.status, { error: out.error });
+      Object.assign(gone, out.next);
+      pushTaskEvents(out.events);
       logActivity(db, req, user, 'task.deleted', 'task', gone.id, gone.title || gone.id, '');
       touchSyncState(db, 'tasks');
       saveDb(db);
@@ -10202,7 +10286,14 @@ async function handleApi(req, res, url) {
       db.versions = (db.versions || []).filter((v) => !mine(v) && !ownedProposalIds.has(v.proposal_id));
       db.proposals = (db.proposals || []).filter((p) => !mine(p));
       db.customers = (db.customers || []).filter((c) => !mine(c));
+      (db.tasks || []).forEach((t) => {
+        /* Team tasks they created for someone else are handed to the admin. */
+        if (t && t.owner_id === target.id && t.assignee_id && t.assignee_id !== target.id) t.owner_id = user.id;
+        if (t && t.assignee_id === target.id) t.assignee_id = '';
+      });
+      const droppedTaskIds = new Set((db.tasks || []).filter(mine).map((t) => t.id));
       db.tasks = (db.tasks || []).filter((t) => !mine(t));
+      if (Array.isArray(db.task_events)) db.task_events = db.task_events.filter((e) => !droppedTaskIds.has(e.task_id));
       db.notifications = (db.notifications || []).filter((n) => !mine(n));
       (db.amc_contracts || []).forEach((c) => {
         if (c && c.owner_id === target.id) c.owner_id = user.id;
