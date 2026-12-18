@@ -176,6 +176,16 @@ const FEEDBACK_LOOP_PATHS = new Set([
   'scripts/build-gallery-catalog.cjs'
 ]);
 
+/* Tasks Manager: the shared task rules module (imported by both the Worker
+   and the local server), its fresh-install migration, and the drop-all reset
+   script that must also drop the new append-only task_events table. Covered
+   by qa/tasks-manager.test.mjs; no frozen or deploy-config file is touched. */
+const TASKS_MANAGER_PATHS = new Set([
+  'platform/task-core.mjs',
+  'platform/migrations/016-tasks-manager.sql',
+  'platform/migrations/001-drop-all.sql'
+]);
+
 /* Field Engineer App & PWA (2026-11-21, PR #101 consolidation): installable
    /field PWA inside Studio plus the separate proxy-only ktm-field-app Worker
    under platform/field-app/ (verified by qa/field-app.test.mjs to own zero D1
@@ -554,7 +564,7 @@ function retiredStillPresent(repoRoot, target) {
 }
 
 function scopeOffenders(files) {
-  return files.filter((f) => !ALLOWED_SCOPE_RE.test(f) && !WORKSPACE_PRESENTATION_PATHS.has(f) && !WORKSPACE_ACCESS_PATHS.has(f) && !OWNER_IMAGE_PATHS.has(f) && !REENCODED_IMAGE_PATHS.has(f) && !EQUIPMENT_PHOTO_PATHS.test(f) && !EQUIPMENT_CARD_PATHS.test(f) && !BRAND_LOGO_PATHS.test(f) && !PAGE56_PATHS.has(f) && !FROZEN_EDIT_ALLOWANCE.has(f) && !GALLERY_PAGE_PATHS.has(f) && !FEEDBACK_LOOP_PATHS.has(f) && !CALCULATOR_FILES.has(f) && !FIELD_APP_PATHS.has(f) && !MSEDCL_TARIFF_PATHS.has(f) && !CATALOGUE_READER_PATHS.has(f) && !CLOUD_KEEPER_PATHS.has(f) && !RETIRED_PULSE_PATHS.has(f) && !LEAKPROOF_COVER_BUILD_PATHS.has(f));
+  return files.filter((f) => !ALLOWED_SCOPE_RE.test(f) && !WORKSPACE_PRESENTATION_PATHS.has(f) && !WORKSPACE_ACCESS_PATHS.has(f) && !OWNER_IMAGE_PATHS.has(f) && !REENCODED_IMAGE_PATHS.has(f) && !EQUIPMENT_PHOTO_PATHS.test(f) && !EQUIPMENT_CARD_PATHS.test(f) && !BRAND_LOGO_PATHS.test(f) && !PAGE56_PATHS.has(f) && !FROZEN_EDIT_ALLOWANCE.has(f) && !GALLERY_PAGE_PATHS.has(f) && !FEEDBACK_LOOP_PATHS.has(f) && !TASKS_MANAGER_PATHS.has(f) && !CALCULATOR_FILES.has(f) && !FIELD_APP_PATHS.has(f) && !MSEDCL_TARIFF_PATHS.has(f) && !CATALOGUE_READER_PATHS.has(f) && !CLOUD_KEEPER_PATHS.has(f) && !RETIRED_PULSE_PATHS.has(f) && !LEAKPROOF_COVER_BUILD_PATHS.has(f));
 }
 
 /* The explicit golden baseline: HEAD's blob for every frozen file must

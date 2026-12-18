@@ -527,7 +527,7 @@
     const hour = new Date().getHours();
     const greet = hour < 5 ? 'Good night' : hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : hour < 21 ? 'Good evening' : 'Good night';
     $('homeGreeting').textContent = greet + ', ' + (user.name || 'there').split(' ')[0] + '.';
-    ['btnNewFromHome','btnNewProposal','btnNewFollowup','btnTaskAdd','btnSaveDriveProposalsFolder'].forEach(id => { if ($(id)) { $(id).disabled = !canEdit(); $(id).title = canEdit() ? '' : 'Your role is read-only'; } });
+    ['btnNewFromHome','btnNewProposal','btnNewFollowup','btnSaveDriveProposalsFolder'].forEach(id => { if ($(id)) { $(id).disabled = !canEdit(); $(id).title = canEdit() ? '' : 'Your role is read-only'; } });
     ['btnPublish','btnCreateExtraLink','btnSendPrepare'].forEach(id => { if ($(id)) { $(id).disabled = !canExportShare(); $(id).title = canExportShare() ? '' : 'Export & Share is restricted'; } });
     if ($('btnGalleryUpload')) { $('btnGalleryUpload').disabled = !canGalleryWrite(); $('btnGalleryUpload').title = canGalleryWrite() ? '' : 'Gallery upload is restricted'; }
     if ($('btnToggleGalleryUpload')) { $('btnToggleGalleryUpload').hidden = !canGalleryWrite(); }
@@ -740,8 +740,8 @@
   let lastLaunch = null, lastSendId = null, lastSendChannel = null;
   let amcLoadedOnce = false;
 
-  const PAGE_LABELS = {home:'Overview',proposals:'Quotations',amc:'AMC & Maintenance',tasks:'Follow-ups',activity:'Customer activity',feedback:'Feedback',send:'Sharing',publish:'Sharing',gallery:'Project gallery',finance:'Finance & Billing','exec-reports':'Reports',reports:'Quotations · Analytics',sales:'Sales & CRM',settings:'Settings'};
-  const QUOTATIONS_GROUP_PANELS = new Set(['proposals', 'tasks', 'activity', 'feedback', 'send', 'publish', 'reports']);
+  const PAGE_LABELS = {home:'Overview',proposals:'Quotations',amc:'AMC & Maintenance',tasks:'Tasks',activity:'Customer activity',feedback:'Feedback',send:'Sharing',publish:'Sharing',gallery:'Project gallery',finance:'Finance & Billing','exec-reports':'Reports',reports:'Quotations · Analytics',sales:'Sales & CRM',settings:'Settings'};
+  const QUOTATIONS_GROUP_PANELS = new Set(['proposals', 'activity', 'feedback', 'send', 'publish', 'reports']);
   function syncQuotationsSubtabs(activePanel) {
     const bar = $('quotationsSubtabs');
     if (!bar) return;
@@ -955,50 +955,278 @@
     if (Number.isNaN(date.getTime())) return '';
     return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-');
   }
+  /* ---------- Tasks Manager ----------
+     One place for every piece of work: general tasks (stored in `tasks`),
+     enquiry follow-ups (stored on the CRM lead) and AMC visits (stored in
+     `amc_tasks`, labelled "(AMC)"). Each item stays where it lives; this panel
+     only reads them together and opens the right editor. Who may do what is
+     decided by the server (platform/task-core.mjs) and arrives as `task.can`
+     plus the list-level `access` flags. */
+  const TASK_STAGE_LABEL = { todo: 'To do', in_progress: 'In progress', on_hold: 'On hold', done: 'Done', closed: 'Closed', cancelled: 'Cancelled' };
+  const TASK_TYPE_LABEL = { general: 'General', enquiry_followup: 'Enquiry follow-up', site_survey: 'Site survey', quotation: 'Quotation', installation: 'Installation', net_metering: 'Net-metering', payment: 'Payment', amc_visit: 'AMC visit' };
+  const TASK_PRIORITY_LABEL = { low: 'Low', normal: 'Normal', high: 'High', urgent: 'Urgent' };
+  const TASK_PREFS_KEY = 'qs.tasks.prefs.v1';
+  let taskAccess = null, taskPeople = [], taskView = 'list', taskDetailId = null, taskDetailHold = false, amcTasksLoadedForTasks = false;
+
+  function taskMe() { return (user && user.id) || ''; }
+  function taskCan(key) {
+    if (taskAccess && typeof taskAccess[key] === 'boolean') return taskAccess[key];
+    if (!user) return false;
+    const map = { use: 'tasksUse', create: 'tasksCreate', assign: 'tasksAssign', viewTeam: 'tasksViewTeam', manage: 'tasksManage', del: 'tasksDelete' };
+    const p = arsPerm(map[key]);
+    if (p === undefined) return (key === 'create' || key === 'use') ? canEdit() : false;
+    if (key === 'viewTeam') return p || arsPerm('tasksManage') === true || arsPerm('allProposals') === true;
+    if (String(user.role || '').toLowerCase() === 'viewer' && !user.isAdmin) return false;
+    return p || (key !== 'del' && arsPerm('tasksManage') === true);
+  }
+  function taskPersonName(id) {
+    if (!id) return '';
+    if (id === taskMe()) return 'Me';
+    const p = taskPeople.find((x) => x.id === id);
+    return (p && p.name) || '';
+  }
+  function loadTaskPrefs() {
+    try { return JSON.parse(localStorage.getItem(TASK_PREFS_KEY) || '{}') || {}; } catch (_) { return {}; }
+  }
+  function saveTaskPrefs() {
+    try {
+      localStorage.setItem(TASK_PREFS_KEY, JSON.stringify({ view: taskView, who: ($('taskWho') && $('taskWho').value) || 'mine', linked: !!($('taskShowLinked') && $('taskShowLinked').checked) }));
+    } catch (_) {}
+  }
+  function taskDueKey(item) {
+    return item && item.dueAt ? localDateKey(item.dueAt) : '';
+  }
+  function taskDueState(item, todayKey) {
+    if (!item || item.status !== 'open') return '';
+    if (item.overdue) return 'Overdue';
+    const key = taskDueKey(item);
+    if (!key) return 'No due date';
+    if (key === todayKey) return 'Today';
+    return key > todayKey ? 'Upcoming' : '';
+  }
+
+  /* --- one shape for all three sources --- */
+  function taskItemFromRow(t) {
+    return Object.assign({ kind: 'task' }, t, { can: t.can || {} });
+  }
+  function taskItemFromLead(l) {
+    const todayKey = localDateKey(new Date());
+    const dKey = localDateKey(l.nextFollowupAt);
+    return {
+      kind: 'crm', id: l.id, lead: l,
+      title: l.name + (l.capacityKw ? ' · ' + l.capacityKw + ' kWp' : ''),
+      notes: l.nextAction || '',
+      status: 'open', stage: 'todo', priority: l.priority === 'Hot' ? 'high' : 'normal', type: 'enquiry_followup',
+      dueAt: l.nextFollowupAt,
+      overdue: Date.parse(l.nextFollowupAt) < Date.now() && dKey !== todayKey,
+      assigneeId: l.assignedTo || l.ownerId || '', assigneeName: l.assignedName || '',
+      ownerId: l.ownerId || '', can: {}
+    };
+  }
+  function amcStageOf(a) {
+    const s = String((a && a.status) || '').toLowerCase();
+    if (s === 'done') return 'done';
+    if (s.includes('hold')) return 'on_hold';
+    if (s.includes('progress') || s.includes('started')) return 'in_progress';
+    return 'todo';
+  }
+  function taskItemFromAmc(a) {
+    const due = amcTaskEffectiveDue(a);
+    const stage = amcStageOf(a);
+    const site = a.siteName || a.customerName || a.siteCode || 'AMC site';
+    return {
+      kind: 'amc', id: a.id, amc: a,
+      title: '(AMC) ' + (a.type || 'Visit') + ' · ' + site,
+      notes: a.notes || '',
+      status: stage === 'done' ? 'done' : 'open', stage, priority: 'normal', type: 'amc_visit',
+      dueAt: due ? due + 'T23:59:59' : null,
+      overdue: amcTaskIsOverdue(a),
+      holdReason: a.holdReason || '',
+      assigneeId: a.assignedTo || '', assigneeName: a.assignedName || '',
+      ownerId: '', can: {}
+    };
+  }
+  function linkedTaskItems() {
+    if ($('taskShowLinked') && !$('taskShowLinked').checked) return [];
+    const crm = (crmState.leads || [])
+      .filter((l) => l && l.stage !== 'Won' && l.stage !== 'Lost' && l.nextFollowupAt)
+      .map(taskItemFromLead);
+    const amc = (amcTasks || []).filter((a) => a && a.id).map(taskItemFromAmc);
+    return crm.concat(amc);
+  }
+  function taskWhoMatches(item, who) {
+    const me = taskMe();
+    if (who === 'all') return true;
+    if (who === 'created') return item.kind === 'task' && item.ownerId === me && item.assigneeId !== me;
+    if (who && who.indexOf('u:') === 0) return item.assigneeId === who.slice(2);
+    /* mine */
+    if (item.kind === 'crm') return !item.assigneeId || item.assigneeId === me;
+    return item.assigneeId === me;
+  }
+  function taskTextMatches(item, q) {
+    if (!q) return true;
+    const hay = [item.title, item.notes, item.assigneeName, item.holdReason, TASK_TYPE_LABEL[item.type], item.lead && item.lead.city, item.amc && item.amc.siteCode].join(' ').toLowerCase();
+    return hay.includes(q);
+  }
+  function filteredTaskItems(opts) {
+    const o = opts || {};
+    const who = ($('taskWho') && $('taskWho').value) || 'mine';
+    const prio = ($('taskPriorityFilter') && $('taskPriorityFilter').value) || '';
+    const q = (($('taskSearch') && $('taskSearch').value) || '').trim().toLowerCase();
+    const all = taskRows.map(taskItemFromRow).concat(linkedTaskItems());
+    return all.filter((item) => taskWhoMatches(item, who) && (!prio || item.priority === prio) && taskTextMatches(item, q) && (!o.extra || o.extra(item)));
+  }
+  function taskStatusFilter(item, filter, todayKey) {
+    /* AMC history lives in AMC & Maintenance; here only open visits, or done in "Completed". */
+    if (item.kind === 'amc' && item.status === 'done' && filter !== 'done') return false;
+    if (filter === 'all') return true;
+    if (filter === 'done') return item.status === 'done';
+    if (item.status !== 'open') return false;
+    if (filter === 'open') return true;
+    if (filter === 'in_progress' || filter === 'on_hold') return item.stage === filter;
+    if (filter === 'overdue') return !!item.overdue;
+    const key = taskDueKey(item);
+    if (filter === 'upcoming') return !!key && key > todayKey && !item.overdue;
+    return !!key && key === todayKey;
+  }
+
+  /* --- compose form --- */
+  function fillTaskAssigneeSelect(preserve) {
+    const sel = $('taskAssignee');
+    if (!sel) return;
+    const cur = preserve != null ? preserve : sel.value;
+    const canAssign = taskCan('assign');
+    const people = taskPeople.filter((p) => p.id !== taskMe());
+    sel.innerHTML = '<option value="">Me</option>' + (canAssign ? people.map((p) => '<option value="' + escapeHtml(p.id) + '">' + escapeHtml(p.name + (p.department ? ' · ' + p.department : '')) + '</option>').join('') : '');
+    if (cur && !canAssign && cur !== taskMe()) {
+      sel.insertAdjacentHTML('beforeend', '<option value="' + escapeHtml(cur) + '">' + escapeHtml(taskPersonName(cur) || 'Current assignee') + '</option>');
+    }
+    sel.value = cur && cur !== taskMe() ? cur : '';
+    sel.disabled = !canAssign;
+    sel.title = canAssign ? '' : 'Assigning tasks to others needs “Tasks: Assign” in Access Control';
+  }
+  function fillTaskWhoSelect() {
+    const sel = $('taskWho');
+    if (!sel) return;
+    const cur = sel.value || loadTaskPrefs().who || 'mine';
+    const team = taskCan('viewTeam');
+    let html = '<option value="mine">My tasks</option><option value="created">Assigned by me</option><option value="all">' + (team ? 'Everyone' : 'All my tasks') + '</option>';
+    if (team && taskPeople.length) {
+      html += '<optgroup label="Team member">' + taskPeople.map((p) => '<option value="u:' + escapeHtml(p.id) + '">' + escapeHtml(p.id === taskMe() ? p.name + ' (me)' : p.name) + '</option>').join('') + '</optgroup>';
+    }
+    sel.innerHTML = html;
+    sel.value = [...sel.options].some((o) => o.value === cur) ? cur : 'mine';
+  }
+  function syncTaskChrome() {
+    const createOk = taskCan('create');
+    if ($('btnTaskAdd')) {
+      const allowed = editingTaskId ? !!(taskRows.find((t) => t.id === editingTaskId) || { can: {} }).can.edit : createOk;
+      $('btnTaskAdd').disabled = !allowed;
+      $('btnTaskAdd').title = allowed ? '' : 'Your access does not include creating tasks';
+    }
+    if ($('btnTaskNew')) $('btnTaskNew').hidden = !createOk;
+    if ($('taskCompose')) $('taskCompose').classList.toggle('is-readonly', !createOk && !editingTaskId);
+    if ($('taskViewTeamTab')) $('taskViewTeamTab').hidden = !taskCan('viewTeam');
+    if ($('btnTaskSettings')) $('btnTaskSettings').hidden = !(taskAccess && taskAccess.settings);
+    if ($('btnTaskTrash')) $('btnTaskTrash').hidden = !(taskCan('del') || taskCan('create'));
+    if (taskView === 'team' && !taskCan('viewTeam')) taskView = 'list';
+  }
   function resetTaskEditor() {
     editingTaskId = null;
-    ['taskTitle', 'taskNotes', 'taskDue'].forEach(id => { if ($(id)) $(id).value = ''; });
+    ['taskTitle', 'taskNotes', 'taskDue', 'taskStart', 'taskEstDays'].forEach(id => { if ($(id)) $(id).value = ''; });
     if ($('taskProposal')) $('taskProposal').value = '';
-    if ($('btnTaskAdd')) $('btnTaskAdd').textContent = 'Create follow-up';
+    if ($('taskPriority')) $('taskPriority').value = 'normal';
+    if ($('taskType')) $('taskType').value = 'general';
+    fillTaskAssigneeSelect('');
+    if ($('btnTaskAdd')) $('btnTaskAdd').textContent = 'Create task';
     if ($('btnTaskCancelEdit')) $('btnTaskCancelEdit').hidden = true;
+    if ($('taskComposeEyebrow')) $('taskComposeEyebrow').textContent = 'NEW TASK';
+    if ($('taskComposeTitle')) $('taskComposeTitle').textContent = 'What needs doing?';
+    syncTaskChrome();
   }
   function startTaskEdit(id) {
     const task = taskRows.find(row => row.id === id);
-    if (!task || !canEdit()) return;
+    if (!task || !(task.can && task.can.edit)) return;
+    if (taskView !== 'list') setTaskView('list');
     fillTaskProposalSelect(task.proposalId || '');
     editingTaskId = task.id;
     $('taskTitle').value = task.title || '';
     $('taskNotes').value = task.notes || '';
     $('taskDue').value = localDateInput(task.dueAt);
+    if ($('taskStart')) $('taskStart').value = localDateInput(task.startAt);
+    if ($('taskEstDays')) $('taskEstDays').value = task.estDays == null ? '' : String(task.estDays);
+    if ($('taskPriority')) $('taskPriority').value = task.priority || 'normal';
+    if ($('taskType')) $('taskType').value = task.type || 'general';
+    fillTaskAssigneeSelect(task.assigneeId || '');
+    if ($('taskAssignee')) $('taskAssignee').disabled = !(task.can && task.can.reassign);
     $('taskProposal').value = task.proposalId || '';
     $('btnTaskAdd').textContent = 'Save changes';
     if ($('btnTaskCancelEdit')) $('btnTaskCancelEdit').hidden = false;
+    if ($('taskComposeEyebrow')) $('taskComposeEyebrow').textContent = 'EDIT TASK';
+    if ($('taskComposeTitle')) $('taskComposeTitle').textContent = 'Update the plan.';
+    syncTaskChrome();
     const editor = document.querySelector('.task-compose');
     if (editor) editor.scrollIntoView({ behavior: 'smooth', block: 'center' });
     $('taskTitle').focus();
   }
+
   async function refreshTasksPanel() {
     const requestId = ++taskLoad;
     fillTaskProposalSelect();
     try {
-      const [r, crmBoot] = await Promise.all([
+      const wantAmc = !amcLoadedOnce && !amcTasksLoadedForTasks && hasCustomGate('panel:amc') && api.listAmc;
+      const [r, crmBoot, amcBoot] = await Promise.all([
         api.listTasks(),
-        (!crmState.loaded && hasCustomGate('panel:sales') && api.crmBootstrap ? api.crmBootstrap().catch(() => null) : Promise.resolve(null))
+        (!crmState.loaded && hasCustomGate('panel:sales') && api.crmBootstrap ? api.crmBootstrap().catch(() => null) : Promise.resolve(null)),
+        (wantAmc ? api.listAmc({ skipSync: '1' }).catch(() => null) : Promise.resolve(null))
       ]);
       if (crmBoot && Array.isArray(crmBoot.leads)) {
         crmState.leads = crmBoot.leads;
         crmState.loaded = true;
         updateSalesNavBadge();
       }
-      if (requestId === taskLoad) renderTasks((r && r.tasks) || []);
+      if (amcBoot && Array.isArray(amcBoot.tasks) && !amcLoadedOnce) {
+        amcTasks = amcBoot.tasks;
+        if (Array.isArray(amcBoot.engineers)) amcEngineers = amcBoot.engineers;
+        amcTasksLoadedForTasks = true;
+      }
+      if (requestId !== taskLoad) return;
+      applyTaskListMeta(r);
+      renderTasks((r && r.tasks) || []);
     } catch (err) {
       if(requestId!==taskLoad)return;
       taskRows=[];
       if($('taskCount'))$('taskCount').textContent='Unavailable';
       if($('taskReminderSummary'))$('taskReminderSummary').hidden=true;
-      $('tasksBody').innerHTML='<div class="hempty" role="status">Follow-ups unavailable. <button type="button" class="text-link" id="retryTasks">Retry</button></div>';
+      $('tasksBody').innerHTML='<div class="hempty" role="status">Tasks unavailable. <button type="button" class="text-link" id="retryTasks">Retry</button></div>';
       $('retryTasks').addEventListener('click',refreshTasksPanel);
     }
+  }
+  function applyTaskListMeta(r) {
+    if (r && r.access) taskAccess = r.access;
+    if (r && Array.isArray(r.people)) taskPeople = r.people;
+    fillTaskWhoSelect();
+    if (!editingTaskId) fillTaskAssigneeSelect();
+    syncTaskChrome();
+  }
+  /* Nav badge: my open tasks that are overdue or due today. */
+  function updateTasksNavBadge() {
+    const badge = $('tasksNavBadge');
+    if (!badge) return;
+    const me = taskMe();
+    const todayKey = localDateKey(new Date());
+    const n = taskRows.filter((t) => t.status === 'open' && (t.assigneeId || me) === me && (t.overdue || (t.dueAt && localDateKey(t.dueAt) === todayKey))).length;
+    badge.textContent = n > 99 ? '99+' : String(n);
+    badge.hidden = !n;
+    badge.classList.toggle('is-alert', taskRows.some((t) => t.status === 'open' && (t.assigneeId || me) === me && t.overdue));
+  }
+  async function refreshTasksBadge() {
+    try {
+      const r = await api.listTasks();
+      applyTaskListMeta(r);
+      taskRows = Array.isArray(r && r.tasks) ? r.tasks : [];
+      updateTasksNavBadge();
+    } catch (_) {}
   }
 
   function fillTaskProposalSelect(preserveId) {
@@ -1018,105 +1246,495 @@
     if (cur) sel.value = cur;
   }
 
-  function renderTasks(rows) {
-    const body = $('tasksBody'); if (!body) return;
-    taskRows = Array.isArray(rows) ? rows.slice() : [];
-    const openRows = taskRows.filter(t => t.status === 'open');
-    const overdue = openRows.filter(t => !!t.overdue);
-    const todayKey = localDateKey(new Date());
-    const dueToday = openRows.filter(t => !!t.dueAt && localDateKey(t.dueAt) === todayKey && !t.overdue);
-    const reminder = $('taskReminderSummary');
-    if (reminder) {
-      const parts = [];
-      if (overdue.length) parts.push(overdue.length + ' overdue');
-      if (dueToday.length) parts.push(dueToday.length + ' due today');
-      reminder.hidden = !parts.length;
-      reminder.className = 'task-reminder' + (overdue.length ? ' overdue' : '');
-      reminder.textContent = parts.length ? parts.join(' · ') + ' · In-app reminders' : '';
+  function taskChip(text, cls) {
+    return '<span class="tchip' + (cls ? ' ' + cls : '') + '">' + escapeHtml(text) + '</span>';
+  }
+  function taskPeopleLine(t) {
+    const me = taskMe();
+    if (t.kind === 'amc' || t.kind === 'crm') return t.assigneeId && t.assigneeId !== me ? '<span class="task-who">→ ' + escapeHtml(t.assigneeName || taskPersonName(t.assigneeId) || 'Team') + '</span>' : '';
+    if (t.assigneeId && t.assigneeId !== me) return '<span class="task-who">→ ' + escapeHtml(t.assigneeName || taskPersonName(t.assigneeId) || 'Team member') + '</span>';
+    if (t.ownerId && t.ownerId !== me) return '<span class="task-who">from ' + escapeHtml(t.ownerName || taskPersonName(t.ownerId) || 'Team member') + '</span>';
+    return '';
+  }
+  function taskDaysText(t) {
+    if (t.kind !== 'task' || t.daysOpen == null) return '';
+    if (t.status === 'done') {
+      if (t.onTime === true) return taskChip('Done on time', 'ok');
+      if (t.onTime === false) return taskChip('Done late', 'late');
+      return '';
     }
-    const filter = $('taskFilter')?.value || 'all';
-    const visibleRows = taskRows.filter(t => {
-      if (filter === 'all') return true;
-      if (filter === 'done') return t.status === 'done';
-      if (t.status !== 'open') return false;
-      if (filter === 'open') return true;
-      if (filter === 'overdue') return !!t.overdue;
-      if (filter === 'upcoming') return !!t.dueAt && localDateKey(t.dueAt) > todayKey && !t.overdue;
-      return !!t.dueAt && localDateKey(t.dueAt) === todayKey;
-    }).sort((a,b)=> (a.status === 'open' ? 0 : 1) - (b.status === 'open' ? 0 : 1) || (Date.parse(a.dueAt) || Infinity) - (Date.parse(b.dueAt) || Infinity));
-    const crmFuLeads = (crmState.leads || []).filter((l) => {
-      if (!l || l.stage === 'Won' || l.stage === 'Lost' || !l.nextFollowupAt) return false;
-      const dKey = localDateKey(l.nextFollowupAt);
-      const isLate = Date.parse(l.nextFollowupAt) < Date.now() && dKey !== todayKey;
-      if (filter === 'done') return false;
-      if (filter === 'overdue') return isLate;
-      if (filter === 'upcoming') return !!dKey && dKey > todayKey && !isLate;
-      if (filter === 'today') return dKey === todayKey;
-      return true;
-    });
-    const totalVisibleCount = visibleRows.length + crmFuLeads.length;
-    if ($('taskCount')) $('taskCount').textContent = String(totalVisibleCount);
-    if (!totalVisibleCount) { body.innerHTML = emptyState('No follow-ups in this view.','','✓'); return; }
-    const crmRowsHtml = crmFuLeads.map((l) => {
-      const dKey = localDateKey(l.nextFollowupAt);
-      const isLate = Date.parse(l.nextFollowupAt) < Date.now() && dKey !== todayKey;
-      const dueState = isLate ? 'Overdue' : dKey === todayKey ? 'Today' : 'Upcoming';
+    if (t.status !== 'open') return '';
+    const d = t.daysOpen;
+    return '<span class="task-age" title="Days since this task was created">' + (d < 1 ? 'New today' : 'Open ' + (Math.round(d) === 1 ? '1 day' : Math.round(d) + ' days')) + '</span>';
+  }
+  function renderTaskRow(t, todayKey) {
+    const dueState = taskDueState(t, todayKey);
+    const badgeHtml = dueState ? '<span class="badge">' + dueState + '</span>' : '';
+    const dueText = t.dueAt ? '<span class="' + (t.overdue ? 'late' : '') + '">' + escapeHtml(t.kind === 'amc' ? fmtDate(t.dueAt).split(',')[0] : fmtDate(t.dueAt)) + '</span>' : '';
+    const prioChip = t.priority && t.priority !== 'normal' ? taskChip(TASK_PRIORITY_LABEL[t.priority] || t.priority, 'prio-' + t.priority) : '';
+    if (t.kind === 'crm') {
+      const l = t.lead;
       const wa = crmWhatsAppHref(l);
       return '<article class="task-item open" data-crm-task-lead="' + escapeHtml(l.id) + '">' +
-        '<span class="task-check" aria-hidden="true" style="border-color:#f97316;color:#ea580c;font-size:11px;font-weight:800;">CRM</span>' +
+        '<span class="task-src src-crm" aria-hidden="true">CRM</span>' +
         '<div class="task-copy">' +
-          '<h3>' + escapeHtml(l.name + (l.capacityKw ? ' · ' + l.capacityKw + ' kWp' : '')) + '</h3>' +
-          '<div class="task-meta">' +
-            '<span class="badge" style="background:rgba(249,115,22,0.12);color:#c2410c;">CRM · ' + escapeHtml(l.stage || 'Enquiry') + '</span>' +
-            '<span class="' + (isLate ? 'late' : '') + '">' + escapeHtml(dueState + ' · ' + fmtDate(l.nextFollowupAt)) + '</span>' +
-            '<span>' + escapeHtml([l.source, l.city].filter(Boolean).join(' · ')) + '</span>' +
+          '<h3>' + escapeHtml(t.title) + '</h3>' +
+          '<div class="task-meta">' + badgeHtml + dueText +
+            taskChip('Enquiry · ' + (l.stage || 'New'), 'src-crm') + prioChip +
+            '<span>' + escapeHtml([l.source, l.city].filter(Boolean).join(' · ')) + '</span>' + taskPeopleLine(t) +
             '<button type="button" class="text-link" data-open-crm-fu="' + escapeHtml(l.id) + '">Open Customer 360° →</button>' +
             (wa ? '<a class="text-link" href="' + escapeHtml(wa) + '" target="_blank" rel="noopener">WhatsApp ↗</a>' : '') +
           '</div>' +
           (l.nextAction ? '<p>' + escapeHtml(l.nextAction) + '</p>' : '') +
         '</div>' +
       '</article>';
-    }).join('');
-    body.innerHTML = visibleRows.map(t => {
-      const prop = allProposals.find(p=>p.id===t.proposalId);
-      const action = (act,label,cls='') => '<button type="button" class="' + cls + '" data-act="' + act + '" data-id="' + escapeHtml(t.id) + '">' + label + '</button>';
-      const checkLabel = t.status === 'open' ? 'Complete task' : 'Reopen task';
-      const check = canEdit() ? action(t.status === 'open' ? 'task-done' : 'task-reopen', '<span class="sr-only">' + checkLabel + '</span>', 'task-check') : '<span class="task-check" aria-label="' + escapeHtml(t.status) + '">' + (t.status === 'done' ? '✓' : '') + '</span>';
-      const dueState = t.status !== 'open' ? '' : t.overdue ? 'Overdue' : !localDateKey(t.dueAt || '') ? 'No due date' : localDateKey(t.dueAt) === todayKey ? 'Today' : localDateKey(t.dueAt) > todayKey ? 'Upcoming' : '';
-      return '<article tabindex="-1" data-task-id="' + escapeHtml(t.id) + '" class="task-item ' + escapeHtml(t.status) + '">' + check + '<div class="task-copy"><h3>' + escapeHtml(t.title) + '</h3><div class="task-meta">' + (dueState ? '<span class="badge">' + dueState + '</span>' : '') + '<span class="' + (t.overdue ? 'late' : '') + '">' + escapeHtml(t.dueAt ? fmtDate(t.dueAt) : 'No due date') + '</span>' + (prop ? '<button type="button" class="text-link" data-task-quote="' + escapeHtml(prop.id) + '">' + escapeHtml(prop.customer || prop.ref || 'Quotation') + '</button>' : (t.proposalId ? '<span>Linked quotation unavailable</span>' : '')) + (t.status === 'cancelled' ? '<span>Cancelled</span>' : '') + '</div>' + (t.notes ? '<p>' + escapeHtml(t.notes) + '</p>' : '') + '</div>' + (canEdit() ? '<details class="row-menu"><summary aria-label="Task actions">⋯</summary><div class="row-menu-list">' + action('task-edit','Edit details') + (t.status === 'open' ? action('task-cancel','Cancel task') : action('task-reopen','Reopen task')) + action('task-del','Delete task','danger') + '</div></details>' : '') + '</article>';
-    }).join('') + crmRowsHtml;
+    }
+    if (t.kind === 'amc') {
+      const a = t.amc;
+      return '<article class="task-item ' + (t.status === 'done' ? 'done' : 'open') + ' amc-item" data-amc-task-item="' + escapeHtml(a.id) + '">' +
+        '<span class="task-src src-amc" aria-hidden="true">AMC</span>' +
+        '<div class="task-copy">' +
+          '<h3><button type="button" class="task-title-link" data-open-amc-task="' + escapeHtml(a.id) + '">' + escapeHtml(t.title) + '</button></h3>' +
+          '<div class="task-meta">' + badgeHtml + dueText +
+            taskChip(a.status || 'Scheduled', 'src-amc') +
+            (a.location ? '<span>' + escapeHtml(a.location) + '</span>' : '') + taskPeopleLine(t) +
+            '<button type="button" class="text-link" data-open-amc-task="' + escapeHtml(a.id) + '">Open in AMC →</button>' +
+          '</div>' +
+          (t.holdReason ? '<p class="task-hold-note">On hold: ' + escapeHtml(t.holdReason) + '</p>' : '') +
+        '</div>' +
+      '</article>';
+    }
+    const can = t.can || {};
+    const prop = allProposals.find(p => p.id === t.proposalId);
+    const action = (act, label, cls = '') => '<button type="button" class="' + cls + '" data-act="' + act + '" data-id="' + escapeHtml(t.id) + '">' + label + '</button>';
+    const checkLabel = t.status === 'open' ? 'Complete task' : 'Reopen task';
+    const canCheck = t.status === 'open' ? can.work : (t.stage === 'closed' ? can.close : (can.work || can.close));
+    const check = canCheck
+      ? action(t.status === 'open' ? 'task-done' : 'task-reopen', '<span class="sr-only">' + checkLabel + '</span>', 'task-check')
+      : '<span class="task-check" aria-label="' + escapeHtml(t.stage || t.status) + '">' + (t.status === 'done' ? '✓' : '') + '</span>';
+    const stageChip = (t.stage === 'in_progress' || t.stage === 'on_hold' || t.stage === 'closed' || t.stage === 'cancelled')
+      ? taskChip(TASK_STAGE_LABEL[t.stage], 'stage-' + t.stage)
+      : (t.stage === 'done' && taskAccess && taskAccess.managementCheck ? taskChip('Awaiting Management check', 'stage-review') : '');
+    const typeChip = t.type && t.type !== 'general' ? taskChip(TASK_TYPE_LABEL[t.type] || t.type, 'type') : '';
+    const menu = [];
+    menu.push(action('task-open', 'Open details & history'));
+    if (can.edit) menu.push(action('task-edit', 'Edit details'));
+    if (t.status === 'open' && can.work) {
+      if (t.stage !== 'in_progress') menu.push(action('task-start', t.stage === 'on_hold' ? 'Resume' : 'Start'));
+      if (t.stage !== 'on_hold') menu.push(action('task-hold', 'Put on hold…'));
+      menu.push(action('task-done', 'Mark done'));
+    }
+    if (t.stage === 'done' && can.close && taskAccess && taskAccess.managementCheck) menu.push(action('task-close', 'Close (Management check)'));
+    if (t.status === 'open' && can.cancel) menu.push(action('task-cancel', 'Cancel task'));
+    if (t.status !== 'open' && (t.stage === 'closed' ? can.close : (can.work || can.close || can.cancel))) menu.push(action('task-reopen', 'Reopen task'));
+    if (can.del) menu.push(action('task-del', 'Delete task', 'danger'));
+    return '<article tabindex="-1" data-task-id="' + escapeHtml(t.id) + '" class="task-item ' + escapeHtml(t.status) + ' stage-' + escapeHtml(t.stage || 'todo') + ' prio-' + escapeHtml(t.priority || 'normal') + '">' + check +
+      '<div class="task-copy"><h3><button type="button" class="task-title-link" data-task-open="' + escapeHtml(t.id) + '">' + escapeHtml(t.title) + '</button></h3>' +
+      '<div class="task-meta">' + badgeHtml + dueText + stageChip + prioChip + typeChip + taskPeopleLine(t) + taskDaysText(t) +
+        (prop ? '<button type="button" class="text-link" data-task-quote="' + escapeHtml(prop.id) + '">' + escapeHtml(prop.customer || prop.ref || 'Quotation') + '</button>' : (t.proposalId ? '<span>Linked quotation unavailable</span>' : '')) +
+        (t.stage === 'cancelled' ? '<span>Cancelled</span>' : '') +
+        (t.checklist && t.checklist.length ? '<span class="task-check-count">☑ ' + t.checklist.filter((c) => c.done).length + '/' + t.checklist.length + '</span>' : '') +
+      '</div>' +
+      (t.stage === 'on_hold' && t.holdReason ? '<p class="task-hold-note">On hold: ' + escapeHtml(t.holdReason) + '</p>' : '') +
+      (t.notes ? '<p>' + escapeHtml(t.notes) + '</p>' : '') + '</div>' +
+      '<details class="row-menu"><summary aria-label="Task actions">⋯</summary><div class="row-menu-list">' + menu.join('') + '</div></details></article>';
+  }
+
+  function renderTasks(rows) {
+    const body = $('tasksBody'); if (!body) return;
+    taskRows = Array.isArray(rows) ? rows.slice() : [];
+    updateTasksNavBadge();
+    const todayKey = localDateKey(new Date());
+    /* A deep link (Home, search) to a task outside the current "who" view widens it. */
+    if (focusedTaskId && $('taskWho') && $('taskWho').value !== 'all' && taskRows.some((t) => t.id === focusedTaskId) && !filteredTaskItems().some((t) => t.id === focusedTaskId)) $('taskWho').value = 'all';
+    const scoped = filteredTaskItems();
+    const openItems = scoped.filter((t) => t.status === 'open');
+    const overdue = openItems.filter((t) => !!t.overdue);
+    const dueToday = openItems.filter((t) => taskDueKey(t) === todayKey && !t.overdue);
+    const reminder = $('taskReminderSummary');
+    if (reminder) {
+      const parts = [];
+      if (overdue.length) parts.push(overdue.length + ' overdue');
+      if (dueToday.length) parts.push(dueToday.length + ' due today');
+      reminder.hidden = !parts.length || taskView !== 'list';
+      reminder.className = 'task-reminder' + (overdue.length ? ' overdue' : '');
+      reminder.textContent = parts.length ? parts.join(' · ') + ' · In-app reminders' : '';
+    }
+    if ($('taskListTitle')) {
+      const who = ($('taskWho') && $('taskWho').value) || 'mine';
+      $('taskListTitle').textContent = who === 'mine' ? 'My tasks' : who === 'created' ? 'Assigned by me' : who === 'all' ? (taskCan('viewTeam') ? 'Everyone' : 'All my tasks') : (taskPersonName(who.slice(2)) || 'Tasks');
+    }
+    const filter = $('taskFilter')?.value || 'all';
+    const visible = scoped.filter((t) => taskStatusFilter(t, filter, todayKey))
+      .sort((a, b) => (a.status === 'open' ? 0 : 1) - (b.status === 'open' ? 0 : 1) || (Date.parse(a.dueAt) || Infinity) - (Date.parse(b.dueAt) || Infinity) || (a.kind === 'task' ? 0 : 1) - (b.kind === 'task' ? 0 : 1));
+    if ($('taskCount')) $('taskCount').textContent = String(visible.length);
+    if (taskView === 'board') renderTaskBoard(scoped, todayKey);
+    if (taskView === 'team') renderTaskTeam();
+    if (!visible.length) {
+      body.innerHTML = emptyState('No tasks in this view.', taskCan('create') ? 'Add one on the right, or change the filters.' : '', '✓');
+    } else {
+      body.innerHTML = visible.map((t) => renderTaskRow(t, todayKey)).join('');
+    }
     if (focusedTaskId && $('panel-tasks').classList.contains('on')) {
       const row = [...body.querySelectorAll('[data-task-id]')].find(el => el.dataset.taskId === focusedTaskId);
       if (row) { row.focus({preventScroll:true}); row.scrollIntoView({block:'center',behavior:'instant'}); }
       focusedTaskId = null;
     }
-    body.querySelectorAll('[data-act]').forEach(btn=>btn.addEventListener('click',onTaskAction));
-    body.querySelectorAll('[data-task-quote]').forEach(btn=>btn.addEventListener('click',()=>openInStudio(btn.dataset.taskQuote)));
-    body.querySelectorAll('[data-open-crm-fu]').forEach(btn=>btn.addEventListener('click',async()=>{
+    bindTaskItemEvents(body);
+    if (taskDetailId && $('taskDetailDialog') && $('taskDetailDialog').open) {
+      const fresh = taskRows.find((t) => t.id === taskDetailId);
+      if (fresh) paintTaskDetail(fresh, null);
+    }
+  }
+  function bindTaskItemEvents(root) {
+    root.querySelectorAll('[data-act]').forEach(btn=>btn.addEventListener('click',onTaskAction));
+    root.querySelectorAll('[data-task-open]').forEach(btn=>btn.addEventListener('click',()=>openTaskDetail(btn.dataset.taskOpen)));
+    root.querySelectorAll('[data-task-quote]').forEach(btn=>btn.addEventListener('click',()=>openInStudio(btn.dataset.taskQuote)));
+    root.querySelectorAll('[data-open-amc-task]').forEach(btn=>btn.addEventListener('click',()=>openAmcFromTasks(btn.getAttribute('data-open-amc-task'))));
+    root.querySelectorAll('[data-open-crm-fu]').forEach(btn=>btn.addEventListener('click',async()=>{
       const lid = btn.getAttribute('data-open-crm-fu');
       showPanel('sales');
       await refreshCrmPanel();
       if (lid) renderCrm360Modal(lid);
     }));
   }
+  async function openAmcFromTasks(id) {
+    showPanel('amc');
+    const find = () => (amcTasks || []).find((a) => a.id === id);
+    let task = find();
+    if (!task || !amcLoadedOnce) {
+      try { await refreshAmcPanel(); } catch (_) {}
+      task = find();
+    }
+    switchAmcTab('tasks');
+    if (task) openAmcTaskDialog(task);
+  }
+
+  /* --- board --- */
+  function renderTaskBoard(scoped, todayKey) {
+    const host = $('tasksKanban');
+    if (!host) return;
+    const cols = [['todo', 'To do'], ['in_progress', 'In progress'], ['on_hold', 'On hold'], ['done', 'Done']];
+    const items = scoped.filter((t) => t.stage !== 'cancelled');
+    host.innerHTML = cols.map(([key, label]) => {
+      let list = items.filter((t) => (key === 'done' ? (t.stage === 'done' || t.stage === 'closed') : t.stage === key));
+      list = list.sort((a, b) => (Date.parse(a.dueAt) || Infinity) - (Date.parse(b.dueAt) || Infinity));
+      if (key === 'done') list = list.sort((a, b) => String(b.completedAt || b.updatedAt || '').localeCompare(String(a.completedAt || a.updatedAt || ''))).slice(0, 25);
+      return '<section class="kb-col" data-kb-col="' + key + '"><header><span>' + label + '</span><b>' + list.length + '</b></header><div class="kb-list">' +
+        (list.length ? list.map((t) => {
+          const drag = t.kind === 'task' && t.can && t.can.work;
+          const due = taskDueState(t, todayKey);
+          const who = t.assigneeId ? (t.assigneeName || taskPersonName(t.assigneeId) || '') : '';
+          const attr = t.kind === 'task' ? 'data-kb-task="' + escapeHtml(t.id) + '"' : t.kind === 'amc' ? 'data-open-amc-task="' + escapeHtml(t.id) + '"' : 'data-open-crm-fu="' + escapeHtml(t.id) + '"';
+          return '<button type="button" class="kb-card prio-' + escapeHtml(t.priority || 'normal') + (t.overdue ? ' is-late' : '') + ' src-' + t.kind + '" ' + attr + (drag ? ' draggable="true"' : '') + '>' +
+            '<span class="kb-title">' + escapeHtml(t.kind === 'crm' ? 'Follow up · ' + t.title : t.title) + '</span>' +
+            '<span class="kb-meta">' +
+              (due ? '<span class="kb-due' + (t.overdue ? ' late' : '') + '">' + escapeHtml(due === 'Upcoming' && t.dueAt ? fmtDate(t.dueAt).split(',')[0] : due) + '</span>' : (t.dueAt ? '<span class="kb-due">' + escapeHtml(fmtDate(t.dueAt).split(',')[0]) + '</span>' : '')) +
+              (t.priority === 'urgent' || t.priority === 'high' ? '<span class="tchip prio-' + t.priority + '">' + TASK_PRIORITY_LABEL[t.priority] + '</span>' : '') +
+              (t.stage === 'closed' ? '<span class="tchip stage-closed">Closed</span>' : '') +
+              (who ? '<span class="kb-who">' + escapeHtml(who) + '</span>' : '') +
+            '</span></button>';
+        }).join('') : '<div class="kb-empty">Nothing here</div>') +
+      '</div></section>';
+    }).join('');
+    host.querySelectorAll('[data-kb-task]').forEach((card) => {
+      card.addEventListener('click', () => openTaskDetail(card.getAttribute('data-kb-task')));
+      card.addEventListener('dragstart', (ev) => { ev.dataTransfer.setData('text/plain', card.getAttribute('data-kb-task')); card.classList.add('dragging'); });
+      card.addEventListener('dragend', () => card.classList.remove('dragging'));
+    });
+    host.querySelectorAll('[data-open-amc-task]').forEach((card) => card.addEventListener('click', () => openAmcFromTasks(card.getAttribute('data-open-amc-task'))));
+    host.querySelectorAll('[data-open-crm-fu]').forEach((card) => card.addEventListener('click', async () => {
+      showPanel('sales'); await refreshCrmPanel(); renderCrm360Modal(card.getAttribute('data-open-crm-fu'));
+    }));
+    host.querySelectorAll('[data-kb-col]').forEach((col) => {
+      col.addEventListener('dragover', (ev) => { ev.preventDefault(); col.classList.add('drop-on'); });
+      col.addEventListener('dragleave', () => col.classList.remove('drop-on'));
+      col.addEventListener('drop', async (ev) => {
+        ev.preventDefault();
+        col.classList.remove('drop-on');
+        const id = ev.dataTransfer.getData('text/plain');
+        const stage = col.getAttribute('data-kb-col');
+        const task = taskRows.find((t) => t.id === id);
+        if (!task || task.stage === stage || (stage === 'done' && task.stage === 'closed')) return;
+        if (stage === 'on_hold') { openTaskDetail(id, { hold: true }); return; }
+        await changeTaskStage(id, stage);
+      });
+    });
+  }
+
+  /* --- team report --- */
+  function renderTaskTeam() {
+    const host = $('tasksTeam');
+    if (!host) return;
+    const since = Date.now() - 30 * 864e5;
+    const byPerson = new Map();
+    const ensure = (id) => {
+      if (!byPerson.has(id)) byPerson.set(id, { id, name: taskPersonName(id) || 'Unknown', open: 0, overdue: 0, progress: 0, hold: 0, done30: 0, days: [], onTime: 0, timed: 0, amc: 0 });
+      return byPerson.get(id);
+    };
+    taskPeople.forEach((p) => ensure(p.id));
+    taskRows.forEach((t) => {
+      if (t.deletedAt || t.stage === 'cancelled') return;
+      const row = ensure(t.assigneeId || t.ownerId);
+      if (t.status === 'open') {
+        row.open++;
+        if (t.overdue) row.overdue++;
+        if (t.stage === 'in_progress') row.progress++;
+        if (t.stage === 'on_hold') row.hold++;
+      } else if (t.status === 'done') {
+        const doneAt = Date.parse(t.completedAt || t.closedAt || t.updatedAt || '');
+        if (Number.isFinite(doneAt) && doneAt >= since) row.done30++;
+        if (t.daysOpen != null) row.days.push(t.daysOpen);
+        if (t.onTime != null) { row.timed++; if (t.onTime) row.onTime++; }
+      }
+    });
+    (amcTasks || []).forEach((a) => { if (a && a.assignedTo && a.status !== 'Done') ensure(a.assignedTo).amc++; });
+    const rows = [...byPerson.values()].filter((r) => r.open || r.done30 || r.days.length || r.amc)
+      .sort((a, b) => b.overdue - a.overdue || b.open - a.open || a.name.localeCompare(b.name));
+    if (!rows.length) { host.innerHTML = emptyState('No team tasks yet.', 'Assigned tasks will build this report.', '◇'); return; }
+    host.innerHTML = '<div class="task-team-note">Last 30 days for completed work. Average days = created → done. AMC visits are counted from AMC &amp; Maintenance.</div>' +
+      '<div class="table-wrap"><table class="task-team-table"><thead><tr><th>Person</th><th>Open</th><th>Overdue</th><th>In progress</th><th>On hold</th><th>Done (30 d)</th><th>Avg days</th><th>On time</th><th>(AMC) open</th></tr></thead><tbody>' +
+      rows.map((r) => {
+        const avg = r.days.length ? (r.days.reduce((s, d) => s + d, 0) / r.days.length) : null;
+        const pct = r.timed ? Math.round((r.onTime / r.timed) * 100) : null;
+        return '<tr><td><button type="button" class="text-link" data-team-person="' + escapeHtml(r.id) + '">' + escapeHtml(r.name) + '</button></td>' +
+          '<td>' + r.open + '</td><td class="' + (r.overdue ? 'late' : '') + '">' + r.overdue + '</td><td>' + r.progress + '</td><td>' + r.hold + '</td><td>' + r.done30 + '</td>' +
+          '<td>' + (avg == null ? '—' : avg.toFixed(1)) + '</td><td>' + (pct == null ? '—' : pct + '%') + '</td><td>' + r.amc + '</td></tr>';
+      }).join('') + '</tbody></table></div>';
+    host.querySelectorAll('[data-team-person]').forEach((b) => b.addEventListener('click', () => {
+      if ($('taskWho')) $('taskWho').value = 'u:' + b.getAttribute('data-team-person');
+      setTaskView('list');
+    }));
+  }
+
+  /* --- deleted tasks --- */
+  async function openTaskTrash() {
+    const host = $('tasksTrash');
+    if (!host) return;
+    const showing = !host.hidden;
+    if (showing) { host.hidden = true; setTaskView(taskView); return; }
+    ['tasksBody', 'tasksKanban', 'tasksTeam'].forEach((id) => { if ($(id)) $(id).hidden = true; });
+    host.hidden = false;
+    host.innerHTML = '<div class="hempty">Loading deleted tasks…</div>';
+    try {
+      const r = await api.listDeletedTasks();
+      const rows = (r && r.tasks) || [];
+      host.innerHTML = '<div class="task-trash-head"><strong>Deleted tasks</strong><button type="button" class="text-link" id="btnTaskTrashClose">Back to tasks</button></div>' +
+        (rows.length ? rows.map((t) => '<article class="task-item cancelled"><span class="task-check" aria-hidden="true">🗑</span><div class="task-copy"><h3>' + escapeHtml(t.title) + '</h3><div class="task-meta"><span>Deleted ' + escapeHtml(fmtDate(t.deletedAt)) + '</span>' + (t.assigneeName ? '<span>→ ' + escapeHtml(t.assigneeName) + '</span>' : '') + '<button type="button" class="text-link" data-task-restore="' + escapeHtml(t.id) + '">Restore</button></div></div></article>').join('') : emptyState('Nothing deleted.', 'Deleted tasks can be restored from here.', '✓'));
+      $('btnTaskTrashClose')?.addEventListener('click', () => { host.hidden = true; setTaskView(taskView); });
+      host.querySelectorAll('[data-task-restore]').forEach((b) => b.addEventListener('click', async () => {
+        b.disabled = true;
+        try {
+          await api.restoreTask(b.getAttribute('data-task-restore'));
+          toast('Task restored', 'ok');
+          host.hidden = true;
+          await openTaskTrash();
+          refreshTasksPanel();
+        } catch (err) { toast(err.message || 'Could not restore task', 'err'); b.disabled = false; }
+      }));
+    } catch (err) {
+      host.innerHTML = '<div class="hempty">' + escapeHtml(err.message || 'Deleted tasks unavailable') + '</div>';
+    }
+  }
+
+  function setTaskView(view) {
+    taskView = ['list', 'board', 'team'].includes(view) ? view : 'list';
+    if (taskView === 'team' && !taskCan('viewTeam')) taskView = 'list';
+    document.querySelectorAll('[data-task-view]').forEach((b) => {
+      const on = b.getAttribute('data-task-view') === taskView;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-selected', String(on));
+    });
+    if ($('tasksTrash')) $('tasksTrash').hidden = true;
+    if ($('tasksBody')) $('tasksBody').hidden = taskView !== 'list';
+    if ($('tasksKanban')) $('tasksKanban').hidden = taskView !== 'board';
+    if ($('tasksTeam')) $('tasksTeam').hidden = taskView !== 'team';
+    if ($('taskFilter')) $('taskFilter').hidden = taskView !== 'list';
+    if ($('tasksLayout')) $('tasksLayout').classList.toggle('is-wide', taskView !== 'list');
+    saveTaskPrefs();
+    renderTasks(taskRows);
+  }
+
+  /* --- detail dialog with history --- */
+  function taskEventText(e) {
+    const st = (k) => TASK_STAGE_LABEL[k] || k || '';
+    switch (e.kind) {
+      case 'created': return 'Created the task';
+      case 'assigned': return e.from ? 'Reassigned from ' + e.from + ' to ' + e.to : 'Assigned to ' + e.to;
+      case 'stage': return e.from === e.to ? 'Updated the hold reason' : 'Moved from ' + st(e.from) + ' to ' + st(e.to);
+      case 'reopened': return 'Reopened (' + st(e.from) + ' → ' + st(e.to) + ')';
+      case 'due': return 'Due date ' + (e.from === 'none' ? 'set to ' + e.to : 'changed from ' + e.from + ' to ' + e.to);
+      case 'priority': return 'Priority ' + (TASK_PRIORITY_LABEL[e.from] || e.from) + ' → ' + (TASK_PRIORITY_LABEL[e.to] || e.to);
+      case 'edited': return e.detail || 'Edited';
+      case 'comment': return 'Commented';
+      case 'deleted': return 'Deleted the task';
+      case 'restored': return 'Restored the task';
+      default: return e.kind;
+    }
+  }
+  function fmtDuration(ms) {
+    const h = ms / 36e5;
+    if (h < 1) return Math.max(1, Math.round(ms / 6e4)) + ' min';
+    if (h < 48) return Math.round(h) + ' h';
+    return (Math.round((h / 24) * 10) / 10) + ' days';
+  }
+  async function openTaskDetail(id, opts) {
+    const task = taskRows.find((t) => t.id === id);
+    const dlg = $('taskDetailDialog');
+    if (!task || !dlg) return;
+    taskDetailId = id;
+    taskDetailHold = !!(opts && opts.hold);
+    paintTaskDetail(task, null);
+    if (!dlg.open) { try { dlg.showModal(); } catch (_) { dlg.setAttribute('open', ''); } }
+    if (taskDetailHold) setTimeout(() => $('taskHoldReason')?.focus(), 30);
+    try {
+      const h = await api.taskHistory(id);
+      if (taskDetailId !== id) return;
+      const fresh = (h && h.task) || task;
+      paintTaskDetail(Object.assign({}, task, fresh), h);
+    } catch (err) {
+      const box = $('taskHistoryList');
+      if (box) box.innerHTML = '<div class="hempty">' + escapeHtml(err.message || 'History unavailable') + '</div>';
+    }
+  }
+  function paintTaskDetail(t, history) {
+    const can = t.can || {};
+    const chips = $('taskDetailChips');
+    const prevHistory = history || (paintTaskDetail._last && paintTaskDetail._last.id === t.id ? paintTaskDetail._last.history : null);
+    paintTaskDetail._last = { id: t.id, history: prevHistory };
+    $('taskDetailTitle').textContent = t.title;
+    $('taskDetailEyebrow').textContent = (TASK_TYPE_LABEL[t.type] || 'Task').toUpperCase();
+    if (chips) chips.innerHTML = taskChip(TASK_STAGE_LABEL[t.stage] || t.stage, 'stage-' + t.stage) + (t.priority !== 'normal' ? taskChip(TASK_PRIORITY_LABEL[t.priority], 'prio-' + t.priority) : '') + (t.overdue ? taskChip('Overdue', 'late') : '');
+    const fact = (label, value) => '<div><dt>' + label + '</dt><dd>' + value + '</dd></div>';
+    const d = (v) => v ? escapeHtml(fmtDate(v).split(',')[0]) : '—';
+    const prop = allProposals.find(p => p.id === t.proposalId);
+    const mgmtCheck = !!(taskAccess && taskAccess.managementCheck);
+    const btn = (stage, label, cls) => '<button type="button" class="btn btn-sm ' + (cls || 'btn-secondary') + '" data-detail-stage="' + stage + '">' + label + '</button>';
+    const actions = [];
+    if (t.status === 'open' && can.work) {
+      if (t.stage !== 'todo') actions.push(btn('todo', 'To do'));
+      if (t.stage !== 'in_progress') actions.push(btn('in_progress', t.stage === 'on_hold' ? 'Resume' : 'Start'));
+      if (t.stage !== 'on_hold') actions.push(btn('on_hold', 'On hold…'));
+      actions.push(btn('done', 'Mark done', 'btn-primary'));
+    }
+    if (t.stage === 'done' && can.close && mgmtCheck) actions.push(btn('closed', 'Close — Management check', 'btn-primary'));
+    if (t.status !== 'open' && (t.stage === 'closed' ? can.close : (can.work || can.close || can.cancel))) actions.push(btn('todo', 'Reopen'));
+    if (t.status === 'open' && can.cancel) actions.push(btn('cancelled', 'Cancel task', 'btn-ghost'));
+    const people = taskPeople;
+    const reassign = can.reassign && people.length
+      ? '<label class="task-detail-field">Assigned to<select id="taskDetailAssignee">' + people.map((p) => '<option value="' + escapeHtml(p.id) + '"' + (p.id === t.assigneeId ? ' selected' : '') + '>' + escapeHtml(p.id === taskMe() ? p.name + ' (me)' : p.name) + '</option>').join('') + '</select></label>'
+      : '';
+    const checklist = t.checklist || [];
+    const canList = can.work || can.edit;
+    const durations = prevHistory && prevHistory.stageDurations ? Object.entries(prevHistory.stageDurations).filter(([, ms]) => ms > 0) : [];
+    const events = prevHistory && Array.isArray(prevHistory.events) ? prevHistory.events.slice().reverse() : null;
+    $('taskDetailBody').innerHTML =
+      '<dl class="task-facts">' +
+        fact('Assigned to', escapeHtml(t.assigneeName || taskPersonName(t.assigneeId) || '—')) +
+        fact('Assigned by', escapeHtml(t.assignedById ? (t.assignedByName || taskPersonName(t.assignedById)) : (t.ownerName || taskPersonName(t.ownerId) || '—'))) +
+        fact('Created', d(t.createdAt)) +
+        fact('Start', d(t.startAt)) +
+        fact('Due', '<span class="' + (t.overdue ? 'late' : '') + '">' + d(t.dueAt) + '</span>') +
+        fact('Estimated', t.estDays == null ? '—' : escapeHtml(String(t.estDays)) + ' days') +
+        fact(t.status === 'done' ? 'Took' : 'Open for', t.daysOpen == null ? '—' : escapeHtml(String(t.daysOpen)) + ' days') +
+        fact('Completed', t.completedAt ? d(t.completedAt) + (t.onTime === true ? ' · on time' : t.onTime === false ? ' · late' : '') : '—') +
+        (prop ? fact('Quotation', '<button type="button" class="text-link" data-task-quote="' + escapeHtml(prop.id) + '">' + escapeHtml(prop.customer || prop.ref || 'Open') + '</button>') : '') +
+      '</dl>' +
+      (t.stage === 'on_hold' && t.holdReason ? '<p class="task-hold-note">On hold: ' + escapeHtml(t.holdReason) + '</p>' : '') +
+      (t.notes ? '<p class="task-detail-notes">' + escapeHtml(t.notes) + '</p>' : '') +
+      (actions.length ? '<div class="task-detail-actions">' + actions.join('') + '</div>' : '') +
+      '<div class="task-hold-box" id="taskHoldBox"' + (taskDetailHold ? '' : ' hidden') + '><label for="taskHoldReason">Why is it on hold? <span>required</span></label><textarea id="taskHoldReason" rows="2" maxlength="300" placeholder="e.g. Waiting for customer’s electricity bill">' + escapeHtml(t.stage === 'on_hold' ? t.holdReason || '' : '') + '</textarea><div class="task-form-actions"><button type="button" class="btn btn-primary btn-sm" id="btnTaskHoldSave">Put on hold</button><button type="button" class="btn btn-secondary btn-sm" id="btnTaskHoldCancel">Cancel</button></div></div>' +
+      reassign +
+      '<section class="task-detail-section"><h3>Checklist</h3><ul class="task-checklist">' +
+        (checklist.length ? checklist.map((c, i) => '<li><label><input type="checkbox" data-check-idx="' + i + '"' + (c.done ? ' checked' : '') + (canList ? '' : ' disabled') + ' /> <span>' + escapeHtml(c.text) + '</span></label>' + (canList ? '<button type="button" class="text-link" data-check-del="' + i + '" aria-label="Remove item">✕</button>' : '') + '</li>').join('') : '<li class="muted">No checklist items.</li>') +
+      '</ul>' + (canList ? '<div class="task-inline-add"><input type="text" id="taskCheckNew" maxlength="140" placeholder="Add a step…" /><button type="button" class="btn btn-secondary btn-sm" id="btnTaskCheckAdd">Add</button></div>' : '') + '</section>' +
+      (can.comment ? '<section class="task-detail-section"><h3>Comment</h3><div class="task-inline-add"><input type="text" id="taskCommentText" maxlength="500" placeholder="Write an update…" /><button type="button" class="btn btn-secondary btn-sm" id="btnTaskComment">Post</button></div></section>' : '') +
+      (durations.length ? '<section class="task-detail-section"><h3>Time in each status</h3><div class="task-durations">' + durations.map(([k, ms]) => '<span>' + escapeHtml(TASK_STAGE_LABEL[k] || k) + ': <b>' + escapeHtml(fmtDuration(ms)) + '</b></span>').join('') + '</div></section>' : '') +
+      '<section class="task-detail-section"><h3>History</h3><ol class="task-history" id="taskHistoryList">' +
+        (events ? (events.length ? events.map((e) => '<li class="ev-' + escapeHtml(e.kind) + '"><time>' + escapeHtml(fmtDate(e.at)) + '</time><span><b>' + escapeHtml(e.actorName || 'System') + '</b> · ' + escapeHtml(taskEventText(e)) + '</span>' + (e.detail && (e.kind === 'comment' || e.kind === 'stage' || e.kind === 'reopened') ? '<p>' + escapeHtml(e.detail) + '</p>' : '') + '</li>').join('') : '<li class="muted">No history recorded yet (older task).</li>') : '<li class="muted">Loading history…</li>') +
+      '</ol></section>';
+    const body = $('taskDetailBody');
+    body.querySelectorAll('[data-task-quote]').forEach((b) => b.addEventListener('click', () => { $('taskDetailDialog').close(); openInStudio(b.dataset.taskQuote); }));
+    body.querySelectorAll('[data-detail-stage]').forEach((b) => b.addEventListener('click', async () => {
+      const stage = b.getAttribute('data-detail-stage');
+      if (stage === 'on_hold') { taskDetailHold = true; $('taskHoldBox').hidden = false; $('taskHoldReason').focus(); return; }
+      if (stage === 'cancelled' && !confirm('Cancel this task?')) return;
+      b.disabled = true;
+      await changeTaskStage(t.id, stage);
+      b.disabled = false;
+    }));
+    $('btnTaskHoldCancel')?.addEventListener('click', () => { taskDetailHold = false; $('taskHoldBox').hidden = true; });
+    $('btnTaskHoldSave')?.addEventListener('click', async () => {
+      const reason = ($('taskHoldReason').value || '').trim();
+      if (!reason) { toast('Add a reason for the hold', 'err'); $('taskHoldReason').focus(); return; }
+      taskDetailHold = false;
+      await changeTaskStage(t.id, 'on_hold', { holdReason: reason });
+    });
+    $('taskDetailAssignee')?.addEventListener('change', async (ev) => {
+      try { await api.updateTask(t.id, { assigneeId: ev.target.value }); toast('Task reassigned', 'ok'); await refreshTasksPanel(); openTaskDetail(t.id); }
+      catch (err) { toast(err.message || 'Could not reassign', 'err'); ev.target.value = t.assigneeId; }
+    });
+    const saveChecklist = async (list) => {
+      try { await api.updateTask(t.id, { checklist: list }); await refreshTasksPanel(); openTaskDetail(t.id); }
+      catch (err) { toast(err.message || 'Could not update checklist', 'err'); }
+    };
+    body.querySelectorAll('[data-check-idx]').forEach((cb) => cb.addEventListener('change', () => {
+      const list = checklist.map((c, i) => ({ text: c.text, done: i === Number(cb.dataset.checkIdx) ? cb.checked : c.done }));
+      saveChecklist(list);
+    }));
+    body.querySelectorAll('[data-check-del]').forEach((b) => b.addEventListener('click', () => saveChecklist(checklist.filter((_, i) => i !== Number(b.dataset.checkDel)))));
+    const addCheck = () => { const v = ($('taskCheckNew').value || '').trim(); if (v) saveChecklist(checklist.concat([{ text: v, done: false }])); };
+    $('btnTaskCheckAdd')?.addEventListener('click', addCheck);
+    $('taskCheckNew')?.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); addCheck(); } });
+    const postComment = async () => {
+      const v = ($('taskCommentText').value || '').trim();
+      if (!v) return;
+      $('btnTaskComment').disabled = true;
+      try { await api.commentTask(t.id, v); toast('Comment added', 'ok'); openTaskDetail(t.id); }
+      catch (err) { toast(err.message || 'Could not add comment', 'err'); $('btnTaskComment').disabled = false; }
+    };
+    $('btnTaskComment')?.addEventListener('click', postComment);
+    $('taskCommentText')?.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); postComment(); } });
+  }
+  async function changeTaskStage(id, stage, extra) {
+    const prev = taskRows.slice();
+    const target = taskRows.find((t) => t.id === id);
+    if (target) {
+      const status = stage === 'done' || stage === 'closed' ? 'done' : stage === 'cancelled' ? 'cancelled' : 'open';
+      renderTasks(taskRows.map((t) => t.id === id ? Object.assign({}, t, { stage, status, overdue: status === 'open' ? t.overdue : false }) : t));
+    }
+    try {
+      await api.updateTask(id, Object.assign({ stage }, extra || {}));
+      toast(({ done: 'Task completed', closed: 'Task closed', in_progress: 'Task started', on_hold: 'Task put on hold', cancelled: 'Task cancelled', todo: 'Task moved to To do' })[stage] || 'Task updated', 'ok');
+      await refreshTasksPanel();
+      if (taskDetailId === id && $('taskDetailDialog')?.open) openTaskDetail(id);
+      refreshAll();
+    } catch (err) {
+      renderTasks(prev);
+      toast(err.message || 'Task update failed', 'err');
+    }
+  }
 
   async function onTaskAction(ev) {
     const btn = ev.currentTarget;
     const act = btn.getAttribute('data-act');
     const id = btn.getAttribute('data-id');
-    if (act === 'task-edit') {
-      startTaskEdit(id);
-      return;
-    }
-    if (act === 'task-del' && !confirm('Delete this follow-up task?')) return;
+    const menu = btn.closest('details.row-menu');
+    if (menu) menu.open = false;
+    if (act === 'task-edit') { startTaskEdit(id); return; }
+    if (act === 'task-open') { openTaskDetail(id); return; }
+    if (act === 'task-hold') { openTaskDetail(id, { hold: true }); return; }
+    if (act === 'task-start') { await changeTaskStage(id, 'in_progress'); return; }
+    if (act === 'task-close') { await changeTaskStage(id, 'closed'); return; }
+    if (act === 'task-del' && !confirm('Delete this task? You can restore it later from “Deleted tasks”.')) return;
     const prevTasks = taskRows.slice();
     const target = taskRows.find((t) => t.id === id);
     if (act === 'task-done' && target) {
-      renderTasks(taskRows.map((t) => t.id === id ? Object.assign({}, t, { status: 'done', overdue: false }) : t));
+      renderTasks(taskRows.map((t) => t.id === id ? Object.assign({}, t, { status: 'done', stage: 'done', overdue: false }) : t));
     } else if (act === 'task-cancel' && target) {
-      renderTasks(taskRows.map((t) => t.id === id ? Object.assign({}, t, { status: 'cancelled' }) : t));
+      renderTasks(taskRows.map((t) => t.id === id ? Object.assign({}, t, { status: 'cancelled', stage: 'cancelled' }) : t));
     } else if (act === 'task-reopen' && target) {
-      renderTasks(taskRows.map((t) => t.id === id ? Object.assign({}, t, { status: 'open' }) : t));
+      renderTasks(taskRows.map((t) => t.id === id ? Object.assign({}, t, { status: 'open', stage: 'todo' }) : t));
     } else if (act === 'task-del' && target) {
       renderTasks(taskRows.filter((t) => t.id !== id));
     }
@@ -1126,7 +1744,7 @@
       else if (act === 'task-cancel') await api.updateTask(id, { status: 'cancelled' });
       else if (act === 'task-reopen') await api.updateTask(id, { status: 'open' });
       else if (act === 'task-del') await api.deleteTask(id);
-      toast(({ 'task-done':'Follow-up completed', 'task-cancel':'Follow-up cancelled', 'task-reopen':'Follow-up reopened', 'task-del':'Follow-up deleted' })[act] || 'Follow-up updated', 'ok');
+      toast(({ 'task-done':'Task completed', 'task-cancel':'Task cancelled', 'task-reopen':'Task reopened', 'task-del':'Task deleted — restore it from “Deleted tasks”' })[act] || 'Task updated', 'ok');
       await refreshTasksPanel();
       await refreshAll();
     } catch (err) {
@@ -1144,30 +1762,82 @@
       return;
     }
     const due = $('taskDue') && $('taskDue').value;
+    const start = $('taskStart') && $('taskStart').value;
+    const est = $('taskEstDays') && $('taskEstDays').value;
     const payload = {
       title,
       notes: ($('taskNotes') && $('taskNotes').value) || '',
       proposalId: ($('taskProposal') && $('taskProposal').value) || null,
-      dueAt: due ? new Date(due + 'T23:59:59.999').toISOString() : null
+      dueAt: due ? new Date(due + 'T23:59:59.999').toISOString() : null,
+      startAt: start ? new Date(start + 'T09:00:00').toISOString() : null,
+      estDays: est === '' || est == null ? null : Number(est),
+      priority: ($('taskPriority') && $('taskPriority').value) || 'normal',
+      type: ($('taskType') && $('taskType').value) || 'general'
     };
+    const assignee = $('taskAssignee') && $('taskAssignee').value;
+    const editing = editingTaskId ? taskRows.find((t) => t.id === editingTaskId) : null;
+    if (assignee) payload.assigneeId = assignee;
+    else if (editing && editing.assigneeId !== taskMe() && editing.can && editing.can.reassign && !$('taskAssignee').disabled) payload.assigneeId = taskMe();
     const btn = $('btnTaskAdd');
     if (btn) btn.disabled = true;
     try {
       if (editingTaskId) {
         await api.updateTask(editingTaskId, payload);
-        toast('Follow-up updated', 'ok');
+        toast('Task updated', 'ok');
       } else {
         await api.createTask(payload);
-        toast('Follow-up added', 'ok');
+        toast(assignee ? 'Task assigned to ' + (taskPersonName(assignee) || 'team member') : 'Task added', 'ok');
       }
       resetTaskEditor();
       await refreshTasksPanel();
       await refreshAll();
     } catch (err) {
-      toast(err.message || (editingTaskId ? 'Could not update follow-up' : 'Could not add task'), 'err');
+      toast(err.message || (editingTaskId ? 'Could not update task' : 'Could not add task'), 'err');
     } finally {
-      if (btn) btn.disabled = !canEdit();
+      syncTaskChrome();
     }
+  }
+
+  async function openTaskSettings() {
+    const dlg = $('taskSettingsDialog');
+    if (!dlg) return;
+    try {
+      const r = await api.taskSettings();
+      if ($('taskSettingMgmtCheck')) $('taskSettingMgmtCheck').checked = !!(r && r.settings && r.settings.managementCheck);
+    } catch (_) {}
+    try { dlg.showModal(); } catch (_) { dlg.setAttribute('open', ''); }
+  }
+  async function saveTaskSettings() {
+    const btn = $('btnTaskSettingsSave');
+    if (btn) btn.disabled = true;
+    try {
+      await api.saveTaskSettings({ managementCheck: !!$('taskSettingMgmtCheck').checked });
+      toast('Task settings saved', 'ok');
+      $('taskSettingsDialog').close();
+      await refreshTasksPanel();
+    } catch (err) {
+      toast(err.message || 'Could not save task settings', 'err');
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+  function bindTasksManager() {
+    const prefs = loadTaskPrefs();
+    if ($('taskShowLinked') && typeof prefs.linked === 'boolean') $('taskShowLinked').checked = prefs.linked;
+    if (prefs.view) taskView = prefs.view;
+    document.querySelectorAll('[data-task-view]').forEach((b) => b.addEventListener('click', () => setTaskView(b.getAttribute('data-task-view'))));
+    ['taskWho', 'taskPriorityFilter', 'taskShowLinked'].forEach((id) => $(id)?.addEventListener('change', () => { saveTaskPrefs(); renderTasks(taskRows); }));
+    let searchTimer = null;
+    $('taskSearch')?.addEventListener('input', () => { clearTimeout(searchTimer); searchTimer = setTimeout(() => renderTasks(taskRows), 120); });
+    $('btnTaskNew')?.addEventListener('click', () => { if (taskView !== 'list') setTaskView('list'); if (editingTaskId) resetTaskEditor(); setTimeout(() => $('taskTitle')?.focus(), 0); });
+    $('btnTaskTrash')?.addEventListener('click', openTaskTrash);
+    $('btnTaskDetailClose')?.addEventListener('click', () => $('taskDetailDialog').close());
+    $('taskDetailDialog')?.addEventListener('close', () => { taskDetailId = null; taskDetailHold = false; });
+    $('btnTaskSettings')?.addEventListener('click', openTaskSettings);
+    $('btnTaskSettingsClose')?.addEventListener('click', () => $('taskSettingsDialog').close());
+    $('btnTaskSettingsSave')?.addEventListener('click', saveTaskSettings);
+    $('btnTaskOpenAccess')?.addEventListener('click', () => { $('taskSettingsDialog').close(); showSettings('team'); switchTeamTab('ars'); });
+    setTaskView(taskView);
   }
 
   function fmtINR(n) {
@@ -4245,7 +4915,16 @@
     openStudio: () => openLatestInStudio(),
     toast,
     refreshTable: () => renderPropTable(),
-    showTasks(filter, id) { focusedTaskId = id || null; if ($('taskFilter')) $('taskFilter').value = filter || 'all'; showPanel('tasks'); },
+    showTasks(filter, id) { focusedTaskId = id || null; if ($('taskFilter')) $('taskFilter').value = filter || 'all'; if (taskView !== 'list') setTaskView('list'); showPanel('tasks'); },
+    tasks: () => taskRows,
+    /* Home already fetched /api/tasks: reuse it for the sidebar badge. */
+    syncTasks(payload) {
+      if (!payload || $('panel-tasks')?.classList.contains('on')) return;
+      applyTaskListMeta(payload);
+      taskRows = Array.isArray(payload.tasks) ? payload.tasks : [];
+      updateTasksNavBadge();
+    },
+    taskAccess: () => taskAccess,
     filterStatus(status) { if ($('filterStatus')) $('filterStatus').value = status || ''; if ($('filterQ')) $('filterQ').value = ''; showPanel('proposals'); }
   };
 
@@ -4678,6 +5357,7 @@
       });
     }
     if ($('taskFilter')) $('taskFilter').addEventListener('change', refreshTasksPanel);
+    bindTasksManager();
     if ($('btnTaskAdd')) $('btnTaskAdd').addEventListener('click', addTask);
     if ($('btnTaskCancelEdit')) $('btnTaskCancelEdit').addEventListener('click', resetTaskEditor);
     if ($('btnReportRefresh')) $('btnReportRefresh').addEventListener('click', refreshReportsPanel);
@@ -8279,22 +8959,28 @@
     { key: 'fieldAppLogin', label: 'App Login', surface: 'field', description: 'Sign in & open the KTM Field App (app.ktmenergyexperts.co.in)' },
     { key: 'fieldScheduleSelf', label: 'App Self-Schedule', surface: 'field', description: 'Create & schedule new visit/cleaning tasks for self inside the Field App' },
     { key: 'fieldAssignOthers', label: 'App Team Schedule', surface: 'field', description: 'Schedule visits for other engineers, selected logins, or Everyone from the Field App' },
-    { key: 'fieldViewAll', label: 'App View All Work', surface: 'field', description: 'View all scheduled & completed visits across all engineers inside the Field App' }
+    { key: 'fieldViewAll', label: 'App View All Work', surface: 'field', description: 'View all scheduled & completed visits across all engineers inside the Field App' },
+    { key: 'tasksUse', label: 'Tasks: Use', surface: 'dashboard', description: 'Work on tasks assigned to you or created by you: start, hold, mark done, notes & checklist' },
+    { key: 'tasksCreate', label: 'Tasks: Create', surface: 'dashboard', description: 'Add new tasks for yourself' },
+    { key: 'tasksAssign', label: 'Tasks: Assign', surface: 'dashboard', description: 'Create tasks for other team members and reassign tasks' },
+    { key: 'tasksViewTeam', label: 'Tasks: View team', surface: 'dashboard', description: 'See everyone’s tasks, the team board and per-person task reports' },
+    { key: 'tasksManage', label: 'Tasks: Manage', surface: 'dashboard', description: 'Edit, reassign, reschedule, close or reopen any task & do the Management check' },
+    { key: 'tasksDelete', label: 'Tasks: Delete', surface: 'dashboard', description: 'Delete tasks and restore them from the deleted list' }
   ];
 
   const ARS_FALLBACK_ROLE_DEFAULTS = {
-    admin:         { allProposals: true,  quotationsWrite: true,  exportShare: true,  amcSitesWrite: true,  amcTasksAssign: true,  amcWorkRecord: true,  galleryWrite: true,  analytics: true,  fieldAppLogin: true,  fieldScheduleSelf: true,  fieldAssignOthers: true,  fieldViewAll: true,  login: true, teamAccess: true  },
-    owner:         { allProposals: true,  quotationsWrite: true,  exportShare: true,  amcSitesWrite: true,  amcTasksAssign: true,  amcWorkRecord: true,  galleryWrite: true,  analytics: true,  fieldAppLogin: true,  fieldScheduleSelf: true,  fieldAssignOthers: true,  fieldViewAll: true,  login: true, teamAccess: true  },
-    manager:       { allProposals: true,  quotationsWrite: true,  exportShare: true,  amcSitesWrite: true,  amcTasksAssign: true,  amcWorkRecord: true,  galleryWrite: true,  analytics: true,  fieldAppLogin: true,  fieldScheduleSelf: true,  fieldAssignOthers: true,  fieldViewAll: true,  login: true, teamAccess: false },
-    sales:         { allProposals: false, quotationsWrite: true,  exportShare: true,  amcSitesWrite: true,  amcTasksAssign: true,  amcWorkRecord: true,  galleryWrite: true,  analytics: true,  fieldAppLogin: true,  fieldScheduleSelf: true,  fieldAssignOthers: false, fieldViewAll: false, login: true, teamAccess: false },
-    production:    { allProposals: false, quotationsWrite: true,  exportShare: true,  amcSitesWrite: true,  amcTasksAssign: true,  amcWorkRecord: true,  galleryWrite: true,  analytics: false, fieldAppLogin: true,  fieldScheduleSelf: true,  fieldAssignOthers: false, fieldViewAll: false, login: true, teamAccess: false },
-    site_engineer: { allProposals: false, quotationsWrite: false, exportShare: false, amcSitesWrite: false, amcTasksAssign: false, amcWorkRecord: true,  galleryWrite: true,  analytics: false, fieldAppLogin: true,  fieldScheduleSelf: true,  fieldAssignOthers: false, fieldViewAll: false, login: true, teamAccess: false },
-    viewer:        { allProposals: false, quotationsWrite: false, exportShare: false, amcSitesWrite: false, amcTasksAssign: false, amcWorkRecord: false, galleryWrite: false, analytics: false, fieldAppLogin: false, fieldScheduleSelf: false, fieldAssignOthers: false, fieldViewAll: false, login: true, teamAccess: false }
+    admin:         { allProposals: true,  quotationsWrite: true,  exportShare: true,  amcSitesWrite: true,  amcTasksAssign: true,  amcWorkRecord: true,  galleryWrite: true,  analytics: true,  fieldAppLogin: true,  fieldScheduleSelf: true,  fieldAssignOthers: true,  fieldViewAll: true,  login: true, teamAccess: true, tasksUse: true, tasksCreate: true, tasksAssign: true, tasksViewTeam: true, tasksManage: true, tasksDelete: true },
+    owner:         { allProposals: true,  quotationsWrite: true,  exportShare: true,  amcSitesWrite: true,  amcTasksAssign: true,  amcWorkRecord: true,  galleryWrite: true,  analytics: true,  fieldAppLogin: true,  fieldScheduleSelf: true,  fieldAssignOthers: true,  fieldViewAll: true,  login: true, teamAccess: true, tasksUse: true, tasksCreate: true, tasksAssign: true, tasksViewTeam: true, tasksManage: true, tasksDelete: true },
+    manager:       { allProposals: true,  quotationsWrite: true,  exportShare: true,  amcSitesWrite: true,  amcTasksAssign: true,  amcWorkRecord: true,  galleryWrite: true,  analytics: true,  fieldAppLogin: true,  fieldScheduleSelf: true,  fieldAssignOthers: true,  fieldViewAll: true,  login: true, teamAccess: false, tasksUse: true, tasksCreate: true, tasksAssign: true, tasksViewTeam: true, tasksManage: true, tasksDelete: false },
+    sales:         { allProposals: false, quotationsWrite: true,  exportShare: true,  amcSitesWrite: true,  amcTasksAssign: true,  amcWorkRecord: true,  galleryWrite: true,  analytics: true,  fieldAppLogin: true,  fieldScheduleSelf: true,  fieldAssignOthers: false, fieldViewAll: false, login: true, teamAccess: false, tasksUse: true, tasksCreate: true, tasksAssign: false, tasksViewTeam: false, tasksManage: false, tasksDelete: false },
+    production:    { allProposals: false, quotationsWrite: true,  exportShare: true,  amcSitesWrite: true,  amcTasksAssign: true,  amcWorkRecord: true,  galleryWrite: true,  analytics: false, fieldAppLogin: true,  fieldScheduleSelf: true,  fieldAssignOthers: false, fieldViewAll: false, login: true, teamAccess: false, tasksUse: true, tasksCreate: true, tasksAssign: false, tasksViewTeam: false, tasksManage: false, tasksDelete: false },
+    site_engineer: { allProposals: false, quotationsWrite: false, exportShare: false, amcSitesWrite: false, amcTasksAssign: false, amcWorkRecord: true,  galleryWrite: true,  analytics: false, fieldAppLogin: true,  fieldScheduleSelf: true,  fieldAssignOthers: false, fieldViewAll: false, login: true, teamAccess: false, tasksUse: true, tasksCreate: true, tasksAssign: false, tasksViewTeam: false, tasksManage: false, tasksDelete: false },
+    viewer:        { allProposals: false, quotationsWrite: false, exportShare: false, amcSitesWrite: false, amcTasksAssign: false, amcWorkRecord: false, galleryWrite: false, analytics: false, fieldAppLogin: false, fieldScheduleSelf: false, fieldAssignOthers: false, fieldViewAll: false, login: true, teamAccess: false, tasksUse: false, tasksCreate: false, tasksAssign: false, tasksViewTeam: false, tasksManage: false, tasksDelete: false }
   };
 
   const ARS_FALLBACK_DEPT_DEFAULTS = {
-    Management: { allProposals: true, quotationsWrite: true, exportShare: true, amcSitesWrite: true, amcTasksAssign: true, amcWorkRecord: true, galleryWrite: true, analytics: true, fieldAppLogin: true, fieldScheduleSelf: true, fieldAssignOthers: true, fieldViewAll: true },
-    'Site Engineer': { allProposals: false, quotationsWrite: false, exportShare: false, amcSitesWrite: false, amcTasksAssign: false, amcWorkRecord: true, galleryWrite: true, analytics: false, fieldAppLogin: true, fieldScheduleSelf: true, fieldAssignOthers: false, fieldViewAll: false }
+    Management: { allProposals: true, quotationsWrite: true, exportShare: true, amcSitesWrite: true, amcTasksAssign: true, amcWorkRecord: true, galleryWrite: true, analytics: true, fieldAppLogin: true, fieldScheduleSelf: true, fieldAssignOthers: true, fieldViewAll: true, tasksUse: true, tasksCreate: true, tasksAssign: true, tasksViewTeam: true, tasksManage: true, tasksDelete: false },
+    'Site Engineer': { allProposals: false, quotationsWrite: false, exportShare: false, amcSitesWrite: false, amcTasksAssign: false, amcWorkRecord: true, galleryWrite: true, analytics: false, fieldAppLogin: true, fieldScheduleSelf: true, fieldAssignOthers: false, fieldViewAll: false, tasksUse: true, tasksCreate: true, tasksAssign: false, tasksViewTeam: false, tasksManage: false, tasksDelete: false }
   };
 
   function switchTeamTab(tabName) {
@@ -9514,8 +10200,9 @@
     if (scope === 'proposals' || scope === 'all') {
       await refreshAll();
     }
-    if (scope === 'tasks' && $('panel-tasks')?.classList.contains('on')) {
-      await refreshTasksPanel();
+    if (scope === 'tasks') {
+      if ($('panel-tasks')?.classList.contains('on')) await refreshTasksPanel();
+      else await refreshTasksBadge();
     }
     if (scope === 'amc') {
       if ($('panel-amc')?.classList.contains('on')) await refreshAmcPanel();
@@ -9523,11 +10210,15 @@
         try {
           const r = await api.listAmc({ skipSync: '1' });
           if (r && r.summary) { amcSummary = r.summary; updateAmcNavBadge(r.summary); }
+          /* Keep the "(AMC)" rows in Tasks in step with AMC & Maintenance. */
+          if (r && Array.isArray(r.tasks) && (amcLoadedOnce || amcTasksLoadedForTasks)) amcTasks = r.tasks;
         } catch (_) {}
       }
+      if ($('panel-tasks')?.classList.contains('on')) renderTasks(taskRows);
     }
     if (scope === 'crm') {
       await refreshCrmPanel(true);
+      if ($('panel-tasks')?.classList.contains('on')) renderTasks(taskRows);
     }
     if (scope === 'finance') {
       await refreshFinancePanel(true);

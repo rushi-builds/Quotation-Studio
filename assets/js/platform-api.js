@@ -611,6 +611,24 @@
     deleteTask(id) {
       return mutate('tasks', () => request('DELETE', '/api/tasks/' + encodeURIComponent(id)));
     },
+    listDeletedTasks() {
+      return request('GET', '/api/tasks?deleted=1');
+    },
+    restoreTask(id) {
+      return mutate('tasks', () => request('POST', '/api/tasks/' + encodeURIComponent(id) + '/restore', {}));
+    },
+    taskHistory(id) {
+      return request('GET', '/api/tasks/' + encodeURIComponent(id) + '/history');
+    },
+    commentTask(id, comment) {
+      return mutate('tasks', () => request('POST', '/api/tasks/' + encodeURIComponent(id) + '/comments', { comment }));
+    },
+    taskSettings() {
+      return request('GET', '/api/tasks/settings');
+    },
+    saveTaskSettings(settings) {
+      return mutate('tasks', () => request('PUT', '/api/tasks/settings', settings || {}));
+    },
     listAmc(params) {
       const qs = new URLSearchParams();
       Object.keys(params || {}).forEach((key) => {

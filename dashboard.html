@@ -37,7 +37,7 @@
         } catch (_) {}
       })();
     </script>
-      <link rel="stylesheet" href="assets/css/dashboard.css?v=crm-only1" />
+      <link rel="stylesheet" href="assets/css/dashboard.css?v=tasks1" />
       <link rel="stylesheet" href="assets/css/dashboard-pearl.css?v=workspace7-ai4" />
       <link rel="stylesheet" href="assets/css/quotation-library.css?v=library1" />
         <link rel="stylesheet" href="assets/css/quote-summary.css" />
@@ -99,6 +99,11 @@
             <span class="label">Sales &amp; CRM</span>
             <span class="nav-badge" id="salesNavBadge" hidden>0</span>
           </button>
+          <button type="button" class="nav-item" data-panel="tasks" id="navTasks">
+            <span class="ico" aria-hidden="true">◇</span>
+            <span class="label">Tasks</span>
+            <span class="nav-badge" id="tasksNavBadge" hidden>0</span>
+          </button>
           <button type="button" class="nav-item" data-panel="gallery" id="navGallery">
             <span class="ico" aria-hidden="true">◇</span>
             <span class="label">Project gallery</span>
@@ -127,7 +132,6 @@
           <div class="nav-compat" aria-hidden="true">
             <details class="nav-group">
               <summary class="nav-caption">MORE</summary>
-              <button type="button" class="nav-item" data-panel="tasks" tabindex="-1"><span class="ico">◇</span><span class="label">Follow-ups</span></button>
               <button type="button" class="nav-item" data-panel="activity" tabindex="-1"><span class="ico">◇</span><span class="label">Customer activity</span></button>
               <button type="button" class="nav-item" data-panel="feedback" tabindex="-1"><span class="ico">◇</span><span class="label">Feedback</span><span class="nav-badge" id="feedbackNavBadge" hidden>0</span></button>
               <button type="button" class="nav-item" data-panel="send" tabindex="-1"><span class="ico">◇</span><span class="label">Sharing</span></button>
@@ -285,7 +289,6 @@
           <nav id="quotationsSubtabs" class="qs-subtabs" aria-label="Quotations workspace views" hidden>
             <div class="qs-subtabs-main" role="tablist">
               <button type="button" class="qs-subtab on" data-quote-subtab="proposals" role="tab" aria-selected="true">All Quotations</button>
-              <button type="button" class="qs-subtab" data-quote-subtab="tasks" role="tab" aria-selected="false">Follow-ups</button>
               <button type="button" class="qs-subtab" data-quote-subtab="activity" role="tab" aria-selected="false">Activity</button>
               <button type="button" class="qs-subtab" data-quote-subtab="feedback" role="tab" aria-selected="false">Feedback <span class="qs-subbadge" id="feedbackSubBadge" hidden>0</span></button>
             </div>
@@ -472,62 +475,122 @@
           <section id="panel-tasks" class="panel">
             <div class="page-heading">
               <div>
-                <span class="eyebrow">STAY ONE STEP AHEAD</span>
-                <h1>Follow-ups</h1>
-                <p class="sub">Keep the next conversation moving.</p>
+                <span class="eyebrow">TEAM WORK, IN ONE PLACE</span>
+                <h1>Tasks</h1>
+                <p class="sub">Who has what, by when, and everything that happened along the way.</p>
               </div>
               <div class="topbar-actions">
-                <button
-                  type="button"
-                  class="btn btn-primary"
-                  data-focus="taskTitle"
-                >
-                  + Add follow-up
-                </button>
+                <button type="button" class="btn btn-secondary" id="btnTaskSettings" hidden>Task settings</button>
+                <button type="button" class="btn btn-primary" id="btnTaskNew" data-focus="taskTitle">+ New task</button>
               </div>
             </div>
-            <div class="tasks-layout">
+            <div class="task-toolbar" role="toolbar" aria-label="Task views and filters">
+              <div class="task-views" role="tablist" aria-label="Task view">
+                <button type="button" class="task-view on" data-task-view="list" role="tab" aria-selected="true">List</button>
+                <button type="button" class="task-view" data-task-view="board" role="tab" aria-selected="false">Board</button>
+                <button type="button" class="task-view" data-task-view="team" id="taskViewTeamTab" role="tab" aria-selected="false" hidden>Team report</button>
+              </div>
+              <select id="taskWho" aria-label="Whose tasks">
+                <option value="mine">My tasks</option>
+                <option value="created">Assigned by me</option>
+                <option value="all">All my tasks</option>
+              </select>
+              <select id="taskPriorityFilter" aria-label="Priority">
+                <option value="">Any priority</option>
+                <option value="urgent">Urgent</option>
+                <option value="high">High</option>
+                <option value="normal">Normal</option>
+                <option value="low">Low</option>
+              </select>
+              <input type="search" id="taskSearch" placeholder="Search tasks…" aria-label="Search tasks" />
+              <label class="task-linked-toggle"><input type="checkbox" id="taskShowLinked" checked /> Enquiries &amp; AMC</label>
+              <button type="button" class="text-link" id="btnTaskTrash" hidden>Deleted tasks</button>
+            </div>
+            <div class="tasks-layout" id="tasksLayout">
               <section class="card task-board">
                 <div class="card-head">
                   <h2>
-                    Your tasks <span id="taskCount" class="count-pill"></span>
+                    <span id="taskListTitle">Tasks</span> <span id="taskCount" class="count-pill"></span>
                   </h2>
-                  <select id="taskFilter" aria-label="Filter follow-ups">
-                    <option value="all">All tasks</option>
+                  <select id="taskFilter" aria-label="Filter tasks">
+                    <option value="all">All open &amp; done</option>
                     <option value="today">Due today</option>
                     <option value="overdue">Overdue</option>
                     <option value="upcoming">Upcoming</option>
                     <option value="open">Open</option>
+                    <option value="in_progress">In progress</option>
+                    <option value="on_hold">On hold</option>
                     <option value="done">Completed</option>
                   </select>
                 </div>
                 <div id="taskReminderSummary" class="task-reminder" role="status" aria-live="polite" hidden></div>
                 <div id="tasksBody" class="task-list">
-                  <div class="hempty">Loading follow-ups…</div>
+                  <div class="hempty">Loading tasks…</div>
                 </div>
+                <div id="tasksKanban" class="task-kanban" hidden></div>
+                <div id="tasksTeam" class="task-team" hidden></div>
+                <div id="tasksTrash" class="task-trash" hidden></div>
               </section>
-              <aside class="card task-compose">
-                <span class="eyebrow">MAKE A PLAN</span>
-                <h2>A small next step.</h2>
-                <p class="sub">Set a due date for a call, visit or review. In-app reminders show here when you open the dashboard.</p>
+              <aside class="card task-compose" id="taskCompose">
+                <span class="eyebrow" id="taskComposeEyebrow">NEW TASK</span>
+                <h2 id="taskComposeTitle">What needs doing?</h2>
+                <p class="sub" id="taskComposeSub">Give it an owner and a due date. Everything after that is tracked for you.</p>
                 <div class="field">
-                  <label for="taskTitle">What needs to happen?</label
+                  <label for="taskTitle">Task</label
                   ><input
                     id="taskTitle"
                     type="text"
-                    placeholder="e.g. Call after site visit"
+                    placeholder="e.g. Site survey at Baner"
                     maxlength="200"
                   />
+                </div>
+                <div class="field-row">
+                  <div class="field">
+                    <label for="taskAssignee">Assign to</label
+                    ><select id="taskAssignee"><option value="">Me</option></select>
+                  </div>
+                  <div class="field">
+                    <label for="taskPriority">Priority</label
+                    ><select id="taskPriority">
+                      <option value="normal">Normal</option>
+                      <option value="high">High</option>
+                      <option value="urgent">Urgent</option>
+                      <option value="low">Low</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="field">
+                  <label for="taskType">Type</label
+                  ><select id="taskType">
+                    <option value="general">General</option>
+                    <option value="enquiry_followup">Enquiry follow-up</option>
+                    <option value="site_survey">Site survey</option>
+                    <option value="quotation">Quotation</option>
+                    <option value="installation">Installation</option>
+                    <option value="net_metering">Net-metering</option>
+                    <option value="payment">Payment</option>
+                    <option value="amc_visit">AMC visit</option>
+                  </select>
+                </div>
+                <div class="field-row">
+                  <div class="field">
+                    <label for="taskStart">Start <span>optional</span></label
+                    ><input type="date" id="taskStart" />
+                  </div>
+                  <div class="field">
+                    <label for="taskDue">Due date</label
+                    ><input type="date" id="taskDue" />
+                  </div>
+                </div>
+                <div class="field">
+                  <label for="taskEstDays">Estimated days <span>optional</span></label
+                  ><input type="number" id="taskEstDays" min="0" max="365" step="0.5" placeholder="e.g. 2" />
                 </div>
                 <div class="field">
                   <label for="taskProposal">Link to quotation <span>optional</span></label
                   ><select id="taskProposal">
                     <option value="">No linked quotation</option>
                   </select>
-                </div>
-                <div class="field">
-                  <label for="taskDue">Due date</label
-                  ><input type="date" id="taskDue" />
                 </div>
                 <div class="field">
                   <label for="taskNotes">Notes <span>optional</span></label
@@ -539,7 +602,7 @@
                 </div>
                 <div class="task-form-actions">
                   <button type="button" id="btnTaskAdd" class="btn btn-primary">
-                    Create follow-up
+                    Create task
                   </button>
                   <button type="button" id="btnTaskCancelEdit" class="btn btn-secondary" hidden>
                     Cancel edit
@@ -547,6 +610,36 @@
                 </div>
               </aside>
             </div>
+            <dialog id="taskDetailDialog" class="task-detail-dialog" aria-labelledby="taskDetailTitle">
+              <div class="task-detail-head">
+                <div>
+                  <span class="eyebrow" id="taskDetailEyebrow">TASK</span>
+                  <h2 id="taskDetailTitle">Task</h2>
+                  <div class="task-detail-chips" id="taskDetailChips"></div>
+                </div>
+                <button type="button" class="icon-btn" id="btnTaskDetailClose" aria-label="Close">✕</button>
+              </div>
+              <div class="task-detail-body" id="taskDetailBody"></div>
+            </dialog>
+            <dialog id="taskSettingsDialog" class="task-detail-dialog task-settings-dialog" aria-labelledby="taskSettingsTitle">
+              <div class="task-detail-head">
+                <div>
+                  <span class="eyebrow">OWNER &amp; ADMIN</span>
+                  <h2 id="taskSettingsTitle">Task settings</h2>
+                </div>
+                <button type="button" class="icon-btn" id="btnTaskSettingsClose" aria-label="Close">✕</button>
+              </div>
+              <div class="task-detail-body">
+                <label class="task-setting-row">
+                  <input type="checkbox" id="taskSettingMgmtCheck" />
+                  <span><strong>Management check</strong><br />When a task is marked Done, Management (or Owner/Admin) reviews it and moves it to Closed. Closed tasks are locked.</span>
+                </label>
+                <p class="sub">Who can add, assign, see the team board, manage or delete tasks is set per role, department or person in <button type="button" class="text-link" id="btnTaskOpenAccess">Access Control</button>.</p>
+                <div class="task-form-actions">
+                  <button type="button" class="btn btn-primary" id="btnTaskSettingsSave">Save</button>
+                </div>
+              </div>
+            </dialog>
           </section>
           <section id="panel-activity" class="panel">
             <div class="page-heading">
@@ -3222,9 +3315,9 @@
     </dialog>
 
     <div id="toast" role="status"></div>
-      <script defer src="assets/js/platform-api.js?v=resume-guard1"></script>
-      <script defer src="assets/js/dashboard.js?v=enquiry2"></script>
-      <script defer src="assets/js/dashboard-home.js?v=enquiry1"></script>
+      <script defer src="assets/js/platform-api.js?v=tasks1"></script>
+      <script defer src="assets/js/dashboard.js?v=tasks1"></script>
+      <script defer src="assets/js/dashboard-home.js?v=tasks1"></script>
     <script defer src="assets/js/finance.js?v=finance-fixes1"></script>
     <script defer src="assets/js/equipment.js?v=workspace7-ai4"></script>
     <script defer src="assets/js/assistant-actions.js?v=workspace7-ai4"></script>

@@ -478,11 +478,20 @@ async function runBrowserSuite(origin) {
     await page.click('.side-nav > .nav-item[data-panel="proposals"]');
     await page.waitForSelector('#panel-proposals.on');
     check('#quotationsSubtabs visible on Quotations', await page.locator('#quotationsSubtabs').isVisible());
-    for (const sub of ['tasks', 'activity', 'feedback', 'send', 'reports']) {
+    for (const sub of ['activity', 'feedback', 'send', 'reports']) {
       await page.click(`#quotationsSubtabs [data-quote-subtab="${sub}"]`);
       await page.waitForSelector(`#panel-${sub}.on`);
       check(`Quotations sub-tab "${sub}" activates #panel-${sub} & keeps sidebar Quotations on`, await page.locator('.side-nav > .nav-item[data-panel="proposals"]').evaluate((el) => el.classList.contains('on')));
     }
+
+    // Tasks is its own sidebar item (not a Quotations sub-tab)
+    await page.click('.side-nav .nav-item[data-panel="tasks"]');
+    await page.waitForSelector('#panel-tasks.on');
+    check('Tasks sidebar item opens #panel-tasks and hides #quotationsSubtabs',
+      (await page.locator('#quotationsSubtabs').isHidden()) &&
+      (await page.locator('#navTasks').evaluate((el) => el.classList.contains('on'))) &&
+      (await page.locator('#currentPage').textContent()).trim() === 'Tasks'
+    );
 
     // Sidebar Sales & CRM behavior
     await page.click('.side-nav > .nav-item[data-panel="sales"]');

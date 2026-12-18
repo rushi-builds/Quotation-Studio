@@ -256,10 +256,42 @@ CREATE TABLE IF NOT EXISTS tasks (
                 CHECK (status IN ('open', 'done', 'cancelled')),
   created_at    TEXT NOT NULL,
   updated_at    TEXT NOT NULL,
-  completed_at  TEXT
+  completed_at  TEXT,
+  /* Tasks Manager. `status` above keeps its meaning (open | done | cancelled)
+     and is derived from `stage`. Existing databases gain these columns at
+     runtime (platform/task-core.mjs TASK_MIGRATE_COLS). */
+  assignee_id      TEXT NOT NULL DEFAULT '',
+  assigned_by      TEXT NOT NULL DEFAULT '',
+  stage            TEXT NOT NULL DEFAULT '',
+  priority         TEXT NOT NULL DEFAULT 'normal',
+  task_type        TEXT NOT NULL DEFAULT 'general',
+  start_at         TEXT,
+  est_days         INTEGER,
+  hold_reason      TEXT NOT NULL DEFAULT '',
+  stage_changed_at TEXT,
+  closed_at        TEXT,
+  closed_by        TEXT NOT NULL DEFAULT '',
+  deleted_at       TEXT,
+  deleted_by       TEXT NOT NULL DEFAULT '',
+  checklist_json   TEXT NOT NULL DEFAULT '[]'
 );
 
 CREATE INDEX IF NOT EXISTS idx_tasks_owner ON tasks(owner_id);
+CREATE INDEX IF NOT EXISTS idx_tasks_assignee ON tasks(assignee_id);
+
+/* Append-only task history: who changed what, and when. */
+CREATE TABLE IF NOT EXISTS task_events (
+  id          TEXT PRIMARY KEY,
+  task_id     TEXT NOT NULL,
+  at          TEXT NOT NULL,
+  actor_id    TEXT NOT NULL DEFAULT '',
+  actor_name  TEXT NOT NULL DEFAULT '',
+  kind        TEXT NOT NULL,
+  from_value  TEXT NOT NULL DEFAULT '',
+  to_value    TEXT NOT NULL DEFAULT '',
+  detail      TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_task_events_task ON task_events(task_id, at);
 CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
 CREATE INDEX IF NOT EXISTS idx_tasks_due ON tasks(due_at);
 
