@@ -8,7 +8,7 @@
   let started = false, checking = false, busy = false, canSync = false, current = null, timer = null, workbookReturnPending = false;
   /* The workbook reader is only needed by an owner/admin who presses Sync, so
      it is fetched at that moment, next to this file, not on every Studio open. */
-  const READER_VERSION = 'catalogue-reader1';
+  const READER_VERSION = 'catalogue-reader2';
   const ownSrc = (document.currentScript && document.currentScript.src) || '';
   const READER_SRC = ownSrc ? new URL('catalogue-reader.js?v=' + READER_VERSION, ownSrc).href : 'assets/js/catalogue-reader.js?v=' + READER_VERSION;
   let readerLoad = null, browserSyncSkipped = '';
