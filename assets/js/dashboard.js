@@ -10914,6 +10914,15 @@
     }
   }
 
+  const CRM_CAL_COLORS = Object.freeze({
+    followup: '#ea580c',
+    task: '#2563eb',
+    created: '#9333ea',
+    updated: '#db2777',
+    won: '#059669',
+    closed: '#475569'
+  });
+
   function crmBuildCalendarEvents() {
     const items = [];
     const quoteById = new Map((Array.isArray(allProposals) ? allProposals : []).filter((p) => p && p.id).map((p) => [p.id, p]));
@@ -10931,7 +10940,7 @@
           title: l.name + (l.capacityKw ? ' · ' + l.capacityKw + ' kWp' : ''),
           sub: [l.stage === 'Site Survey' ? '' : (l.stage || 'Enquiry'), l.source || 'CRM', l.city].filter(Boolean).join(' · '),
           kind: l.stage === 'Site Survey' ? 'Site Survey' : 'Follow-up',
-          color: '#f97316',
+          color: CRM_CAL_COLORS.followup,
           leadId: l.id,
           followup: true,
           waHref: crmWhatsAppHref(l)
@@ -10949,7 +10958,7 @@
             title: l.name,
             sub: (l.capacityKw ? l.capacityKw + ' kWp · ' : '') + formatInrCompact(crmLeadValue(l)),
             kind: 'Order won',
-            color: '#10b981',
+            color: CRM_CAL_COLORS.won,
             leadId: l.id
           });
         }
@@ -10967,45 +10976,7 @@
         title: t.title || 'Studio task',
         sub: (t.customer || t.proposalTitle || 'Workspace task') + (t.status === 'done' ? ' · Done' : ''),
         kind: 'Quotation task',
-        color: '#2563eb'
-      });
-    });
-
-    (crmState.campaigns || []).forEach((c) => {
-      const d = crmIstDay(c.startDate || c.createdAt);
-      if (!d) return;
-      items.push({
-        id: 'camp_' + c.id,
-        date: d,
-        at: Date.parse(c.startDate || c.createdAt) || 0,
-        time: 'Campaign start',
-        title: c.name || 'Marketing campaign',
-        sub: (c.channel || 'Digital') + ' · ' + (c.status || 'Active'),
-        kind: 'Campaign',
-        color: '#8b5cf6'
-      });
-    });
-
-    const actLabels = {
-      link_opened: 'Customer opened quotation',
-      pdf_download_requested: 'Customer downloaded PDF',
-      survey_requested: 'Customer requested site survey',
-      version_published: 'Quotation published',
-      published: 'Quotation published',
-      share_clicked: 'Quotation shared'
-    };
-    (crmState.studioActivity || []).slice(0, 30).forEach((ev) => {
-      const d = crmIstDay(ev.createdAt);
-      if (!d) return;
-      items.push({
-        id: 'act_' + (ev.id || Math.random()),
-        date: d,
-        at: Date.parse(ev.createdAt) || 0,
-        time: crmIstTime(ev.createdAt) || 'Customer link',
-        title: actLabels[ev.type] || ev.title || 'Quotation event',
-        sub: ev.proposalTitle || ev.customer || 'Studio activity',
-        kind: 'Customer link',
-        color: '#0d9488'
+        color: CRM_CAL_COLORS.task
       });
     });
 
@@ -11021,14 +10992,14 @@
       const updatedMs = Date.parse(p.updatedAt) || 0;
       if (createdDay) {
         items.push({
-          id: 'quote_created_' + p.id, date: createdDay, at: createdMs, time: 'Quotation created',
-          title: 'Quotation created', sub, kind: 'Quotation', color: '#6366f1', proposalId: p.id
+          id: 'quote_created_' + p.id, date: createdDay, at: createdMs, time: crmIstTime(p.createdAt) || 'All day',
+          title: 'Quotation created', sub, kind: 'Quotation', color: CRM_CAL_COLORS.created, proposalId: p.id
         });
       }
       if (updatedDay && updatedDay !== createdDay) {
         items.push({
-          id: 'quote_updated_' + p.id, date: updatedDay, at: updatedMs, time: 'Quotation updated',
-          title: 'Quotation updated', sub, kind: 'Quotation', color: '#6366f1', proposalId: p.id
+          id: 'quote_updated_' + p.id, date: updatedDay, at: updatedMs, time: crmIstTime(p.updatedAt) || 'All day',
+          title: 'Quotation updated', sub, kind: 'Quotation', color: CRM_CAL_COLORS.updated, proposalId: p.id
         });
       }
       const status = crmQuoteStatus(p);
@@ -11038,8 +11009,8 @@
           const d = crmIstDay(p.acceptedAt || p.updatedAt) || updatedDay;
           if (d) {
             items.push({
-              id: 'quote_won_' + p.id, date: d, at: Date.parse(p.acceptedAt || p.updatedAt) || 0, time: 'Quotation accepted',
-              title: 'Quotation accepted', sub, kind: 'Order won', color: '#10b981', proposalId: p.id
+              id: 'quote_won_' + p.id, date: d, at: Date.parse(p.acceptedAt || p.updatedAt) || 0, time: crmIstTime(p.acceptedAt || p.updatedAt) || 'All day',
+              title: 'Quotation accepted', sub, kind: 'Order won', color: CRM_CAL_COLORS.won, proposalId: p.id
             });
           }
         }
@@ -11047,8 +11018,8 @@
         if (updatedDay && (!lead || lead.stage !== 'Lost')) {
           const word = status === 'rejected' ? 'rejected' : status;
           items.push({
-            id: 'quote_lost_' + p.id, date: updatedDay, at: updatedMs, time: 'Quotation ' + word,
-            title: 'Quotation ' + word, sub, kind: 'Quotation closed', color: '#ef4444', proposalId: p.id
+            id: 'quote_lost_' + p.id, date: updatedDay, at: updatedMs, time: crmIstTime(p.updatedAt) || 'All day',
+            title: 'Quotation ' + word, sub, kind: 'Quotation closed', color: CRM_CAL_COLORS.closed, proposalId: p.id
           });
         }
       }
@@ -11143,12 +11114,12 @@
             '<div class="crm-cal-weekdays"><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span><span>Sun</span></div>' +
             '<div class="crm-cal-days">' + cellsHtml + '</div>' +
             '<div class="crm-cal-legend">' +
-              '<span><i class="crm-cal-dot" style="background:#f97316"></i>Follow-up / survey</span>' +
-              '<span><i class="crm-cal-dot" style="background:#10b981"></i>Order won</span>' +
-              '<span><i class="crm-cal-dot" style="background:#2563eb"></i>Quotation task</span>' +
-              '<span><i class="crm-cal-dot" style="background:#6366f1"></i>Quotation</span>' +
-              '<span><i class="crm-cal-dot" style="background:#0d9488"></i>Customer link</span>' +
-              '<span><i class="crm-cal-dot" style="background:#8b5cf6"></i>Campaign</span>' +
+              '<span><i class="crm-cal-dot" style="background:' + CRM_CAL_COLORS.followup + '"></i>Follow-up / survey</span>' +
+              '<span><i class="crm-cal-dot" style="background:' + CRM_CAL_COLORS.task + '"></i>Quotation task</span>' +
+              '<span><i class="crm-cal-dot" style="background:' + CRM_CAL_COLORS.created + '"></i>Quotation created</span>' +
+              '<span><i class="crm-cal-dot" style="background:' + CRM_CAL_COLORS.updated + '"></i>Quotation updated</span>' +
+              '<span><i class="crm-cal-dot" style="background:' + CRM_CAL_COLORS.won + '"></i>Order won</span>' +
+              '<span><i class="crm-cal-dot" style="background:' + CRM_CAL_COLORS.closed + '"></i>Quotation closed</span>' +
             '</div>' +
           '</div>' +
           '<div class="crm-cal-agenda-box">' +
