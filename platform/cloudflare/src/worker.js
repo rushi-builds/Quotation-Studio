@@ -1387,6 +1387,32 @@ async function logActivity(db, request, actor, action, targetType, targetId, tar
   } catch (_) { /* keep primary workflow non-fatal if mock DB rejects DDL */ }
 }
 
+const PROPOSAL_ACTIVITY_FIELD_LABELS = {
+  custName: 'Customer name', custPhone: 'Customer phone', custEmail: 'Customer email', custAddress: 'Site address', customerType: 'Customer type',
+  capacity: 'Capacity', costPerWp: 'Cost per Wp', gstPercent: 'GST %', propRef: 'Proposal reference', propVersion: 'Version', propDate: 'Proposal date', validityDays: 'Validity days',
+  payMilestoneCount: 'Payment blocks', payAdvance: 'Advance %', payDispatch: 'After delivery %', payCompletion: 'On completion %', payFourth: 'Fourth milestone %',
+  payLabel1: 'Block 1 name', payLabel2: 'Block 2 name', payLabel3: 'Block 3 name', payLabel4: 'Block 4 name',
+  durationText: 'Delivery term', jurisdiction: 'Jurisdiction', surveyWindow: 'Survey window', systemEnabled: 'Advanced system', systemTemplate: 'System template'
+};
+function proposalChangedLabels(prevForm, nextForm) {
+  const before = prevForm && typeof prevForm === 'object' ? prevForm : {};
+  const after = nextForm && typeof nextForm === 'object' ? nextForm : {};
+  const labels = [];
+  for (const key of Object.keys(after)) {
+    if (JSON.stringify(before[key] === undefined ? '' : before[key]) !== JSON.stringify(after[key] === undefined ? '' : after[key])) {
+      if (PROPOSAL_ACTIVITY_FIELD_LABELS[key]) labels.push(PROPOSAL_ACTIVITY_FIELD_LABELS[key]);
+    }
+  }
+  return labels;
+}
+function proposalDriveActivityDetail(action) {
+  const k = String(action || '').toLowerCase();
+  if (k === 'created' || k === 'new' || k === 'uploaded') return 'New PDF saved to Google Drive';
+  if (k === 'updated' || k === 'replaced' || k === 'overwritten') return 'Existing PDF updated in Google Drive';
+  if (k === 'unchanged' || k === 'skipped') return 'PDF already up to date in Google Drive';
+  return 'PDF synced to Google Drive';
+}
+
 const PHOTO_MAX_CHARS = 60000;
 function parsePhotoDataUrl(raw) {
   if (raw === null || raw === '') return { ok: true, clear: true, dataUrl: '', mime: '' };
@@ -10429,7 +10455,7 @@ async function handleApi(request, env, url, ctx) {
         requestedDate: upload.requestedDate
       });
       if (result.synced) {
-        await logActivity(db, request, user, 'proposal.drive_synced', 'proposal', row.id, result.fileName, result.action || 'synced');
+        await logActivity(db, request, user, 'proposal.drive_synced', 'proposal', row.id, result.fileName, proposalDriveActivityDetail(result.action || 'synced'));
       }
       return json(result, 200);
     }
@@ -10502,6 +10528,20 @@ async function handleApi(request, env, url, ctx) {
       const next = await one(db, 'SELECT * FROM proposals WHERE id = ?', row.id);
       if (status !== row.status) {
         await logActivity(db, request, user, 'proposal.status_changed', 'proposal', row.id, meta.title || row.title || row.ref, (row.status || 'draft') + ' -> ' + status);
+      }
+      const prevForm = (() => { try { return JSON.parse(row.form_json || '{}') || {}; } catch (_) { return {}; } })();
+      const nextForm = meta.form || {};
+      const formChanged = body.form !== undefined && JSON.stringify(prevForm) !== JSON.stringify(nextForm);
+      const contentChanged = (body.content !== undefined && contentJson !== row.content_json) ||
+        (body.projectImages !== undefined && projectImagesJson !== row.project_images_json) ||
+        (body.pageImages !== undefined && pageImagesJson !== row.page_images_json) ||
+        (body.options !== undefined && optionsJson !== row.options_json);
+      if (formChanged || contentChanged) {
+        const labels = proposalChangedLabels(prevForm, nextForm);
+        const detail = labels.length
+          ? 'Changed: ' + labels.slice(0, 8).join(', ') + (labels.length > 8 ? ' +' + (labels.length - 8) + ' more' : '')
+          : 'Quotation content or photos updated';
+        await logActivity(db, request, user, 'proposal.updated', 'proposal', row.id, meta.title || row.title || row.ref, detail);
       }
       await syncProposalStatusToCrm(db, next, user);
       await touchSyncState(db, 'proposals');
@@ -13185,6 +13225,23 @@ async function handleApi(request, env, url, ctx) {
         await touchSyncState(db, 'finance');
         return json({ ok: true, id: expId });
       }
+    }
+
+    if (parts[0] === 'activity' && parts[1] === 'prune' && parts.length === 2 && method === 'POST') {
+      if (!canManageTeam(user, env, arsRules)) return json({ error: 'Insufficient access' }, 403);
+      const body = await readBody(request);
+      const requested = Number(body && body.keep);
+      const keep = Math.min(Math.max(1, Number.isFinite(requested) ? Math.floor(requested) : 50), 500);
+      await ensureActivityLogSchema(db);
+      const countRow = await one(db, 'SELECT COUNT(*) AS n FROM activity_logs');
+      const total = Number(countRow && countRow.n) || 0;
+      if (total > keep) {
+        await run(db, 'DELETE FROM activity_logs WHERE id NOT IN (SELECT id FROM activity_logs ORDER BY created_at DESC, id DESC LIMIT ?)', keep);
+        await touchSyncState(db, 'activity');
+      }
+      const remainRow = await one(db, 'SELECT COUNT(*) AS n FROM activity_logs');
+      const kept = Number(remainRow && remainRow.n) || 0;
+      return json({ ok: true, deleted: Math.max(0, total - kept), kept });
     }
 
     /* ---- Activity Log (GET /api/activity?limit=... or /api/admin/activity) ----

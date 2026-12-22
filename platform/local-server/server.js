@@ -951,6 +951,32 @@ function logActivity(db, req, actor, action, targetType, targetId, targetName, d
   touchSyncState(db, 'activity');
 }
 
+const PROPOSAL_ACTIVITY_FIELD_LABELS = {
+  custName: 'Customer name', custPhone: 'Customer phone', custEmail: 'Customer email', custAddress: 'Site address', customerType: 'Customer type',
+  capacity: 'Capacity', costPerWp: 'Cost per Wp', gstPercent: 'GST %', propRef: 'Proposal reference', propVersion: 'Version', propDate: 'Proposal date', validityDays: 'Validity days',
+  payMilestoneCount: 'Payment blocks', payAdvance: 'Advance %', payDispatch: 'After delivery %', payCompletion: 'On completion %', payFourth: 'Fourth milestone %',
+  payLabel1: 'Block 1 name', payLabel2: 'Block 2 name', payLabel3: 'Block 3 name', payLabel4: 'Block 4 name',
+  durationText: 'Delivery term', jurisdiction: 'Jurisdiction', surveyWindow: 'Survey window', systemEnabled: 'Advanced system', systemTemplate: 'System template'
+};
+function proposalChangedLabels(prevForm, nextForm) {
+  const before = prevForm && typeof prevForm === 'object' ? prevForm : {};
+  const after = nextForm && typeof nextForm === 'object' ? nextForm : {};
+  const labels = [];
+  for (const key of Object.keys(after)) {
+    if (JSON.stringify(before[key] === undefined ? '' : before[key]) !== JSON.stringify(after[key] === undefined ? '' : after[key])) {
+      if (PROPOSAL_ACTIVITY_FIELD_LABELS[key]) labels.push(PROPOSAL_ACTIVITY_FIELD_LABELS[key]);
+    }
+  }
+  return labels;
+}
+function proposalDriveActivityDetail(action) {
+  const k = String(action || '').toLowerCase();
+  if (k === 'created' || k === 'new' || k === 'uploaded') return 'New PDF saved to Google Drive';
+  if (k === 'updated' || k === 'replaced' || k === 'overwritten') return 'Existing PDF updated in Google Drive';
+  if (k === 'unchanged' || k === 'skipped') return 'PDF already up to date in Google Drive';
+  return 'PDF synced to Google Drive';
+}
+
 function proposalPortalSlug(row) {
   let form = {};
   if (row && typeof row.form_json === 'string' && row.form_json) {
@@ -7486,7 +7512,7 @@ async function handleApi(req, res, url) {
         bytes: pdfBytes.length,
         syncedAt
       };
-      logActivity(db, req, user, 'proposal.drive_synced', 'proposal', freshRow.id, fileName, action);
+      logActivity(db, req, user, 'proposal.drive_synced', 'proposal', freshRow.id, fileName, proposalDriveActivityDetail(action));
       saveDb(db);
       return sendJson(res, 200, {
         ok: true,
@@ -7528,6 +7554,11 @@ async function handleApi(req, res, url) {
         }
       }
       const prevStatus = row.status;
+      const prevFormJson = row.form_json || '{}';
+      const prevContentJson = row.content_json;
+      const prevProjectImagesJson = row.project_images_json;
+      const prevPageImagesJson = row.page_images_json;
+      const prevOptionsJson = row.options_json;
       const meta = metaFromBody(body, row);
       const stampNow = nowISO();
       if (body.status) row.status = body.status;
@@ -7560,6 +7591,21 @@ async function handleApi(req, res, url) {
       row.updated_at = nowISO();
       if (body.status && body.status !== prevStatus) {
         logActivity(db, req, user, 'proposal.status_changed', 'proposal', row.id, row.title || row.ref, (prevStatus || 'draft') + ' -> ' + row.status);
+      }
+      let prevForm = {};
+      try { prevForm = JSON.parse(prevFormJson || '{}') || {}; } catch (_) {}
+      const nextForm = meta.form || {};
+      const formChanged = body.form !== undefined && JSON.stringify(prevForm) !== JSON.stringify(nextForm);
+      const contentChanged = (body.content !== undefined && row.content_json !== prevContentJson) ||
+        (body.projectImages !== undefined && row.project_images_json !== prevProjectImagesJson) ||
+        (body.pageImages !== undefined && row.page_images_json !== prevPageImagesJson) ||
+        (body.options !== undefined && row.options_json !== prevOptionsJson);
+      if (formChanged || contentChanged) {
+        const labels = proposalChangedLabels(prevForm, nextForm);
+        const detail = labels.length
+          ? 'Changed: ' + labels.slice(0, 8).join(', ') + (labels.length > 8 ? ' +' + (labels.length - 8) + ' more' : '')
+          : 'Quotation content or photos updated';
+        logActivity(db, req, user, 'proposal.updated', 'proposal', row.id, meta.title || row.title || row.ref, detail);
       }
       syncLocalProposalStatusToCrm(db, row, user);
       touchSyncState(db, 'proposals');
@@ -10131,6 +10177,22 @@ async function handleApi(req, res, url) {
         saveDb(db);
         return sendJson(res, 200, { ok: true, id: expId });
       }
+    }
+
+    if (parts[0] === 'activity' && parts[1] === 'prune' && parts.length === 2 && method === 'POST') {
+      if (!canManageTeam(user, arsRules)) return sendJson(res, 403, { error: 'Insufficient access' });
+      let body = {};
+      try { body = await readBody(req); } catch (_) {}
+      const requested = Number(body && body.keep);
+      const keep = Math.min(Math.max(1, Number.isFinite(requested) ? Math.floor(requested) : 50), 500);
+      const logs = (db.activity_logs || []).slice().sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
+      const removed = Math.max(0, logs.length - keep);
+      if (removed > 0) {
+        db.activity_logs = logs.slice(0, keep);
+        touchSyncState(db, 'activity');
+        saveDb(db);
+      }
+      return sendJson(res, 200, { ok: true, deleted: removed, kept: Math.min(logs.length, keep) });
     }
 
     /* ---- Activity Log (GET /api/activity?limit=... or /api/admin/activity) ---- */

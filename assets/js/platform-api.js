@@ -934,6 +934,10 @@
       }
       return request('GET', '/api/activity?limit=' + (limitOrOpts || 100));
     },
+    /** Keep only the newest activity log entries (admin/owner only). */
+    pruneActivity(keep = 50) {
+      return request('POST', '/api/activity/prune', { keep: Number(keep) || 50 });
+    },
     /** Get admin dashboard stats. */
     getAdminStats() {
       return request('GET', '/api/admin/stats');
