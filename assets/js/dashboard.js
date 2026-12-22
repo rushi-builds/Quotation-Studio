@@ -5800,15 +5800,21 @@
     'amc.visit_logged': 'AMC visit logged',
     'amc.deleted': 'AMC site deleted',
     'amc.task_assigned': 'AMC visit assigned',
+    'amc.task_deleted': 'AMC visit deleted',
     'amc.work_visit': 'AMC visit work logged',
     'amc.work_cleaning': 'AMC cleaning logged',
     'amc.excel_imported': 'AMC Excel imported',
     'amc.excel_synced': 'AMC Sheet synced',
     'proposal.created': 'Quotation created',
+    'proposal.updated': 'Quotation updated',
     'proposal.status_changed': 'Quotation status updated',
     'proposal.duplicated': 'Quotation duplicated',
     'proposal.deleted': 'Quotation deleted',
     'proposal.published': 'Quotation published',
+    'proposal.drive_synced': 'Quotation PDF saved to Drive',
+    'proposals.drive_config': 'Proposal Drive settings saved',
+    'reports.drive_config': 'Reports Drive settings saved',
+    'reports.drive_saved': 'Report PDF saved to Drive',
     'link.created': 'Customer link created',
     'link.revoked': 'Customer link revoked',
     'send.prepared': 'Share message prepared',
@@ -5817,7 +5823,11 @@
     'gallery.deleted': 'Gallery photo deleted',
     'task.created': 'Follow-up created',
     'task.updated': 'Follow-up updated',
-    'task.deleted': 'Follow-up deleted'
+    'task.deleted': 'Follow-up deleted',
+    'task.restored': 'Follow-up restored',
+    'task.settings': 'Task settings updated',
+    'crm.lead_created': 'CRM enquiry added',
+    'ars.role_updated': 'Custom role updated'
   };
   const ACTIVITY_TARGET_LABEL = {
     allProposals: 'All Quotations View',
@@ -5831,6 +5841,25 @@
     teamAccess: 'Team Delegate',
     login: 'Portal Access'
   };
+
+  function activityDetailText(e) {
+    const raw = String((e && e.detail) || '').trim();
+    if (!raw) return '';
+    if (e.action === 'proposal.drive_synced') {
+      const k = raw.toLowerCase();
+      if (k === 'created' || k === 'new' || k === 'uploaded') return 'New PDF saved to Google Drive';
+      if (k === 'updated' || k === 'replaced' || k === 'overwritten') return 'Existing PDF updated in Google Drive';
+      if (k === 'unchanged' || k === 'skipped') return 'PDF already up to date in Google Drive';
+      if (k === 'synced') return 'PDF synced to Google Drive';
+      return raw;
+    }
+    if (e.action === 'proposal.status_changed' && raw.includes('->')) {
+      const parts = raw.split('->').map((s) => s.trim());
+      if (parts.length === 2) return 'Status: ' + (STATUS_LABEL[parts[0]] || parts[0]) + ' to ' + (STATUS_LABEL[parts[1]] || parts[1]);
+    }
+    if (e.action === 'proposal.created' && raw) return 'Reference ' + raw;
+    return raw;
+  }
 
   function wireActivityFilters() {
     if (wireActivityFilters._wired) return;
@@ -5858,6 +5887,24 @@
       loadActivityLog(false);
     });
     $('btnActivityLoadMore')?.addEventListener('click', () => loadActivityLog(true));
+    const pruneBtn = $('btnActivityPrune');
+    if (pruneBtn) {
+      pruneBtn.addEventListener('click', async () => {
+        if (!window.confirm('Delete older activity log entries? Only the latest 50 entries will be kept. This cannot be undone.')) return;
+        pruneBtn.disabled = true;
+        try {
+          const res = await api.pruneActivity(50);
+          if (!res || res.ok === false) throw new Error((res && res.error) || 'Could not delete older entries.');
+          const deleted = Number(res.deleted) || 0;
+          toast(deleted ? ('Deleted ' + deleted + ' older ' + (deleted === 1 ? 'entry' : 'entries') + '. Latest 50 kept.') : 'No older activity entries to delete.', 'ok');
+          pruneBtn.disabled = false;
+          loadActivityLog(false);
+        } catch (err) {
+          pruneBtn.disabled = false;
+          toast((err && err.message) || 'Could not delete older entries.', 'err');
+        }
+      });
+    }
   }
 
   async function loadActivityLog(append) {
@@ -5911,7 +5958,7 @@
           '<td><strong>' + escapeHtml(e.actorName || '—') + '</strong><br><span class="muted micro">' + escapeHtml(e.actorEmail || '') + '</span></td>' +
           '<td>' + escapeHtml(action) + '</td>' +
           '<td>' + escapeHtml(target) + '</td>' +
-          '<td class="muted micro">' + escapeHtml(e.detail || '') + '</td>' +
+          '<td class="muted micro">' + escapeHtml(activityDetailText(e)) + '</td>' +
           '<td class="muted micro">' + escapeHtml(e.ip || '') + '</td>' +
         '</tr>';
       }).join('');
@@ -10962,6 +11009,51 @@
       });
     });
 
+    /* Quotation milestones: creation, latest update (one entry per day) and
+       accepted/rejected outcomes. Field edits stay in the Activity Log. */
+    const linkedLeadByQuote = new Map();
+    (crmState.leads || []).forEach((l) => { if (l && l.linkedProposalId) linkedLeadByQuote.set(l.linkedProposalId, l); });
+    (Array.isArray(allProposals) ? allProposals : []).filter((p) => p && p.id && !p.deletedAt).forEach((p) => {
+      const sub = [p.customer || p.customerName || p.title || p.ref || 'Quotation', p.ref && p.ref !== p.customer ? p.ref : '', p.capacity ? p.capacity + ' kWp' : ''].filter(Boolean).join(' · ');
+      const createdDay = crmIstDay(p.createdAt);
+      const updatedDay = crmIstDay(p.updatedAt);
+      const createdMs = Date.parse(p.createdAt) || 0;
+      const updatedMs = Date.parse(p.updatedAt) || 0;
+      if (createdDay) {
+        items.push({
+          id: 'quote_created_' + p.id, date: createdDay, at: createdMs, time: 'Quotation created',
+          title: 'Quotation created', sub, kind: 'Quotation', color: '#6366f1', proposalId: p.id
+        });
+      }
+      if (updatedDay && updatedDay !== createdDay) {
+        items.push({
+          id: 'quote_updated_' + p.id, date: updatedDay, at: updatedMs, time: 'Quotation updated',
+          title: 'Quotation updated', sub, kind: 'Quotation', color: '#6366f1', proposalId: p.id
+        });
+      }
+      const status = crmQuoteStatus(p);
+      const lead = linkedLeadByQuote.get(p.id);
+      if (status === 'accepted') {
+        if (!lead || lead.stage !== 'Won') {
+          const d = crmIstDay(p.acceptedAt || p.updatedAt) || updatedDay;
+          if (d) {
+            items.push({
+              id: 'quote_won_' + p.id, date: d, at: Date.parse(p.acceptedAt || p.updatedAt) || 0, time: 'Quotation accepted',
+              title: 'Quotation accepted', sub, kind: 'Order won', color: '#10b981', proposalId: p.id
+            });
+          }
+        }
+      } else if (['rejected', 'expired', 'archived'].includes(status)) {
+        if (updatedDay && (!lead || lead.stage !== 'Lost')) {
+          const word = status === 'rejected' ? 'rejected' : status;
+          items.push({
+            id: 'quote_lost_' + p.id, date: updatedDay, at: updatedMs, time: 'Quotation ' + word,
+            title: 'Quotation ' + word, sub, kind: 'Quotation closed', color: '#ef4444', proposalId: p.id
+          });
+        }
+      }
+    });
+
     return items.sort((a, b) => a.date.localeCompare(b.date) || (a.at - b.at));
   }
 
@@ -11054,6 +11146,7 @@
               '<span><i class="crm-cal-dot" style="background:#f97316"></i>Follow-up / survey</span>' +
               '<span><i class="crm-cal-dot" style="background:#10b981"></i>Order won</span>' +
               '<span><i class="crm-cal-dot" style="background:#2563eb"></i>Quotation task</span>' +
+              '<span><i class="crm-cal-dot" style="background:#6366f1"></i>Quotation</span>' +
               '<span><i class="crm-cal-dot" style="background:#0d9488"></i>Customer link</span>' +
               '<span><i class="crm-cal-dot" style="background:#8b5cf6"></i>Campaign</span>' +
             '</div>' +
