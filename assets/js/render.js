@@ -970,19 +970,27 @@
       '<div class="inc-t">' + esc(it.title) + '</div></div>').join(''));
     set('v_inPayLabel', P.paymentLabel);
     set('v_inPayNote', (separateUpgrades ? 'Solar-only milestones. ' : '') + P.paymentNote);
-    const pay = [
-      ['v_inPayA', f.pay.advance, 'Advance - on signing'],
-      ['v_inPayD', f.pay.dispatch, 'Before material dispatch'],
-      ['v_inPayC', f.pay.completion, 'On completion & handover']
-    ];
-    setHTML('v_inPayChips', pay.map(([id, p, label]) =>
-      '<div class="pay-chip"><div class="pv">' + p.pct + '%</div>' +
-      '<div class="pa">' + F.fmtINR(p.amount) + '</div>' +
-      '<div class="pl">' + esc(label) + '</div></div>').join(''));
+    const payCount = String(s.payMilestoneCount || '3') === '4' ? 4 : 3;
+    const payDefaults = payCount === 4
+      ? ['Advance', 'After delivery of material', 'After Installation', 'After commissioning']
+      : ['Advance', 'After Delivery', 'On Completion'];
+    const payCustom = [s.payLabel1, s.payLabel2, s.payLabel3, s.payLabel4].map((value) => String(value || '').trim());
+    const payFields = payCount === 4 ? [s.payAdvance, s.payDispatch, s.payCompletion, s.payFourth] : [s.payAdvance, s.payDispatch, s.payCompletion];
+    const payItems = payFields.map((value, i) => {
+      const pct = Number(value) || 0;
+      return { pct: pct, amount: f.grossTotal * pct / 100, label: payCustom[i] || payDefaults[i] };
+    });
+    const paySum = payItems.reduce((sum, item) => sum + item.pct, 0);
+    const payChips = $('v_inPayChips');
+    if (payChips) payChips.classList.toggle('is-four', payCount === 4);
+    setHTML('v_inPayChips', payItems.map((item) =>
+      '<div class="pay-chip"><div class="pv">' + item.pct + '%</div>' +
+      '<div class="pa">' + F.fmtINR(item.amount) + '</div>' +
+      '<div class="pl">' + esc(item.label) + '</div></div>').join(''));
     const sumWarn = $('v_inPayWarn');
-    if (Math.round(f.pay.sumPct) !== 100) {
+    if (Math.round(paySum) !== 100) {
       sumWarn.style.display = '';
-      set('v_inPayWarn', '⚠ Payment schedule totals ' + f.pay.sumPct + '% - adjust the three percentages to total 100%.');
+      set('v_inPayWarn', '⚠ Payment schedule totals ' + paySum + '% - adjust the ' + (payCount === 4 ? 'four' : 'three') + ' percentages to total 100%.');
     } else sumWarn.style.display = 'none';
 
     set('v_inDisclaimer', s.customerType === 'rwa' ? 'RWA/GHS estimate: ₹18,000 per eligible kW, capped at 500 kW and 3 kW per house including individual rooftop installations. Verify common-facility eligibility and approvals. Manual subsidy amounts override the estimate.' : P.disclaimer);
@@ -1582,6 +1590,8 @@
       tariff: g('tariff'), escalation: g('escalation'), degradation: g('degradation'),
       subsidyOverride: g('subsidyOverride'), rwaEligibleKwp: g('rwaEligibleKwp'), stateTopUp: g('stateTopUp'), co2Factor: g('co2Factor'), treeFactor: g('treeFactor'),
       payAdvance: g('payAdvance'), payDispatch: g('payDispatch'), payCompletion: g('payCompletion'),
+      payMilestoneCount: g('payMilestoneCount') || '3', payFourth: g('payFourth'),
+      payLabel1: g('payLabel1'), payLabel2: g('payLabel2'), payLabel3: g('payLabel3'), payLabel4: g('payLabel4'),
       bomModules: g('bomModules'), bomInverter: g('bomInverter'), bomStructure: g('bomStructure'),
       bomBos: g('bomBos'), bomInstall: g('bomInstall'), bomLiaison: g('bomLiaison'),
       loanAmt: g('loanAmt'), loanRate: g('loanRate'), loanYears: g('loanYears'),
