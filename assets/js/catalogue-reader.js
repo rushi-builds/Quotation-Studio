@@ -87,10 +87,37 @@
     const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     let eocd = -1;
     const minOff = Math.max(0, bytes.length - 22 - 65536);
+    /* A workbook can carry an orphan end record or junk after a valid one
+       (seen in Excel-saved .xlsm files). Accept an end record only when its
+       central directory chain parses; otherwise keep looking for an earlier
+       valid one. */
+    const centralDirectoryAt = (pos) => {
+      const count = dv.getUint16(pos + 10, true);
+      const cdSize = dv.getUint32(pos + 12, true);
+      const start = dv.getUint32(pos + 16, true);
+      if (count === 0xffff || cdSize === 0xffffffff || start === 0xffffffff) return false;
+      if (count === 0) return cdSize === 0 && start <= pos;
+      if (start + 46 > pos) return false;
+      if (dv.getUint32(start, true) !== 0x02014b50) return false;
+      let p = start;
+      for (let n = 0; n < count; n++) {
+        if (p + 46 > pos || dv.getUint32(p, true) !== 0x02014b50) return false;
+        const nameLen = dv.getUint16(p + 28, true);
+        const extraLen = dv.getUint16(p + 30, true);
+        const commentLen = dv.getUint16(p + 32, true);
+        p += 46 + nameLen + extraLen + commentLen;
+        if (p > pos) return false;
+      }
+      return p <= pos && (cdSize === 0 || p - start === cdSize);
+    };
+    let sawEocd = false;
     for (let i = bytes.length - 22; i >= minOff; i--) {
-      if (bytes[i] === 0x50 && bytes[i + 1] === 0x4b && bytes[i + 2] === 0x05 && bytes[i + 3] === 0x06) { eocd = i; break; }
+      if (bytes[i] === 0x50 && bytes[i + 1] === 0x4b && bytes[i + 2] === 0x05 && bytes[i + 3] === 0x06) {
+        sawEocd = true;
+        if (centralDirectoryAt(i)) { eocd = i; break; }
+      }
     }
-    if (eocd < 0) throw new Error('Not a zip file (no end-of-central-directory record).');
+    if (eocd < 0) throw new Error(sawEocd ? 'Corrupt zip central directory.' : 'Not a zip file (no end-of-central-directory record).');
     const count = dv.getUint16(eocd + 10, true);
     let off = dv.getUint32(eocd + 16, true);
     const map = new Map();
