@@ -592,13 +592,14 @@ form.qs-mode-essentials #advancedWrap [data-adv]{display:block !important;}
 .form-panel .pay-pct-row .studio-pay-pct{min-width:0;display:flex;flex-direction:column;}
 .form-panel .pay-pct-row .studio-pay-pct label{display:block;min-height:0;margin:0 0 5px;font-size:9px;line-height:1.35;color:#607085;}
 .form-panel .pay-pct-row .studio-pay-pct input{width:100%;box-sizing:border-box;margin-top:auto;}
-.form-panel .studio-pay-names{border:1px solid #dde4ed;background:#fff;border-radius:11px;margin:0 0 10px;padding:12px 12px 2px;min-width:0;}
+.form-panel .studio-pay-names{border:1px solid #dde4ed;background:#fff;border-radius:11px;margin:0 0 10px;padding:12px 12px 12px;min-width:0;}
 .form-panel .studio-pay-names>legend{font:650 10.5px/1.5 'Inter',sans-serif;color:#52677c;letter-spacing:.03em;padding:0 4px;}
 .form-panel .studio-pay-names>.hint{margin:0 0 10px;}
-.form-panel .studio-pay-names>.row2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;}
-.form-panel .studio-pay-names .field{margin:0 0 10px;min-width:0;}
-.form-panel .studio-pay-names label{display:block;font-size:10px;color:#607085;font-weight:500;margin-bottom:6px;}
-.form-panel .studio-pay-names input{width:100%;box-sizing:border-box;}
-@media(max-width:560px){.studio-ready .row3.pay-pct-row.is-four:has(#payAdvance){grid-template-columns:repeat(2,minmax(0,1fr));}.form-panel .studio-pay-names>.row2{grid-template-columns:repeat(2,minmax(0,1fr));}}
+.form-panel .studio-pay-cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;min-width:0;}
+.form-panel .studio-pay-cards>.studio-pay-card{margin:0;padding:10px 11px 11px;min-width:0;}
+.form-panel .studio-pay-card .field{margin:0;min-width:0;}
+.form-panel .studio-pay-card .field>label{display:block;font:650 10px/1.5 'Inter',sans-serif;color:var(--way-ink);letter-spacing:.03em;margin:0 0 7px;}
+.form-panel .studio-pay-card input{width:100%;box-sizing:border-box;background:#fff;}
+@media(max-width:560px){.studio-ready .row3.pay-pct-row.is-four:has(#payAdvance){grid-template-columns:repeat(2,minmax(0,1fr));}.form-panel .studio-pay-cards{grid-template-columns:repeat(2,minmax(0,1fr));}}
 
 

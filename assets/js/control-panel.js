@@ -231,7 +231,9 @@
         if (!input) return;
         input.placeholder = PAY_DEFAULT_LABELS[count][i] || '';
         const field = input.closest('.field');
+        const card = input.closest('.studio-pay-card');
         if (field) field.hidden = i >= Number(count);
+        if (card) card.hidden = i >= Number(count);
       });
     }
     function setPayCount(next) {
