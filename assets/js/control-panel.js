@@ -174,10 +174,85 @@
        its own section: folded inside Payment & financing. */
     const taxBox = finance.querySelector('.studio-advanced-tax');
     if (taxBox) payments.append(taxBox);
-    ['Advance (%)', 'Before dispatch (%)', 'On completion (%)'].forEach((text, i) => {
-      const input = [$('payAdvance'), $('payDispatch'), $('payCompletion')][i];
-      const label = element('label', 'studio-payment-label', text); label.htmlFor = input.id;
-      const wrap = element('div'); input.before(wrap); wrap.append(label, input);
+    const PAY_IDS = ['payAdvance', 'payDispatch', 'payCompletion', 'payFourth'];
+    const PAY_DEFAULT_LABELS = {
+      '3': ['Advance', 'After Delivery', 'On Completion'],
+      '4': ['Advance', 'After delivery of material', 'After Installation', 'After commissioning']
+    };
+    const PAY_PRESETS = {
+      '3': ['50', '40', '10', ''],
+      '4': ['30', '30', '30', '10']
+    };
+    const payWraps = [];
+    PAY_IDS.forEach((id) => {
+      const input = $(id);
+      if (!input) return;
+      const label = element('label', 'studio-payment-label', '');
+      label.htmlFor = input.id;
+      const wrap = element('div', 'studio-pay-pct');
+      input.before(wrap); wrap.append(label, input);
+      payWraps.push(wrap);
+    });
+    function payCount() {
+      const el = $('payMilestoneCount');
+      return el && el.value === '4' ? '4' : '3';
+    }
+    function payResolvedLabels() {
+      const count = payCount();
+      return PAY_DEFAULT_LABELS[count].map((fallback, i) => {
+        const custom = $('payLabel' + (i + 1));
+        return String((custom && custom.value) || '').trim() || fallback;
+      });
+    }
+    function syncPayUI() {
+      const count = payCount();
+      const labels = payResolvedLabels();
+      document.querySelectorAll('.pay-mode-btn').forEach(btn => {
+        const on = btn.dataset.payCount === count;
+        btn.classList.toggle('is-on', on);
+        btn.setAttribute('aria-pressed', String(on));
+      });
+      const row = $('payPctRow');
+      if (row) row.classList.toggle('is-four', count === '4');
+      payWraps.forEach((wrap, i) => {
+        const active = i < Number(count);
+        wrap.hidden = !active;
+        const input = wrap.querySelector('input');
+        if (input) input.hidden = !active;
+        const label = wrap.querySelector('.studio-payment-label');
+        if (label) label.textContent = labels[i] + ' (%)';
+      });
+      PAY_IDS.forEach((id, i) => {
+        const input = $(id);
+        if (input && i >= Number(count)) input.setAttribute('aria-invalid', 'false');
+      });
+      ['payLabel1', 'payLabel2', 'payLabel3', 'payLabel4'].forEach((id, i) => {
+        const input = $(id);
+        if (!input) return;
+        input.placeholder = PAY_DEFAULT_LABELS[count][i] || '';
+        const field = input.closest('.field');
+        if (field) field.hidden = i >= Number(count);
+      });
+    }
+    function setPayCount(next) {
+      const target = next === '4' ? '4' : '3';
+      const hidden = $('payMilestoneCount');
+      if (!hidden || hidden.value === target) { syncPayUI(); return; }
+      PAY_PRESETS[target].forEach((value, i) => {
+        const input = $(PAY_IDS[i]);
+        if (input && value !== '') input.value = value;
+      });
+      if (target === '3') {
+        const fourth = $('payFourth');
+        if (fourth) fourth.value = '';
+      }
+      hidden.value = target;
+      hidden.dispatchEvent(new Event('input', { bubbles: true }));
+      hidden.dispatchEvent(new Event('change', { bubbles: true }));
+      syncPayUI();
+    }
+    document.querySelectorAll('.pay-mode-btn').forEach(btn => {
+      btn.addEventListener('click', () => setPayCount(btn.dataset.payCount));
     });
 
     const customerFields = $('custName').closest('fieldset');
@@ -519,6 +594,7 @@
     }
 
     function update() {
+      syncPayUI();
       const state = window.Render.lastState || window.Render.readState();
       const f = window.Finance.compute(state);
       overview.querySelector('[data-metric="capacity"]').textContent = (state.capacity || '-') + ' kWp';
@@ -579,7 +655,7 @@
             : (state.inverterKw || f.inverterKw || '-') + ' kW inverter';
         })(),
         costPerWp: '₹' + (Math.round((state.costPerKwp || 0) / 10) / 100) + '/Wp · ₹' + (state.tariff || '0') + '/unit',
-        payAdvance: [state.payAdvance || 0, state.payDispatch || 0, state.payCompletion || 0].join(' / ') + '% · ' + (f.financing ? 'Financing included' : 'Payment milestones'),
+        payAdvance: (payCount() === '4' ? PAY_IDS : PAY_IDS.slice(0, 3)).map(id => state[id] || 0).join(' / ') + '% · ' + (f.financing ? 'Financing included' : 'Payment milestones'),
         galleryUrl: state.galleryUrl ? 'Link entered · verify before sharing' : 'Add your public QR destination when ready'
       };
       sections.forEach(({field, text, description}) => { text.querySelector('small').textContent = summaries[field] || description; });
@@ -608,9 +684,10 @@
         el.setAttribute('aria-invalid', String(invalid));
         if (invalid) blocking.push({id, message});
       });
-      const pay = ['payAdvance', 'payDispatch', 'payCompletion'];
-      const invalidPay = pay.some(id => !$(id).value || Number($(id).value) < 0 || Number($(id).value) > 100) || Math.abs(pay.reduce((n, id) => n + Number($(id).value), 0) - 100) > .01;
-      pay.forEach(id => $(id).setAttribute('aria-invalid', String(invalidPay)));
+      const pay = payCount() === '4' ? PAY_IDS : PAY_IDS.slice(0, 3);
+      const payValues = pay.map(id => ($(id) && $(id).value) || '');
+      const invalidPay = payValues.some(value => value === '' || !Number.isFinite(Number(value)) || Number(value) < 0 || Number(value) > 100) || Math.abs(payValues.reduce((n, value) => n + Number(value), 0) - 100) > .01;
+      PAY_IDS.forEach(id => { const el = $(id); if (el) el.setAttribute('aria-invalid', String(pay.includes(id) && invalidPay)); });
       if (invalidPay) blocking.push({id: 'payAdvance', message: 'Payment milestones must total 100%.'});
       const loan = ['loanAmt', 'loanRate', 'loanYears'], hasLoan = loan.some(id => $(id).value !== '');
       const invalidLoan = hasLoan && (!loan.every(id => $(id).value !== '') || !($('loanAmt').value > 0) || !(Number($('loanRate').value) >= 0) || !($('loanYears').value >= 1 && $('loanYears').value <= 30));
@@ -620,7 +697,7 @@
          panel; they surface once, in the export pre-flight. */
       const refIssue = referenceIssue(window.Render.lastState || window.Render.readState());
       if (refIssue) advisory.push({ id: 'propRef', message: refIssue });
-      const handled = new Set(['capacity','costPerWp','totalProjectPrice',...pay,...loan]);
+      const handled = new Set(['capacity','costPerWp','totalProjectPrice',...PAY_IDS,...loan]);
       const grossTotal = $('subsidyOverride')?.value !== '' ? window.Finance.compute(window.Render.lastState).grossTotal : Infinity;
       numberInputs.forEach(input => {
         if (handled.has(input.id)) return;
@@ -806,7 +883,8 @@
 
       /* Payment milestones must total 100%. */
       if (byId('payAdvance').length) {
-        setFieldValue('payAdvance', 10); setFieldValue('payDispatch', 40); setFieldValue('payCompletion', 50);
+        const preset = PAY_PRESETS[payCount()];
+        PAY_IDS.forEach((id, i) => { if (preset[i] !== '') setFieldValue(id, preset[i]); });
         changed = true;
       }
 

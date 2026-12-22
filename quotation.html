@@ -17,10 +17,10 @@
 <meta name="twitter:image" content="assets/images/page-cover-v2-portrait.jpg">
 <link rel="icon" type="image/x-icon" href="/favicon.ico?v=20261130-transparent-max">
 <link rel="apple-touch-icon" sizes="180x180" href="assets/images/apple-touch-icon.png">
-<link rel="stylesheet" href="assets/css/app.css?v=cover-v84">
+<link rel="stylesheet" href="assets/css/app.css?v=pay-milestones1">
 <link rel="stylesheet" href="assets/css/bess.css?v=leakproof4">
 <link rel="stylesheet" href="assets/css/experience.css?v=power-scope-warranty3">
-<link rel="stylesheet" href="assets/css/control-panel.css?v=cloud-keeper1">
+<link rel="stylesheet" href="assets/css/control-panel.css?v=pay-milestones1">
 <link rel="stylesheet" href="assets/css/studio-assistant.css?v=knowledge3">
 <link rel="stylesheet" href="assets/css/document-studio.css?v=document-studio11">
 <link rel="stylesheet" href="assets/css/proposal-review.css?v=review-live-items1">
@@ -347,11 +347,20 @@ html[data-cloud-opening="1"] .preview-panel>*{
           <div class="field"><label>Grid CO₂ factor (kg/kWh)</label><input type="number" id="co2Factor" value="0.71" step="0.01" min="0"></div>
           <div class="field"><label>Tree absorption (kg CO₂/yr)</label><input type="number" id="treeFactor" value="22" step="0.1" min="0"></div>
         </div>
-        <div class="field"><label>Payment terms - advance / before dispatch / on completion (%)</label>
-          <div class="row3">
+        <div class="field"><label>Payment terms - milestone percentages (%)</label>
+          <div class="pay-mode-row">
+            <span class="pay-mode-caption">Milestone blocks</span>
+            <div class="pay-mode-toggle" role="group" aria-label="Payment milestone blocks">
+              <button type="button" class="pay-mode-btn is-on" data-pay-count="3" aria-pressed="true">3 blocks</button>
+              <button type="button" class="pay-mode-btn" data-pay-count="4" aria-pressed="false">4 blocks</button>
+            </div>
+            <input type="hidden" id="payMilestoneCount" value="3">
+          </div>
+          <div class="row3 pay-pct-row" id="payPctRow">
             <input type="number" id="payAdvance" value="50" min="0" max="100">
             <input type="number" id="payDispatch" value="40" min="0" max="100">
             <input type="number" id="payCompletion" value="10" min="0" max="100">
+            <input type="number" id="payFourth" value="" min="0" max="100" hidden>
           </div>
         </div>
         <div class="hint" style="margin-top:10px;">Enter all three loan fields for EMI analysis. Blank = cash purchase.</div>
@@ -899,6 +908,16 @@ html[data-cloud-opening="1"] .preview-panel>*{
         <div class="row2">
           <div class="field"><label>Jurisdiction</label><input type="text" id="jurisdiction" value="Pune, Maharashtra"></div>
           <div class="field"><label>Survey-window phrase</label><input type="text" id="surveyWindow" value="A free detailed"></div>
+        </div>
+      </fieldset>
+<fieldset class="studio-pay-names" id="payMilestoneNames">
+        <legend>Payment milestone names</legend>
+        <p class="hint">Names printed on the payment schedule. Leave blank to use the default name for the selected blocks.</p>
+        <div class="row2">
+          <div class="field" id="payLabel1Field"><label for="payLabel1">Block 1 name</label><input type="text" id="payLabel1" maxlength="60" placeholder="Advance" autocomplete="off"></div>
+          <div class="field" id="payLabel2Field"><label for="payLabel2">Block 2 name</label><input type="text" id="payLabel2" maxlength="60" placeholder="After Delivery" autocomplete="off"></div>
+          <div class="field" id="payLabel3Field"><label for="payLabel3">Block 3 name</label><input type="text" id="payLabel3" maxlength="60" placeholder="On Completion" autocomplete="off"></div>
+          <div class="field" id="payLabel4Field" hidden><label for="payLabel4">Block 4 name</label><input type="text" id="payLabel4" maxlength="60" placeholder="After commissioning" autocomplete="off"></div>
         </div>
       </fieldset>
       </details>
@@ -1714,11 +1733,11 @@ fill="#fff"/><path fill="#25d366" d="m79 434 25.7-93.9a181.1 181.2 0 1170.3 68.7
 <script defer src="assets/js/rate-model.js?v=3"></script>
 <script defer src="assets/js/tariff-model.js?v=msedcl2"></script>
 <script defer src="assets/js/site-estimate.js?v=excel-pr1"></script>
-<script defer src="assets/js/state.js?v=tariff-auto1"></script>
+<script defer src="assets/js/state.js?v=pay-milestones1"></script>
 <script defer src="assets/js/catalogue-data.js?v=excel-v38"></script>
 <script defer src="assets/js/equipment.js?v=excel-catalogue3"></script>
 <script defer src="assets/js/proposal-marks.js?v=premium-marks3"></script>
-<script defer src="assets/js/render.js?v=cover-savings1"></script>
+<script defer src="assets/js/render.js?v=pay-milestones1"></script>
 <script defer src="assets/js/editor.js?v=footer-values14"></script>
 <script defer src="assets/js/experience.js?v=power-nine4"></script>
 <script defer src="assets/js/salutation.js"></script>
@@ -1731,7 +1750,7 @@ fill="#fff"/><path fill="#25d366" d="m79 434 25.7-93.9a181.1 181.2 0 1170.3 68.7
 <script defer src="assets/js/cloud-keeper.js?v=keeper2"></script>
 <script defer src="assets/js/app.js?v=cloud-keeper2"></script>
 <script defer src="assets/js/pricing-auto.js?v=4"></script>
-<script defer src="assets/js/control-panel.js?v=share-links5"></script>
+<script defer src="assets/js/control-panel.js?v=pay-milestones1"></script>
 <script defer src="assets/js/excel-catalogue.js?v=excel-sync3"></script>
 <script defer src="assets/js/assistant-actions.js?v=knowledge3"></script>
 <script defer src="assets/js/assistant-chat.js?v=knowledge3"></script>

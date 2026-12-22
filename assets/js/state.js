@@ -175,6 +175,12 @@
     payAdvance: '50',
     payDispatch: '40',
     payCompletion: '10',
+    payMilestoneCount: '3',
+    payFourth: '',
+    payLabel1: '',
+    payLabel2: '',
+    payLabel3: '',
+    payLabel4: '',
     /* ---- BOM (₹, ex-GST, all optional) ---- */
     bomModules: '',
     bomInverter: '',
