@@ -10917,7 +10917,7 @@
   const CRM_CAL_COLORS = Object.freeze({
     followup: '#ea580c',
     created: '#9333ea',
-    updated: '#0284c7',
+    updated: '#dc2626',
     won: '#059669'
   });
 
