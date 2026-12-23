@@ -10916,11 +10916,9 @@
 
   const CRM_CAL_COLORS = Object.freeze({
     followup: '#ea580c',
-    task: '#2563eb',
     created: '#9333ea',
-    updated: '#db2777',
-    won: '#059669',
-    closed: '#475569'
+    updated: '#0284c7',
+    won: '#059669'
   });
 
   function crmBuildCalendarEvents() {
@@ -10965,23 +10963,8 @@
       }
     });
 
-    (crmState.studioTasks || []).forEach((t) => {
-      const d = crmIstDay(t.dueAt || t.dueDate);
-      if (!d) return;
-      items.push({
-        id: 'task_' + t.id,
-        date: d,
-        at: Date.parse(t.dueAt || t.dueDate) || 0,
-        time: crmIstTime(t.dueAt) || (t.status === 'done' ? 'Completed' : 'Task due'),
-        title: t.title || 'Studio task',
-        sub: (t.customer || t.proposalTitle || 'Workspace task') + (t.status === 'done' ? ' · Done' : ''),
-        kind: 'Quotation task',
-        color: CRM_CAL_COLORS.task
-      });
-    });
-
     /* Quotation milestones: creation, latest update (one entry per day) and
-       accepted/rejected outcomes. Field edits stay in the Activity Log. */
+       accepted outcomes. Field edits stay in the Activity Log. */
     const linkedLeadByQuote = new Map();
     (crmState.leads || []).forEach((l) => { if (l && l.linkedProposalId) linkedLeadByQuote.set(l.linkedProposalId, l); });
     (Array.isArray(allProposals) ? allProposals : []).filter((p) => p && p.id && !p.deletedAt).forEach((p) => {
@@ -11013,14 +10996,6 @@
               title: 'Quotation accepted', sub, kind: 'Order won', color: CRM_CAL_COLORS.won, proposalId: p.id
             });
           }
-        }
-      } else if (['rejected', 'expired', 'archived'].includes(status)) {
-        if (updatedDay && (!lead || lead.stage !== 'Lost')) {
-          const word = status === 'rejected' ? 'rejected' : status;
-          items.push({
-            id: 'quote_lost_' + p.id, date: updatedDay, at: updatedMs, time: crmIstTime(p.updatedAt) || 'All day',
-            title: 'Quotation ' + word, sub, kind: 'Quotation closed', color: CRM_CAL_COLORS.closed, proposalId: p.id
-          });
         }
       }
     });
@@ -11115,11 +11090,9 @@
             '<div class="crm-cal-days">' + cellsHtml + '</div>' +
             '<div class="crm-cal-legend">' +
               '<span><i class="crm-cal-dot" style="background:' + CRM_CAL_COLORS.followup + '"></i>Follow-up / survey</span>' +
-              '<span><i class="crm-cal-dot" style="background:' + CRM_CAL_COLORS.task + '"></i>Quotation task</span>' +
               '<span><i class="crm-cal-dot" style="background:' + CRM_CAL_COLORS.created + '"></i>Quotation created</span>' +
               '<span><i class="crm-cal-dot" style="background:' + CRM_CAL_COLORS.updated + '"></i>Quotation updated</span>' +
               '<span><i class="crm-cal-dot" style="background:' + CRM_CAL_COLORS.won + '"></i>Order won</span>' +
-              '<span><i class="crm-cal-dot" style="background:' + CRM_CAL_COLORS.closed + '"></i>Quotation closed</span>' +
             '</div>' +
           '</div>' +
           '<div class="crm-cal-agenda-box">' +
