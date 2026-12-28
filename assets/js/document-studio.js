@@ -519,24 +519,6 @@
     return [...body.children].every(n=>!n.getClientRects().length||n.getBoundingClientRect().bottom<=limit+1)&&page.scrollHeight<=page.clientHeight+2;
    }finally{if(vals)vals.style.marginTop='';}
   };
-  /* Stricter than fitsAsIs: the fixed template survives an edit only while
-     every flowed block clears the page footer AND the bottom-pinned furniture
-     (the closing note) without running underneath it or the corner photograph.
-     Text edits that still fit must not reformat the page. */
-  const fitsTemplate=()=>{
-   if(!body)return true;
-   const footer=page.querySelector(':scope > footer'),scale=page.getBoundingClientRect().width/page.offsetWidth||1;
-   const limit=(footer?.getBoundingClientRect().top||page.getBoundingClientRect().bottom-34)-8*scale;
-   const visible=[...body.children].filter(n=>n.getClientRects().length);
-   const flow=visible.filter(n=>getComputedStyle(n).position!=='absolute');
-   const pinned=visible.filter(n=>getComputedStyle(n).position==='absolute');
-   const decor=[...page.children].filter(n=>!n.matches('header,footer,.pg-body,.power-body')&&getComputedStyle(n).position==='absolute'&&n.getClientRects().length);
-   if(page.scrollHeight>page.clientHeight+2)return false;
-   if(visible.some(n=>n.getBoundingClientRect().bottom>limit+1))return false;
-   const clear=(a,b)=>{const x=a.getBoundingClientRect(),y=b.getBoundingClientRect();
-    return x.bottom<=y.top+1||x.top>=y.bottom-1||x.right<=y.left+1||x.left>=y.right-1;};
-   return pinned.every(p=>flow.every(n=>clear(n,p)))&&decor.every(d=>flow.every(n=>clear(n,d)));
-  };
   if(changed||additions.length){
    if(!body&&sourcePageId!=='pageCover'){
     body=el('div','pg-body');page.insertBefore(body,page.querySelector('footer'));const temporary=body;remember(()=>temporary.remove());
@@ -559,10 +541,11 @@
      classOn(page,'doc-split');
      paginate(page,id,continuation);
     }
-   }else if(!templateBody||!fitsTemplate()){
-    /* Edited content no longer fits the fixed template (or this page never
-       had one, e.g. the bespoke closing sheet): switch to the flow layout
-       and continue on another A4 sheet exactly as before. */
+   }else if(!templateBody||!fitsAsIs()){
+    /* Keep each approved fixed template exactly where it is for ordinary text
+       edits. Reflow only when the edited body genuinely crosses the footer or
+       the physical A4 boundary; intended photo/card overlaps are part of the
+       design and must not make a small wording change rearrange the page. */
     const photo=page.querySelector(':scope > .photo-top');if(photo)move(photo,body,body.firstChild);
     if(sourcePageId==='pageClosing'){const hero=body.querySelector('.closing-banner>.closing-hero'),banner=body.querySelector('.closing-banner');if(hero)move(hero,body,banner.nextSibling);}
     paginate(page,id,continuation);

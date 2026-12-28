@@ -37,11 +37,11 @@ Open **Advanced Edit / Content & Photography → Pages, sections & text**.
 
 Only modified pages enter document-flow layout. Removing items closes their
 normal-flow gaps; card grids redistribute remaining children and empty wrappers
-collapse. Approved pristine page layouts and original artwork files remain
-untouched. Cover copy groups, fact rows and live values can be removed separately;
-extra copy starts on a continuation page. Edited photographic introductions and
-pinned closing/investment elements are
-placed in normal flow so additional text does not overlap them.
+collapse. Approved pristine page layouts and original artwork files remain untouched. The
+cover keeps its approved original artwork; its existing live customer, project and
+fact-row text remains editable, while lettering baked into the supplied image stays
+part of that image. Ordinary text edits remain in the page's exact approved format.
+Only genuine A4 overflow or added blocks create continuation pages.
 
 Overflow creates additional A4 continuation pages without shrinking the new
 text. Paragraphs/headings split on words; exceptionally long unbroken strings
