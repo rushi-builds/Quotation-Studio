@@ -2205,3 +2205,63 @@ form.qs-mode-essentials [data-adv]{display:none !important;}
 }
 .custom-art-status[hidden]{display:none!important;}
 .custom-art-status.is-bad{background:#FFF2F2;border-color:#F7CFCF;color:#A32424;}
+
+/* Page 1 — fully live cover copy.
+   The supplied cover files retain their photograph, but their fixed lettering is
+   covered by the design surfaces below and redrawn as editable HTML. */
+.ktm-cover__artwork { container-type:inline-size; }
+.ktm-cover__artwork .cover-editable-panel {
+  position:absolute; inset:0; z-index:1; pointer-events:none;
+  background:linear-gradient(105deg,#061b31 0%,#03172b 68%,#001326 100%);
+  clip-path:polygon(0 0,35.6% 0,52.8% 64.6%,37.1% 83.45%,0 83.45%);
+}
+.ktm-cover__artwork .cover-editable-panel::after {
+  content:""; position:absolute; inset:0; opacity:.14;
+  background:radial-gradient(circle at 8% 12%,rgba(63,123,174,.42),transparent 25%);
+}
+.ktm-cover__artwork .cover-editable-footer {
+  position:absolute; z-index:2; pointer-events:none; left:0; right:0; top:83.35%; bottom:0;
+  border-top:.28em solid #f79008;
+  background:linear-gradient(180deg,#03172e 0%,#00142b 100%);
+}
+.cover-live-copy { position:absolute; inset:0; z-index:3; pointer-events:none; color:#f7fafc; font-family:'Poppins','Inter',Arial,sans-serif; }
+.cover-live-copy span { box-sizing:border-box; }
+.ktm-cover__artwork .cover-live-logo { position:absolute; left:6.5%; top:4.2%; width:27%; height:auto; object-fit:contain; }
+.cover-live-approval { position:absolute; left:6.75%; top:17.1%; width:29%; font-size:1.15em; line-height:1.2; }
+.cover-live-approval::after { content:""; display:block; margin-top:1.25em; width:18%; height:.22em; background:#f79008; }
+.cover-live-heading { position:absolute; left:6.7%; top:22.2%; width:36%; font-size:3.65em; line-height:1.05; font-weight:700; letter-spacing:-.025em; }
+.cover-live-heading span { display:block; min-height:1.05em; white-space:pre-wrap; overflow-wrap:anywhere; }
+.cover-live-heading span:last-child { color:#ff920d; }
+.cover-live-subtitle { position:absolute; left:6.8%; top:31.8%; width:34%; font-size:1.05em; line-height:1.65; font-weight:500; letter-spacing:.22em; }
+.cover-live-subtitle span { display:block; min-height:1.2em; white-space:pre-wrap; overflow-wrap:anywhere; }
+.cover-live-benefits { position:absolute; left:6.65%; top:38.2%; width:31%; display:grid; gap:1.05em; }
+.cover-live-benefit { min-height:3.45em; display:grid; grid-template-columns:3.5em 1fr; gap:1.25em; align-items:center; }
+.cover-live-benefit-icon { width:3.3em; height:3.3em; border:2px solid #f79008; border-radius:50%; display:flex; align-items:center; justify-content:center; color:#f79008; font-size:.72em; font-weight:700; }
+.cover-live-benefit strong,.cover-live-benefit small { display:block; white-space:pre-wrap; overflow-wrap:anywhere; }
+.cover-live-benefit strong { font-size:1.06em; line-height:1.2; letter-spacing:.08em; }
+.cover-live-benefit small { margin-top:.18em; font-size:.92em; line-height:1.25; letter-spacing:.06em; }
+.cover-live-prepared { position:absolute; left:6.8%; top:59.25%; width:31%; padding-top:1.15em; border-top:.22em solid #f79008; font-size:.84em; line-height:1.25; font-weight:500; letter-spacing:.18em; white-space:pre-wrap; overflow-wrap:anywhere; }
+.cover-live-sky { position:absolute; left:64%; top:2.5%; width:31%; min-height:5.5%; padding:1.2% 1.3%; display:flex; flex-direction:column; align-items:center; justify-content:center; color:#07172c; background:linear-gradient(120deg,#a9d5fa 0%,#d9eafb 55%,#a9cbed 100%); font-size:.95em; line-height:1.65; font-weight:600; letter-spacing:.23em; text-align:center; }
+#coverArtwork[src*="cover-commercial"] ~ .cover-live-copy .cover-live-sky { background:linear-gradient(120deg,#d4e7f3,#bcd9ec); }
+#coverArtwork[src*="cover-industrial"] ~ .cover-live-copy .cover-live-sky { background:linear-gradient(120deg,#bedcec,#e8d9c4); }
+#coverArtwork[src*="cover-rwa"] ~ .cover-live-copy .cover-live-sky { background:linear-gradient(120deg,#b7dced,#e8d7c6); }
+.cover-live-sky span { display:block; min-height:1.4em; white-space:pre-wrap; overflow-wrap:anywhere; }
+.cover-live-kpi-label { position:absolute; top:85.55%; min-height:2.1%; display:flex; align-items:center; font-size:1.05em; line-height:1.15; white-space:pre-wrap; overflow-wrap:anywhere; }
+.cover-live-kpi-label::before { content:""; flex:none; width:3.8em; height:3.8em; margin-right:1.55em; border-radius:50%; background:#fff; box-shadow:inset 0 0 0 .32em #eef2f6; }
+.cover-live-kpi-label--capacity { left:7.2%; width:39%; }
+.cover-live-kpi-label--savings { left:54%; width:40%; }
+.cover-live-kpi-label--capacity::after,.cover-live-kpi-label--savings::after { position:absolute; left:1.1em; top:1.18em; color:#071b36; font-size:1.1em; font-weight:700; }
+.cover-live-kpi-label--capacity::after { content:"kW"; }
+.cover-live-kpi-label--savings::after { content:"₹"; left:1.45em; }
+.cover-live-footer-copy { position:absolute; left:7%; right:7%; top:94.3%; min-height:2.4%; display:flex; align-items:center; justify-content:center; gap:1.5em; border-top:1px solid rgba(255,255,255,.25); font-size:.82em; line-height:1.2; letter-spacing:.15em; text-align:center; }
+.cover-live-footer-copy i { width:1px; height:1.5em; background:#fff; opacity:.8; }
+.ktm-cover__artwork .cover-meta-rules { z-index:4; }
+.ktm-cover__artwork .cover-fact,.ktm-cover__artwork .cover-system-type { z-index:5; }
+.ktm-cover__artwork .ktm-cover__value,.ktm-cover__artwork .ktm-cover__preparer { z-index:6; }
+.ktm-cover__artwork .cover-facts-plate { z-index:2; }
+.ktm-cover__artwork .ktm-cover__cost-label { display:none!important; }
+
+/* Scale the cover typography with the fixed A4 artwork instead of the browser viewport. */
+@container (max-width: 800px) {
+  .cover-live-copy { font-size:1.25cqw; }
+}

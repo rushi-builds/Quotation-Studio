@@ -16,10 +16,7 @@ node platform/local-server/server.js
 ```
 
 Create an account on the dashboard, save proposals to the cloud, and open them
-again from any browser on that server. The Dashboard’s general **Open quotation
-studio** shortcut always opens a clean drafting canvas; existing quotations open
-only when the user chooses one from the Quotations table, while **New quotation**
-remains the explicit cloud-draft action. **Publish & links** freezes an immutable
+again from any browser on that server. **Publish & links** freezes an immutable
 customer version and issues a secure `portal.html?t=…` link. **Send centre**
 prepares WhatsApp / email / copy-link messages with honest states only.
 **Activity**, **Follow-ups**, and **Reports** cover notifications, tasks, and
@@ -121,11 +118,7 @@ clearly-marked placeholder — nothing is invented.
 - **Everything autosaves** per proposal (form + text edits + photos), with
   export/import of proposal files for sharing between sales reps
 - **Equipment catalog** — company-level master data driving the System Design
-  dropdowns; electrical datasheet fields stay blank until entered. Equivalent
-  multi-make selections show every available local brand logo in one fixed
-  132 × 30 px strip; the inverter product photograph follows the first named
-  make. Custom artwork controls state their exact recommended inputs: 528 × 120
-  px for logos and 1200 × 828 px for an inverter photograph.
+  dropdowns; electrical datasheet fields stay blank until entered
 - Storage is a thin `Proposals` store over localStorage today; the same API
   maps 1:1 onto a backend when the platform goes multi-user (see ROADMAP.md)
 
@@ -178,19 +171,19 @@ revision history, reusable templates and other customer types without a rebuild.
 
 ### Live cover values
 
-Page 1 keeps the supplied photographic artwork, with visible HTML fields for
-customer name, location, system size, proposal reference/date, project capacity,
-and calculated annual savings. These use the existing form state and Finance
-calculation, so control-panel edits, saved proposals, print and PDF all share the
-same values. Long values wrap/shrink inside their allotted areas.
+Page 1 keeps the supplied artwork, with visible HTML fields for customer name,
+location, system size, proposal reference/date, project capacity, and calculated
+25-year savings. These use the existing form state and Finance calculation, so
+control-panel edits, saved proposals, print and PDF all share the same values.
+Long values wrap/shrink inside their allotted areas. The artwork's logo, headings
+and fixed labels are not text-editable; the advanced editor explains this rather
+than presenting ineffective cover-copy controls.
 
-All visible static cover copy is now live HTML rather than locked picture text:
-headings, slogans, benefits, customer-field labels, KPI captions and footer copy
-can be changed—or cleared to remove them—under **Advanced Edit → Page 1 - Cover**.
-The logo remains an image. `assets/css/cover-editor.css` supplies opaque cover
-surfaces over the legacy baked lettering so deleted text does not reappear in the
-preview or PDF. The original upload remains archived unchanged at
-`assets/ktm-cover-page-1.png`.
+The original upload is archived unchanged at `assets/ktm-cover-page-1.png`.
+`assets/images/cover-editable-background.png` clears only the seven variable-value
+areas. To regenerate it, run `python qa/build-cover-template.py` (requires
+ImageMagick). If the original artwork dimensions/layout change, recalibrate the
+rectangles and matching CSS positions before regenerating.
 
 Cover regression: `node qa/cover-sync.test.js` against the dev server on port 8080
 (or set `QA_BASE`). Uses the QA Puppeteer/Chromium dependencies and requires the

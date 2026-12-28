@@ -251,26 +251,15 @@ fire(w, d.getElementById('roofClearanceFactor'), 'input');
 d.getElementById('availableArea').value = '25';
 fire(w, d.getElementById('availableArea'), 'input');
 
-const coverEditorGroup = d.querySelector('#advContainer [data-editor-page="pageCover"]');
-t('cover text editor opens by default', Boolean(coverEditorGroup?.open));
-const coverTitleInput = [...d.querySelectorAll('#advContainer input')].find((i) => i.value === 'YOUR ROOF');
-if (coverTitleInput) {
-  coverTitleInput.value = 'YOUR FUTURE';
-  fire(w, coverTitleInput, 'input');
-  t('cover advanced edit updates visible heading', d.getElementById('v_coverLiveTitle1').textContent === 'YOUR FUTURE');
-  coverTitleInput.value = '';
-  fire(w, coverTitleInput, 'input');
-  t('cover advanced edit can delete visible wording', d.getElementById('v_coverLiveTitle1').textContent === '');
-  coverTitleInput.value = 'YOUR ROOF';
-  fire(w, coverTitleInput, 'input');
-} else {
-  t('cover advanced edit updates visible heading', false, 'field not found');
-  t('cover advanced edit can delete visible wording', false, 'field not found');
-}
-const coverFields = [...d.querySelectorAll('#advContainer .page-group')]
-  .find((group) => group.querySelector('summary')?.textContent === 'Page 1 - Cover')
-  ?.querySelectorAll('input, textarea').length || 0;
-t('cover exposes all static captions in advanced edit', coverFields === 25, coverFields);
+const originalCoverTitle = w.CONTENT.cover.titleLine1;
+w.CONTENT.cover.titleLine1 = 'YOUR FUTURE';
+w.Render.renderAll();
+t('cover live HTML updates from proposal-local content', d.getElementById('v_coverLiveTitle1').textContent === 'YOUR FUTURE');
+w.CONTENT.cover.titleLine1 = '';
+w.Render.renderAll();
+t('cover live HTML can remove baked wording', d.getElementById('v_coverLiveTitle1').textContent === '');
+w.CONTENT.cover.titleLine1 = originalCoverTitle;
+w.Render.renderAll();
 
 const advInput = [...d.querySelectorAll('#advContainer input')].find((i) => i.value === 'Why Rooftop Solar?');
 if (advInput) {
