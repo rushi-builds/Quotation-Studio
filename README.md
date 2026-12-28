@@ -171,19 +171,19 @@ revision history, reusable templates and other customer types without a rebuild.
 
 ### Live cover values
 
-Page 1 keeps the supplied artwork, with visible HTML fields for customer name,
-location, system size, proposal reference/date, project capacity, and calculated
-25-year savings. These use the existing form state and Finance calculation, so
-control-panel edits, saved proposals, print and PDF all share the same values.
-Long values wrap/shrink inside their allotted areas. The artwork's logo, headings
-and fixed labels are not text-editable; the advanced editor explains this rather
-than presenting ineffective cover-copy controls.
+Page 1 keeps the supplied photographic artwork, with visible HTML fields for
+customer name, location, system size, proposal reference/date, project capacity,
+and calculated annual savings. These use the existing form state and Finance
+calculation, so control-panel edits, saved proposals, print and PDF all share the
+same values. Long values wrap/shrink inside their allotted areas.
 
-The original upload is archived unchanged at `assets/ktm-cover-page-1.png`.
-`assets/images/cover-editable-background.png` clears only the seven variable-value
-areas. To regenerate it, run `python qa/build-cover-template.py` (requires
-ImageMagick). If the original artwork dimensions/layout change, recalibrate the
-rectangles and matching CSS positions before regenerating.
+All visible static cover copy is now live HTML rather than locked picture text:
+headings, slogans, benefits, customer-field labels, KPI captions and footer copy
+can be changed—or cleared to remove them—under **Advanced Edit → Page 1 - Cover**.
+The logo remains an image. `assets/css/cover-editor.css` supplies opaque cover
+surfaces over the legacy baked lettering so deleted text does not reappear in the
+preview or PDF. The original upload remains archived unchanged at
+`assets/ktm-cover-page-1.png`.
 
 Cover regression: `node qa/cover-sync.test.js` against the dev server on port 8080
 (or set `QA_BASE`). Uses the QA Puppeteer/Chromium dependencies and requires the

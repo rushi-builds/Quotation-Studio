@@ -378,8 +378,8 @@ check('quotation, share and portal load the same versions of the four files this
       return { texts: r.texts.map(t => ({ key: short(t.key), label: t.label.replace(/\s+/g, ' '), locked: t.locked })), blocks: r.blocks.map(b => short(b.key)) };
     });
     const locked = label => { const t = studio.texts.find(t => t.label === label); assert.ok(t, 'text "' + label + '" is listed'); return t.locked; };
-    check('Document Studio: values from the proposal are locked', () => {
-      for (const label of ['12,000 litres', '12 tonnes', '120 m² covered area × 100 mm of rain', '₹2,50,000', '120 m²', '5 years on structure and sealing', 'LED strip lights below the roof are part of this offer.']) assert.equal(locked(label), true, label);
+    check('Document Studio: proposal values accept presentation overrides', () => {
+      for (const label of ['12,000 litres', '12 tonnes', '120 m² covered area × 100 mm of rain', '₹2,50,000', '120 m²', '5 years on structure and sealing', 'LED strip lights below the roof are part of this offer.']) assert.equal(locked(label), false, label);
     });
     check('Document Studio: the wording can be edited', () => {
       for (const label of ['Up to 2.5 °C', '2-in-1', 'In monsoon rain', 'Dry floor below the roof', 'SCOPE OF THE LEAK-PROOF ROOF', 'Support frame and sealed roofing assembly', 'Existing roof or slab repairs and hidden defects', 'Quoted separately', 'Project note']) assert.equal(locked(label), false, label);

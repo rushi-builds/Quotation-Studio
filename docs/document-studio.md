@@ -9,15 +9,20 @@ Open **Advanced Edit / Content & Photography → Pages, sections & text**.
   and the six native Power pages, plus your own added pages.
 - **Sections & cards:** Remove/Restore a section, card, list item or table row.
   Remove/Restore page controls affect document inclusion, not the calculation.
-- **Every rendered text:** edit ordinary DOM wording, including captions and
-  labels outside the legacy CONTENT editor. Search within the page's wording;
+- **Every rendered text:** edit or clear every visible DOM word, including
+  captions, customer/company values, calculated figures, page headers, footers
+  and labels outside the legacy CONTENT editor. Search within the page's wording;
   the main settings search also navigates to native editable text on other
-  Detailed pages without changing inputs or enabling optional systems.
-- Grey entries are protected: linked customer/company inputs, calculated or
-  source-controlled figures, page furniture, diagram/chart output and ambiguous
-  numeric output. Use the original quotation controls; linked entries offer a
-  jump where an individual source input is identifiable. This is not permission
-  to override prices, engineering outputs or calculations as arbitrary text.
+  Detailed pages without changing inputs or enabling optional systems. Every
+  page-text result carries its current page number and title; repeated wording
+  on one page is marked Text 1 of N, so duplicate-looking rows remain distinct.
+- Linked and calculated entries are deliberately **presentation overrides**.
+  Editing a displayed price, capacity or saving does not modify its source input
+  and does not recalculate Finance. When an identifiable source exists, **Edit
+  source** jumps to it; **Restore original wording** removes the override and
+  reconnects the displayed value. Diagram/canvas output remains protected because
+  changing a text node cannot redraw a graphic. Text baked into a photograph is
+  changed by replacing that artwork, not by painting over its pixels.
 - Add paragraphs, bullet lists, photograph sections or a new page after the
   selected page. New pages can be renamed. Original photograph replacement and
   legacy structured copy controls remain in **Template wording & project
@@ -32,9 +37,10 @@ Open **Advanced Edit / Content & Photography → Pages, sections & text**.
 
 Only modified pages enter document-flow layout. Removing items closes their
 normal-flow gaps; card grids redistribute remaining children and empty wrappers
-collapse. Approved pristine page layouts, original artwork files and the full
-cover artwork remain untouched. Extra cover copy starts on a continuation page.
-Edited photographic introductions and pinned closing/investment elements are
+collapse. Approved pristine page layouts and original artwork files remain
+untouched. Cover copy groups, fact rows and live values can be removed separately;
+extra copy starts on a continuation page. Edited photographic introductions and
+pinned closing/investment elements are
 placed in normal flow so additional text does not overlap them.
 
 Overflow creates additional A4 continuation pages without shrinking the new
@@ -92,8 +98,8 @@ npm run test:document-studio
 npm run test:editor-discovery
 ```
 
-- `document-studio.test.cjs`: native text vs protected prices, all native page
-  definitions, remove/restore, exact added-prose preservation, measured A4 bounds,
+- `document-studio.test.cjs`: native and calculated display-text overrides with
+  unchanged Finance, all native page definitions, remove/restore, exact added-prose preservation, measured A4 bounds,
   reload, Customer View/page-list parity, Customer View PDF-button adapter,
   actual multi-page PDF and independent six-page Power inventory.
 - `document-lifecycle.test.cjs`: exact original paragraph/table text preservation,

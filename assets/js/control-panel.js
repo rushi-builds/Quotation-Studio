@@ -1068,7 +1068,9 @@
       const aliases = (fieldAliases[input.id] || '') + (input.closest('[data-section="systemEnabled"]') ? ' additional systems additionals additions add-ons addons battery storage' : '');
       const keywords = [aliases, input.id, input.id.replace(/([a-z])([A-Z])/g, '$1 $2'), input.name, input.title, input.placeholder,
         input.dataset.page, input.dataset.key, hint, input.id ? form.querySelector('[data-setting-help="' + input.id + '"]')?.textContent : '', ...options].join(' ');
-      return {input, label, section, options, text: normalize(label + ' ' + section + ' ' + keywords), primary: normalize(label)};
+      const pageMatch = section.match(/\bPage\s+(\d+)\s*[-–—]/i);
+      const pageLabel = pageMatch ? 'Page ' + pageMatch[1] : '';
+      return {input, label, section, pageLabel, options, text: normalize(label + ' ' + section + ' ' + keywords), primary: normalize(label)};
     }
     function searchEntries() {
       const native = [...panel.querySelectorAll('input,select,textarea,button,a[href],a[aria-disabled],summary')].filter(input =>
@@ -1130,6 +1132,7 @@
       matches.forEach(item => {
         const li = element('li'), button = element('button'); button.type = 'button';
         if (item.input?.id) button.dataset.searchTarget = item.input.id;
+        if (item.pageLabel) button.append(element('span', 'studio-search-page', item.pageLabel));
         button.append(element('strong', '', item.label), element('small', '', item.section));
         const option = item.options.find(text => words.some(word => normalize(text).includes(word)));
         if (option && !words.every(word => item.primary.includes(word))) button.append(element('small', 'studio-search-option', 'Option: ' + option + ' · choose in dropdown'));

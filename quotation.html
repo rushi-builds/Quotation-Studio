@@ -20,9 +20,10 @@
 <link rel="stylesheet" href="assets/css/app.css?v=pay-milestones1">
 <link rel="stylesheet" href="assets/css/bess.css?v=leakproof4">
 <link rel="stylesheet" href="assets/css/experience.css?v=power-scope-warranty3">
-<link rel="stylesheet" href="assets/css/control-panel.css?v=pay-name-cards1">
+<link rel="stylesheet" href="assets/css/control-panel.css?v=search-page-number1">
 <link rel="stylesheet" href="assets/css/studio-assistant.css?v=knowledge3">
 <link rel="stylesheet" href="assets/css/document-studio.css?v=document-studio11">
+<link rel="stylesheet" href="assets/css/cover-editor.css?v=cover-editor1">
 <link rel="stylesheet" href="assets/css/proposal-review.css?v=review-live-items1">
 <link rel="stylesheet" href="assets/css/closing.css?v=closing-pdffix1">
 <link rel="stylesheet" href="assets/css/terms.css?v=terms-corner3">
@@ -985,6 +986,22 @@ html[data-cloud-opening="1"] .preview-panel>*{
         <div class="ktm-cover">
           <div class="ktm-cover__artwork">
             <img decoding="async" id="coverArtwork" src="assets/images/cover-editable-background.png" width="1588" height="2223" alt="KTM Energy Experts solar proposal cover artwork" />
+            <!-- The original artwork contains fixed lettering. These opaque design surfaces cover
+                 that lettering and redraw all visible copy as live, editable HTML. -->
+            <div class="cover-editable-panel" aria-hidden="true"></div>
+            <div class="cover-editable-footer" aria-hidden="true"></div>
+            <div class="cover-live-copy">
+              <img class="cover-live-logo" src="assets/images/ktm-cover-logo.png" alt="KTM Energy Experts">
+              <span id="v_coverApproval" class="cover-live-approval"></span>
+              <div class="cover-live-heading"><span id="v_coverLiveTitle1"></span><span id="v_coverLiveTitle2"></span></div>
+              <div class="cover-live-subtitle"><span id="v_coverSubtitle1"></span><span id="v_coverSubtitle2"></span></div>
+              <div class="cover-live-benefits" id="v_coverBenefits"></div>
+              <span id="v_coverLivePrepared" class="cover-live-prepared"></span>
+              <div class="cover-live-sky"><span id="v_coverSky1"></span><span id="v_coverSky2"></span></div>
+              <span id="v_coverCapacityKpiLabel" class="cover-live-kpi-label cover-live-kpi-label--capacity"></span>
+              <span id="v_coverSavingsKpiLabel" class="cover-live-kpi-label cover-live-kpi-label--savings"></span>
+              <div class="cover-live-footer-copy"><span id="v_coverFooterBrand"></span><i aria-hidden="true"></i><span id="v_coverFooterTagline"></span></div>
+            </div>
             <div class="cover-meta-rules" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
             <!-- The four fact rows are live (icon, label, colon); the plate hides the rows baked into the picture. See docs/category-covers.md. -->
             <div id="v_coverFactsPlate" class="cover-facts-plate" aria-hidden="true"></div>
@@ -1718,7 +1735,7 @@ fill="#fff"/><path fill="#25d366" d="m79 434 25.7-93.9a181.1 181.2 0 1170.3 68.7
 <script defer src="assets/vendor/html2canvas.min.js"></script>
 <script defer src="assets/vendor/jspdf.umd.min.js"></script>
 <script defer src="assets/vendor/qrcode.min.js"></script>
-<script defer src="assets/js/content.js?v=sumati1"></script>
+<script defer src="assets/js/content.js?v=cover-editor2"></script>
 <script defer src="assets/js/engineering.js?v=reverify2"></script>
 <script defer src="assets/js/finance.js?v=finance-fixes1"></script>
 <script defer src="assets/js/storage-catalog.js"></script>
@@ -1737,8 +1754,8 @@ fill="#fff"/><path fill="#25d366" d="m79 434 25.7-93.9a181.1 181.2 0 1170.3 68.7
 <script defer src="assets/js/catalogue-data.js?v=excel-v38"></script>
 <script defer src="assets/js/equipment.js?v=excel-catalogue3"></script>
 <script defer src="assets/js/proposal-marks.js?v=premium-marks3"></script>
-<script defer src="assets/js/render.js?v=pay-milestones1"></script>
-<script defer src="assets/js/editor.js?v=footer-values14"></script>
+<script defer src="assets/js/render.js?v=cover-editor2"></script>
+<script defer src="assets/js/editor.js?v=cover-editor2"></script>
 <script defer src="assets/js/experience.js?v=power-nine4"></script>
 <script defer src="assets/js/salutation.js"></script>
 <script defer src="assets/js/briefing.js"></script>
@@ -1750,15 +1767,16 @@ fill="#fff"/><path fill="#25d366" d="m79 434 25.7-93.9a181.1 181.2 0 1170.3 68.7
 <script defer src="assets/js/cloud-keeper.js?v=keeper2"></script>
 <script defer src="assets/js/app.js?v=cloud-keeper2"></script>
 <script defer src="assets/js/pricing-auto.js?v=4"></script>
-<script defer src="assets/js/control-panel.js?v=pay-name-cards1"></script>
+<script defer src="assets/js/control-panel.js?v=search-page-number1"></script>
 <script defer src="assets/js/excel-catalogue.js?v=excel-sync4"></script>
 <script defer src="assets/js/assistant-actions.js?v=knowledge3"></script>
 <script defer src="assets/js/assistant-chat.js?v=knowledge3"></script>
 <script defer src="assets/js/studio-assistant.js?v=knowledge3"></script>
-  <script defer src="assets/js/document-studio.js?v=vivid-doc22"></script>
+  <script defer src="assets/js/document-studio.js?v=vivid-doc25"></script>
 <script defer src="assets/js/proposal-values.js?v=sol18"></script>
 <script defer src="assets/js/proposal-v2.js?v=pv2-10"></script>
 <script defer src="assets/js/proposal-review.js?v=review-live-items1"></script>
 
 </body>
 </html>
+>

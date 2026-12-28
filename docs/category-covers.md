@@ -60,7 +60,7 @@ The layout measures hidden copies of the texts once per change of text, picture 
 
 ## Validation
 
-`qa/cover-customer-block.test.cjs` (browser suite) draws all five covers with short, long and absurd names and addresses and checks: no baked ink shows through the plate, three straight columns, every text fits or is cut with an ellipsis, nothing reaches the photo or the gold strip, a short proposal keeps the even row pitch, the block is the same at phone width, and the labels are locked in Document Studio. `qa/cover-system-type.test.cjs` (offline) checks the row rules in the stylesheet.
+`qa/cover-customer-block.test.cjs` (browser suite) draws all five covers with short, long and absurd names and addresses and checks: no baked ink shows through the plate, three straight columns, every text fits or is cut with an ellipsis, nothing reaches the photo or the gold strip, a short proposal keeps the even row pitch, the block is the same at phone width, and every visible label is editable in Document Studio. `qa/cover-system-type.test.cjs` (offline) checks the row rules in the stylesheet.
 
 `qa/category-cover.test.cjs` verifies all four categories, loaded asset dimensions, unchanged images on other pages, live generation values, print/raster capture of each cover, save/reload, Customer View, an actual 15-page detailed PDF, unknown-category fallback and mobile overflow. It also verifies that the original residential file is not modified during the test.
 

@@ -296,7 +296,7 @@
  }
  const basePages=root.Render.PAGES.slice(), originalRender=root.Render.renderAll;
  const originalVisibility=new Map(basePages.map(p=>[p,p.visible]));
- let undo=[], extensions=[], busy=false, ownEdit=false, uiOwner='', selected='pageExec', report='full', samples=new Map(), status='', history=[], future=[];
+ let undo=[], extensions=[], busy=false, ownEdit=false, uiOwner='', selected='pageCover', report='full', samples=new Map(), status='', history=[], future=[];
  const canonicalPower=root.Experience.buildPowerPages;
  const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e;};
  const uid=()=>root.crypto.randomUUID().replace(/-/g,'').slice(0,14);
@@ -344,7 +344,11 @@
   const strings=contentStrings(CONTENT),sources=Object.entries(root.Render.lastState||root.StateStore?.collectForm?.()||{}).filter(([key,v])=>typeof v==='string'&&v.trim()&&(/^(cust|company|propRef)/.test(key)||v.trim().length>=3));
   const texts=[],blocks=[],body=page.querySelector('.pg-body,.power-body')||page;
   // Top-level sections and individual cards/list items are independently removable.
-  const candidates=id==='pageCover'?[]:[...body.children];
+  // Cover artwork stays as the page canvas, while each live copy group, label and
+  // value can be removed independently like content on every other page.
+  const candidates=id==='pageCover'
+   ?[...page.querySelectorAll('.cover-live-copy > *,.cover-fact,.cover-system-type,.ktm-cover__value,.ktm-cover__preparer')]
+   :[...body.children];
   if(id!=='pageCover')body.querySelectorAll('*').forEach(parent=>{if(getComputedStyle(parent).display==='grid')for(const child of parent.children)if(!candidates.includes(child))candidates.push(child);});
   if(id!=='pageCover')body.querySelectorAll('tbody>tr').forEach(row=>{if(!candidates.includes(row))candidates.push(row);});
   if(id!=='pageCover')body.querySelectorAll('li,.item-block,.proj-card,.warranty-card,.journey-step,.hero-tile,.kpi-card,.inc-card,.sp-panel,.pv2-card').forEach(e=>{if(!candidates.includes(e))candidates.push(e);});
@@ -367,7 +371,11 @@
    const graphic=!!parent.closest('svg,canvas');
    const live=chrome||!!source||numeric||!!parent.closest('[data-head-ref],[data-foot-company],.ht-v,.kpi-v,.sp-metric>strong,.sp-row>b,.sp-price,.metric-value,.inv-total-value,.ktm-cover__preparer,.cover-system-type,.cover-fact');
    const key=path(parent,page)+'::'+[...parent.childNodes].indexOf(node);
-   texts.push({key,node,from:node.nodeValue,pv2From,label:text,locked:live||graphic,reason:graphic?'Diagram / chart output':chrome?'Live page furniture':source?'Linked quotation input':numeric?'Live / derived value':'Calculated value',source:source?.[0]});
+   // Every visible DOM text is presentation-editable, including linked inputs,
+   // calculated values, headers and footers. These edits are proposal-local
+   // visual overrides: they never mutate source inputs or Finance. SVG/canvas
+   // output remains protected because changing a text node cannot redraw it.
+   texts.push({key,node,from:node.nodeValue,pv2From,label:text,locked:graphic,live,reason:graphic?'Diagram / chart output':chrome?'Page header / footer':source?'Linked quotation value':numeric?'Calculated value':'Page text',source:source?.[0]});
   }
   const images=[...page.querySelectorAll('img')].map(n=>({label:n.alt||'Page photograph',src:n.getAttribute('src')}));
   return {texts,blocks,images};
@@ -1072,7 +1080,7 @@
   host.replaceChildren();host.append(heading('Pages, sections & text'));
   const controls=el('div','doc-editor-controls'),format=el('select'),picker=el('select');
   format.setAttribute('aria-label','Document format to edit');format.add(new Option('Detailed proposal & system reports','full'));format.add(new Option('Power proposal','power'));format.value=report;
-  format.addEventListener('change',()=>{report=format.value;selected=report==='power'?'power1':'pageExec';if(report==='power'){const h=ensurePower();h.remove();}refreshEditor();});
+  format.addEventListener('change',()=>{report=format.value;selected=report==='power'?'power1':'pageCover';if(report==='power'){const h=ensurePower();h.remove();}refreshEditor();});
   picker.setAttribute('aria-label','Page to edit');
   const pages=report==='power'?[...Array.from({length:powerPageCount()},(_,i)=>({id:'power'+(i+1),title:'Power '+(i+1)})),...customPages().filter(p=>p.format==='power')]:pageList();
   if(!pages.some(p=>p.id===selected))selected=pages[0].id;
@@ -1106,15 +1114,19 @@
   const words=el('details','doc-editor-panel');words.open=true;words.append(el('summary','','Every rendered text · '+sample.texts.length+' entries'));
   const filter=el('input');filter.type='search';filter.id='docTextSearch';filter.placeholder='Find any word on this page…';filter.setAttribute('aria-label','Find page text');
   filter.addEventListener('input',event=>{event.stopPropagation();const q=filter.value.toLocaleLowerCase();words.querySelectorAll('[data-doc-text-key]').forEach(row=>{row.hidden=!(row.dataset.docSearch||'').includes(q);if(q&&!row.hidden&&row.closest('.doc-protected-text'))row.closest('.doc-protected-text').open=true;});});words.append(filter);
-  words.append(el('p','hint','Live numbers/linked details are protected. Edit them in the original quotation controls. Image lettering stays fixed.'));
-  const protectedText=el('details','doc-protected-text');protectedText.append(el('summary','','Linked / calculated entries · '+sample.texts.filter(t=>t.locked).length));
+  words.append(el('p','hint','Every visible page word can be changed or cleared here, including calculated values, linked customer details, headers and footers. A linked/calculated edit is a visual override only—it does not change the source input or recalculate Finance. Use Restore original wording to reconnect it. Text baked inside a photograph or chart is changed by replacing that artwork.'));
+  const protectedText=el('details','doc-protected-text');protectedText.append(el('summary','','Diagram / chart text · '+sample.texts.filter(t=>t.locked).length));
   const textMap=variant(selected).texts||{};
   sample.texts.forEach(item=>{
    const saved=textMap[item.key],value=matchesSavedFrom(saved,item)?saved.value:item.from;
    const t=field(item.locked?protectedText:words,item.locked?item.reason:item.label.slice(0,75),value,value=>edit(selected,v=>{v.texts||={};v.texts[item.key]={from:item.from,value};}),item.locked);
    t.parentElement.dataset.docTextKey=item.key;t.parentElement.dataset.docSearch=(item.label+' '+value).toLocaleLowerCase();
-   if(item.locked){t.classList.add('doc-live-value');if(item.source&&$(item.source))t.after(button('Go to '+item.source,()=>{root.__qsPreflight?.reveal?.(item.source);}));}
-   else t.after(button('Restore original wording',()=>{edit(selected,v=>delete v.texts?.[item.key]);refreshEditor();}));
+   if(item.locked){
+    t.classList.add('doc-live-value');
+   }else{
+    t.after(button('Restore original wording',()=>{edit(selected,v=>delete v.texts?.[item.key]);refreshEditor();}));
+    if(item.source&&$(item.source))t.after(button('Edit source: '+item.source,()=>{root.__qsPreflight?.reveal?.(item.source);}));
+   }
   });words.append(protectedText);host.append(words);
   const additions=el('details','doc-editor-panel');additions.open=true;additions.append(el('summary','','New sections'));
   (variant(selected).blocks||[]).forEach(b=>{
@@ -1312,7 +1324,29 @@
  document.addEventListener('DOMContentLoaded',boot);
  function setText(id,key,value){const item=ensureSample(id)?.texts.find(t=>t.key===key);if(!item||item.locked)throw new Error('Live/calculated output is protected. Use the original quotation input.');if(typeof value!=='string'||value.length>20000)throw new Error('Use up to 20,000 characters per text entry.');edit(id,v=>{v.texts||={};v.texts[key]={from:item.from,value};});}
  function addTextBlock(id,title,body,kind='text'){if(!['text','list'].includes(kind)||typeof body!=='string'||body.length>100000)throw new Error('Use text/list sections up to 100,000 characters.');const blockId=uid();edit(id,v=>{v.blocks||=[];v.blocks.push({id:blockId,title:String(title).slice(0,300),body,kind});});return blockId;}
- function searchEntries(){ensureAllSamples();const result=[];for(const [pageId,sample] of samples){if(pageId.startsWith('power'))continue;const page=pageList().find(p=>p.id===pageId);if(!page)continue;for(const t of sample.texts){if(t.locked)continue;result.push({label:t.label,section:page.title+' › Page text',activate(){report='full';selected=pageId;$('advancedPanel').open=true;buildEditor();const row=[...$('documentStudio').querySelectorAll('[data-doc-text-key]')].find(e=>e.dataset.docTextKey===t.key);if(row){row.closest('details').open=true;row.scrollIntoView({block:'center'});row.querySelector('textarea').focus({preventScroll:true});}}});}}return result;}
+ function searchEntries(){
+  ensureAllSamples();
+  const result=[];
+  for(const [pageId,sample] of samples){
+   if(pageId.startsWith('power'))continue;
+   const page=pageList().find(p=>p.id===pageId);if(!page)continue;
+   const visibleIndex=(root.Render.lastVisible||[]).findIndex(p=>p.id===pageId);
+   const pageLabel=visibleIndex>=0?'Page '+(visibleIndex+1):'Optional page';
+   for(const t of sample.texts){
+    if(t.locked)continue;
+    result.push({
+     label:t.label,pageLabel,pageId,
+     section:pageLabel+' · '+page.title+' › Page text',
+     activate(){report='full';selected=pageId;$('advancedPanel').open=true;buildEditor();const row=[...$('documentStudio').querySelectorAll('[data-doc-text-key]')].find(e=>e.dataset.docTextKey===t.key);if(row){row.closest('details').open=true;row.scrollIntoView({block:'center'});row.querySelector('textarea').focus({preventScroll:true});}}
+    });
+   }
+  }
+  // Repeated wording on the same page remains unambiguous in the result list.
+  const groups=new Map();
+  result.forEach(item=>{const key=item.pageId+'|'+item.label.trim().toLocaleLowerCase();if(!groups.has(key))groups.set(key,[]);groups.get(key).push(item);});
+  groups.forEach(items=>{if(items.length>1)items.forEach((item,index)=>{item.section+=' · Text '+(index+1)+' of '+items.length;});});
+  return result;
+ }
  const loadedImages=new Set();let imageFrame=0;
  document.addEventListener('load',event=>{const image=event.target;if(!hasEdits()||!image.matches?.('.preview-panel img,#sharePages img')||!image.complete||!image.naturalWidth||loadedImages.has(image.currentSrc||image.src))return;loadedImages.add(image.currentSrc||image.src);cancelAnimationFrame(imageFrame);imageFrame=requestAnimationFrame(()=>root.Render.renderAll(root.QS_SHARE?root.Render.lastState:undefined));},true);
  // Read-only presentation metadata for the builder review centre. Counts use

@@ -12,12 +12,19 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   await p.evaluate(()=>{const entry=DocumentStudio.scan(pageAbout,'pageAbout').texts.find(t=>t.node.parentElement.id==='v_abHeading');if(!entry)throw new Error('heading absent');DocumentStudio.setText('pageAbout',entry.key,'A genuinely editable heading.');});
   assert((await p.locator('#v_abHeading').textContent()).startsWith('A genuinely editable heading.'));
   assert.equal(await p.evaluate(()=>JSON.stringify(Finance.compute(Render.lastState))),original.finance);
-  assert(await p.evaluate(()=>{const t=DocumentStudio.scan(pageInvestment,'pageInvestment').texts.find(t=>t.locked&&/₹/.test(t.from));if(!t)return false;try{DocumentStudio.setText('pageInvestment',t.key,'₹1');return false;}catch{return true;}}));
+  const calculatedOverride=await p.evaluate(()=>{
+   const t=DocumentStudio.scan(pageInvestment,'pageInvestment').texts.find(t=>/₹/.test(t.from)&&!t.node.parentElement.closest('svg,canvas'));
+   if(!t||t.locked)return false;
+   DocumentStudio.setText('pageInvestment',t.key,'₹1 visual override');
+   return pageInvestment.textContent.includes('₹1 visual override');
+  });
+  assert(calculatedOverride,'calculated text should accept a visual override');
+  assert.equal(await p.evaluate(()=>JSON.stringify(Finance.compute(Render.lastState))),original.finance,'visual override must not recalculate Finance');
   const discovery=await p.evaluate(()=>({query:DocumentStudio.inventory('pageAbout').texts.find(t=>t.node.parentElement.id==='v_abHeading').label,section:Render.PAGES.find(p=>p.id==='pageAbout').title}));
   await p.fill('#studioSearch',discovery.query);await p.locator('#studioSearchResults button').filter({hasText:discovery.section+' › Page text'}).first().click();
   assert.equal(await p.locator('[aria-label="Page to edit"]').inputValue(),'pageAbout');assert.equal(await p.evaluate(()=>document.activeElement.value),'A genuinely editable heading.');
   console.log('PASS: global search navigates to native page text without changing any source input');
-  console.log('PASS: native headings editable, derived financial text locked, artwork and Finance unchanged');
+  console.log('PASS: native headings and derived display text editable; visual overrides leave Finance unchanged');
   // Every rendered text node has an editable or explicitly protected entry.
   const coverage=await p.evaluate(()=>Render.PAGES.filter(p=>!p.id.includes('continuation')).map(r=>{const page=document.getElementById(r.id),count=DocumentStudio.scan(page,r.id).texts.length;return {id:r.id,count};}));
   assert.equal(coverage.length,22);assert(coverage.reduce((s,n)=>s+n.count,0)>500);

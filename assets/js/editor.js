@@ -67,10 +67,36 @@
 
     /* ---------- cover ---------- */
     g = mkGroup(rootEl, 'Page 1 - Cover');
+    // Cover is the first editing task and must not look like a locked artwork
+    // note. Keep its controls visible as soon as Advanced Edit is opened.
+    g.open = true;
+    g.dataset.editorPage = 'pageCover';
     const coverNote = document.createElement('p');
     coverNote.className = 'hint';
-    coverNote.textContent = 'The supplied cover artwork (logo, headings and labels) is fixed. Customer name, location, capacity, proposal number and date update live from Customer & System. Projected savings update from the financial inputs. Edit those controls to update the cover and PDF together.';
+    coverNote.textContent = 'Every visible cover caption below is editable. Clear any field to remove that wording. Customer name, address, capacity, proposal number, date, system type and calculated savings remain live proposal values and are edited in their main fields.';
     g.appendChild(coverNote);
+    mkField(g, 'Approval line', CONTENT.cover.approvalLine, (v) => { CONTENT.cover.approvalLine = v; });
+    mkField(g, 'Main heading - line 1', CONTENT.cover.titleLine1, (v) => { CONTENT.cover.titleLine1 = v; });
+    mkField(g, 'Main heading - line 2', CONTENT.cover.titleLine2, (v) => { CONTENT.cover.titleLine2 = v; });
+    mkField(g, 'Subtitle - line 1', CONTENT.cover.subtitleLine1, (v) => { CONTENT.cover.subtitleLine1 = v; });
+    mkField(g, 'Subtitle - line 2', CONTENT.cover.subtitleLine2, (v) => { CONTENT.cover.subtitleLine2 = v; });
+    mkField(g, 'Top-right slogan - line 1', CONTENT.cover.skyLine1, (v) => { CONTENT.cover.skyLine1 = v; });
+    mkField(g, 'Top-right slogan - line 2', CONTENT.cover.skyLine2, (v) => { CONTENT.cover.skyLine2 = v; });
+    CONTENT.cover.benefits.forEach((it, i) => {
+      const b = mkItemBlock(g, 'Benefit ' + (i + 1));
+      mkField(b, 'Line 1', it.title, (v) => { it.title = v; });
+      mkField(b, 'Line 2', it.desc, (v) => { it.desc = v; });
+    });
+    mkField(g, 'Customer section heading', CONTENT.cover.labels.preparedFor, (v) => { CONTENT.cover.labels.preparedFor = v; });
+    mkField(g, 'Location label', CONTENT.cover.labels.location, (v) => { CONTENT.cover.labels.location = v; });
+    mkField(g, 'System size label', CONTENT.cover.labels.systemSize, (v) => { CONTENT.cover.labels.systemSize = v; });
+    mkField(g, 'Proposal number label', CONTENT.cover.labels.proposalNo, (v) => { CONTENT.cover.labels.proposalNo = v; });
+    mkField(g, 'Date label', CONTENT.cover.labels.coverDate, (v) => { CONTENT.cover.labels.coverDate = v; });
+    mkField(g, 'System type label', CONTENT.cover.labels.systemType, (v) => { CONTENT.cover.labels.systemType = v; });
+    mkField(g, 'Capacity KPI label', CONTENT.cover.labels.capacityKpi, (v) => { CONTENT.cover.labels.capacityKpi = v; });
+    mkField(g, 'Savings KPI label', CONTENT.cover.labels.savingsKpi, (v) => { CONTENT.cover.labels.savingsKpi = v; });
+    mkField(g, 'Footer company text', CONTENT.cover.footerBrand, (v) => { CONTENT.cover.footerBrand = v; });
+    mkField(g, 'Footer tagline', CONTENT.cover.footerTagline, (v) => { CONTENT.cover.footerTagline = v; });
 
     /* ---------- executive summary ---------- */
     g = mkGroup(rootEl, 'Page 2 - Executive Summary');
