@@ -470,7 +470,7 @@
   pages.forEach((p,i)=>{
    const node=$(p.id),wrap=node?.closest('.page-wrap');if(wrap)wrap.style.display='';
    if(wrap?.querySelector('.page-label'))wrap.querySelector('.page-label').textContent='Page '+(i+1)+' of '+pages.length+' — '+p.title;
-   const number=node?.querySelector('.pf-right,footer .power-page-number');if(number)number.textContent='Page '+(i+1)+' of '+pages.length;
+   const number=node?.querySelector('.pf-right,footer .power-page-number');if(number&&!number.hasAttribute('data-doc-edited'))number.textContent='Page '+(i+1)+' of '+pages.length;
   });
   basePages.filter(p=>!pages.includes(p)).forEach(p=>{const w=$(p.id)?.closest('.page-wrap');if(w)w.style.display='none';});
   document.querySelectorAll('.studio-page-count').forEach(e=>e.textContent=pages.length+' pages');
@@ -1061,7 +1061,7 @@
    const after=[...host.children].filter(n=>n===p||n.dataset.docOrigin===key).at(-1);after.after(c);c.dataset.docOrigin=key;return c;
   });});
   if(aliasStyle&&!aliasStyle.isConnected&&host.firstElementChild)host.firstElementChild.prepend(aliasStyle);
-  [...host.children].forEach((p,i)=>{const n=p.querySelector('footer span:last-child,.pf-right');if(n)n.textContent='Page '+(i+1)+' of '+host.children.length;const h=p.querySelector('.power-head>div')?.firstChild;if(h?.nodeType===3)h.nodeValue='POWER PROPOSAL · '+(i+1)+' / '+host.children.length;});powerErrors=layoutErrors.slice();layoutErrors.splice(0,layoutErrors.length,...savedErrors);undo=savedUndo;return host;
+  [...host.children].forEach((p,i)=>{const n=p.querySelector('footer span:last-child,.pf-right');if(n&&!n.hasAttribute('data-doc-edited'))n.textContent='Page '+(i+1)+' of '+host.children.length;const h=p.querySelector('.power-head>div')?.firstChild;if(h?.nodeType===3&&!h.parentElement.hasAttribute('data-doc-edited'))h.nodeValue='POWER PROPOSAL · '+(i+1)+' / '+host.children.length;});powerErrors=layoutErrors.slice();layoutErrors.splice(0,layoutErrors.length,...savedErrors);undo=savedUndo;return host;
  }
  function pageList(){return [...basePages,...customPages().filter(p=>p.format!=='power').map(p=>({id:p.id,title:p.title}))];}
  function heading(text){return el('h3','doc-editor-heading',text);}
@@ -1228,7 +1228,7 @@
    if(relevant.length&&!options.ignoreIssues)throw new Error(relevant.map(e=>e.message).join(' '));
    await Promise.all([...snapshot.querySelectorAll('img')].map(i=>Promise.race([i.decode(),new Promise((_,reject)=>setTimeout(()=>reject(new Error('An image did not load in time.')),20000))])));
    const pages=[...snapshot.children];
-   if(format!=='power')pages.forEach((page,index)=>{const number=page.querySelector('.pf-right');if(number)number.textContent='Page '+(index+1)+' of '+pages.length;});
+   if(format!=='power')pages.forEach((page,index)=>{const number=page.querySelector('.pf-right');if(number&&!number.hasAttribute('data-doc-edited'))number.textContent='Page '+(index+1)+' of '+pages.length;});
    const pdf=new root.jspdf.jsPDF({unit:'pt',format:'a4',compress:true}),w=pdf.internal.pageSize.getWidth(),h=pdf.internal.pageSize.getHeight();
    for(let i=0;i<pages.length;i++){
     const page=pages[i];if(!options.ignoreIssues&&page.scrollHeight>page.clientHeight+2)throw new Error('Content does not fit. Split the oversized section before exporting.');
