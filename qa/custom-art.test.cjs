@@ -138,23 +138,30 @@ check('a stored photo is capped so it can live in the proposal blob',
 
 check('a supplied logo reaches the card badge for a make the brand sheet does not carry',
   /customModuleLogo/.test(pv2) && /customInverterLogo/.test(pv2) &&
-  /is-logo is-custom/.test(pv2));
+  /suppliedUsed \? ' is-custom'/.test(pv2));
 
 check('a supplied photo reaches the inverter card',
   /customInverterPhoto/.test(pv2));
 
-check('a make the brand sheet DOES carry keeps its own artwork - the owner picks Sungrow and still sees Sungrow',
-  /const known = brand \? INVERTER_PHOTO\[slug\(brand\)\.split\('-'\)\[0\]\] : ''/.test(pv2) &&
+check('a make the brand sheet DOES carry keeps its own artwork - the first selected make owns the product photograph',
+  /const first = brandParts\(brand\)\[0\]/.test(pv2) &&
+  /const known = first \? INVERTER_PHOTO\[first\.key\] : ''/.test(pv2) &&
   /kind === 'inverter' && !known/.test(pv2));
 
 check('a supplied photo is not cut a second time by the tile',
   /isSupplied/.test(pv2) && /pv2-photo\.is-custom img\{object-fit:contain/.test(pv2css));
 
-check('with no artwork uploaded, nothing changes - the existing markup path is untouched',
+check('with no artwork uploaded, an unknown make remains as honest plain text',
   /customArt\('customModuleLogo'\)/.test(pv2) &&
-  /* The fallbacks are still exactly what they were before this feature. */
-  /return '<div class="pv2-brand is-plain"><b>' \+ esc\(brand\) \+ '<\/b><\/div>';/.test(pv2) &&
+  /class="pv2-brand-name"/.test(pv2) &&
   /return CARD_PHOTO\[kind\] \|\| IMG \+ 'equipment\/cards\/earthing-safety-3pit\.webp';/.test(pv2));
+
+check('equivalent selections render every known logo in one fixed premium strip',
+  /function brandParts\(brand\)/.test(pv2) && /marks\.length > 1/.test(pv2) &&
+  /is-multi/.test(pv2) && /width:132px;height:30px;gap:5px/.test(pv2css));
+
+check('custom upload controls state the exact artwork dimensions used by the renderer',
+  /528 × 120 px/.test(html) && /1200 × 828 px/.test(html) && /4\.4:1/.test(html) && /1\.45:1/.test(html));
 
 /* ---------------------------- 5b. compact PDF uses source proposal sheets */
 
@@ -265,14 +272,11 @@ check('the new module is allowed by name only - no assets/js wildcard was opened
   /custom-art/.test(guard) &&
   /assets\\\/js\\\/\(app\|charts\|content\|proposal-values\|equipment\|equipment-calc\|custom-art/.test(guard));
 
-/* The owner asked for a quiet plate: two words, not a paragraph, and no hatched
-   placeholder block. Both are design decisions that a later "helpful" edit would
-   undo by adding another line of instructions, so they are pinned. */
-check('each drop plate says two words and stops - no paragraph of instructions',
-  (html.match(/<div class="custom-art-empty"[^>]*>([\s\S]*?)<\/div>/g) || []).every((block) => {
-    const text = block.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
-    return text.length <= 60;
-  }));
+/* Keep the plate quiet: one action, one interaction hint and one exact size line;
+   no prose paragraph or decorative placeholder art. */
+check('each drop plate gives one concise exact-dimension line, not a paragraph',
+  (html.match(/<div class="custom-art-empty"[^>]*>([\s\S]*?)<\/div>/g) || []).every((block) =>
+    (block.match(/class="custom-art-spec"/g) || []).length === 1 && !/<p\b/.test(block)));
 
 check('REGRESSION: no placeholder art at all - not the hatched block, and not an empty outlined box either',
   /* An empty outlined box inside a dashed plate is two boxes saying nothing, and

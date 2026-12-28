@@ -16,7 +16,10 @@ node platform/local-server/server.js
 ```
 
 Create an account on the dashboard, save proposals to the cloud, and open them
-again from any browser on that server. **Publish & links** freezes an immutable
+again from any browser on that server. The Dashboard’s general **Open quotation
+studio** shortcut always opens a clean drafting canvas; existing quotations open
+only when the user chooses one from the Quotations table, while **New quotation**
+remains the explicit cloud-draft action. **Publish & links** freezes an immutable
 customer version and issues a secure `portal.html?t=…` link. **Send centre**
 prepares WhatsApp / email / copy-link messages with honest states only.
 **Activity**, **Follow-ups**, and **Reports** cover notifications, tasks, and
@@ -118,7 +121,11 @@ clearly-marked placeholder — nothing is invented.
 - **Everything autosaves** per proposal (form + text edits + photos), with
   export/import of proposal files for sharing between sales reps
 - **Equipment catalog** — company-level master data driving the System Design
-  dropdowns; electrical datasheet fields stay blank until entered
+  dropdowns; electrical datasheet fields stay blank until entered. Equivalent
+  multi-make selections show every available local brand logo in one fixed
+  132 × 30 px strip; the inverter product photograph follows the first named
+  make. Custom artwork controls state their exact recommended inputs: 528 × 120
+  px for logos and 1200 × 828 px for an inverter photograph.
 - Storage is a thin `Proposals` store over localStorage today; the same API
   maps 1:1 onto a backend when the platform goes multi-user (see ROADMAP.md)
 

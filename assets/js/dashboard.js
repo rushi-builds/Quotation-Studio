@@ -4552,49 +4552,15 @@
     window.open('share.html?p=' + encodeURIComponent(id), '_blank');
   }
 
-  /** Reopen the user's last-active or most recently updated cloud quotation in Studio.
-      Only creates a blank quotation when the workspace has none yet. */
-  function openLatestInStudio() {
-    const rows = Array.isArray(allProposals) ? allProposals.filter((x) => x && x.id) : [];
-    if (rows.length) {
-      let preferredCloudId = '';
-      try {
-        const cmap = Object.assign(
-          {},
-          JSON.parse(localStorage.getItem('qs.cloudMap.v1') || '{}') || {},
-          JSON.parse(localStorage.getItem('qstudio.cloudMap') || '{}') || {}
-        );
-        const ws = JSON.parse(localStorage.getItem('qstudio.workspace') || '{}') || {};
-        const candidates = [
-          sessionStorage.getItem('qstudio.tabActiveId'),
-          ws.last,
-          localStorage.getItem('qstudio.activeId')
-        ].filter(Boolean);
-        for (const lid of candidates) {
-          const cid = cmap[lid];
-          if (cid && rows.some((r) => r.id === cid)) {
-            preferredCloudId = cid;
-            break;
-          }
-        }
-      } catch (_) {}
-      if (preferredCloudId) {
-        openInStudio(preferredCloudId);
-        return;
-      }
-      const latest = rows.slice().sort((a, b) =>
-        String(b.updatedAt || b.createdAt || '').localeCompare(String(a.updatedAt || a.createdAt || ''))
-      )[0];
-      if (latest && latest.id) {
-        openInStudio(latest.id, latest);
-        return;
-      }
-    }
-    if (user && canEdit()) {
-      createBlankAndOpen();
-      return;
-    }
-    window.location.href = 'quotation.html';
+  /** Open the Studio as a clean drafting canvas. Existing cloud quotations are
+      opened only from the Quotations table, where the user explicitly chooses
+      Edit. The workspace shortcut must never silently reopen the last customer. */
+  function openBlankStudio() {
+    try {
+      sessionStorage.removeItem('qs.cloudOpenId');
+      sessionStorage.removeItem('qs.cloudOpenSeed');
+    } catch (_) {}
+    window.location.href = 'quotation.html?new=1';
   }
 
   let creatingDraft = false;
@@ -4912,7 +4878,7 @@
     },
     showSettings,
     open: (id) => openInStudio(id),
-    openStudio: () => openLatestInStudio(),
+    openStudio: () => openBlankStudio(),
     toast,
     refreshTable: () => renderPropTable(),
     showTasks(filter, id) { focusedTaskId = id || null; if ($('taskFilter')) $('taskFilter').value = filter || 'all'; if (taskView !== 'list') setTaskView('list'); showPanel('tasks'); },
@@ -5280,7 +5246,7 @@
         if (ev.defaultPrevented || ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
         if (user) {
           ev.preventDefault();
-          openLatestInStudio();
+          openBlankStudio();
         }
       });
     }

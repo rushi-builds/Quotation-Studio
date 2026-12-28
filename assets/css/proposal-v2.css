@@ -257,6 +257,11 @@
    image is cropped to a fixed box, never a squashed one. */
 .pv2-tech .pv2-brand.is-logo{display:flex;align-items:center;justify-content:flex-end;}
 .pv2-tech .pv2-brand.is-logo img{display:block;width:auto;height:30px;max-width:132px;object-fit:contain;object-position:right center;}
+/* Alternative/equivalent makes share the same fixed badge strip. Each logo keeps
+   its aspect ratio and receives an equal slot; no mark is cropped or stretched. */
+.pv2-tech .pv2-brand.is-logo.is-multi{width:132px;height:30px;gap:5px;overflow:hidden;padding-right:0;}
+.pv2-tech .pv2-brand.is-logo.is-multi img{flex:1 1 0;width:0;min-width:0;max-width:none;height:24px;object-fit:contain;object-position:center;}
+.pv2-tech .pv2-brand b.pv2-brand-name{flex:1 1 0;min-width:0;overflow:hidden;color:var(--pv2-navy);font:700 7.5px/1.05 'Inter',sans-serif;text-align:center;overflow-wrap:anywhere;}
 .pv2-tech .pv2-card-body{display:grid;grid-template-columns:minmax(0,1fr) 33%;gap:12px;align-items:stretch;}
 .pv2-tech .pv2-rows{border:1px solid #E1E6ED;border-radius:8px;overflow:hidden;align-self:start;}
 .pv2-tech .pv2-row{display:grid;grid-template-columns:41% 59%;border-top:1px solid #E6EAF0;}

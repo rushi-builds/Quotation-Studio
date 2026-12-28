@@ -396,7 +396,7 @@
       {label:'Edit profile',detail:'Settings · Profile',keywords:'name account profile email',run:()=>{settings('profile');$('profileName').focus();}},
       {label:'Appearance',detail:'Light / Dark / System',keywords:'theme appearance mode light dark system glass color',run:()=>{setTimeout(()=>{const t=$('themeTrigger');if(t){t.focus();if(!$('themeMenu')?.classList.contains('open'))t.click();}else $('dashboardTheme')?.focus();},0);}},
       {label:'Ask Studio AI',detail:'Open assistant',keywords:'ai assistant artificial intelligence chatbot chat bot help pricing price cost 3kw',run:()=>{if($('assistantPanel').hidden)$('assistantLauncher').click();$('assistantPrompt').focus();}},
-      {label:'Open quotation Studio',detail:'Editor · Pricing, system settings and PDF export',keywords:'editor studio edit rate gst capacity module inverter engineering finance pdf export download save quotation',run:()=>{if(typeof D.openStudio==='function')D.openStudio();else location.href='quotation.html';}},
+      {label:'Open quotation Studio',detail:'Blank editor · Pricing, system settings and PDF export',keywords:'editor studio new blank quotation rate gst capacity module inverter engineering finance pdf export download save quotation',run:()=>{if(typeof D.openStudio==='function')D.openStudio();else location.href='quotation.html?new=1';}},
       {label:'Versions & links',detail:'Sharing · Published quotation versions',keywords:'publish published versions customer links',run:()=>D.show('publish')}
     );
     if(writable) rows.unshift(

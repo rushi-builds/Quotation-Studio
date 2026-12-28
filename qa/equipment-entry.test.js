@@ -38,7 +38,12 @@ let passed=0;const check=(name,ok)=>{assert(ok,name);passed++;console.log('  ✓
   }),['moduleMake','moduleModel','moduleTech','inverterMake','inverterModel','mountMake','cableMake','roofType']));
   check('template defaults are the Excel makes: Waaree modules, Sungrow inverters, Polycab cables',await page.evaluate(()=>moduleMake.value==='Waaree'&&inverterMake.value==='Sungrow'&&cableMake.value==='Polycab'));
   check('template defaults pin the Waaree Bi-55-545 and Sungrow SG7.0RT models',await page.evaluate(()=>moduleModel.value==='Bi-55-545'&&inverterModel.value==='SG7.0RT'&&moduleWattage.value==='545'&&moduleVoc.value==='49.76'));
-  check('Sungrow / Growatt or Equivalent is available alongside the real makes',await page.$eval('#inverterMake',el=>[...el.options].some(o=>o.value==='Sungrow / Growatt or Equivalent')&&[...el.options].some(o=>o.value==='Fronius / Sungrow or Equivalent')));
+  check('multi-brand alternatives are available alongside the real makes',await page.evaluate(()=>{
+   const modules=[...moduleMake.options].map(o=>o.value),inverters=[...inverterMake.options].map(o=>o.value);
+   return modules.includes('Waaree / Adani or Equivalent')&&modules.includes('Waaree / Adani / Panasonic or Equivalent')&&
+    inverters.includes('Sungrow / Growatt or Equivalent')&&inverters.includes('Fronius / Sungrow or Equivalent')&&
+    inverters.includes('Sungrow / Growatt / Fronius or Equivalent');
+  }));
 
   /* ---- make -> model cascade ---- */
   check('Waaree shows all 56 catalogue models in the model dropdown',await page.$eval('#moduleModel',el=>el.options.length===57&&el.options[0].text.includes('Bi-55-520')&&el.options[0].value==='Bi-55-520'));
@@ -62,6 +67,8 @@ let passed=0;const check=(name,ok)=>{assert(ok,name);passed++;console.log('  ✓
 
   /* ---- equivalent makes: free-type wattage box ---- */
   await page.select('#moduleMake','Waaree / Panasonic or Equivalent');
+  await page.waitForSelector('#pageTechSpec .pv2-card.is-module .pv2-brand.is-multi');
+  check('module alternatives show both selected brand logos in one strip',await page.$$eval('#pageTechSpec .pv2-card.is-module .pv2-brand img',imgs=>imgs.map(i=>i.getAttribute('src')).some(s=>/waaree\.webp/.test(s))&&imgs.map(i=>i.getAttribute('src')).some(s=>/anchor\.webp/.test(s))&&imgs.length===2));
   check('an equivalent make turns the model box into a free-type wattage field showing the chosen basis model',await page.evaluate(()=>!moduleModelCustomWrap.hidden&&moduleModelCustom.value==='Bi-55-545'&&moduleModel.selectedOptions[0].hasAttribute('data-custom')));
   await typeCustom('moduleModel','580');
   await settle('moduleWattage','580');
@@ -69,6 +76,18 @@ let passed=0;const check=(name,ok)=>{assert(ok,name);passed++;console.log('  ✓
   await page.select('#inverterMake','Sungrow / Growatt or Equivalent');
   await page.waitForFunction(()=>!inverterModelCustomWrap.hidden&&inverterModelCustom.value==='SG5.0RT');
   check('equivalent inverter keeps the sized Sungrow basis model',await page.evaluate(()=>!inverterModelCustomWrap.hidden&&inverterModelCustom.value==='SG5.0RT'));
+  check('inverter alternatives show both logos while the first make owns the product photo',await page.evaluate(()=>{
+   const card=document.querySelector('#pageTechSpec .pv2-card.is-inverter');
+   const logos=[...card.querySelectorAll('.pv2-brand img')].map(i=>i.getAttribute('src'));
+   return logos.length===2&&logos.some(s=>/sungrow\.webp/.test(s))&&logos.some(s=>/growatt\.webp/.test(s))&&/inverter-sungrow\.webp/.test(card.querySelector('.pv2-photo img').getAttribute('src'));
+  }));
+  await page.select('#inverterMake','Sungrow / Growatt / Fronius or Equivalent');
+  await page.waitForFunction(()=>document.querySelectorAll('#pageTechSpec .pv2-card.is-inverter .pv2-brand img').length===3);
+  check('three selected inverter brands fit as three logos in the same fixed strip',await page.evaluate(()=>{
+   const strip=document.querySelector('#pageTechSpec .pv2-card.is-inverter .pv2-brand');
+   const logos=[...strip.querySelectorAll('img')].map(i=>i.getAttribute('src'));
+   return strip.classList.contains('is-multi')&&logos.length===3&&['sungrow','growatt','fronius'].every(name=>logos.some(src=>src.includes('/brands/'+name+'.webp')));
+  }));
   await typeCustom('inverterModel','10');
   await settle('inverterKw','10');
   check('typing an inverter kW loads the basis make’s model at that rating',await page.evaluate(()=>inverterKw.value==='10'&&inverterVmaxDc.value==='1100'));

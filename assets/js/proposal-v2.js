@@ -685,7 +685,10 @@
      again - object-fit:cover would shave the edges they deliberately kept. */
   const isSupplied = (url) => /^data:image\//.test(url || '');
   function photoFor(kind, brand) {
-    const known = brand ? INVERTER_PHOTO[slug(brand).split('-')[0]] : '';
+    // A multi-make quotation keeps one honest product photograph: the first
+    // named make. The compact badge above it carries every selected make.
+    const first = brandParts(brand)[0];
+    const known = first ? INVERTER_PHOTO[first.key] : '';
     /* The owner's own shot is the only picture that shows a make the set does not
        carry, so it wins there. A make the set does carry keeps its studio shot:
        picking Sungrow still shows the Sungrow render. */
@@ -723,26 +726,47 @@
   }
   const kindOf = (name) => /MODULE/i.test(name) ? 'module' : /INVERTER/i.test(name) ? 'inverter' : /MOUNT|CABL/i.test(name) ? 'mount'
     : /DESIGN|ENGINEER/i.test(name) ? 'design' : /^SITE DATA/i.test(name) ? 'sitedata' : /^SITE/i.test(name) ? 'site' : 'other';
+  function brandParts(brand) {
+    const cleaned = String(brand || '')
+      .replace(/\bor\s+(?:an\s+)?equivalent\b/gi, '')
+      .replace(/\bequivalent\b/gi, '')
+      .replace(/\s+/g, ' ').trim();
+    const raw = cleaned.split(/\s*(?:\/|,|;|\+|·|•|\bor\b)\s*/i).map(v => v.trim()).filter(Boolean);
+    const parts = [];
+    const seenLogo = new Set();
+    for (const name of raw.length ? raw : [cleaned]) {
+      const words = slug(name).split('-').filter(Boolean);
+      const hits = Object.keys(BRAND_LOGOS).filter(alias => words.includes(alias));
+      let key = hits[0] || '';
+      if (key === 'solartech' || key === 'solar') key = 'ars';
+      const logo = key ? BRAND_LOGOS[key] : '';
+      // "Anchor by Panasonic" is one product mark, not two copies of it.
+      if (logo && seenLogo.has(logo)) continue;
+      if (logo) seenLogo.add(logo);
+      parts.push({ name, key, logo });
+    }
+    return parts.filter(p => p.name);
+  }
   function brandMark(kind, brand) {
     /* Card 04 is the card of codes: it has no manufacturer, so it carries no
        badge. The IS / IEC badge that used to sit here was read as noise - the
        card title and its own rows already say what it is. */
     if (kind === 'design') return '';
     if (!brand) return '';
-    const key = slug(brand).split('-')[0];
-    if (key === 'ars' || key === 'solartech' || key === 'solar') brand = 'ARS Solar Tech';
-    const logo = BRAND_LOGOS[key] || BRAND_LOGOS[slug(brand)];
-    if (logo) {
-      return '<div class="pv2-brand is-logo"><img src="' + IMG + 'brands/' + logo + '.webp" alt="' + esc(brand) + '" decoding="sync"></div>';
-    }
-    /* No mark in the brand sheet, so a typed make would print as plain type. The
-       owner's uploaded logo is the better answer when there is one - and it is
-       what makes a custom make look like every other card. */
+    const parts = brandParts(brand);
     const supplied = kind === 'module' ? customArt('customModuleLogo') : kind === 'inverter' ? customArt('customInverterLogo') : '';
-    if (supplied) {
-      return '<div class="pv2-brand is-logo is-custom"><img src="' + esc(supplied) + '" alt="' + esc(brand) + '" decoding="sync"></div>';
-    }
-    return '<div class="pv2-brand is-plain"><b>' + esc(brand) + '</b></div>';
+    let suppliedUsed = false;
+    const marks = parts.map(part => {
+      if (part.logo) return '<img src="' + IMG + 'brands/' + part.logo + '.webp" alt="' + esc(part.name) + '" decoding="sync">';
+      if (supplied && !suppliedUsed) {
+        suppliedUsed = true;
+        return '<img class="is-supplied" src="' + esc(supplied) + '" alt="' + esc(part.name) + '" decoding="sync">';
+      }
+      return '<b class="pv2-brand-name">' + esc(part.name) + '</b>';
+    }).filter(Boolean);
+    if (!marks.length) return '';
+    const multi = marks.length > 1;
+    return '<div class="pv2-brand is-logo' + (multi ? ' is-multi' : '') + (suppliedUsed ? ' is-custom' : '') + '" style="--pv2-brand-count:' + marks.length + '">' + marks.join('') + '</div>';
   }
   /* One card, one definition. Page 6 renders these into the sheet; the Power
      Proposal asks for the same markup so its technical page and the full
