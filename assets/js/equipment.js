@@ -36,12 +36,15 @@
   const EQUIVALENTS = {
     modules: [
       { label: 'Waaree / Panasonic or Equivalent', basis: 'Waaree' },
+      { label: 'Waaree / Adani or Equivalent', basis: 'Waaree' },
+      { label: 'Waaree / Adani / Panasonic or Equivalent', basis: 'Waaree' },
       { label: 'Waaree / Vikram Solar or Equivalent', basis: 'Waaree' },
       { label: 'Adani / Premier Energies or Equivalent', basis: 'Adani' }
     ],
     inverters: [
       { label: 'Sungrow / Growatt or Equivalent', basis: 'Sungrow' },
-      { label: 'Fronius / Sungrow or Equivalent', basis: 'Fronius' }
+      { label: 'Fronius / Sungrow or Equivalent', basis: 'Fronius' },
+      { label: 'Sungrow / Growatt / Fronius or Equivalent', basis: 'Sungrow' }
     ],
     cables: [
       { label: 'Polycab / Havells or Equivalent', basis: 'Polycab' }
@@ -49,7 +52,7 @@
   };
   /* Makes quoted by proposals saved before the Excel catalogue shipped. */
   const MAKE_ALIASES = {
-    'Panasonic / Waaree / Adani or Equivalent': 'Waaree / Panasonic or Equivalent',
+    'Panasonic / Waaree / Adani or Equivalent': 'Waaree / Adani / Panasonic or Equivalent',
     'Premier Energies or Equivalent': 'Premier Energies',
     'Vikram Solar or Equivalent': 'Vikram Solar',
     'Sungrow / Fronius or Equivalent': 'Fronius / Sungrow or Equivalent',

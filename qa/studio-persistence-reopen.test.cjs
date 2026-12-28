@@ -172,7 +172,7 @@ async function until(fn, timeout = 12000) {
       if (!solMount || solMount.locked) return { error: 'solMount locked or missing', solMount };
       if (!techWarr || techWarr.locked) return { error: 'techWarr locked or missing', techWarr };
       if (!warrPerf || warrPerf.locked) return { error: 'warrPerf locked or missing', warrPerf };
-      if (footerLeak && !footerLeak.locked) return { error: 'proposal-value-footer should be locked chrome' };
+      if (footerLeak && footerLeak.locked) return { error: 'proposal-value-footer should be presentation-editable' };
 
       DocumentStudio.setText('pageExec', execWarr.key, '32-Year Premier Module Warranty');
       DocumentStudio.setText('pageSolution', solMount.key, 'Heavy-duty hot-dip GI structure engineered to IS 875 wind zone');

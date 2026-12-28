@@ -101,10 +101,36 @@
       if (cover.getAttribute('src') !== src) cover.setAttribute('src', src);
       cover.alt = alt;
     }
-    set('v_coverEyebrow', tpl(CONTENT.cover.eyebrowByType[s.customerType] || (s.customerType === 'rwa' ? 'RWA / HOUSING SOCIETY SOLAR PROPOSAL' : CONTENT.cover.eyebrowByType.residential), v));
-    set('v_coverTitle1', CONTENT.cover.titleLine1);
-    set('v_coverTitle2', CONTENT.cover.titleLine2);
-    set('v_coverPreparedLabel', CONTENT.cover.labels.preparedFor);
+    const coverContent = CONTENT.cover;
+    const coverLabels = coverContent.labels;
+    set('v_coverEyebrow', tpl(coverContent.eyebrowByType[s.customerType] || (s.customerType === 'rwa' ? 'RWA / HOUSING SOCIETY SOLAR PROPOSAL' : coverContent.eyebrowByType.residential), v));
+    set('v_coverTitle1', coverContent.titleLine1);
+    set('v_coverTitle2', coverContent.titleLine2);
+    set('v_coverPreparedLabel', coverLabels.preparedFor);
+    set('v_coverApproval', coverContent.approvalLine);
+    set('v_coverLiveTitle1', coverContent.titleLine1);
+    set('v_coverLiveTitle2', coverContent.titleLine2);
+    set('v_coverSubtitle1', coverContent.subtitleLine1);
+    set('v_coverSubtitle2', coverContent.subtitleLine2);
+    set('v_coverSky1', coverContent.skyLine1);
+    set('v_coverSky2', coverContent.skyLine2);
+    set('v_coverLivePrepared', coverLabels.preparedFor);
+    set('v_coverCapacityKpiLabel', coverLabels.capacityKpi);
+    set('v_coverSavingsKpiLabel', coverLabels.savingsKpi);
+    set('v_coverFooterBrand', coverContent.footerBrand);
+    set('v_coverFooterTagline', coverContent.footerTagline);
+    setHTML('v_coverBenefits', (coverContent.benefits || []).map((item, index) =>
+      '<div class="cover-live-benefit"><span class="cover-live-benefit-icon" aria-hidden="true">' + (index + 1) + '</span><span><strong>' + esc(item.title) + '</strong><small>' + esc(item.desc) + '</small></span></div>'
+    ).join(''));
+    const factLabels = [
+      ['v_coverFactLocation', coverLabels.location],
+      ['v_coverFactSize', coverLabels.systemSize],
+      ['v_coverFactRef', coverLabels.proposalNo],
+      ['v_coverFactDate', coverLabels.coverDate]
+    ];
+    factLabels.forEach(([id, label]) => { const node = $(id)?.querySelector('.cover-fact__label'); if (node) node.textContent = label || ''; });
+    const systemTypeLabel = $('v_coverSystemType')?.querySelector('.cover-system-type__label');
+    if (systemTypeLabel) systemTypeLabel.textContent = coverLabels.systemType || '';
     set('v_coverCustName', (s.custName || '').trim() || 'Customer Name');
     set('v_coverCustAddress', (s.custAddress || '').trim() || 'Site Address');
     set('v_coverCapacityLabel', CONTENT.cover.labels.capacity);

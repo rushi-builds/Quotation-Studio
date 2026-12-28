@@ -141,10 +141,12 @@ t('blob contains live form', w.Proposals.active().form.capacity === '7');
 console.log('- equipment catalog (Phase 1) -');
 t('Excel catalogue modules in catalog', w.EquipmentStore.cat().modules.length === 248,
   w.EquipmentStore.cat().modules.length);
-t('module dropdown lists makes, equivalents and Custom', d.getElementById('moduleMake').options.length === 14,
+t('module dropdown lists makes, multi-brand equivalents and Custom', d.getElementById('moduleMake').options.length === 16
+  && [...d.getElementById('moduleMake').options].some((o) => o.value === 'Waaree / Adani / Panasonic or Equivalent'),
   d.getElementById('moduleMake').options.length);
-t('inverter dropdown lists makes, equivalents and Custom', d.getElementById('inverterMake').options.length === 8
-  && [...d.getElementById('inverterMake').options].some((o) => o.value === 'SolarEdge'),
+t('inverter dropdown lists makes, multi-brand equivalents and Custom', d.getElementById('inverterMake').options.length === 9
+  && [...d.getElementById('inverterMake').options].some((o) => o.value === 'SolarEdge')
+  && [...d.getElementById('inverterMake').options].some((o) => o.value === 'Sungrow / Growatt / Fronius or Equivalent'),
   d.getElementById('inverterMake').options.length);
 t('structure dropdown includes catalog and Custom', d.getElementById('mountMake').options.length === 3);
 t('Excel-first catalogue has no local add/edit/delete controls', d.querySelectorAll('#eqCatalog .eq-add, #eqCatalog input, #eqCatalog .eq-del').length === 0);
@@ -248,6 +250,16 @@ fire(w, d.getElementById('roofClearanceFactor'), 'input');
 /* restore the values later assertions expect */
 d.getElementById('availableArea').value = '25';
 fire(w, d.getElementById('availableArea'), 'input');
+
+const originalCoverTitle = w.CONTENT.cover.titleLine1;
+w.CONTENT.cover.titleLine1 = 'YOUR FUTURE';
+w.Render.renderAll();
+t('cover live HTML updates from proposal-local content', d.getElementById('v_coverLiveTitle1').textContent === 'YOUR FUTURE');
+w.CONTENT.cover.titleLine1 = '';
+w.Render.renderAll();
+t('cover live HTML can remove baked wording', d.getElementById('v_coverLiveTitle1').textContent === '');
+w.CONTENT.cover.titleLine1 = originalCoverTitle;
+w.Render.renderAll();
 
 const advInput = [...d.querySelectorAll('#advContainer input')].find((i) => i.value === 'Why Rooftop Solar?');
 if (advInput) {

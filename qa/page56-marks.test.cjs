@@ -692,7 +692,7 @@ t('the note carries an orange i, the word and the sentence - nothing else', () =
 t('ARS prints its own mark on the structure card instead of set type', () => {
   assert.match(js, /ars: 'ars-solartech'/, 'BRAND_LOGOS carries the structure make');
   assert.doesNotMatch(js, /is-ars"><b>ARS<\/b>/, 'the hand-built ARS wordmark is gone');
-  assert.match(js, /brand = 'ARS Solar Tech'/, 'and the typed fallback names the full make');
+  assert.match(js, /const logo = key \? BRAND_LOGOS\[key\] : ''/, 'the shared multi-brand resolver maps ARS to its real mark');
   assert.ok(fs.existsSync(path.join(ROOT, 'assets/images/brands/ars-solartech.webp')),
     'the mark file exists');
 });
