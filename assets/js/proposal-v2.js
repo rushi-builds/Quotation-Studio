@@ -530,7 +530,8 @@
     const page = $('pageSolution'); if (!page) return;
     chrome(page); page.classList.add('pv2-solution');
     if (page.dataset.docApplied === '1') {
-      if (!page.classList.contains('doc-split')) fit(page, ['pv2-fit-1', 'pv2-fit-2', 'pv2-fit-3']);
+      /* Document Studio wording edits keep the approved sheet frame immutable.
+         Re-fitting here would swap compact classes after a single keystroke. */
       return;
     }
     const body = page.querySelector(':scope > .pg-body'); if (!body) return;
@@ -813,7 +814,8 @@
     const page = $('pageTechSpec'); if (!page) return;
     chrome(page); page.classList.add('pv2-tech');
     if (page.dataset.docApplied === '1') {
-      if (!page.classList.contains('doc-split')) fit(page, ['pv2-fit-1', 'pv2-fit-2', 'pv2-fit-3', 'pv2-fit-4', 'pv2-fit-5']);
+      /* Preserve the exact Technical Specification classes selected before the
+         edit. Ordinary text changes must not resize cards or reflow the page. */
       return;
     }
     /* The legacy fit ladder measured the old table layout; this page fits itself. */
