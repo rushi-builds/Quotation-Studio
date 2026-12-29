@@ -1258,8 +1258,12 @@
   const scroll=panel.scrollTop;
   clearPowerPreview();
   if(!power)return;
+  /* Workspace preferences can restore Power during DOMContentLoaded, before
+     the first quotation render has populated the source sheets. Wait for the
+     normal qs:rendered signal instead of building from an empty boot frame. */
+  if(!root.Render?.lastState||!document.querySelector('.studio-ready'))return;
   panel.classList.add('is-power-preview');
-  const snapshot=powerDocument(),pages=[...snapshot.children].filter(page=>page.matches('.page'));
+  const snapshot=hasEdits()?powerDocument():canonicalPower(root.Render.lastState),pages=[...snapshot.children].filter(page=>page.matches('.page'));
   snapshot.id='studioPowerPreview';snapshot.className='studio-power-inline';snapshot.removeAttribute('aria-hidden');
   const wraps=[];
   pages.forEach((page,index)=>{

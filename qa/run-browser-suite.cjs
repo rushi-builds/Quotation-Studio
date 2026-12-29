@@ -60,7 +60,7 @@ if (failed.length) {
   console.log('Failed files:');
   for (const f of failed) {
     const lines = f.out.trim().split('\n');
-    const why = lines.find((l) => /AssertionError|TimeoutError|Evaluation failed|not clickable|Error:/.test(l)) || lines.slice(-1)[0];
+    const why = lines.find((l) => /^\s*✗/.test(l)) || lines.find((l) => /AssertionError|TimeoutError|Evaluation failed|not clickable|Error:/.test(l)) || lines.slice(-1)[0];
     /* The last passing check says where in the file the run stopped, so a
        report of one stale check does not read like the whole file is broken. */
     const lastPass = [...lines].reverse().find((l) => l.trim().startsWith('✓'));
