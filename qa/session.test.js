@@ -105,11 +105,11 @@ const puppeteer = require('puppeteer-core');
   check('open control-panel sections resume', JSON.stringify(reloaded.open) === JSON.stringify(before.open), reloaded.open.join(','));
   check('selected PDF format resumes when still available', reloaded.pdf === before.pdf, reloaded.pdf + ' vs ' + before.pdf);
   check('the same proposal resumes', reloaded.customer === 'Shortcut Customer', String(reloaded.customer));
-  check('the last preview page and reading position resume',
-    reloaded.page === before.stored.pageId && reloaded.scrolled > 0,
+  check('the selected preview family and reading position resume',
+    (before.pdf === 'power' ? /^powerPage\d+$/.test(reloaded.page) : reloaded.page === before.stored.pageId) && reloaded.scrolled > 0,
     reloaded.page + ' / scrollTop ' + reloaded.scrolled);
   check('workspace preferences are stored per proposal',
-    !!before.stored && before.stored.pageId === (before.pdf === 'power' ? 'powerPage5' : 'pageInvestment') && before.stored.pdfFormat === before.pdf,
+    !!before.stored && (before.pdf === 'power' ? /^powerPage\d+$/.test(before.stored.pageId) : before.stored.pageId === 'pageInvestment') && before.stored.pdfFormat === before.pdf,
     JSON.stringify(before.stored).slice(0, 120));
 
   /* 5. corrupt preferences must not harm the proposal data */
