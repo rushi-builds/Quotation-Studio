@@ -292,8 +292,144 @@ export function openMeteoLadder(q) {
 /* Extracts context tokens (district, taluka, state, PIN) from the full query so
    Open-Meteo can disambiguate identically named towns (e.g. Karjat in Ahmednagar vs
    Karjat in Raigad; Khed in Pune vs Khed in Ratnagiri). */
+/* Canonical Indian state / UT names. A query that names a state must never
+   resolve to a same-named village in another state (e.g. Charoli in Himachal
+   or Madhya Pradesh for "Charoli, Pune, Maharashtra"). */
+const INDIAN_STATES = [
+  ['Maharashtra', /maharastra|maharashtra/i],
+  ['Madhya Pradesh', /madhya\s+pradesh/i],
+  ['Himachal Pradesh', /himachal\s+pradesh/i],
+  ['Andhra Pradesh', /andhra\s+pradesh/i],
+  ['Arunachal Pradesh', /arunachal\s+pradesh/i],
+  ['Uttar Pradesh', /uttar\s+pradesh/i],
+  ['Tamil Nadu', /tamil\s+nadu/i],
+  ['West Bengal', /west\s+bengal/i],
+  ['Odisha', /odisha|orissa/i],
+  ['Uttarakhand', /uttarakhand|uttaranchal/i],
+  ['Jammu and Kashmir', /jammu\s*(?:and|&)\s*kashmir/i],
+  ['Andaman and Nicobar', /andaman\s*(?:and|&)?\s*nicobar/i],
+  ['Dadra and Nagar Haveli', /dadra\s*(?:and|&)?\s*nagar\s*haveli/i],
+  ['Daman and Diu', /daman\s*(?:and|&)?\s*diu/i],
+  ['Gujarat', /gujarat/i],
+  ['Karnataka', /karnataka/i],
+  ['Goa', /\bgoa\b/i],
+  ['Telangana', /telangana/i],
+  ['Kerala', /kerala/i],
+  ['Rajasthan', /rajasthan/i],
+  ['Delhi', /\bdelhi\b/i],
+  ['Bihar', /\bbihar\b/i],
+  ['Chhattisgarh', /chhattisgarh|chattisgarh/i],
+  ['Punjab', /\bpunjab\b/i],
+  ['Haryana', /\bharyana\b/i],
+  ['Assam', /\bassam\b/i],
+  ['Jharkhand', /\bjharkhand\b/i],
+  ['Ladakh', /\bladakh\b/i],
+  ['Chandigarh', /\bchandigarh\b/i],
+  ['Puducherry', /puducherry|pondicherry/i],
+  ['Lakshadweep', /\blakshadweep\b/i],
+  ['Sikkim', /\bsikkim\b/i],
+  ['Manipur', /\bmanipur\b/i],
+  ['Meghalaya', /\bmeghalaya\b/i],
+  ['Mizoram', /\bmizoram\b/i],
+  ['Nagaland', /\bnagaland\b/i],
+  ['Tripura', /\btripura\b/i]
+];
+const STATE_WORD_STOP = new Set(
+  INDIAN_STATES.flatMap(([name]) => name.toLowerCase().split(/\s+/))
+    .concat(['and', 'nagar', 'india', 'bharat', 'pradesh', 'maharastra',
+      'midc', 'industrial', 'estate', 'area', 'zone', 'phase', 'sector', 'stage', 'plant', 'works', 'unit'])
+);
+
+function queryState(q) {
+  const text = String(q || '');
+  for (const [name, re] of INDIAN_STATES) {
+    if (re.test(text)) return name;
+  }
+  return '';
+}
+
+/* True when the text either names the wanted state or does not contradict it.
+   When a state is wanted, a missing state in the result is rejected so an
+   ambiguous locality cannot slip through. */
+function stateMatchesText(text, wanted) {
+  if (!wanted) return true;
+  const s = String(text || '');
+  if (!s) return false;
+  const wantedEntry = INDIAN_STATES.find(([name]) => name === wanted);
+  if (wantedEntry && wantedEntry[1].test(s)) return true;
+  for (const [name, re] of INDIAN_STATES) {
+    if (name !== wanted && re.test(s)) return false;
+  }
+  return false;
+}
+
+function hitStateMatches(hit, wanted) {
+  if (!wanted) return true;
+  return stateMatchesText([hit && hit.state, hit && hit.admin1, hit && hit.displayName]
+    .filter(Boolean).join(', '), wanted);
+}
+
+function hitLooksPinned(hit, pin) {
+  if (!hit || !pin) return false;
+  return Boolean(hit.pinVerified || String(hit.postcode || '') === pin ||
+    String(hit.displayName || '').includes(pin));
+}
+
+function hitSecondaryMatches(hit, ctx) {
+  const toks = (ctx && ctx.secondaryTokens) || [];
+  if (!toks.length) return false;
+  const blob = [hit.name, hit.state, hit.admin1, hit.admin2, hit.admin3, hit.displayName]
+    .filter(Boolean).join(' ').toLowerCase();
+  return toks.some((tok) =>
+    new RegExp('\\b' + tok.replace(/[^a-z0-9]/g, '') + '\\b').test(blob));
+}
+
+function hitContextAllows(hit, ctx) {
+  if (!hit || !ctx) return true;
+  if (!hitStateMatches(hit, ctx.state)) return false;
+  if (ctx.pin) {
+    /* A PIN is the strongest local signal: trust a hit that carries the exact
+       PIN regardless of how the provider labels the district. If every PIN
+       provider is down, fall back only to a result in the same state that
+       also matches the typed town/district (never a locality-only namesake). */
+    if (hitLooksPinned(hit, ctx.pin)) return true;
+    if (hit.postcode && String(hit.postcode) !== String(ctx.pin)) return false;
+    return hitSecondaryMatches(hit, ctx);
+  }
+  if (ctx.secondaryTokens && ctx.secondaryTokens.length && !hitSecondaryMatches(hit, ctx)) {
+    return false;
+  }
+  return true;
+}
+
+/* Tokens from the town / taluka / district part of the address (everything
+   after the first locality). Used to reject a same-named locality in a
+   different district even within the same state. */
+function secondaryContextTokens(q) {
+  const rawSegments = String(q || '').split(/[,;\n]+|\s+[-–—]\s+/).map((s) => s.trim()).filter(Boolean);
+  const geoSegments = [];
+  for (const seg of rawSegments) {
+    const cleaned = cleanAddressSegment(seg);
+    if (cleaned.text && !PURE_ADMIN_STATE_COUNTRY_RE.test(cleaned.text)) geoSegments.push(cleaned.text);
+  }
+  let secondary = '';
+  if (geoSegments.length >= 2) {
+    secondary = geoSegments.slice(1).join(' ');
+  } else if (geoSegments.length === 1) {
+    const words = geoSegments[0].replace(/\b(?:maharashtra|maharastra|india)\b/gi, ' ')
+      .split(/\s+/).filter(Boolean);
+    if (words.length >= 2) secondary = words.slice(1).join(' ');
+  }
+  if (!secondary) return [];
+  const expanded = expandPlaceVariants(secondary.replace(/\b[1-8]\d{5}\b/g, ' ')).join(' ');
+  return Array.from(new Set(expanded.toLowerCase().replace(/[^a-z\s]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length >= 4 && !STATE_WORD_STOP.has(w) && !/^\d+$/.test(w))));
+}
+
 function extractContextHints(q) {
   const pin = extractIndianPin(q);
+  const state = queryState(q);
   const expanded = expandPlaceVariants(q).join(' ');
   const tokens = expanded
     .toLowerCase()
@@ -301,7 +437,11 @@ function extractContextHints(q) {
     .split(/\s+/)
     .filter((w) => w.length >= 4 && !/^(?:flat|plot|shop|near|behind|road|nagar|colony|midc|phase|maharashtra|india)$/.test(w));
   const mentionsOtherState = OTHER_INDIAN_STATES_RE.test(q);
-  return { pin, tokens: Array.from(new Set(tokens)), preferMaharashtra: !mentionsOtherState };
+  return {
+    pin, state, tokens: Array.from(new Set(tokens)),
+    secondaryTokens: secondaryContextTokens(q),
+    preferMaharashtra: !mentionsOtherState
+  };
 }
 
 /* Compact candidate list for Nominatim (street/colony-level fallback):
@@ -370,7 +510,7 @@ function isIndian(hit) {
   return inIndiaBounds(lat, lng);
 }
 
-async function geocodeGoogle(q, gKey, allowForeign) {
+async function geocodeGoogle(q, gKey, allowForeign, ctx) {
   const url = 'https://maps.googleapis.com/maps/api/geocode/json?address=' +
     encodeURIComponent(q) +
     (!allowForeign ? '&region=in' : '') +
@@ -386,13 +526,19 @@ async function geocodeGoogle(q, gKey, allowForeign) {
     const lat = Number(item.geometry && item.geometry.location && item.geometry.location.lat);
     const lng = Number(item.geometry && item.geometry.location && item.geometry.location.lng);
     if (!isValidLatLng(lat, lng)) continue;
-    const countryComp = Array.isArray(item.address_components)
-      ? item.address_components.find((c) => Array.isArray(c.types) && c.types.includes('country'))
-      : null;
+    const comps = Array.isArray(item.address_components) ? item.address_components : [];
+    const compByType = (type) => comps.find((c) => Array.isArray(c.types) && c.types.includes(type));
+    const countryComp = compByType('country');
+    const stateComp = compByType('administrative_area_level_1');
+    const postalComp = compByType('postal_code');
     const countryCode = String((countryComp && countryComp.short_name) || '').toUpperCase();
     const displayName = String(item.formatted_address || q);
-    const candidate = { lat, lng, displayName, source: 'Google Geocoding API', countryCode };
-    if (allowForeign || isIndian(candidate)) return { okEmpty: false, hit: candidate };
+    const candidate = {
+      lat, lng, displayName, source: 'Google Geocoding API', countryCode,
+      state: String((stateComp && stateComp.long_name) || ''),
+      postcode: String((postalComp && postalComp.long_name) || '')
+    };
+    if ((allowForeign || isIndian(candidate)) && hitContextAllows(candidate, ctx)) return { okEmpty: false, hit: candidate };
   }
   return { okEmpty: true, hit: null };
 }
@@ -406,13 +552,16 @@ async function geocodeOpenMeteo(q, hints, allowForeign) {
   const results = (data && Array.isArray(data.results) ? data.results : []);
   if (!results.length) return null;
 
-  const pool = allowForeign
+  const pool = (allowForeign
     ? results
     : results.filter((r) => {
         const cc = String(r.country_code || '').toUpperCase();
         if (cc) return cc === 'IN';
         return inIndiaBounds(Number(r.latitude), Number(r.longitude));
-      });
+      })).filter((r) => {
+    if (!hints || !hints.state) return true;
+    return stateMatchesText([r.admin1, r.admin2, r.admin3, r.name].filter(Boolean).join(', '), hints.state);
+  });
   if (!pool.length) return null;
 
   /* Score candidates using district/taluka/PIN/Maharashtra context from the full address. */
@@ -452,7 +601,13 @@ async function geocodeOpenMeteo(q, hints, allowForeign) {
     lat, lng,
     displayName: label || q,
     source: 'Open-Meteo Geocoding',
-    countryCode: String(best.country_code || '').toUpperCase()
+    countryCode: String(best.country_code || '').toUpperCase(),
+    state: String(best.admin1 || ''),
+    admin2: String(best.admin2 || ''),
+    admin3: String(best.admin3 || ''),
+    name: String(best.name || ''),
+    postcode: Array.isArray(best.postcodes) && best.postcodes.length ? String(best.postcodes[0]) : '',
+    postcodes: Array.isArray(best.postcodes) ? best.postcodes.map(String) : []
   };
 }
 
@@ -462,20 +617,29 @@ async function throttleNominatim() {
   lastNominatimAt = Date.now();
 }
 
-async function geocodeNominatim(q, allowForeign) {
+async function geocodeNominatim(q, allowForeign, ctx) {
   await throttleNominatim();
   const url = NOMINATIM_URL + '?q=' + encodeURIComponent(q) +
     (!allowForeign ? '&countrycodes=in' : '') +
-    '&format=jsonv2&limit=1&addressdetails=1';
+    '&format=jsonv2&limit=10&addressdetails=1';
   const res = await fetchWithTimeout(url, { headers: { 'User-Agent': NOMINATIM_UA, 'Accept-Language': 'en' } });
   if (!res.ok) throw new Error('Nominatim geocoding failed (' + res.status + ')');
   const data = await res.json().catch(() => []);
-  const hit = (Array.isArray(data) ? data : [])[0];
-  if (!hit) return null;
-  const lat = Number(hit.lat), lng = Number(hit.lon);
-  if (!isValidLatLng(lat, lng)) return null;
-  const countryCode = String((hit.address && hit.address.country_code) || '').toUpperCase();
-  return { lat, lng, displayName: String(hit.display_name || q), source: 'OpenStreetMap Nominatim', countryCode };
+  const hits = Array.isArray(data) ? data : [];
+  /* The top hit can be a nearby road with a different PIN. Walk the results
+     and keep the first one that matches the typed state / PIN / district. */
+  for (const hit of hits) {
+    const lat = Number(hit.lat), lng = Number(hit.lon);
+    if (!isValidLatLng(lat, lng)) continue;
+    const countryCode = String((hit.address && hit.address.country_code) || '').toUpperCase();
+    const candidate = {
+      lat, lng, displayName: String(hit.display_name || q), source: 'OpenStreetMap Nominatim', countryCode,
+      state: String((hit.address && hit.address.state) || ''),
+      postcode: String((hit.address && hit.address.postcode) || '')
+    };
+    if (!ctx || hitContextAllows(candidate, ctx)) return candidate;
+  }
+  return null;
 }
 
 async function geocodeNominatimPostal(pin) {
@@ -490,7 +654,12 @@ async function geocodeNominatimPostal(pin) {
   const lat = Number(hit.lat), lng = Number(hit.lon);
   if (!isValidLatLng(lat, lng)) return null;
   const countryCode = String((hit.address && hit.address.country_code) || '').toUpperCase();
-  return { lat, lng, displayName: String(hit.display_name || ('PIN ' + pin + ', India')), source: 'OpenStreetMap Nominatim', countryCode };
+  return {
+    lat, lng, displayName: String(hit.display_name || ('PIN ' + pin + ', India')), source: 'OpenStreetMap Nominatim', countryCode,
+    state: String((hit.address && hit.address.state) || ''),
+    postcode: String((hit.address && hit.address.postcode) || pin),
+    pinVerified: true
+  };
 }
 
 /* Resolves rural 6-digit Indian PIN codes via India Post's directory into Taluka + District + State,
@@ -507,6 +676,7 @@ async function resolveViaIndiaPostPin(pin, hints) {
     if (!po) return null;
     const pinHints = {
       pin,
+      state: hints && hints.state ? hints.state : queryState([po.District, po.State].filter(Boolean).join(' ')),
       tokens: [po.Block, po.District, po.State]
         .filter(Boolean)
         .map((s) => String(s).toLowerCase()),
@@ -518,9 +688,12 @@ async function resolveViaIndiaPostPin(pin, hints) {
     for (const c of candidates) {
       if (!c || c.length < 3) continue;
       const hit = await geocodeOpenMeteo(c, pinHints, false);
-      if (hit && isIndian(hit)) {
+      if (hit && isIndian(hit) && hitStateMatches(hit, pinHints.state)) {
         return {
           ...hit,
+          state: hit.state || String(po.State || ''),
+          postcode: pin,
+          pinVerified: true,
           displayName: [po.Name, po.Block, po.District, po.State, pin].filter(Boolean).join(', ')
         };
       }
@@ -536,7 +709,9 @@ function normalizeQuery(q) {
 }
 
 function geoKey(q) {
-  return normalizeQuery(q).toLowerCase();
+  /* v2 invalidates older cache rows that could hold a same-named place from
+     another state. */
+  return 'v2:' + normalizeQuery(q).toLowerCase();
 }
 
 function isValidLatLng(lat, lng) {
@@ -635,11 +810,15 @@ export async function resolveLocation(env, db, query) {
   const key = geoKey(q);
   const allowForeign = foreignAllowed(q);
   const hints = extractContextHints(q);
+  const ctx = { state: hints.state, pin: hints.pin, secondaryTokens: hints.secondaryTokens };
+  let anyProviderResponded = false;
+  let lastUpstreamErr = null;
 
   const cached = await geoCacheGet(db, key);
   if (cached && cacheFresh(cached, GEO_TTL_MS)) {
     const cachedHit = { lat: Number(cached.lat), lng: Number(cached.lng), displayName: cached.display_name };
-    if (isValidLatLng(cachedHit.lat, cachedHit.lng) && (allowForeign || isIndian(cachedHit))) {
+    if (isValidLatLng(cachedHit.lat, cachedHit.lng) && (allowForeign || isIndian(cachedHit)) &&
+        hitContextAllows(cachedHit, ctx)) {
       return {
         lat: cached.lat, lng: cached.lng,
         displayName: cached.display_name, source: cached.source, cached: true
@@ -647,7 +826,34 @@ export async function resolveLocation(env, db, query) {
     }
   }
 
-  /* 3. Google Geocoding API (when GOOGLE_GEOCODING_API_KEY is configured). */
+  const finalizeHit = async (hit, matchedQuery) => {
+    let displayName = String(hit.displayName || q);
+    /* Keep the PIN visible on the hit so a cached row still proves its PIN. */
+    if (hints.pin && !displayName.includes(hints.pin) &&
+        (hitLooksPinned(hit, hints.pin) || hit.postcode === hints.pin)) {
+      displayName += ', ' + hints.pin;
+    }
+    await geoCachePut(db, key, hit.lat, hit.lng, displayName, hit.source);
+    return { ...hit, displayName, cached: false, matchedQuery };
+  };
+
+  /* 3a. Nominatim full address first: for a real street / village + city +
+     state + PIN address it is the most precise provider. Open-Meteo's
+     locality-only namesakes come later and must pass the state/PIN context. */
+  const hasCommaOrPin = /[,\n;]/.test(q) || Boolean(hints.pin);
+  if (hasCommaOrPin) {
+    try {
+      const full = await geocodeNominatim(q, allowForeign, ctx);
+      anyProviderResponded = true;
+      if (full && (allowForeign || isIndian(full)) && hitContextAllows(full, ctx)) {
+        return await finalizeHit(full, q);
+      }
+    } catch (err) {
+      lastUpstreamErr = err;
+    }
+  }
+
+  /* 3b. Google Geocoding API (when GOOGLE_GEOCODING_API_KEY is configured). */
   const gKey = String((env && env.GOOGLE_GEOCODING_API_KEY) || '').trim();
   if (gKey) {
     try {
@@ -658,13 +864,9 @@ export async function resolveLocation(env, db, query) {
         googleCandidates.push(q + ', Maharashtra, India');
       }
       for (const gq of googleCandidates) {
-        const gRes = await geocodeGoogle(gq, gKey, allowForeign);
+        const gRes = await geocodeGoogle(gq, gKey, allowForeign, ctx);
         if (gRes && gRes.hit) {
-          await geoCachePut(db, key, gRes.hit.lat, gRes.hit.lng, gRes.hit.displayName, gRes.hit.source);
-          return {
-            lat: gRes.hit.lat, lng: gRes.hit.lng,
-            displayName: gRes.hit.displayName, source: gRes.hit.source, cached: false
-          };
+          return await finalizeHit(gRes.hit, gq);
         }
       }
     } catch (_) {
@@ -672,8 +874,24 @@ export async function resolveLocation(env, db, query) {
     }
   }
 
-  let anyProviderResponded = false;
-  let lastUpstreamErr = null;
+  /* 3c. Explicit PIN: structured PIN lookup and India Post directory run
+     before any locality-name search. This keeps rural and newly added
+     localities anchored to the PIN the dealer actually typed. */
+  if (!allowForeign && hints.pin) {
+    try {
+      const pinHit = await geocodeNominatimPostal(hints.pin);
+      anyProviderResponded = true;
+      if (pinHit && isIndian(pinHit) && hitContextAllows(pinHit, ctx)) {
+        return await finalizeHit(pinHit, hints.pin);
+      }
+    } catch (err) {
+      lastUpstreamErr = err;
+    }
+    const postHit = await resolveViaIndiaPostPin(hints.pin, hints);
+    if (postHit && isIndian(postHit) && hitContextAllows(postHit, ctx)) {
+      return await finalizeHit(postHit, hints.pin);
+    }
+  }
 
   /* 4. Phase 1: Open-Meteo across clean geographic tokens (fast, unthrottled, context-scored). */
   const omCandidates = openMeteoLadder(q);
@@ -681,49 +899,25 @@ export async function resolveLocation(env, db, query) {
     try {
       const om = await geocodeOpenMeteo(candidate, hints, allowForeign);
       anyProviderResponded = true;
-      if (om && (allowForeign || isIndian(om))) {
-        await geoCachePut(db, key, om.lat, om.lng, om.displayName, om.source);
-        return { ...om, cached: false, matchedQuery: candidate };
+      if (om && (allowForeign || isIndian(om)) && hitContextAllows(om, ctx)) {
+        return await finalizeHit(om, candidate);
       }
     } catch (err) {
       lastUpstreamErr = err;
     }
   }
 
-  /* 5. Phase 2: Nominatim street/colony-level search + structured 6-digit Indian PIN search. */
-  if (!allowForeign && hints.pin) {
-    try {
-      const pinHit = await geocodeNominatimPostal(hints.pin);
-      anyProviderResponded = true;
-      if (pinHit && isIndian(pinHit)) {
-        await geoCachePut(db, key, pinHit.lat, pinHit.lng, pinHit.displayName, pinHit.source);
-        return { ...pinHit, cached: false, matchedQuery: hints.pin };
-      }
-    } catch (err) {
-      lastUpstreamErr = err;
-    }
-  }
-
+  /* 5. Phase 2: Nominatim street/colony-level search ladder. */
   const nomCandidates = nominatimLadder(q, allowForeign);
   for (const candidate of nomCandidates) {
     try {
-      const nom = await geocodeNominatim(candidate, allowForeign);
+      const nom = await geocodeNominatim(candidate, allowForeign, ctx);
       anyProviderResponded = true;
-      if (nom && (allowForeign || isIndian(nom))) {
-        await geoCachePut(db, key, nom.lat, nom.lng, nom.displayName, nom.source);
-        return { ...nom, cached: false, matchedQuery: candidate };
+      if (nom && (allowForeign || isIndian(nom)) && hitContextAllows(nom, ctx)) {
+        return await finalizeHit(nom, candidate);
       }
     } catch (err) {
       lastUpstreamErr = err;
-    }
-  }
-
-  /* 6. Phase 3: Rural 6-digit Indian PIN code fallback via India Post -> Taluka/District. */
-  if (!allowForeign && hints.pin) {
-    const postHit = await resolveViaIndiaPostPin(hints.pin, hints);
-    if (postHit) {
-      await geoCachePut(db, key, postHit.lat, postHit.lng, postHit.displayName, postHit.source);
-      return { ...postHit, cached: false, matchedQuery: hints.pin };
     }
   }
 
