@@ -1,8 +1,9 @@
 /* Warranty page edits must keep the approved template format.
  * A short Document Studio text change used to flip the whole page into the
  * doc-flow layout (photo relocated into the body, flex→block, spacer hidden,
- * closing note evicted to a continuation page). Only content that genuinely
- * no longer fits may reflow. */
+ * closing note evicted to a continuation page). Existing template wording must
+ * never reflow or move artwork; continuation sheets are reserved for explicitly
+ * added blocks/pages. */
 'use strict';
 const assert = require('node:assert/strict');
 const { chromium } = require('playwright');
@@ -70,9 +71,9 @@ const { chromium } = require('playwright');
     assert.equal(legacy.continuations, 0);
     assert.equal(legacy.photoParent, 'page');
 
-    /* Content that genuinely no longer fits still flows onto a continuation.
-       The splitter strips ids, so tag the paragraph first to track every
-       character across the fragments (same technique as document-lifecycle). */
+    /* Even an extreme wording override must not dismantle the approved page.
+       It may require the user to shorten the copy, but it cannot move artwork
+       or turn one fixed template into several unrelated flow sheets. */
     const oversized = 'Project-specific warranty wording. '.repeat(140);
     await p.evaluate(value => {
       const t = DocumentStudio.scan(pageWarranty, 'pageWarranty').texts.find(x => x.node.parentElement.id === 'v_wrIntro');
@@ -80,14 +81,21 @@ const { chromium } = require('playwright');
       t.node.parentElement.dataset.qaWarrantyIntro = 'true';
       DocumentStudio.setText('pageWarranty', t.key, value);
     }, oversized);
-    const long = await p.evaluate(() => ({
-      continuations: document.querySelectorAll('[id^=pageWarranty-continuation]').length,
-      intro: [...document.querySelectorAll('[data-qa-warranty-intro]')].map(n => n.textContent).join(''),
-      errors: DocumentStudio.errors()
-    }));
-    assert(long.continuations >= 1, 'oversized wording must continue on another sheet');
-    assert.equal(long.intro, oversized, 'every character must survive the split');
-    assert.deepEqual(long.errors, [], 'the split must be readable, not an overflow error');
+    const long = await p.evaluate(() => {
+      const page = document.getElementById('pageWarranty'), photo = page.querySelector('.photo-top'), body = page.querySelector('.pg-body');
+      return {
+        continuations: document.querySelectorAll('[id^=pageWarranty-continuation]').length,
+        intro: page.querySelector('#v_wrIntro').textContent,
+        cls: page.className,
+        photoParent: photo.parentElement === body ? 'body' : 'page',
+        order: [...body.children].map(n => n.id || n.tagName).join('>')
+      };
+    });
+    assert.equal(long.continuations, 0, 'wording overrides must not manufacture continuation sheets');
+    assert.equal(long.intro, oversized, 'every character must remain in its original text field');
+    assert.equal(long.cls, 'page', 'the approved fixed template must remain active');
+    assert.equal(long.photoParent, 'page', 'oversized wording must not move the photograph');
+    assert.equal(long.order, base.order, 'oversized wording must not reorder template blocks');
 
     /* Restoring the wording returns the approved layout. */
     await p.evaluate(() => DocumentStudio.restorePage('pageWarranty'));
@@ -98,6 +106,6 @@ const { chromium } = require('playwright');
     assert.equal(restored.photoParent, 'page');
     assert.equal(restored.sub, base.sub);
     assert.deepEqual(errors, []);
-    console.log('PASS: warranty text edits keep the template format; only oversized content reflows to a continuation page');
+    console.log('PASS: warranty text edits keep the approved template and artwork in place at every text length');
   } finally { await b.close(); }
 })().catch(e => { console.error(e); process.exitCode = 1; });

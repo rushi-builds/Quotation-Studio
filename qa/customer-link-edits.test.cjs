@@ -212,8 +212,33 @@ function freePort() {
     await page.goto(base + '/quotation.html', { waitUntil: 'domcontentloaded' });
     await page.waitForFunction(() => window.__qsBooted && window.DocumentStudio && Render.lastState && document.querySelector('.studio-ready'), null, { timeout: 45000 });
     await page.evaluate(() => document.fonts.ready);
+    const closingStable = await page.evaluate(() => {
+      const page = document.getElementById('pageClosing');
+      const before = {
+        pages: Render.lastVisible.length,
+        image: document.getElementById('img_closing')?.getAttribute('src'),
+        children: [...page.children].map((n) => n.className)
+      };
+      const item = DocumentStudio.inventory('pageClosing').texts.find((t) => !t.locked && t.label.trim().length > 5);
+      if (!item) return { error: 'no editable Contact/Closing wording', before };
+      DocumentStudio.setText('pageClosing', item.key, 'A small customer-specific wording change.');
+      const after = {
+        pages: Render.lastVisible.length,
+        image: document.getElementById('img_closing')?.getAttribute('src'),
+        children: [...page.children].map((n) => n.className),
+        flow: page.classList.contains('doc-flow') || page.classList.contains('doc-split'),
+        continuations: document.querySelectorAll('[id^="pageClosing-continuation-"]').length,
+        changed: page.textContent.includes('A small customer-specific wording change.')
+      };
+      DocumentStudio.restorePage('pageClosing');
+      return { before, after };
+    });
+    check('editing Contact wording leaves its artwork and fixed page template exactly in place',
+      !closingStable.error && closingStable.after.changed && !closingStable.after.flow && closingStable.after.continuations === 0
+      && closingStable.after.pages === closingStable.before.pages && closingStable.after.image === closingStable.before.image
+      && JSON.stringify(closingStable.after.children) === JSON.stringify(closingStable.before.children), closingStable);
     const sticking = await page.evaluate(() => {
-      const out = { tried: 0, lost: [] };
+      const out = { tried: 0, lost: [], reflowed: [] };
       for (const id of ['pageExec', 'pageWhySolar', 'pageScope', 'pageInvestment', 'pageWarranty']) {
         const items = DocumentStudio.inventory(id).texts.filter((t) => !t.locked).map((t) => ({ key: t.key, label: t.label }));
         /* Reword every line of the page, one edit after another as a person
@@ -222,11 +247,13 @@ function freePort() {
         const text = [...document.querySelectorAll('.preview-panel .page')]
           .filter((p) => p.id === id || p.id.startsWith(id + '-continuation')).map((p) => p.textContent).join('\n');
         items.forEach((item, i) => { if (!text.includes('Edited line ' + id + ' ' + i + '.')) out.lost.push(id + ': ' + item.label.slice(0, 60)); });
+        const source = document.getElementById(id);
+        if (source?.classList.contains('doc-flow') || source?.classList.contains('doc-split') || document.querySelector('[id^="' + id + '-continuation-"]')) out.reflowed.push(id);
         DocumentStudio.restorePage(id);
       }
       return out;
     });
-    check('all ' + sticking.tried + ' of them show the edit on the page', sticking.tried > 100 && sticking.lost.length === 0, sticking.lost);
+    check('all ' + sticking.tried + ' of them show the edit without rearranging their approved page templates', sticking.tried > 100 && sticking.lost.length === 0 && sticking.reflowed.length === 0, sticking);
     const followsEquipment = await page.evaluate(() => {
       /* Nothing is edited now: the inverter's name must still follow the equipment. */
       const title = () => document.querySelector('#v_wrWarranties .warr-card:nth-child(2) .warr-t').textContent;

@@ -519,13 +519,10 @@
     return [...body.children].every(n=>!n.getClientRects().length||n.getBoundingClientRect().bottom<=limit+1)&&page.scrollHeight<=page.clientHeight+2;
    }finally{if(vals)vals.style.marginTop='';}
   };
-  if(changed||additions.length){
-   if(!body&&sourcePageId!=='pageCover'){
-    body=el('div','pg-body');page.insertBefore(body,page.querySelector('footer'));const temporary=body;remember(()=>temporary.remove());
-    [...page.children].filter(n=>n!==body&&!n.matches('header,footer')).forEach(n=>move(n,body));
-   }
-  }
-  if(sourcePageId==='pageCover'&&additions.length){
+  if(!body&&additions.length){
+   /* Bodyless fixed designs (Cover and Contact/Closing) are immutable frames.
+      Added content starts on a continuation instead of pulling their images,
+      SVGs and positioned cards into a synthetic flow body. */
    const first=continuation(1),target=first.querySelector('.pg-body');additions.forEach(b=>addBlock(target,b));
    paginate(first,id,index=>continuation(index+1));return;
   }
@@ -535,17 +532,21 @@
    [...body.querySelectorAll('*')].reverse().forEach(parent=>{if(parent.children.length&&[...parent.children].every(n=>getComputedStyle(n).display==='none')&&![...parent.childNodes].some(n=>n.nodeType===3&&n.nodeValue.trim())){style(parent,'display','none');const label=parent.previousElementSibling;if(label?.matches('.sec-label,.sp-section-label'))style(label,'display','none');}});
    if(pv2){
     page.dataset.docApplied='1';remember(()=>delete page.dataset.docApplied);
-    root.ProposalV2?.fitPage?.(page);
-    if(!fitsAsIs()){
-     const photo=page.querySelector(':scope > .photo-top');if(photo)move(photo,body,body.firstChild);
-     classOn(page,'doc-split');
-     paginate(page,id,continuation);
+    /* Existing page templates are immutable frames. A wording override must
+       never switch fit classes, move artwork, or manufacture continuation
+       sheets; only a user-added block may opt into document flow. */
+    if(additions.length){
+     root.ProposalV2?.fitPage?.(page);
+     if(!fitsAsIs()){
+      const photo=page.querySelector(':scope > .photo-top');if(photo)move(photo,body,body.firstChild);
+      classOn(page,'doc-split');
+      paginate(page,id,continuation);
+     }
     }
-   }else if(!templateBody||!fitsAsIs()){
-    /* Keep each approved fixed template exactly where it is for ordinary text
-       edits. Reflow only when the edited body genuinely crosses the footer or
-       the physical A4 boundary; intended photo/card overlaps are part of the
-       design and must not make a small wording change rearrange the page. */
+   }else if(!templateBody||(additions.length&&!fitsAsIs())){
+    /* Keep every approved fixed template exactly where it is for text edits
+       and removals. Only explicitly added content can create continuation
+       pages; editing a caption can never move or enlarge existing artwork. */
     const photo=page.querySelector(':scope > .photo-top');if(photo)move(photo,body,body.firstChild);
     if(sourcePageId==='pageClosing'){const hero=body.querySelector('.closing-banner>.closing-hero'),banner=body.querySelector('.closing-banner');if(hero)move(hero,body,banner.nextSibling);}
     paginate(page,id,continuation);
