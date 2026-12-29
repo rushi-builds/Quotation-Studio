@@ -10,6 +10,7 @@
    Pure Node, no dependencies, so it runs without the worker's node_modules. */
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
 const require = createRequire(import.meta.url);
 
 const T = require('../assets/js/tariff-model.js');
@@ -214,7 +215,7 @@ try {
      that locks tariffMode to manual so subsequent capacity changes do not overwrite it. */
   const fs = require('node:fs');
   const path = require('node:path');
-  const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   const qHtml = fs.readFileSync(path.join(root, 'quotation.html'), 'utf8');
   const idxSiteEst = qHtml.indexOf('assets/js/site-estimate.js');
   const idxTariff = qHtml.indexOf('assets/js/tariff-model.js');
@@ -403,6 +404,91 @@ try {
   });
   const shortLinkHit = await resolveLocation({}, noCache, 'https://maps.app.goo.gl/KtM9xSolarPin');
   assert.equal(shortLinkHit.lat, 18.1516, 'maps.app.goo.gl short link expanded and resolved');
+
+  /* 12. Same-named village context trap: "Charoli, Pune, Maharashtra" must land
+     near Pune, never the Charoli in Himachal / Madhya Pradesh. */
+  stub((url) => {
+    const u = decodeURIComponent(url);
+    if (url.includes('geocoding-api.open-meteo.com') && /name=Charoli(&|$)/.test(u)) {
+      return ok({ results: [{ latitude: 33.022, longitude: 76.608, name: 'Charoli', admin1: 'Himachal Pradesh', country_code: 'IN', country: 'India' }] });
+    }
+    if (url.includes('geocoding-api.open-meteo.com') && /name=Pune(&|$)/.test(u)) {
+      return ok({ results: [{ latitude: 18.52, longitude: 73.86, name: 'Pune', admin1: 'Maharashtra', country_code: 'IN', country: 'India' }] });
+    }
+    return ok([]);
+  });
+  const charoli = await resolveLocation({}, noCache, 'Charoli, Pune, Maharashtra');
+  assert.equal(charoli.lat, 18.52, 'Charoli, Pune, Maharashtra resolves to Pune, not Himachal Charoli');
+  assert.match(charoli.displayName, /Pune/);
+
+  /* With a PIN, the exact PIN anchors the lookup and Open-Meteo's wrong-state
+     namesake is never accepted. */
+  stub((url) => {
+    const u = decodeURIComponent(url);
+    if (url.includes('geocoding-api.open-meteo.com') && /name=Charoli(&|$)/.test(u)) {
+      return ok({ results: [{ latitude: 22.855, longitude: 81.161, name: 'Charoli', admin1: 'Madhya Pradesh', country_code: 'IN', country: 'India' }] });
+    }
+    if (url.includes('nominatim.openstreetmap.org') && u.includes('q=Charoli, Pune, Maharashtra 412105')) {
+      return ok([
+        { lat: '18.6271743', lon: '73.9079684', display_name: 'DY Patil University Road, Pimpri-Chinchwad, Haveli Subdistrict, Pune District, Maharashtra, 411047, India', address: { country_code: 'in', state: 'Maharashtra', postcode: '411047' } },
+        { lat: '18.6213243', lon: '73.9119889', display_name: 'Dr. D Y Patil School of Engineering & Technology, At Charoli Burduk, Pune District, Maharashtra, 412105, India', address: { country_code: 'in', state: 'Maharashtra', postcode: '412105' } }
+      ]);
+    }
+    if (url.includes('nominatim.openstreetmap.org') && url.includes('postalcode=412105')) {
+      return ok([{ lat: '18.658953', lon: '73.8827673', display_name: '412105, Haveli Subdistrict, Pune District, Maharashtra, India', address: { country_code: 'in', state: 'Maharashtra', postcode: '412105' } }]);
+    }
+    return ok([]);
+  });
+  const charoliPin = await resolveLocation({}, noCache, 'Charoli, Pune, Maharashtra 412105');
+  assert.equal(charoliPin.lat, 18.6213243, 'exact Charoli (PIN 412105) result picked over a nearby 411047 road');
+  assert.match(charoliPin.displayName, /Charoli Burduk/);
+  assert.equal(charoliPin.state, 'Maharashtra');
+
+  /* When only the PIN centroid exists, the address must say it is the PIN area,
+     never claim a village it could not find. */
+  stub((url) => {
+    if (url.includes('nominatim.openstreetmap.org') && url.includes('postalcode=412105')) {
+      return ok([{ lat: '18.658953', lon: '73.8827673', display_name: '412105, Haveli Subdistrict, Pune District, Maharashtra, India', address: { country_code: 'in', state: 'Maharashtra', postcode: '412105' } }]);
+    }
+    return ok([]);
+  });
+  const charoliCentroid = await resolveLocation({}, noCache, 'Charoli, Pune, Maharashtra 412105');
+  assert.equal(charoliCentroid.lat, 18.658953, 'PIN-only fallback stays inside the typed PIN area');
+  assert.match(charoliCentroid.displayName, /^412105, Haveli Subdistrict, Pune District, Maharashtra/);
+
+  /* A stale wrong-state cache row for the same query is rejected instead of
+     being served for 180 days. */
+  const staleDb = {
+    prepare(sql) {
+      return {
+        bind() {
+          return {
+            async first() {
+              if (sql.includes('site_geo_cache')) {
+                return {
+                  lat: 33.022, lng: 76.608,
+                  display_name: 'Charoli, Himachal Pradesh, India',
+                  source: 'Open-Meteo Geocoding',
+                  created_at: new Date().toISOString()
+                };
+              }
+              return null;
+            },
+            async run() { return { success: true }; }
+          };
+        }
+      };
+    }
+  };
+  stub((url) => {
+    if (url.includes('geocoding-api.open-meteo.com') && decodeURIComponent(url).includes('name=Pune&')) {
+      return ok({ results: [{ latitude: 18.52, longitude: 73.86, name: 'Pune', admin1: 'Maharashtra', country_code: 'IN', country: 'India' }] });
+    }
+    return ok([]);
+  });
+  const staleFixed = await resolveLocation({}, staleDb, 'Charoli, Pune, Maharashtra');
+  assert.equal(staleFixed.lat, 18.52, 'wrong-state cached Charoli is bypassed and healed');
+  assert.equal(staleFixed.cached, false);
 } finally {
   globalThis.fetch = realFetch;
 }
