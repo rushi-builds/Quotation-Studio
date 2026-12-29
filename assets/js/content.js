@@ -499,31 +499,11 @@ const CONTENT = {
       commercial: 'COMMERCIAL SOLAR PROPOSAL',
       industrial: 'INDUSTRIAL SOLAR PROPOSAL'
     },
-    approvalLine: 'Govt. Approved EPC Contractor',
-    titleLine1: 'YOUR ROOF',
-    titleLine2: 'YOUR POWER',
-    subtitleLine1: 'SOLAR SOLUTIONS',
-    subtitleLine2: 'FOR A BRIGHTER TOMORROW',
-    skyLine1: 'CLEAN ENERGY',
-    skyLine2: 'BRIGHTER TOMORROW',
-    benefits: [
-      { title: 'CLEANER', desc: 'ENVIRONMENT' },
-      { title: 'LOWER', desc: 'ELECTRICITY BILLS' },
-      { title: 'RELIABLE', desc: 'LONG-TERM INVESTMENT' },
-      { title: 'EXPERT', desc: 'EXECUTION SUPPORT' }
-    ],
-    footerBrand: 'KTM ENERGY EXPERTS',
-    footerTagline: 'SOLAR TODAY. A BRIGHTER TOMORROW.',
+    titleLine1: 'Rooftop Solar',
+    titleLine2: 'Power Proposal',
     footerStat4: 'Pioneer in Net Metering - Maharashtra\u2019s First Net Metering Project',
     labels: {
-      preparedFor: 'A DEDICATED PROPOSAL FOR',
-      location: 'Location',
-      systemSize: 'System Size',
-      proposalNo: 'Proposal No.',
-      coverDate: 'Date',
-      systemType: 'System Type',
-      capacityKpi: 'Project Capacity',
-      savingsKpi: 'Est. Annual Savings',
+      preparedFor: 'Prepared For',
       capacity: 'Project Capacity',
       date: 'Proposal Date',
       validTill: 'Valid Until',
@@ -602,16 +582,6 @@ function upgradeProposalContent(value) {
       ? CONTENT_COPY_UPDATES[entry] : entry);
   if (preservedDocStudio !== undefined && out && typeof out === 'object') {
     out.documentStudio = preservedDocStudio;
-  }
-  // Cover copy became fully live/editable after earlier proposals had already
-  // saved the smaller cover object. Seed only missing keys; never overwrite a
-  // customer's existing cover edits (including deliberately empty strings).
-  if (out && out.cover && typeof out.cover === 'object') {
-    const defaults = CONTENT.cover;
-    Object.keys(defaults).forEach((key) => {
-      if (!Object.prototype.hasOwnProperty.call(out.cover, key)) out.cover[key] = JSON.parse(JSON.stringify(defaults[key]));
-    });
-    out.cover.labels = { ...defaults.labels, ...(out.cover.labels || {}) };
   }
   if (out.pageSolution && Array.isArray(out.pageSolution.specs) && out.pageSolution.specs[0]) {
     const s0 = out.pageSolution.specs[0];

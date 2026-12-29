@@ -13098,43 +13098,11 @@ export default {
         "commercial": "COMMERCIAL SOLAR PROPOSAL",
         "industrial": "INDUSTRIAL SOLAR PROPOSAL"
       },
-      "approvalLine": "Govt. Approved EPC Contractor",
-      "titleLine1": "YOUR ROOF",
-      "titleLine2": "YOUR POWER",
-      "subtitleLine1": "SOLAR SOLUTIONS",
-      "subtitleLine2": "FOR A BRIGHTER TOMORROW",
-      "skyLine1": "CLEAN ENERGY",
-      "skyLine2": "BRIGHTER TOMORROW",
-      "benefits": [
-        {
-          "title": "CLEANER",
-          "desc": "ENVIRONMENT"
-        },
-        {
-          "title": "LOWER",
-          "desc": "ELECTRICITY BILLS"
-        },
-        {
-          "title": "RELIABLE",
-          "desc": "LONG-TERM INVESTMENT"
-        },
-        {
-          "title": "EXPERT",
-          "desc": "EXECUTION SUPPORT"
-        }
-      ],
-      "footerBrand": "KTM ENERGY EXPERTS",
-      "footerTagline": "SOLAR TODAY. A BRIGHTER TOMORROW.",
+      "titleLine1": "Rooftop Solar",
+      "titleLine2": "Power Proposal",
       "footerStat4": "Pioneer in Net Metering - Maharashtra’s First Net Metering Project",
       "labels": {
-        "preparedFor": "A DEDICATED PROPOSAL FOR",
-        "location": "Location",
-        "systemSize": "System Size",
-        "proposalNo": "Proposal No.",
-        "coverDate": "Date",
-        "systemType": "System Type",
-        "capacityKpi": "Project Capacity",
-        "savingsKpi": "Est. Annual Savings",
+        "preparedFor": "Prepared For",
         "capacity": "Project Capacity",
         "date": "Proposal Date",
         "validTill": "Valid Until",

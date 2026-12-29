@@ -251,16 +251,6 @@ fire(w, d.getElementById('roofClearanceFactor'), 'input');
 d.getElementById('availableArea').value = '25';
 fire(w, d.getElementById('availableArea'), 'input');
 
-const originalCoverTitle = w.CONTENT.cover.titleLine1;
-w.CONTENT.cover.titleLine1 = 'YOUR FUTURE';
-w.Render.renderAll();
-t('cover live HTML updates from proposal-local content', d.getElementById('v_coverLiveTitle1').textContent === 'YOUR FUTURE');
-w.CONTENT.cover.titleLine1 = '';
-w.Render.renderAll();
-t('cover live HTML can remove baked wording', d.getElementById('v_coverLiveTitle1').textContent === '');
-w.CONTENT.cover.titleLine1 = originalCoverTitle;
-w.Render.renderAll();
-
 const advInput = [...d.querySelectorAll('#advContainer input')].find((i) => i.value === 'Why Rooftop Solar?');
 if (advInput) {
   advInput.value = 'Why Go Solar?';
