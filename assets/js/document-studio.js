@@ -495,12 +495,14 @@
    const old=item.node.nodeValue;item.node.nodeValue=saved.value;remember(()=>item.node.nodeValue=old);
    /* This line is now the user's wording. Mark it, so wording that other scripts
       work out afterwards (the equipment-dependent copy in proposal-v2.js) leaves it alone. */
-   const worded=item.node.parentElement;if(worded&&!worded.hasAttribute('data-doc-edited')){worded.setAttribute('data-doc-edited','');remember(()=>worded.removeAttribute('data-doc-edited'));}if(!item.node.parentElement.textContent.trim()&&!item.node.parentElement.querySelector('img,canvas,svg'))style(item.node.parentElement,'display','none');changed=true;
+   const worded=item.node.parentElement;if(worded&&!worded.hasAttribute('data-doc-edited')){worded.setAttribute('data-doc-edited','');remember(()=>worded.removeAttribute('data-doc-edited'));}changed=true;
   }
   scanResult.blocks.forEach(b=>{if(hidden.has(b.key)){
-   style(b.node,'display','none');changed=true;
-   const label=b.node.previousElementSibling;if(label?.matches('.sec-label,.sp-section-label'))style(label,'display','none');
-   const parent=b.node.parentElement;if(getComputedStyle(parent).display==='grid')classOn(parent,'doc-reflow-grid');
+   /* Removing an approved block hides its content but keeps its exact footprint.
+      display:none and grid reflow made every neighbouring Power card jump into
+      a new format. Continuation/reflow remains exclusive to added blocks. */
+   style(b.node,'visibility','hidden');changed=true;
+   const label=b.node.previousElementSibling;if(label?.matches('.sec-label,.sp-section-label'))style(label,'visibility','hidden');
   }});
   let body=page.querySelector('.pg-body,.power-body');
   /* Pages that ship their own fixed .pg-body layout keep it for edits that

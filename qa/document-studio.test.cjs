@@ -29,9 +29,9 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
   const coverage=await p.evaluate(()=>Render.PAGES.filter(p=>!p.id.includes('continuation')).map(r=>{const page=document.getElementById(r.id),count=DocumentStudio.scan(page,r.id).texts.length;return {id:r.id,count};}));
   assert.equal(coverage.length,22);assert(coverage.reduce((s,n)=>s+n.count,0)>500);
   const hiddenKey=await p.evaluate(()=>{const block=DocumentStudio.inventory('pageWhySolar').blocks.find(b=>b.node.textContent.trim());DocumentStudio.hideBlock('pageWhySolar',block.key);return block.key;});
-  assert.equal(await p.evaluate(key=>getComputedStyle(DocumentStudio.inventory('pageWhySolar').blocks.find(b=>b.key===key).node).display,hiddenKey),'none');
+  assert.equal(await p.evaluate(key=>getComputedStyle(DocumentStudio.inventory('pageWhySolar').blocks.find(b=>b.key===key).node).visibility,hiddenKey),'hidden');
   await p.evaluate(()=>DocumentStudio.restorePage('pageWhySolar'));
-  assert.notEqual(await p.evaluate(key=>getComputedStyle(DocumentStudio.inventory('pageWhySolar').blocks.find(b=>b.key===key).node).display,hiddenKey),'none');
+  assert.notEqual(await p.evaluate(key=>getComputedStyle(DocumentStudio.inventory('pageWhySolar').blocks.find(b=>b.key===key).node).visibility,hiddenKey),'hidden');
   await p.evaluate(()=>DocumentStudio.excludePage('pageQuality',true));assert.equal(await p.evaluate(()=>Render.lastVisible.some(p=>p.id==='pageQuality')),false);
   await p.evaluate(()=>DocumentStudio.excludePage('pageQuality',false));assert.equal(await p.evaluate(()=>Render.lastVisible.some(p=>p.id==='pageQuality')),true);
   console.log('PASS: all 22 page entries inventoried; remove/restore sections and pages updates page selection');
