@@ -324,12 +324,10 @@
        the snapshot root; the document editor and PDF exporter both enumerate pages. */
     host.querySelector('.power-page')?.prepend(aliasStyle);
     document.body.appendChild(host);
-    if(root.ProposalV2&&typeof root.ProposalV2.fitPage==='function'){
-      host.querySelectorAll(':scope > .power-page').forEach(copy=>{
-        if(!copy.dataset.docApplied&&(copy.dataset.sourcePage==='pageSolution'||copy.dataset.sourcePage==='pageTechSpec'))
-          root.ProposalV2.fitPage(copy);
-      });
-    }
+    /* These sheets are exact A4 clones of the already-fitted Detailed pages.
+       A second fit pass here selected a different compact class for pristine
+       Power pages, then disappeared after the first text edit, visibly changing
+       the Technical Specification format. Preserve the source frame verbatim. */
     return host;
   }
   document.addEventListener('qs:rendered',sync);
