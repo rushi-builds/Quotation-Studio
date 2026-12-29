@@ -302,7 +302,7 @@
       }
       copy.dataset.sourcePage=sourceId;
       copy.dataset.powerIndex=String(index+1);
-      isolateSvgDefs(copy,index);
+      if(sourceId==='pageClosing')isolateSvgDefs(copy,index);
       copy.style.transform='none';
       copy.style.margin='0';
       copy.querySelectorAll('[data-head-ref],[data-foot-company],[data-foot-tagline]').forEach(node=>{
