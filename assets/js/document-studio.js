@@ -1284,7 +1284,7 @@
   panel.scrollTop=scroll;
   requestAnimationFrame(()=>{
    panel.scrollTop=scroll;
-   if(wanted){root.__qsLastPageId=wanted;root.__qsSaveWorkspace?.({pageId:wanted});}
+   if(wanted)root.__qsLastPageId=wanted;
   });
  }
  function queueFormatPreview(){cancelAnimationFrame(formatPreviewFrame);formatPreviewFrame=requestAnimationFrame(syncFormatPreview);}
