@@ -1282,6 +1282,10 @@
   const owner=root.Proposals?.activeId?.(),prefs=owner&&root.WorkspacePrefs?.read?.(owner),wanted=/^powerPage\d+$/.test(prefs?.pageId||'')&&snapshot.querySelector('#'+CSS.escape(prefs.pageId))?prefs.pageId:pages[0]?.id;
   if(wanted)root.__qsLastPageId=wanted;
   panel.scrollTop=scroll;
+  requestAnimationFrame(()=>{
+   panel.scrollTop=scroll;
+   if(wanted){root.__qsLastPageId=wanted;root.__qsSaveWorkspace?.({pageId:wanted});}
+  });
  }
  function queueFormatPreview(){cancelAnimationFrame(formatPreviewFrame);formatPreviewFrame=requestAnimationFrame(syncFormatPreview);}
  document.addEventListener('change',event=>{if(event.target.id==='pdfFormat'){
