@@ -150,6 +150,8 @@
      composed inside its clone from EPC Scope and Warranty source content. */
   const POWER_BASE_PAGES=['pageCover','pageSolution','pageTechSpec','pageScope','pageSavings','pageInvestment','pageWhyKtm','pageProjects','pageClosing'];
   const POWER_STYLE_PAGES=[...POWER_BASE_PAGES];
+  const POWER_FIT_CLASSES=['pv2-fit-1','pv2-fit-2','pv2-fit-3','pv2-fit-4','pv2-fit-5'];
+  const powerFitFrames=new Map();
   function powerSourcePages(){return [...POWER_BASE_PAGES];}
   /* Cloned sheets share the live Detailed DOM. SVG paint-server IDs are document
      global in browsers, so leaving both copies named closingWaveNavy (etc.) can
@@ -324,10 +326,23 @@
        the snapshot root; the document editor and PDF exporter both enumerate pages. */
     host.querySelector('.power-page')?.prepend(aliasStyle);
     document.body.appendChild(host);
-    /* These sheets are exact A4 clones of the already-fitted Detailed pages.
-       A second fit pass here selected a different compact class for pristine
-       Power pages, then disappeared after the first text edit, visibly changing
-       the Technical Specification format. Preserve the source frame verbatim. */
+    /* Measure the pristine Power frame once, then reuse those exact compact
+       classes after wording edits. This keeps A4 clearance without letting a
+       keystroke select a different Technical Specification card format. */
+    if(root.ProposalV2&&typeof root.ProposalV2.fitPage==='function'){
+      host.querySelectorAll(':scope > .power-page').forEach(copy=>{
+        const source=copy.dataset.sourcePage;
+        if(source!=='pageSolution'&&source!=='pageTechSpec')return;
+        if(!copy.dataset.docApplied){
+          root.ProposalV2.fitPage(copy);
+          powerFitFrames.set(source,POWER_FIT_CLASSES.filter(c=>copy.classList.contains(c)));
+        }else{
+          const frame=powerFitFrames.get(source);
+          if(frame){copy.classList.remove(...POWER_FIT_CLASSES);copy.classList.add(...frame);}
+          else root.ProposalV2.fitPage(copy);
+        }
+      });
+    }
     return host;
   }
   document.addEventListener('qs:rendered',sync);
