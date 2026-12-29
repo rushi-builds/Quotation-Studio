@@ -151,6 +151,27 @@
   const POWER_BASE_PAGES=['pageCover','pageSolution','pageTechSpec','pageScope','pageSavings','pageInvestment','pageWhyKtm','pageProjects','pageClosing'];
   const POWER_STYLE_PAGES=[...POWER_BASE_PAGES];
   function powerSourcePages(){return [...POWER_BASE_PAGES];}
+  /* Cloned sheets share the live Detailed DOM. SVG paint-server IDs are document
+     global in browsers, so leaving both copies named closingWaveNavy (etc.) can
+     make the visible Power closing page resolve gradients and clip paths from
+     the hidden Detailed sheet. Chromium then paints its lower wave nearly white.
+     Give every cloned SVG's defs private IDs without touching editable HTML IDs. */
+  function isolateSvgDefs(copy,pageIndex){
+    copy.querySelectorAll('svg').forEach((svg,svgIndex)=>{
+      const ids=[...svg.querySelectorAll('defs [id]')];if(!ids.length)return;
+      const map=new Map(ids.map((node,i)=>[node.id,'powerSvg-'+(pageIndex+1)+'-'+(svgIndex+1)+'-'+(i+1)+'-'+node.id]));
+      ids.forEach(node=>{node.id=map.get(node.id);});
+      const attrs=['fill','stroke','clip-path','mask','filter','marker-start','marker-mid','marker-end','href','xlink:href','style'];
+      svg.querySelectorAll('*').forEach(node=>attrs.forEach(attr=>{
+        let value=node.getAttribute(attr);if(!value)return;
+        map.forEach((next,old)=>{
+          for(const ref of ['url(#'+old+')','url("#'+old+'")',"url('#"+old+"')"])value=value.split(ref).join('url(#'+next+')');
+          if(value==='#'+old)value='#'+next;
+        });
+        node.setAttribute(attr,value);
+      }));
+    });
+  }
   function prepareScopeWarrantySheet(copy, s){
     const body=copy.querySelector('.pg-body'),intro=body?.querySelector('.intro-col');
     if(!body||!intro)throw new Error('Scope, Warranty & Handover source sheet is incomplete.');
@@ -281,6 +302,7 @@
       }
       copy.dataset.sourcePage=sourceId;
       copy.dataset.powerIndex=String(index+1);
+      if(sourceId==='pageClosing')isolateSvgDefs(copy,index);
       copy.style.transform='none';
       copy.style.margin='0';
       copy.querySelectorAll('[data-head-ref],[data-foot-company],[data-foot-tagline]').forEach(node=>{
