@@ -1247,7 +1247,53 @@
  }
  const legacyUpdateLabel=root.Exporter.updateLabel;
  root.Exporter.updateLabel=function(){legacyUpdateLabel.apply(this,arguments);if(hasEdits())updateDocumentLabels();else syncLeakproofSystemLabels();};
- document.addEventListener('change',event=>{if(event.target.id==='pdfFormat'){if(hasEdits())updateDocumentLabels();else syncLeakproofSystemLabels();}});
+ let formatPreviewFrame=0;
+ function clearPowerPreview(){
+  $('studioPowerPreview')?.remove();
+  document.querySelector('.preview-panel')?.classList.remove('is-power-preview');
+ }
+ function syncFormatPreview(){
+  const panel=document.querySelector('.preview-panel'),nav=$('pageNav'),power=$('pdfFormat')?.value==='power';
+  if(!panel)return;
+  const scroll=panel.scrollTop;
+  clearPowerPreview();
+  if(!power)return;
+  /* Workspace preferences can restore Power during DOMContentLoaded, before
+     the first quotation render has populated the source sheets. Wait for the
+     normal qs:rendered signal instead of building from an empty boot frame. */
+  if(!root.Render?.lastState||!document.querySelector('.studio-ready'))return;
+  panel.classList.add('is-power-preview');
+  const snapshot=hasEdits()?powerDocument():canonicalPower(root.Render.lastState),pages=[...snapshot.children].filter(page=>page.matches('.page'));
+  snapshot.id='studioPowerPreview';snapshot.className='studio-power-inline';snapshot.removeAttribute('aria-hidden');
+  const wraps=[];
+  pages.forEach((page,index)=>{
+   const wrap=el('div','page-wrap power-preview-wrap');wrap.dataset.powerPage=String(index+1);
+   wrap.append(el('div','page-label','Power Proposal · Page '+(index+1)+' of '+pages.length),page);wraps.push(wrap);
+  });
+  snapshot.replaceChildren(...wraps);panel.append(snapshot);
+  if(nav){
+   nav.replaceChildren();
+   wraps.forEach((wrap,index)=>{const chip=el('button','nav-chip');chip.type='button';chip.innerHTML='<b>'+(index+1)+'</b> Power '+(index+1);chip.addEventListener('click',()=>{
+    root.__qsLastPageId=pages[index].id;root.__qsSaveWorkspace?.();
+    wrap.scrollIntoView({block:'start',behavior:'smooth'});
+    nav.querySelectorAll('.nav-chip').forEach((item,i)=>item.classList.toggle('active',i===index));
+   });nav.append(chip);});
+  }
+  const owner=root.Proposals?.activeId?.(),prefs=owner&&root.WorkspacePrefs?.read?.(owner),wanted=/^powerPage\d+$/.test(prefs?.pageId||'')&&snapshot.querySelector('#'+CSS.escape(prefs.pageId))?prefs.pageId:pages[0]?.id;
+  if(wanted)root.__qsLastPageId=wanted;
+  panel.scrollTop=scroll;
+  requestAnimationFrame(()=>{
+   panel.scrollTop=scroll;
+   if(wanted)root.__qsLastPageId=wanted;
+  });
+ }
+ function queueFormatPreview(){cancelAnimationFrame(formatPreviewFrame);formatPreviewFrame=requestAnimationFrame(syncFormatPreview);}
+ document.addEventListener('change',event=>{if(event.target.id==='pdfFormat'){
+  if(hasEdits())updateDocumentLabels();else syncLeakproofSystemLabels();
+  if(event.target.value==='power')queueFormatPreview();else {clearPowerPreview();root.Render.renderAll();}
+ }});
+ document.addEventListener('qs:rendered',()=>{if($('pdfFormat')?.value==='power')queueFormatPreview();});
+ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',queueFormatPreview,{once:true});else queueFormatPreview();
  function reviewExport(issues){
   return new Promise(resolve=>{
    const dialog=el('dialog','doc-export-review');dialog.id='docExportReview';const blocking=issues.blocking||[],advisory=issues.advisory||[];

@@ -38,6 +38,15 @@
 .doc-preview-dialog::backdrop{background:#13283eaa;}
 .doc-power-preview.pdf-snapshot{position:relative!important;left:auto!important;top:auto!important;width:794px!important;z-index:1!important;}
 .doc-power-preview>.page{transform:none!important;margin:12px 0;}
+/* The footer format selector controls both the download and the live canvas.
+   Power pages use the same A4 wrappers/scale as Detailed pages; the original
+   Detailed DOM stays mounted but hidden so switching back is lossless. */
+.preview-panel.is-power-preview > .page-wrap,
+.preview-panel.is-power-preview > #proposalBriefing{display:none!important;}
+.studio-power-inline{position:static;width:100%;display:flex;flex-direction:column;align-items:center;gap:24px;pointer-events:auto;}
+.studio-power-inline .power-preview-wrap{flex:none;}
+.studio-power-inline .page{transform:scale(var(--page-scale))!important;transform-origin:top left!important;margin:0!important;}
+@media print{#studioPowerPreview{display:none!important;}}
 #docTextSearch{width:100%;box-sizing:border-box;border:1px solid #d6e2ef;border-radius:6px;padding:9px;font:11px Inter,sans-serif;}
 .doc-export-review{width:min(90vw,560px);border:1px solid #ccd9e5;border-radius:12px;padding:22px;color:#173047;font:12px/1.6 Inter,sans-serif;}
 .doc-export-review h2{font-size:18px;}

@@ -99,6 +99,14 @@ let passed=0;const check=(name,ok)=>{assert(ok,name);passed++;console.log('  ✓
  // Real jsPDF/html2canvas export, with a copy retained for page-count/link checks.
  await page.evaluate(()=>{const Original=jspdf.jsPDF;jspdf.jsPDF=function(...args){const pdf=new Original(...args),save=pdf.save.bind(pdf);pdf.save=name=>{window.__pdf={name,data:pdf.output('datauristring').split(',')[1]};return save(name);};return pdf;};});
  await page.select('#pdfFormat','power');check('download label follows selected format',await page.$eval('#downloadLabel',e=>e.textContent==='Download Power Proposal (9 Pages)'));
+ await page.waitForFunction(()=>document.querySelectorAll('#studioPowerPreview > .power-preview-wrap').length===9);
+ check('selecting Power Proposal switches the right canvas to its nine live pages',await page.evaluate(()=>{
+   const panel=document.querySelector('.preview-panel'),host=document.getElementById('studioPowerPreview'),detailed=[...panel.querySelectorAll(':scope > .page-wrap')];
+   return panel.classList.contains('is-power-preview')&&host&&!host.hasAttribute('aria-hidden')
+     &&host.querySelectorAll(':scope > .power-preview-wrap').length===9
+     &&detailed.length>=15&&detailed.every(w=>getComputedStyle(w).display==='none')
+     &&document.querySelectorAll('#pageNav .nav-chip').length===9;
+ }));
  await page.$eval('#custName',e=>{e.value='QA Customer';e.dispatchEvent(new Event('input',{bubbles:true}));});
  await page.click('#downloadBtn');await page.evaluate(()=>{const dialog=document.getElementById('exportCheckDialog');if(dialog?.open){const proceed=[...dialog.querySelectorAll('button')].find(b=>b.textContent==='Download anyway');if(!proceed)throw new Error(dialog.textContent);proceed.click();}});
  /* If the exporter refuses, it says why in the status line; report that
@@ -147,6 +155,11 @@ let passed=0;const check=(name,ok)=>{assert(ok,name);passed++;console.log('  ✓
  });
  check('exporting Detailed before Power keeps source-page aliases in native PDF capture',crossFormatAliasOk);
  await page.select('#pdfFormat','full');
+ await page.waitForFunction(()=>!document.getElementById('studioPowerPreview')&&!document.querySelector('.preview-panel').classList.contains('is-power-preview'));
+ check('switching back to Detailed restores its live pages and navigator',await page.evaluate(()=>{
+   const wraps=[...document.querySelectorAll('.preview-panel > .page-wrap')];
+   return wraps.length>=15&&wraps.some(w=>getComputedStyle(w).display!=='none')&&document.querySelectorAll('#pageNav .nav-chip').length===Render.lastVisible.length;
+ }));
  check('full-format label follows optional financing page count',await page.$eval('#downloadLabel',e=>e.textContent.includes('16 Pages')));
  await edit({customerType:'residential',tariff:'8.75',payCompletion:'10',loanAmt:'',loanRate:'',loanYears:''});
  // No shared local storage is needed to browse the published gallery.

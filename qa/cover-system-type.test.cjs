@@ -153,9 +153,9 @@ check('quotation.html, share.html, and power-preview.html load identical updated
   assert.match(html, /assets\/css\/app\.css\?v=cover-v84/);
   assert.match(shareHtml, /assets\/css\/app\.css\?v=cover-v84/);
   assert.match(powerHtml, /assets\/css\/app\.css\?v=cover-v84/);
-  assert.match(html, /assets\/css\/document-studio\.css\?v=document-studio11/);
-  assert.match(shareHtml, /assets\/css\/document-studio\.css\?v=document-studio11/);
-  assert.match(powerHtml, /assets\/css\/document-studio\.css\?v=document-studio11/);
+  assert.match(html, /assets\/css\/document-studio\.css\?v=document-studio12/);
+  assert.match(shareHtml, /assets\/css\/document-studio\.css\?v=document-studio12/);
+  assert.match(powerHtml, /assets\/css\/document-studio\.css\?v=document-studio12/);
   assert.match(html, /assets\/js\/document-studio\.js\?v=vivid-doc\d+/);
   assert.match(shareHtml, /assets\/js\/document-studio\.js\?v=vivid-doc\d+/);
   assert.match(html, /assets\/js\/state\.js\?v=tariff-auto1/);
