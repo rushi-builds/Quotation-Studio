@@ -57,13 +57,20 @@ const ok = (body) => new Response(JSON.stringify(body), { status: 200 });
 const noCache = { prepare: () => ({ bind() { return { first: async () => null, run: async () => ({ success: true }) }; } }) };
 
 try {
-  /* 1. Pasted coordinates never touch a geocoder. */
-  stub(() => { throw new Error('should not fetch'); });
+  /* 1. Pasted coordinates skip forward geocoding and use reverse lookup only
+     for a short readable address label. */
+  stub((url) => {
+    if (url.includes('nominatim.openstreetmap.org/reverse')) {
+      return ok({ display_name: 'Kothrud, Pune, Maharashtra, India', address: { suburb: 'Kothrud', state: 'Maharashtra' } });
+    }
+    throw new Error('should not forward geocode');
+  });
   const c = await resolveLocation({}, noCache, '18.52, 73.85');
   assert.equal(c.source, 'Coordinates');
   assert.equal(c.lat, 18.52);
   assert.equal(c.lng, 73.85);
-  assert.equal(calls.length, 0, 'coordinates resolve offline');
+  assert.equal(c.displayName, 'Kothrud, Maharashtra', 'coordinates get a short place label');
+  assert.ok(calls.every((u) => u.includes('/reverse')), 'coordinates never touch forward geocoders');
 
   /* 2. A colony name Nominatim cannot match is found by Open-Meteo. */
   /* The full address misses (an unmapped colony), so only the retry that adds
@@ -306,6 +313,18 @@ try {
   capInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
   assert.equal(doc.getElementById('tariff').value, '19.29', 'applied MSEDCL tariff survives subsequent capacity edit');
 
+  /* A pasted Google Maps link or coordinate pair is replaced by the resolved
+     short place name so the cover page never shows a raw URL/coordinates. */
+  addrInput.value = 'https://www.google.com/maps/place/Kothrud,+Pune,+Maharashtra+411038/@18.507,73.807,14z/data=!3m1!4b1!8m2!3d18.5073514!4d73.807655';
+  doc.getElementById('siteFetchBtn').click();
+  await new Promise((r) => setTimeout(r, 80));
+  assert.equal(addrInput.value, 'Kothrud, Pune, Maharashtra, India', 'Maps link replaced by resolved short address for the cover');
+
+  addrInput.value = '18.52, 73.85';
+  doc.getElementById('siteFetchBtn').click();
+  await new Promise((r) => setTimeout(r, 80));
+  assert.equal(addrInput.value, 'Kothrud, Pune, Maharashtra, India', 'coordinates replaced by resolved short address for the cover');
+
   /* 11. Real-world full MSEB / Maharashtra customer addresses in #custAddress never fail with false NOT_FOUND:
      - Long 15-word society/landmark/taluka/district/PIN address extracts locality ("Narhe") cleanly
      - Gat/Plot/MIDC/Tal-Khed/Dist-Pune extracts "Chakan" cleanly
@@ -392,6 +411,7 @@ try {
   const longGmapsUrl = 'https://www.google.com/maps/place/Kothrud,+Pune,+Maharashtra+411038/@18.5000000,73.8000000,14z/data=!3m1!4b1!4m6!3m5!1s0x3bc2bfb9e53a05f9:0x2be5e8da02be693e!8m2!3d18.5073514!4d73.807655!16zL20vMDZrN3pf?entry=ttu_long_padding_over_200_chars';
   const gmapsHit = await resolveLocation({}, noCache, longGmapsUrl);
   assert.equal(gmapsHit.lat, 18.5073514, '!3d/!4d exact pin extracted from >200-char Google Maps URL');
+  assert.match(gmapsHit.displayName, /Kothrud, Pune, Maharashtra/, 'Google Maps link gives a short readable place name, not the URL');
 
   stub((url) => {
     if (url.startsWith('https://maps.app.goo.gl/')) {
