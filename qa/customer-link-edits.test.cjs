@@ -263,6 +263,25 @@ function freePort() {
       !techFrameStable.error && techFrameStable.changed
       && JSON.stringify(techFrameStable.beforeSource) === JSON.stringify(techFrameStable.afterSource)
       && JSON.stringify(techFrameStable.beforePower) === JSON.stringify(techFrameStable.afterPower), techFrameStable);
+    const allPowerFrames = await page.evaluate(() => {
+      const signature = page => [page.className, ...[...page.querySelectorAll('*')].map(n => n.tagName + '|' + n.className + '|' + (n.getAttribute('style') || ''))];
+      const out = { total: Experience.POWER_PAGE_COUNT, tried: 0, changed: [], reformatted: [] };
+      for (let i = 1; i <= out.total; i++) {
+        const id = 'power' + i, beforeHost = DocumentStudio.powerDocument(), beforePage = beforeHost.querySelector('[data-doc-key="' + id + '"]');
+        const before = signature(beforePage); beforeHost.remove();
+        const item = DocumentStudio.inventory(id).texts.find(t => !t.locked && t.label.trim().length > 2);
+        if (!item) continue;
+        const value = item.from.trim() ? item.from + ' X' : 'Edited';
+        DocumentStudio.setText(id, item.key, value); out.tried++;
+        const afterHost = DocumentStudio.powerDocument(), afterPage = afterHost.querySelector('[data-doc-key="' + id + '"]');
+        if (!afterPage.textContent.includes(value.trim())) out.changed.push(id);
+        if (JSON.stringify(before) !== JSON.stringify(signature(afterPage))) out.reformatted.push(id);
+        afterHost.remove(); DocumentStudio.restorePage(id);
+      }
+      return out;
+    });
+    check('ordinary wording edits keep all Power Proposal page frames immutable',
+      allPowerFrames.tried === allPowerFrames.total && allPowerFrames.changed.length === 0 && allPowerFrames.reformatted.length === 0, allPowerFrames);
     const sticking = await page.evaluate(() => {
       const out = { tried: 0, lost: [], reflowed: [] };
       for (const id of ['pageExec', 'pageWhySolar', 'pageScope', 'pageInvestment', 'pageWarranty']) {

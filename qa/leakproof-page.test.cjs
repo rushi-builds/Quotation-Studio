@@ -393,15 +393,16 @@ check('quotation, share and portal load the same versions of the four files this
     const hidden = await page.evaluate(() => {
       DocumentStudio.hideBlock('pageSystemLeakproof', '#systemLeakproofBody > section:nth-of-type(1)');
       const body = document.getElementById('systemLeakproofBody');
-      const out = { compare: body.querySelector('.lp-compare-band').getClientRects().length, scope: body.querySelector('.lp-scope').getClientRects().length, facts: body.querySelector('.lp-facts').getClientRects().length };
+      const compare = body.querySelector('.lp-compare-band');
+      const out = { compare: compare.getClientRects().length, visibility: getComputedStyle(compare).visibility, scope: body.querySelector('.lp-scope').getClientRects().length, facts: body.querySelector('.lp-facts').getClientRects().length };
       DocumentStudio.restorePage('pageSystemLeakproof');
-      out.back = body.querySelector('.lp-compare-band').getClientRects().length;
+      out.back = getComputedStyle(compare).visibility;
       return out;
     });
-    check('Document Studio: hiding the first <section> hides the comparison and nothing else', () => {
-      assert.equal(hidden.compare, 0);
-      assert.ok(hidden.scope > 0 && hidden.facts > 0);
-      assert.ok(hidden.back > 0, 'restored');
+    check('Document Studio: hiding the first <section> preserves its frame and changes nothing else', () => {
+      assert.equal(hidden.visibility, 'hidden');
+      assert.ok(hidden.compare > 0 && hidden.scope > 0 && hidden.facts > 0);
+      assert.notEqual(hidden.back, 'hidden', 'restored');
     });
 
     /* ---- pricing basis, through the picker a preparer uses ---- */
