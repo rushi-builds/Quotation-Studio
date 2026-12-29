@@ -92,7 +92,7 @@ check('every cover picture has its plate and its measured photo edge in document
 });
 check('the four pages ask for the stylesheet and script that carry the block', () => {
   for (const file of ['quotation.html', 'share.html', 'portal.html', 'power-preview.html']) {
-    assert.match(read(file), /assets\/css\/document-studio\.css\?v=document-studio11"/, file + ' stylesheet tag');
+    assert.match(read(file), /assets\/css\/document-studio\.css\?v=document-studio12"/, file + ' stylesheet tag');
   }
   // The block arrived with vivid-doc19. Later changes to the script raise the number, so hold
   // "19 or newer, and the same on every page" rather than one exact tag.

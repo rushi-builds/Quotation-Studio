@@ -1247,7 +1247,39 @@
  }
  const legacyUpdateLabel=root.Exporter.updateLabel;
  root.Exporter.updateLabel=function(){legacyUpdateLabel.apply(this,arguments);if(hasEdits())updateDocumentLabels();else syncLeakproofSystemLabels();};
- document.addEventListener('change',event=>{if(event.target.id==='pdfFormat'){if(hasEdits())updateDocumentLabels();else syncLeakproofSystemLabels();}});
+ let formatPreviewFrame=0;
+ function clearPowerPreview(){
+  $('studioPowerPreview')?.remove();
+  document.querySelector('.preview-panel')?.classList.remove('is-power-preview');
+ }
+ function syncFormatPreview(){
+  const panel=document.querySelector('.preview-panel'),nav=$('pageNav'),power=$('pdfFormat')?.value==='power';
+  if(!panel)return;
+  const scroll=panel.scrollTop;
+  clearPowerPreview();
+  if(!power)return;
+  panel.classList.add('is-power-preview');
+  const snapshot=powerDocument(),pages=[...snapshot.children].filter(page=>page.matches('.page'));
+  snapshot.id='studioPowerPreview';snapshot.className='studio-power-inline';snapshot.removeAttribute('aria-hidden');
+  const wraps=[];
+  pages.forEach((page,index)=>{
+   const wrap=el('div','page-wrap power-preview-wrap');wrap.dataset.powerPage=String(index+1);
+   wrap.append(el('div','page-label','Power Proposal · Page '+(index+1)+' of '+pages.length),page);wraps.push(wrap);
+  });
+  snapshot.replaceChildren(...wraps);panel.append(snapshot);
+  if(nav){
+   nav.replaceChildren();
+   wraps.forEach((wrap,index)=>{const chip=el('button','nav-chip');chip.type='button';chip.innerHTML='<b>'+(index+1)+'</b> Power '+(index+1);chip.addEventListener('click',()=>wrap.scrollIntoView({block:'start',behavior:'smooth'}));nav.append(chip);});
+  }
+  panel.scrollTop=scroll;
+ }
+ function queueFormatPreview(){cancelAnimationFrame(formatPreviewFrame);formatPreviewFrame=requestAnimationFrame(syncFormatPreview);}
+ document.addEventListener('change',event=>{if(event.target.id==='pdfFormat'){
+  if(hasEdits())updateDocumentLabels();else syncLeakproofSystemLabels();
+  if(event.target.value==='power')queueFormatPreview();else {clearPowerPreview();root.Render.renderAll();}
+ }});
+ document.addEventListener('qs:rendered',()=>{if($('pdfFormat')?.value==='power')queueFormatPreview();});
+ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',queueFormatPreview,{once:true});else queueFormatPreview();
  function reviewExport(issues){
   return new Promise(resolve=>{
    const dialog=el('dialog','doc-export-review');dialog.id='docExportReview';const blocking=issues.blocking||[],advisory=issues.advisory||[];
