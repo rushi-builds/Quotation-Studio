@@ -6,6 +6,7 @@
    upstream APIs. */
 
 const NOMINATIM_URL = 'https://nominatim.openstreetmap.org/search';
+const NOMINATIM_REVERSE_URL = 'https://nominatim.openstreetmap.org/reverse';
 const NOMINATIM_UA = 'QuotationStudio/1.0 (KTM Energy Experts; solar quotation tool; single-user)';
 const OPEN_METEO_GEOCODE_URL = 'https://geocoding-api.open-meteo.com/v1/search';
 const POSTAL_PIN_URL = 'https://api.postalpincode.in/pincode/';
@@ -617,6 +618,30 @@ async function throttleNominatim() {
   lastNominatimAt = Date.now();
 }
 
+/* Short readable place label for a pasted coordinate pair. Returns '' when
+   the lookup fails so the caller can fall back to the honest coordinate text. */
+async function reverseGeocodeLabel(lat, lng) {
+  try {
+    await throttleNominatim();
+    const url = NOMINATIM_REVERSE_URL + '?lat=' + encodeURIComponent(lat) +
+      '&lon=' + encodeURIComponent(lng) + '&format=jsonv2&zoom=14&addressdetails=1';
+    const res = await fetchWithTimeout(url, { headers: { 'User-Agent': NOMINATIM_UA, 'Accept-Language': 'en' } });
+    if (!res.ok) return '';
+    const data = await res.json().catch(() => ({}));
+    const a = (data && data.address) || {};
+    const locality = a.village || a.town || a.city || a.municipality || a.suburb ||
+      a.neighbourhood || a.hamlet || a.county || '';
+    const state = a.state || '';
+    const parts = [];
+    if (locality) parts.push(String(locality));
+    if (state && state.toLowerCase() !== String(locality).toLowerCase()) parts.push(String(state));
+    if (parts.length) return parts.join(', ');
+    return String(data.display_name || '').split(',').slice(0, 3).join(',').trim();
+  } catch (_) {
+    return '';
+  }
+}
+
 async function geocodeNominatim(q, allowForeign, ctx) {
   await throttleNominatim();
   const url = NOMINATIM_URL + '?q=' + encodeURIComponent(q) +
@@ -775,7 +800,13 @@ export async function resolveLocation(env, db, query) {
   /* 1. Direct coordinates, DMS pins, or Google Maps URLs with coordinates skip geocoding completely. */
   const directCoords = parseCoordinates(q);
   if (directCoords) {
-    const displayName = 'Coordinates ' + directCoords.lat.toFixed(4) + ', ' + directCoords.lng.toFixed(4);
+    /* A Google Maps link often carries both a place name and coordinates.
+       Keep the human-readable place name for the address/cover page when it
+       is present; otherwise the honest coordinate label is used. */
+    const placeName = extractPlaceFromMapsUrl(q);
+    let displayName = (placeName && placeName.length >= 3) ? placeName : '';
+    if (!displayName) displayName = await reverseGeocodeLabel(directCoords.lat, directCoords.lng);
+    if (!displayName) displayName = 'Coordinates ' + directCoords.lat.toFixed(4) + ', ' + directCoords.lng.toFixed(4);
     return { lat: directCoords.lat, lng: directCoords.lng, displayName, source: 'Coordinates', cached: false, matchedQuery: q };
   }
 
@@ -785,7 +816,10 @@ export async function resolveLocation(env, db, query) {
     if (expanded) {
       const expandedCoords = parseCoordinates(expanded);
       if (expandedCoords) {
-        const displayName = 'Coordinates ' + expandedCoords.lat.toFixed(4) + ', ' + expandedCoords.lng.toFixed(4);
+        const placeName = extractPlaceFromMapsUrl(expanded);
+        let displayName = (placeName && placeName.length >= 3) ? placeName : '';
+        if (!displayName) displayName = await reverseGeocodeLabel(expandedCoords.lat, expandedCoords.lng);
+        if (!displayName) displayName = 'Coordinates ' + expandedCoords.lat.toFixed(4) + ', ' + expandedCoords.lng.toFixed(4);
         return { lat: expandedCoords.lat, lng: expandedCoords.lng, displayName, source: 'Google Maps Link', cached: false, matchedQuery: q };
       }
       const placeFromShort = extractPlaceFromMapsUrl(expanded);
