@@ -973,6 +973,12 @@
   layoutErrors.length=0;status='';
   if(hasEdits()){
    const originals=root.Render.PAGES.slice();
+   /* Seed Power's compact frame while the freshly rendered source wording is
+      still pristine. Saved or new text overrides are applied immediately below;
+      they must inherit this frame rather than trigger a new fit decision. */
+   if(['pageSolution','pageTechSpec'].some(id=>pageHasEdits(id))){
+    const fitSeed=canonicalPower(curState||root.Render.readState());fitSeed.remove();
+   }
    originals.forEach(p=>{
     if(!pageHasEdits(p.id))return;
     const page=$(p.id);if(!page)return;

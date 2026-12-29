@@ -237,6 +237,32 @@ function freePort() {
       !closingStable.error && closingStable.after.changed && !closingStable.after.flow && closingStable.after.continuations === 0
       && closingStable.after.pages === closingStable.before.pages && closingStable.after.image === closingStable.before.image
       && JSON.stringify(closingStable.after.children) === JSON.stringify(closingStable.before.children), closingStable);
+    const techFrameStable = await page.evaluate(() => {
+      const shape = (page) => ({
+        classes: page.className,
+        body: [...(page.querySelector(':scope > .pg-body')?.children || [])].map(n => n.className)
+      });
+      const source = document.getElementById('pageTechSpec');
+      const beforeSource = shape(source);
+      const beforePowerHost = DocumentStudio.powerDocument();
+      const beforePower = shape(beforePowerHost.querySelector('[data-source-page="pageTechSpec"]'));
+      beforePowerHost.remove();
+      const item = DocumentStudio.inventory('pageTechSpec').texts.find(t => !t.locked && t.label.trim().length > 5);
+      if (!item) return { error: 'no editable Technical Specification wording' };
+      DocumentStudio.setText('pageTechSpec', item.key, 'Customer-specific technical wording.');
+      const afterSource = shape(document.getElementById('pageTechSpec'));
+      const afterPowerHost = DocumentStudio.powerDocument();
+      const powerPage = afterPowerHost.querySelector('[data-source-page="pageTechSpec"]');
+      const afterPower = shape(powerPage);
+      const changed = powerPage.textContent.includes('Customer-specific technical wording.');
+      afterPowerHost.remove();
+      DocumentStudio.restorePage('pageTechSpec');
+      return { beforeSource, afterSource, beforePower, afterPower, changed };
+    });
+    check('editing Technical Specification wording preserves both Detailed and Power page formats',
+      !techFrameStable.error && techFrameStable.changed
+      && JSON.stringify(techFrameStable.beforeSource) === JSON.stringify(techFrameStable.afterSource)
+      && JSON.stringify(techFrameStable.beforePower) === JSON.stringify(techFrameStable.afterPower), techFrameStable);
     const sticking = await page.evaluate(() => {
       const out = { tried: 0, lost: [], reflowed: [] };
       for (const id of ['pageExec', 'pageWhySolar', 'pageScope', 'pageInvestment', 'pageWarranty']) {
