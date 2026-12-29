@@ -76,7 +76,14 @@ const puppeteer = require('puppeteer-core');
     const sel = document.getElementById('pdfFormat');
     const alt = [...sel.options].map((o) => o.value).find((v) => v !== 'full');
     if (alt) { sel.value = alt; sel.dispatchEvent(new Event('change', { bubbles: true })); }
-    document.getElementById('pageInvestment').scrollIntoView({ block: 'start' });
+    if (alt === 'power') {
+      for (let i = 0; i < 60 && !document.getElementById('powerPage5'); i++) await new Promise((r) => setTimeout(r, 50));
+      const target = document.getElementById('powerPage5');
+      if (!target) throw new Error('Power live preview did not open');
+      window.__qsLastPageId = target.id;
+      target.scrollIntoView({ block: 'start' });
+      window.__qsSaveWorkspace?.();
+    } else document.getElementById('pageInvestment').scrollIntoView({ block: 'start' });
     await new Promise((r) => setTimeout(r, 900));
   });
   const before = await page.evaluate(() => ({
@@ -102,7 +109,7 @@ const puppeteer = require('puppeteer-core');
     reloaded.page === before.stored.pageId && reloaded.scrolled > 0,
     reloaded.page + ' / scrollTop ' + reloaded.scrolled);
   check('workspace preferences are stored per proposal',
-    !!before.stored && before.stored.pageId === 'pageInvestment' && before.stored.pdfFormat === before.pdf,
+    !!before.stored && before.stored.pageId === (before.pdf === 'power' ? 'powerPage5' : 'pageInvestment') && before.stored.pdfFormat === before.pdf,
     JSON.stringify(before.stored).slice(0, 120));
 
   /* 5. corrupt preferences must not harm the proposal data */

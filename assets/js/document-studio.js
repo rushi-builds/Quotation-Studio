@@ -1273,8 +1273,14 @@
   snapshot.replaceChildren(...wraps);panel.append(snapshot);
   if(nav){
    nav.replaceChildren();
-   wraps.forEach((wrap,index)=>{const chip=el('button','nav-chip');chip.type='button';chip.innerHTML='<b>'+(index+1)+'</b> Power '+(index+1);chip.addEventListener('click',()=>wrap.scrollIntoView({block:'start',behavior:'smooth'}));nav.append(chip);});
+   wraps.forEach((wrap,index)=>{const chip=el('button','nav-chip');chip.type='button';chip.innerHTML='<b>'+(index+1)+'</b> Power '+(index+1);chip.addEventListener('click',()=>{
+    root.__qsLastPageId=pages[index].id;root.__qsSaveWorkspace?.();
+    wrap.scrollIntoView({block:'start',behavior:'smooth'});
+    nav.querySelectorAll('.nav-chip').forEach((item,i)=>item.classList.toggle('active',i===index));
+   });nav.append(chip);});
   }
+  const owner=root.Proposals?.activeId?.(),prefs=owner&&root.WorkspacePrefs?.read?.(owner),wanted=/^powerPage\d+$/.test(prefs?.pageId||'')&&snapshot.querySelector('#'+CSS.escape(prefs.pageId))?prefs.pageId:pages[0]?.id;
+  if(wanted)root.__qsLastPageId=wanted;
   panel.scrollTop=scroll;
  }
  function queueFormatPreview(){cancelAnimationFrame(formatPreviewFrame);formatPreviewFrame=requestAnimationFrame(syncFormatPreview);}

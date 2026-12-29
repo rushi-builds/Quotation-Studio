@@ -1995,11 +1995,13 @@
     const rememberPosition = () => {
       const preview = previewScroller();
       const anchor = 140;
-      const pages = (window.Render.lastVisible && window.Render.lastVisible.length)
-        ? window.Render.lastVisible : window.Render.PAGES;
+      const powerHost = $('pdfFormat')?.value === 'power' ? $('studioPowerPreview') : null;
+      const pages = powerHost
+        ? [...powerHost.querySelectorAll(':scope > .power-preview-wrap > .page')].map((el) => ({ id: el.id, el }))
+        : ((window.Render.lastVisible && window.Render.lastVisible.length) ? window.Render.lastVisible : window.Render.PAGES);
       let current = null;
       pages.forEach((page) => {
-        const el = $(page.id);
+        const el = page.el || $(page.id);
         if (el && el.getBoundingClientRect().top <= anchor) current = page.id;
       });
       if (current) window.__qsLastPageId = current;
