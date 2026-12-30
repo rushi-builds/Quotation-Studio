@@ -111,6 +111,15 @@ let passed=0;const check=(name,ok)=>{assert(ok,name);passed++;console.log('  ✓
      &&detailed.length>=15&&detailed.every(w=>getComputedStyle(w).display==='none')
      &&document.querySelectorAll('#pageNav .nav-chip').length===9;
  }));
+ await page.$eval('#custName',e=>{e.value='QA Customer';e.dispatchEvent(new Event('input',{bubbles:true}));});
+ await page.click('#downloadBtn');await page.evaluate(()=>{const dialog=document.getElementById('exportCheckDialog');if(dialog?.open){const proceed=[...dialog.querySelectorAll('button')].find(b=>b.textContent==='Download anyway');if(!proceed)throw new Error(dialog.textContent);proceed.click();}});
+ /* If the exporter refuses, it says why in the status line; report that
+    instead of waiting 90s for a PDF that will never arrive. */
+ await page.waitForFunction(()=>window.__pdf&&document.getElementById('statusMsg').textContent.includes('Downloaded'),{timeout:90000}).catch(async e=>{const why=await page.evaluate(()=>document.getElementById('statusMsg').textContent.trim());throw new Error('Power Proposal export produced no PDF: '+why+' ('+e.message+')');});
+ const exported=await page.evaluate(()=>window.__pdf),bytes=Buffer.from(exported.data,'base64'),pdf=bytes.toString('latin1');fs.writeFileSync(path.join(shots,'experience','Power_Proposal_test.pdf'),bytes);
+ check('actual Power Proposal PDF has nine pages and correct filename',(pdf.match(/\/Type \/Page\b/g)||[]).length===9&&exported.name.startsWith('Power_Proposal_')&&exported.name.includes('12.5kWp'));
+ check('actual PDF captures the nine renumbered Detailed Proposal sheets',await page.evaluate(()=>Exporter.stats?.pages===9&&Exporter.stats.perPage.map(p=>p.id).join(',')==='powerPage1,powerPage2,powerPage3,powerPage4,powerPage5,powerPage6,powerPage7,powerPage8,powerPage9'));
+ check('export removes temporary pages and leaves original cover intact',await page.evaluate(()=>!document.querySelector('.pdf-snapshot')&&document.getElementById('v_coverCapacity').textContent==='12.5 kWp'));
  const retainedPowerPosition=await page.evaluate(async()=>{
    await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
    const panel=document.querySelector('.preview-panel'),scroller=panel.scrollHeight>panel.clientHeight+100?panel:document.scrollingElement,target=document.querySelector('#studioPowerPreview .power-preview-wrap:nth-child(5)'),oldHost=document.getElementById('studioPowerPreview');
@@ -131,17 +140,6 @@ let passed=0;const check=(name,ok)=>{assert(ok,name);passed++;console.log('  ✓
    return {before,after,replaced:host!==oldHost};
  });
  check('editing a Power page keeps that same page and reading position in view',!retainedPowerPosition.error&&retainedPowerPosition.replaced&&retainedPowerPosition.after.page==='powerPage5'&&Math.abs(retainedPowerPosition.after.scroll-retainedPowerPosition.before.scroll)<3&&retainedPowerPosition.after.scroll>0);
- await page.$eval('#custName',e=>{e.value='QA Customer';e.dispatchEvent(new Event('input',{bubbles:true}));});
- await new Promise(resolve=>setTimeout(resolve,500));
- await page.click('#downloadBtn');await page.evaluate(()=>{const dialog=document.getElementById('exportCheckDialog');if(dialog?.open){const proceed=[...dialog.querySelectorAll('button')].find(b=>b.textContent==='Download anyway');if(!proceed)throw new Error(dialog.textContent);proceed.click();}});
- /* If the exporter refuses, it says why in the status line; report that
-    instead of waiting 90s for a PDF that will never arrive. */
- await page.waitForFunction(()=>window.__pdf&&document.getElementById('statusMsg').textContent.includes('Downloaded'),{timeout:90000}).catch(async e=>{const why=await page.evaluate(()=>document.getElementById('statusMsg').textContent.trim());throw new Error('Power Proposal export produced no PDF: '+why+' ('+e.message+')');});
- const exported=await page.evaluate(()=>window.__pdf),bytes=Buffer.from(exported.data,'base64'),pdf=bytes.toString('latin1');fs.writeFileSync(path.join(shots,'experience','Power_Proposal_test.pdf'),bytes);
- const powerPdfPages=(pdf.match(/\/Type \/Page\b/g)||[]).length;
- check('actual Power Proposal PDF has nine pages and correct filename '+JSON.stringify({pages:powerPdfPages,name:exported.name}),powerPdfPages===9&&exported.name.startsWith('Power_Proposal_')&&exported.name.includes('12.5kWp'));
- check('actual PDF captures the nine renumbered Detailed Proposal sheets',await page.evaluate(()=>Exporter.stats?.pages===9&&Exporter.stats.perPage.map(p=>p.id).join(',')==='powerPage1,powerPage2,powerPage3,powerPage4,powerPage5,powerPage6,powerPage7,powerPage8,powerPage9'));
- check('export removes temporary pages and leaves original cover intact',await page.evaluate(()=>!document.querySelector('.pdf-snapshot')&&document.getElementById('v_coverCapacity').textContent==='12.5 kWp'));
  // Hold the first full-document capture, then edit the live proposal. The
  // snapshot and PDF metadata must remain at the values present when clicked.
  const original=await page.evaluate(()=>({ref:Render.lastState.propRef,company:Render.lastState.companyName,duration:Render.lastState.durationText}));
