@@ -115,8 +115,7 @@ let passed=0;const check=(name,ok)=>{assert(ok,name);passed++;console.log('  ✓
    await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
    const panel=document.querySelector('.preview-panel'),scroller=panel.scrollHeight>panel.clientHeight+100?panel:document.scrollingElement,target=document.querySelector('#studioPowerPreview .power-preview-wrap:nth-child(5)'),oldHost=document.getElementById('studioPowerPreview');
    scroller.style.scrollBehavior='auto';scroller.scrollTop+=target.getBoundingClientRect().top-(scroller===panel?panel.getBoundingClientRect().top:0)+90;
-   const geomHost=document.getElementById('studioPowerPreview');
-   const before={top:target.getBoundingClientRect().top-(scroller===panel?panel.getBoundingClientRect().top:0),scroll:scroller.scrollTop,panel:[panel.clientHeight,panel.scrollHeight],document:[document.scrollingElement.clientHeight,document.scrollingElement.scrollHeight],host:[geomHost.offsetHeight,geomHost.scrollHeight,geomHost.style.minHeight]};
+   const before={top:target.getBoundingClientRect().top-(scroller===panel?panel.getBoundingClientRect().top:0),scroll:scroller.scrollTop};
    /* Opening the Power editor inventories its cloned pages before setText. */
    const seed=DocumentStudio.powerDocument();seed.remove();
    const item=DocumentStudio.inventory('power5').texts.find(t=>!t.locked&&t.label.trim().length>3);
@@ -127,9 +126,11 @@ let passed=0;const check=(name,ok)=>{assert(ok,name);passed++;console.log('  ✓
    const host=document.getElementById('studioPowerPreview'),page=host?.querySelector('#powerPage5'),wrap=page?.closest('.power-preview-wrap');
    const after={top:wrap?.getBoundingClientRect().top-(scroller===panel?panel.getBoundingClientRect().top:0),scroll:scroller.scrollTop,page:window.__qsLastPageId};
    DocumentStudio.restorePage('power5');
+   for(let i=0;i<8&&document.getElementById('studioPowerPreview')===host;i++)await new Promise(resolve=>requestAnimationFrame(resolve));
+   await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
    return {before,after,replaced:host!==oldHost};
  });
- check('editing a Power page keeps that same page and reading position in view '+JSON.stringify(retainedPowerPosition),!retainedPowerPosition.error&&retainedPowerPosition.replaced&&retainedPowerPosition.after.page==='powerPage5'&&Math.abs(retainedPowerPosition.after.scroll-retainedPowerPosition.before.scroll)<3&&retainedPowerPosition.after.scroll>0);
+ check('editing a Power page keeps that same page and reading position in view',!retainedPowerPosition.error&&retainedPowerPosition.replaced&&retainedPowerPosition.after.page==='powerPage5'&&Math.abs(retainedPowerPosition.after.scroll-retainedPowerPosition.before.scroll)<3&&retainedPowerPosition.after.scroll>0);
  await page.$eval('#custName',e=>{e.value='QA Customer';e.dispatchEvent(new Event('input',{bubbles:true}));});
  await page.click('#downloadBtn');await page.evaluate(()=>{const dialog=document.getElementById('exportCheckDialog');if(dialog?.open){const proceed=[...dialog.querySelectorAll('button')].find(b=>b.textContent==='Download anyway');if(!proceed)throw new Error(dialog.textContent);proceed.click();}});
  /* If the exporter refuses, it says why in the status line; report that
