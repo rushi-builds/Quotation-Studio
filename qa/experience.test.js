@@ -116,6 +116,8 @@ let passed=0;const check=(name,ok)=>{assert(ok,name);passed++;console.log('  ✓
    panel.scrollTop=target.offsetTop+90;
    await new Promise(resolve=>requestAnimationFrame(resolve));
    const before={top:target.getBoundingClientRect().top-panel.getBoundingClientRect().top,scroll:panel.scrollTop};
+   /* Opening the Power editor inventories its cloned pages before setText. */
+   const seed=DocumentStudio.powerDocument();seed.remove();
    const item=DocumentStudio.inventory('power5').texts.find(t=>!t.locked&&t.label.trim().length>3);
    if(!item)return {error:'no editable Power page 5 text'};
    DocumentStudio.setText('power5',item.key,item.from+' X');
