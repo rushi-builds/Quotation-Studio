@@ -131,7 +131,7 @@
   const rain=lpRain(s,calc);
   /* The price is said once, and only when it is known. "Price to be confirmed" stays on the
      Investment page, where the preparer reads it as a reminder to fill it in. */
-  const priceTag=A.inBase(s)?'<span class="lp-price lp-price-in">'+LP_TICK+'<span data-pv2-authored="1">Included in the quoted price</span></span>'
+  const priceTag=A.inBase(s)?''
    :A.price(s)!=null?'<span class="lp-price lp-price-sep"><span data-pv2-authored="1">Quoted separately</span> <b>'+escapeHtml(A.priceText(s))+'</b> <span data-pv2-authored="1">incl. tax</span></span>':'';
   /* What the preparer typed about this site; nothing is printed for an empty box. The drainage
      line counts once it differs from the sentence the template fills in. */
