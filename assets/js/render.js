@@ -1253,29 +1253,29 @@
   /* ================================================================== */
   const PAGES = [
     { id: 'pageCover', nav: 'Cover', title: 'Cover', render: renderCover, chrome: 'none' },
-    { id: 'pageExec', nav: 'Summary', title: 'Executive Summary', render: renderExec },
+    { id: 'pageExec', nav: 'Executive Summary', title: 'Executive Summary', render: renderExec },
     { id: 'pageOptions', nav: 'Options', title: 'System Options', render: renderOptions,
       visible: (s) => ((s && s.options) || []).length >= 2 },
-    { id: 'pageAbout', nav: 'About', title: 'About Us', render: renderAbout },
-    { id: 'pageWhySolar', nav: 'Why Solar', title: 'Why Rooftop Solar', render: renderWhySolar },
-    { id: 'pageSolution', nav: 'Solution', title: 'Proposed Solution', render: renderSolution },
-    { id: 'pageTechSpec', nav: 'Tech Specs', title: 'Technical Specification', render: renderTechSpec },
+    { id: 'pageAbout', nav: 'About Us', title: 'About Us', render: renderAbout },
+    { id: 'pageWhySolar', nav: 'Why Rooftop Solar', title: 'Why Rooftop Solar', render: renderWhySolar },
+    { id: 'pageSolution', nav: 'Proposed Solution', title: 'Proposed Solution', render: renderSolution },
+    { id: 'pageTechSpec', nav: 'Technical Specification', title: 'Technical Specification', render: renderTechSpec },
     { id: 'pageBessOverview', nav: 'Battery Storage', title: 'Battery Storage', render: (s,f)=>root.Bess.overview(s,f), visible: s=>root.Bess.included(s) },
     { id: 'pageBessAssessment', nav: 'Storage Value', title: 'Storage Assessment', render: (s,f)=>root.Bess.assessment(s,f), visible: s=>root.Bess.included(s) },
     { id: 'pageSystemOverview', nav: 'Additional System', title: 'Additional System', render: (s,f)=>root.SupplementDesign.systemOverview(s,f), visible:s=>root.AdditionalSystems.included(s) },
     { id: 'pageSystemDetail', nav: 'System Scope', title: 'Additional System Scope', render: (s,f)=>root.SupplementDesign.systemDetail(s,f), visible:s=>root.AdditionalSystems.included(s) },
     { id:'pageRainwater',nav:'Rainwater',title:'Rainwater Collection',render:s=>root.SupplementDesign.rainwater(s),visible:s=>root.Rainwater.included(s) },
     { id: 'pageScope', nav: 'EPC Scope', title: 'EPC Scope', render: renderScope },
-    { id: 'pageQuality', nav: 'Quality', title: 'Installation Quality', render: renderQuality },
-    { id: 'pageSavings', nav: 'Savings', title: 'Generation & Savings', render: renderSavings },
-    { id: 'pageInvestment', nav: 'Investment', title: 'Investment & Cost Breakdown', render: renderInvestment },
+    { id: 'pageQuality', nav: 'Installation Quality', title: 'Installation Quality', render: renderQuality },
+    { id: 'pageSavings', nav: 'Generation & Savings', title: 'Generation & Savings', render: renderSavings },
+    { id: 'pageInvestment', nav: 'Investment & Cost Breakdown', title: 'Investment & Cost Breakdown', render: renderInvestment },
     { id: 'pageFinance', nav: 'Financing', title: 'Financing & EMI', render: renderFinance,
       visible: (s) => hasFinancing(s) },
-    { id: 'pageWhyKtm', nav: 'Why KTM', title: 'Why Choose KTM', render: renderWhyKtm },
-    { id: 'pageProjects', nav: 'Projects', title: 'Projects Portfolio', render: renderProjects },
-    { id: 'pageWarranty', nav: 'Warranty', title: 'Warranty & Journey', render: renderWarranty },
-    { id: 'pageTerms', nav: 'Terms', title: 'Terms & Conditions', render: renderTerms },
-    { id: 'pageClosing', nav: 'Contact', title: 'Thank You & Contact', render: renderClosing }
+    { id: 'pageWhyKtm', nav: 'Why Choose KTM', title: 'Why Choose KTM', render: renderWhyKtm },
+    { id: 'pageProjects', nav: 'Projects Portfolio', title: 'Projects Portfolio', render: renderProjects },
+    { id: 'pageWarranty', nav: 'Warranty & Journey', title: 'Warranty & Journey', render: renderWarranty },
+    { id: 'pageTerms', nav: 'Terms & Conditions', title: 'Terms & Conditions', render: renderTerms },
+    { id: 'pageClosing', nav: 'Thank You & Contact', title: 'Thank You & Contact', render: renderClosing }
   ];
 
   function pageNum(id) {
