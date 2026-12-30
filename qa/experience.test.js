@@ -115,8 +115,8 @@ let passed=0;const check=(name,ok)=>{assert(ok,name);passed++;console.log('  ✓
    const panel=document.querySelector('.preview-panel'),scroller=panel.scrollHeight>panel.clientHeight+100?panel:document.scrollingElement,target=document.querySelector('#studioPowerPreview .power-preview-wrap:nth-child(5)'),oldHost=document.getElementById('studioPowerPreview');
    target.scrollIntoView({block:'start',behavior:'instant'});scroller.scrollTop+=90;
    await new Promise(resolve=>requestAnimationFrame(resolve));
-   const host=document.getElementById('studioPowerPreview');
-   const before={top:target.getBoundingClientRect().top-(scroller===panel?panel.getBoundingClientRect().top:0),scroll:scroller.scrollTop,panel:[panel.clientHeight,panel.scrollHeight],document:[document.scrollingElement.clientHeight,document.scrollingElement.scrollHeight],host:[host.offsetHeight,host.scrollHeight,host.style.minHeight]};
+   const geomHost=document.getElementById('studioPowerPreview');
+   const before={top:target.getBoundingClientRect().top-(scroller===panel?panel.getBoundingClientRect().top:0),scroll:scroller.scrollTop,panel:[panel.clientHeight,panel.scrollHeight],document:[document.scrollingElement.clientHeight,document.scrollingElement.scrollHeight],host:[geomHost.offsetHeight,geomHost.scrollHeight,geomHost.style.minHeight]};
    /* Opening the Power editor inventories its cloned pages before setText. */
    const seed=DocumentStudio.powerDocument();seed.remove();
    const item=DocumentStudio.inventory('power5').texts.find(t=>!t.locked&&t.label.trim().length>3);
