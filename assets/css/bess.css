@@ -313,12 +313,12 @@ body:has([data-section="systemEnabled"][open] #systemReview[open]:not([hidden]))
 .lp-showcase-copy h3{font:600 20px/1.22 'Poppins',sans-serif;letter-spacing:-.4px;color:#fff;margin:0 0 7px;}
 .lp-showcase-copy p{font-size:8.6px;line-height:1.56;color:#dce6ef;margin:0 0 10px;}
 .lp-showcase-media{height:176px;border-radius:8px;overflow:hidden;background:#091929;}
-.lp-showcase-media img{display:block;width:100%;height:100%;object-fit:cover;object-position:center;}
+.lp-showcase-media img{display:block;width:100%;height:100%;object-fit:contain;object-position:center;}
 .leakproof-showcase-page .sp-section-label{margin:10px 0 7px;}
 .lp-card-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:11px;}
 .lp-card{border:1px solid #dbe4e8;border-radius:9px;overflow:hidden;background:#fff;display:flex;flex-direction:column;min-width:0;}
 .lp-card-media{height:146px;background:#0e2235;overflow:hidden;}
-.lp-card-media img{display:block;width:100%;height:100%;object-fit:cover;object-position:center;}
+.lp-card-media img{display:block;width:100%;height:100%;object-fit:contain;object-position:center;}
 .lp-card-body{padding:9px 11px 10px;flex:1;}
 .lp-card-body small{display:block;font-size:6.9px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:#b57f37;margin-bottom:2.5px;}
 .lp-card-body b{display:block;font:600 10.4px/1.28 'Poppins',sans-serif;color:#1b3548;margin-bottom:3.5px;}
