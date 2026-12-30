@@ -111,6 +111,22 @@ let passed=0;const check=(name,ok)=>{assert(ok,name);passed++;console.log('  ✓
      &&detailed.length>=15&&detailed.every(w=>getComputedStyle(w).display==='none')
      &&document.querySelectorAll('#pageNav .nav-chip').length===9;
  }));
+ const retainedPowerPosition=await page.evaluate(async()=>{
+   const panel=document.querySelector('.preview-panel'),target=document.querySelector('#studioPowerPreview .power-preview-wrap:nth-child(5)'),oldHost=document.getElementById('studioPowerPreview');
+   panel.scrollTop=target.offsetTop+90;
+   await new Promise(resolve=>requestAnimationFrame(resolve));
+   const before={top:target.getBoundingClientRect().top-panel.getBoundingClientRect().top,scroll:panel.scrollTop};
+   const item=DocumentStudio.inventory('power5').texts.find(t=>!t.locked&&t.label.trim().length>3);
+   if(!item)return {error:'no editable Power page 5 text'};
+   DocumentStudio.setText('power5',item.key,item.from+' X');
+   for(let i=0;i<8&&document.getElementById('studioPowerPreview')===oldHost;i++)await new Promise(resolve=>requestAnimationFrame(resolve));
+   await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+   const host=document.getElementById('studioPowerPreview'),page=host?.querySelector('#powerPage5'),wrap=page?.closest('.power-preview-wrap');
+   const after={top:wrap?.getBoundingClientRect().top-panel.getBoundingClientRect().top,scroll:panel.scrollTop,page:window.__qsLastPageId};
+   DocumentStudio.restorePage('power5');
+   return {before,after,replaced:host!==oldHost};
+ });
+ check('editing a Power page keeps that same page and reading position in view',!retainedPowerPosition.error&&retainedPowerPosition.replaced&&retainedPowerPosition.after.page==='powerPage5'&&Math.abs(retainedPowerPosition.after.top-retainedPowerPosition.before.top)<3&&retainedPowerPosition.after.scroll>0);
  await page.$eval('#custName',e=>{e.value='QA Customer';e.dispatchEvent(new Event('input',{bubbles:true}));});
  await page.click('#downloadBtn');await page.evaluate(()=>{const dialog=document.getElementById('exportCheckDialog');if(dialog?.open){const proceed=[...dialog.querySelectorAll('button')].find(b=>b.textContent==='Download anyway');if(!proceed)throw new Error(dialog.textContent);proceed.click();}});
  /* If the exporter refuses, it says why in the status line; report that

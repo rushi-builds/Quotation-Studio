@@ -310,6 +310,9 @@
  const scope=id=>/^page(Bess|System|Rainwater)/.test(id)?(root.Render.lastState?.systemTemplate||'none')+':'+(root.Render.lastState?.bessEnabled?'battery':'solar'):'default';
  const variant=id=>{const raw=config(id).variants?.[scope(id)]||{};return {...raw,texts:plain(raw.texts)?raw.texts:{},hidden:Array.isArray(raw.hidden)?raw.hidden.filter(k=>typeof k==='string'):[],blocks:Array.isArray(raw.blocks)?raw.blocks.filter(b=>b&&/^[a-zA-Z0-9-]{1,60}$/.test(b.id)&&typeof b.body==='string'&&b.body.length<=100000&&typeof b.title==='string'&&b.title.length<=300&&['text','list','image'].includes(b.kind)):[]};};
  function change(fn){
+  /* Render rebuilds the inline Power canvas. Capture its reading position before
+     the Detailed source render temporarily removes the old scrollable height. */
+  capturePowerPreviewPosition();
   const before=JSON.stringify(store());CONTENT[KEY]=store();CONTENT[KEY].customPages=customPages();fn();
   history.push(before);if(history.length>30)history.shift();future=[];
   ownEdit=true;try{root.Render.renderAll();}finally{ownEdit=false;}
@@ -1255,15 +1258,29 @@
  }
  const legacyUpdateLabel=root.Exporter.updateLabel;
  root.Exporter.updateLabel=function(){legacyUpdateLabel.apply(this,arguments);if(hasEdits())updateDocumentLabels();else syncLeakproofSystemLabels();};
- let formatPreviewFrame=0;
+ let formatPreviewFrame=0,pendingPowerPosition=null;
+ function capturePowerPreviewPosition(){
+  if($('pdfFormat')?.value!=='power')return;
+  const panel=document.querySelector('.preview-panel'),host=$('studioPowerPreview');
+  if(!panel||!host)return;
+  const panelTop=panel.getBoundingClientRect().top;
+  const wraps=[...host.querySelectorAll(':scope > .power-preview-wrap')];
+  let current=wraps[0]||null;
+  for(const wrap of wraps)if(wrap.getBoundingClientRect().top<=panelTop+140)current=wrap;
+  const page=current?.querySelector(':scope > .page');
+  pendingPowerPosition={scrollTop:panel.scrollTop,pageId:page?.id||root.__qsLastPageId||'',offset:current?current.getBoundingClientRect().top-panelTop:0};
+ }
  function clearPowerPreview(){
+
   $('studioPowerPreview')?.remove();
   document.querySelector('.preview-panel')?.classList.remove('is-power-preview');
  }
  function syncFormatPreview(){
   const panel=document.querySelector('.preview-panel'),nav=$('pageNav'),power=$('pdfFormat')?.value==='power';
   if(!panel)return;
-  const scroll=panel.scrollTop;
+  const captured=pendingPowerPosition;
+  pendingPowerPosition=null;
+  const scroll=captured?.scrollTop??panel.scrollTop;
   clearPowerPreview();
   if(!power)return;
   /* Workspace preferences can restore Power during DOMContentLoaded, before
@@ -1287,13 +1304,19 @@
     nav.querySelectorAll('.nav-chip').forEach((item,i)=>item.classList.toggle('active',i===index));
    });nav.append(chip);});
   }
-  const owner=root.Proposals?.activeId?.(),prefs=owner&&root.WorkspacePrefs?.read?.(owner),wanted=/^powerPage\d+$/.test(prefs?.pageId||'')&&snapshot.querySelector('#'+CSS.escape(prefs.pageId))?prefs.pageId:pages[0]?.id;
-  if(wanted)root.__qsLastPageId=wanted;
-  panel.scrollTop=scroll;
-  requestAnimationFrame(()=>{
-   panel.scrollTop=scroll;
+  const owner=root.Proposals?.activeId?.(),prefs=owner&&root.WorkspacePrefs?.read?.(owner);
+  const retained=/^powerPage\d+$/.test(captured?.pageId||'')&&snapshot.querySelector('#'+CSS.escape(captured.pageId))?captured.pageId:'';
+  const wanted=retained||(/^powerPage\d+$/.test(prefs?.pageId||'')&&snapshot.querySelector('#'+CSS.escape(prefs.pageId))?prefs.pageId:pages[0]?.id);
+  const restore=()=>{
+   const page=wanted&&snapshot.querySelector('#'+CSS.escape(wanted)),wrap=page?.closest('.power-preview-wrap');
+   if(captured&&wrap){
+    const panelTop=panel.getBoundingClientRect().top;
+    panel.scrollTop+=wrap.getBoundingClientRect().top-panelTop-captured.offset;
+   }else panel.scrollTop=scroll;
    if(wanted)root.__qsLastPageId=wanted;
-  });
+  };
+  panel.scrollTop=scroll;restore();
+  requestAnimationFrame(()=>{restore();requestAnimationFrame(restore);});
  }
  function queueFormatPreview(){cancelAnimationFrame(formatPreviewFrame);formatPreviewFrame=requestAnimationFrame(syncFormatPreview);}
  document.addEventListener('change',event=>{if(event.target.id==='pdfFormat'){
