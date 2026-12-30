@@ -1308,6 +1308,10 @@
    wrap.append(el('div','page-label',pTitle?'Power Proposal · Page '+(index+1)+' of '+pages.length+' — '+pTitle:'Power Proposal · Page '+(index+1)+' of '+pages.length),page);wraps.push(wrap);
   });
   snapshot.replaceChildren(...wraps);panel.append(snapshot);
+  /* This canvas is itself a flex child. Chromium can otherwise shrink its
+     box to the viewport while still painting overflowing A4 descendants,
+     leaving later pages visible but impossible for the panel to scroll to. */
+  snapshot.style.minHeight=Math.ceil(snapshot.scrollHeight)+'px';
   if(nav){
    nav.replaceChildren();
    wraps.forEach((wrap,index)=>{const sourceId=powerSourceIds[index];
