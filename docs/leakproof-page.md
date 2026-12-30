@@ -37,7 +37,7 @@ The rain row reads "Dry floor below the roof". The owner approved that line (14 
 
 ## Scope block
 
-- **Price tag, once, only when there is something to say.** Included in the solar rate: "Included in the quoted price". Separate with a price: "Quoted separately ₹… incl. tax". Separate with no price: no tag. This page never prints "to be confirmed"; the Investment page states the price basis.
+- **Price tag, once, only when there is something to say.** Included in the solar rate: no tag (the green "Included in the quoted price" badge was removed on owner request). Separate with a price: "Quoted separately ₹… incl. tax". Separate with no price: no tag. This page never prints "to be confirmed"; the Investment page states the price basis.
 - **Included / Not included.** Fixed lines taken from the template's own equipment and exclusion lists, shortened. They are not fed from the builder's Equipment and Exclusions boxes: those boxes hold long multi-line text that does not fit, and the full text is printed elsewhere.
 - **Your site.** Covered area, clear height, drainage and warranty are printed only when the preparer typed them (drainage also when the rainwater page supplies a route). Area and height are known after the site survey, so before it the strip is simply absent.
 - **Project note.** `systemAdditions`, inside the block.

@@ -207,7 +207,7 @@ check('quotation, share and portal load the same versions of the four files this
       assert.match(seen.filled.all, /5 years on structure and sealing/);
     });
     check('price: said once when known, never "to be confirmed" on this page', () => {
-      assert.equal(seen.included.price, 'Included in the quoted price');
+      assert.equal(seen.included.price, '', 'included roof shows no price card');
       assert.equal(seen.unpriced.price, '', 'no tag without a price');
       assert.equal(seen.priced.price, 'Quoted separately ₹2,50,000 incl. tax');
       for (const s of Object.values(seen)) {
@@ -435,7 +435,7 @@ check('quotation, share and portal load the same versions of the four files this
     check('a newly chosen leak-proof roof is priced inside the solar quote', () => {
       assert.equal(fresh.mode, 'included');
       assert.equal(fresh.field, 'included');
-      assert.equal(fresh.tag, 'Included in the quoted price');
+      assert.equal(fresh.tag, '', 'included roof shows no price card');
       assert.match(fresh.invest, /Included in solar quoted price/);
       assert.doesNotMatch(fresh.invest + fresh.exec, /to be confirmed|separately quoted/i);
     });

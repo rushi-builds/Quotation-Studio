@@ -5,6 +5,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { pathToFileURL } = require('node:url');
 
 const root = path.resolve(__dirname, '..');
 const builder = require(path.join(root, 'scripts/build-gallery-catalog.cjs'));
@@ -35,7 +36,7 @@ assert.match(workerSrc, /const name = String\(\(body && body\.name\) \|\| ''\)\.
 
 /* The catalogue is loaded as a module by both backends; check it really parses
    and resolves ids the same way the browser does. */
-import(path.join('file://', target)).then((catalog) => {
+import(pathToFileURL(target).href).then((catalog) => {
   assert.equal(catalog.GALLERY_PROJECTS.length, projects.length);
   const ids = catalog.GALLERY_PROJECTS.map((p) => p.id);
   assert.equal(new Set(ids).size, ids.length, 'ids are unique');

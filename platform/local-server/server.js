@@ -4090,6 +4090,9 @@ const PUBLIC_HTML = new Set([
      to be installed on a phone. Its manifest and service worker are root files
      because a PWA may only control the origin it is served from. */
   'field.html', 'manifest.webmanifest', 'sw.js',
+  /* Root icon used by every page's <link rel="icon">; production serves it
+     from the static bundle, so the local preview must too. */
+  'favicon.ico',
   /* Design preview of the customer feedback form. Noindex, inert (its own
      script mounts it with preview: true) and mounted on the static hosts, so
      the local server serves it too - otherwise the only way to look at the
