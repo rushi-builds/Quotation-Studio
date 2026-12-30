@@ -113,7 +113,7 @@ let passed=0;const check=(name,ok)=>{assert(ok,name);passed++;console.log('  ✓
  }));
  const retainedPowerPosition=await page.evaluate(async()=>{
    const panel=document.querySelector('.preview-panel'),scroller=panel.scrollHeight>panel.clientHeight+100?panel:document.scrollingElement,target=document.querySelector('#studioPowerPreview .power-preview-wrap:nth-child(5)'),oldHost=document.getElementById('studioPowerPreview');
-   scroller.style.scrollBehavior='auto';target.scrollIntoView({block:'start',behavior:'instant'});scroller.scrollTop+=90;
+   scroller.style.scrollBehavior='auto';scroller.scrollTop+=target.getBoundingClientRect().top-(scroller===panel?panel.getBoundingClientRect().top:0)+90;
    await new Promise(resolve=>requestAnimationFrame(resolve));
    const geomHost=document.getElementById('studioPowerPreview');
    const before={top:target.getBoundingClientRect().top-(scroller===panel?panel.getBoundingClientRect().top:0),scroll:scroller.scrollTop,panel:[panel.clientHeight,panel.scrollHeight],document:[document.scrollingElement.clientHeight,document.scrollingElement.scrollHeight],host:[geomHost.offsetHeight,geomHost.scrollHeight,geomHost.style.minHeight]};
