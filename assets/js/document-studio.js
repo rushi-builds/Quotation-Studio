@@ -1279,7 +1279,7 @@
   let current=wraps[0]||null;
   for(const wrap of wraps)if(wrap.getBoundingClientRect().top<=anchor)current=wrap;
   const page=current?.querySelector(':scope > .page');
-  pendingPowerPosition={scrollTop:scroller.scrollTop,pageId:page?.id||root.__qsLastPageId||''};
+  pendingPowerPosition={scrollTop:scroller.scrollTop,pageId:page?.id||root.__qsLastPageId||'',pageKey:page?.dataset.docKey||page?.dataset.docOrigin||''};
  }
  function clearPowerPreview(){
 
@@ -1297,6 +1297,13 @@
   const powerSourceIds=['pageCover','pageSolution','pageTechSpec','pageScope','pageSavings','pageInvestment','pageWhyKtm','pageProjects','pageClosing'];
   const pageTitleMap={};
   (root.Render?.PAGES||[]).forEach(p=>{if(powerSourceIds.includes(p.id))pageTitleMap[p.id]=p.title;});
+  const customTitleMap=new Map(customPages().filter(p=>p.format==='power').map(p=>[p.id,p.title]));
+  const powerTitle=(page,index)=>{
+   const key=page.dataset.docKey||page.dataset.docOrigin||'';
+   if(customTitleMap.has(key))return customTitleMap.get(key);
+   const base=/^power(\d+)$/.exec(key),sourceId=base&&powerSourceIds[Number(base[1])-1];
+   return (sourceId&&pageTitleMap[sourceId])||page.querySelector('.power-body>h2,.pg-body>h2')?.textContent?.trim()||'Power page '+(index+1);
+  };
   clearPowerPreview();
   if(!power)return;
   /* Workspace preferences can restore Power during DOMContentLoaded, before
@@ -1308,10 +1315,13 @@
   snapshot.id='studioPowerPreview';snapshot.className='studio-power-inline';snapshot.removeAttribute('aria-hidden');
   const wraps=[];
   pages.forEach((page,index)=>{
-   const wrap=el('div','page-wrap power-preview-wrap');wrap.dataset.powerPage=String(index+1);
-   const sourceId=powerSourceIds[index];
-   const pTitle=pageTitleMap[sourceId]||'';
-   wrap.append(el('div','page-label',pTitle?'Power Proposal · Page '+(index+1)+' of '+pages.length+' — '+pTitle:'Power Proposal · Page '+(index+1)+' of '+pages.length),page);wraps.push(wrap);
+   const key=page.dataset.docKey||page.dataset.docOrigin||'';
+   const wrap=el('div','page-wrap power-preview-wrap');wrap.dataset.powerPage=String(index+1);wrap.dataset.powerKey=key;
+   const pTitle=powerTitle(page,index);
+   /* IDs describe the visible order, while data-doc-key keeps the authored page
+      identity stable when a named custom page is inserted between base pages. */
+   page.id='powerPage'+(index+1);
+   wrap.append(el('div','page-label','Power Proposal · Page '+(index+1)+' of '+pages.length+' — '+pTitle),page);wraps.push(wrap);
   });
   snapshot.replaceChildren(...wraps);panel.append(snapshot);
   /* This canvas is itself a flex child. Chromium can otherwise shrink its
@@ -1320,16 +1330,17 @@
   snapshot.style.minHeight=Math.ceil(snapshot.scrollHeight)+'px';
   if(nav){
    nav.replaceChildren();
-   wraps.forEach((wrap,index)=>{const sourceId=powerSourceIds[index];
-   const pTitle=pageTitleMap[sourceId]||'';
-   const chip=el('button','nav-chip');chip.type='button';chip.innerHTML='<b>'+(index+1)+'</b> '+pTitle||'Power '+(index+1);chip.addEventListener('click',()=>{
+   wraps.forEach((wrap,index)=>{
+   const pTitle=powerTitle(pages[index],index);
+   const chip=el('button','nav-chip');chip.type='button';chip.innerHTML='<b>'+(index+1)+'</b> '+pTitle;chip.addEventListener('click',()=>{
     root.__qsLastPageId=pages[index].id;root.__qsSaveWorkspace?.();
     wrap.scrollIntoView({block:'start',behavior:'smooth'});
     nav.querySelectorAll('.nav-chip').forEach((item,i)=>item.classList.toggle('active',i===index));
    });nav.append(chip);});
   }
   const owner=root.Proposals?.activeId?.(),prefs=owner&&root.WorkspacePrefs?.read?.(owner);
-  const retained=/^powerPage\d+$/.test(captured?.pageId||'')&&snapshot.querySelector('#'+CSS.escape(captured.pageId))?captured.pageId:'';
+  const retainedByKey=captured?.pageKey&&pages.find(page=>(page.dataset.docKey||page.dataset.docOrigin)===captured.pageKey);
+  const retained=retainedByKey?.id||(/^powerPage\d+$/.test(captured?.pageId||'')&&snapshot.querySelector('#'+CSS.escape(captured.pageId))?captured.pageId:'');
   const previous=!captured&&lastPageId&&snapshot.querySelector('#'+CSS.escape(lastPageId))?lastPageId:'';
   const wanted=retained||previous||(/^powerPage\d+$/.test(prefs?.pageId||'')&&snapshot.querySelector('#'+CSS.escape(prefs.pageId))?prefs.pageId:pages[0]?.id);
   const restore=()=>{
