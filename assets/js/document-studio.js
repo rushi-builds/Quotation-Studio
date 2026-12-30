@@ -1265,7 +1265,10 @@
   if(!panel)return;
   const scroll=panel.scrollTop;
   const lastPageId=root.__qsLastPageId;
-  clearPowerPreview();
+  /* Build a map of Power Proposal source page id -> title from Render.PAGES */
+  const powerSourceIds=['pageCover','pageSolution','pageTechSpec','pageScope','pageSavings','pageInvestment','pageWhyKtm','pageProjects','pageClosing'];
+  const pageTitleMap={};
+  (root.Render?.PAGES||[]).forEach(p=>{if(powerSourceIds.includes(p.id))pageTitleMap[p.id]=p.title;});
   if(!power)return;
   /* Workspace preferences can restore Power during DOMContentLoaded, before
      the first quotation render has populated the source sheets. Wait for the
@@ -1277,12 +1280,16 @@
   const wraps=[];
   pages.forEach((page,index)=>{
    const wrap=el('div','page-wrap power-preview-wrap');wrap.dataset.powerPage=String(index+1);
-   wrap.append(el('div','page-label','Power Proposal · Page '+(index+1)+' of '+pages.length),page);wraps.push(wrap);
+   const sourceId=powerSourceIds[index];
+   const pTitle=pageTitleMap[sourceId]||'';
+   wrap.append(el('div','page-label',pTitle?'Power Proposal · Page '+(index+1)+' of '+pages.length+' — '+pTitle:'Power Proposal · Page '+(index+1)+' of '+pages.length),page);wraps.push(wrap);
   });
   snapshot.replaceChildren(...wraps);panel.append(snapshot);
   if(nav){
    nav.replaceChildren();
-   wraps.forEach((wrap,index)=>{const chip=el('button','nav-chip');chip.type='button';chip.innerHTML='<b>'+(index+1)+'</b> Power '+(index+1);chip.addEventListener('click',()=>{
+   wraps.forEach((wrap,index)=>{const sourceId=powerSourceIds[index];
+   const pTitle=pageTitleMap[sourceId]||'';
+   const chip=el('button','nav-chip');chip.type='button';chip.innerHTML='<b>'+(index+1)+'</b> '+pTitle||'Power '+(index+1);chip.addEventListener('click',()=>{
     root.__qsLastPageId=pages[index].id;root.__qsSaveWorkspace?.();
     wrap.scrollIntoView({block:'start',behavior:'smooth'});
     nav.querySelectorAll('.nav-chip').forEach((item,i)=>item.classList.toggle('active',i===index));
