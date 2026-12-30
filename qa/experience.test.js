@@ -112,10 +112,10 @@ let passed=0;const check=(name,ok)=>{assert(ok,name);passed++;console.log('  ✓
      &&document.querySelectorAll('#pageNav .nav-chip').length===9;
  }));
  const retainedPowerPosition=await page.evaluate(async()=>{
-   const panel=document.querySelector('.preview-panel'),target=document.querySelector('#studioPowerPreview .power-preview-wrap:nth-child(5)'),oldHost=document.getElementById('studioPowerPreview');
-   target.scrollIntoView({block:'start',behavior:'instant'});panel.scrollTop+=90;
+   const panel=document.querySelector('.preview-panel'),scroller=panel.scrollHeight>panel.clientHeight+4?panel:document.scrollingElement,target=document.querySelector('#studioPowerPreview .power-preview-wrap:nth-child(5)'),oldHost=document.getElementById('studioPowerPreview');
+   target.scrollIntoView({block:'start',behavior:'instant'});scroller.scrollTop+=90;
    await new Promise(resolve=>requestAnimationFrame(resolve));
-   const before={top:target.getBoundingClientRect().top-panel.getBoundingClientRect().top,scroll:panel.scrollTop};
+   const before={top:target.getBoundingClientRect().top-(scroller===panel?panel.getBoundingClientRect().top:0),scroll:scroller.scrollTop};
    /* Opening the Power editor inventories its cloned pages before setText. */
    const seed=DocumentStudio.powerDocument();seed.remove();
    const item=DocumentStudio.inventory('power5').texts.find(t=>!t.locked&&t.label.trim().length>3);
@@ -124,7 +124,7 @@ let passed=0;const check=(name,ok)=>{assert(ok,name);passed++;console.log('  ✓
    for(let i=0;i<8&&document.getElementById('studioPowerPreview')===oldHost;i++)await new Promise(resolve=>requestAnimationFrame(resolve));
    await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
    const host=document.getElementById('studioPowerPreview'),page=host?.querySelector('#powerPage5'),wrap=page?.closest('.power-preview-wrap');
-   const after={top:wrap?.getBoundingClientRect().top-panel.getBoundingClientRect().top,scroll:panel.scrollTop,page:window.__qsLastPageId};
+   const after={top:wrap?.getBoundingClientRect().top-(scroller===panel?panel.getBoundingClientRect().top:0),scroll:scroller.scrollTop,page:window.__qsLastPageId};
    DocumentStudio.restorePage('power5');
    return {before,after,replaced:host!==oldHost};
  });

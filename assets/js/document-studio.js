@@ -1259,16 +1259,19 @@
  const legacyUpdateLabel=root.Exporter.updateLabel;
  root.Exporter.updateLabel=function(){legacyUpdateLabel.apply(this,arguments);if(hasEdits())updateDocumentLabels();else syncLeakproofSystemLabels();};
  let formatPreviewFrame=0,pendingPowerPosition=null;
+ function powerPreviewScroller(panel=document.querySelector('.preview-panel')){
+  return panel&&panel.scrollHeight>panel.clientHeight+4?panel:document.scrollingElement;
+ }
  function capturePowerPreviewPosition(){
   if($('pdfFormat')?.value!=='power')return;
   const panel=document.querySelector('.preview-panel'),host=$('studioPowerPreview');
   if(!panel||!host)return;
-  const panelTop=panel.getBoundingClientRect().top;
+  const scroller=powerPreviewScroller(panel),anchor=scroller===panel?panel.getBoundingClientRect().top+140:140;
   const wraps=[...host.querySelectorAll(':scope > .power-preview-wrap')];
   let current=wraps[0]||null;
-  for(const wrap of wraps)if(wrap.getBoundingClientRect().top<=panelTop+140)current=wrap;
+  for(const wrap of wraps)if(wrap.getBoundingClientRect().top<=anchor)current=wrap;
   const page=current?.querySelector(':scope > .page');
-  pendingPowerPosition={scrollTop:panel.scrollTop,pageId:page?.id||root.__qsLastPageId||'',offset:current?current.getBoundingClientRect().top-panelTop:0};
+  pendingPowerPosition={scrollTop:scroller.scrollTop,pageId:page?.id||root.__qsLastPageId||''};
  }
  function clearPowerPreview(){
 
@@ -1280,7 +1283,7 @@
   if(!panel)return;
   const captured=pendingPowerPosition;
   pendingPowerPosition=null;
-  const scroll=captured?.scrollTop??panel.scrollTop;
+  const scroller=powerPreviewScroller(panel),scroll=captured?.scrollTop??scroller.scrollTop;
   const lastPageId=root.__qsLastPageId;
   /* Build a map of Power Proposal source page id -> title from Render.PAGES. */
   const powerSourceIds=['pageCover','pageSolution','pageTechSpec','pageScope','pageSavings','pageInvestment','pageWhyKtm','pageProjects','pageClosing'];
@@ -1321,12 +1324,12 @@
    const page=wanted&&snapshot.querySelector('#'+CSS.escape(wanted)),wrap=page?.closest('.power-preview-wrap');
    /* Edited Power sheets retain identical dimensions, so the pre-render scroll
       coordinate is the most exact restoration (including position within page). */
-   if(captured)panel.scrollTop=captured.scrollTop;
+   if(captured)scroller.scrollTop=captured.scrollTop;
    else if(wrap)wrap.scrollIntoView({block:'start',behavior:'instant'});
-   else panel.scrollTop=scroll;
+   else scroller.scrollTop=scroll;
    if(wanted)root.__qsLastPageId=wanted;
   };
-  panel.scrollTop=scroll;restore();
+  scroller.scrollTop=scroll;restore();
   requestAnimationFrame(()=>{restore();requestAnimationFrame(restore);});
  }
  function queueFormatPreview(){cancelAnimationFrame(formatPreviewFrame);formatPreviewFrame=requestAnimationFrame(syncFormatPreview);}
