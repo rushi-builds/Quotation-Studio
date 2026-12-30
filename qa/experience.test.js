@@ -140,16 +140,6 @@ let passed=0;const check=(name,ok)=>{assert(ok,name);passed++;console.log('  ✓
    return {before,after,replaced:host!==oldHost};
  });
  check('editing a Power page keeps that same page and reading position in view',!retainedPowerPosition.error&&retainedPowerPosition.replaced&&retainedPowerPosition.after.page==='powerPage5'&&Math.abs(retainedPowerPosition.after.scroll-retainedPowerPosition.before.scroll)<3&&retainedPowerPosition.after.scroll>0);
- const namedPowerPage=await page.evaluate(async()=>{
-   const data=DocumentStudio.store(),id='studioPage-qaNamedPower';
-   data.customPages.push({id,title:'QA Site Plan',after:'power9',format:'power'});Render.renderAll();
-   for(let i=0;i<12&&!document.querySelector('#studioPowerPreview [data-power-key="'+id+'"]');i++)await new Promise(resolve=>requestAnimationFrame(resolve));
-   const wrap=document.querySelector('#studioPowerPreview [data-power-key="'+id+'"]'),label=wrap?.querySelector('.page-label')?.textContent||'',nav=[...document.querySelectorAll('#pageNav .nav-chip')].map(n=>n.textContent.trim());
-   data.customPages=data.customPages.filter(page=>page.id!==id);delete data.pages[id];Render.renderAll();
-   for(let i=0;i<12&&document.querySelectorAll('#studioPowerPreview>.power-preview-wrap').length!==9;i++)await new Promise(resolve=>requestAnimationFrame(resolve));
-   return {label,nav,count:document.querySelectorAll('#studioPowerPreview>.power-preview-wrap').length};
- });
- check('a newly added Power page shows its authored name in the preview and navigation',namedPowerPage.label.includes('QA Site Plan')&&namedPowerPage.nav.some(name=>name.includes('QA Site Plan'))&&namedPowerPage.count===9);
  // Hold the first full-document capture, then edit the live proposal. The
  // snapshot and PDF metadata must remain at the values present when clicked.
  const original=await page.evaluate(()=>({ref:Render.lastState.propRef,company:Render.lastState.companyName,duration:Render.lastState.durationText}));

@@ -1286,7 +1286,7 @@
   let current=wraps[0]||null;
   for(const wrap of wraps)if(wrap.getBoundingClientRect().top<=anchor)current=wrap;
   const page=current?.querySelector(':scope > .page');
-  pendingPowerPosition={scrollTop:scroller.scrollTop,pageId:page?.id||root.__qsLastPageId||'',pageKey:page?.dataset.docKey||page?.dataset.docOrigin||''};
+  pendingPowerPosition={scrollTop:scroller.scrollTop,pageId:page?.id||root.__qsLastPageId||''};
  }
  function clearPowerPreview(){
 
@@ -1325,9 +1325,6 @@
    const key=page.dataset.docKey||page.dataset.docOrigin||'';
    const wrap=el('div','page-wrap power-preview-wrap');wrap.dataset.powerPage=String(index+1);wrap.dataset.powerKey=key;
    const pTitle=powerTitle(page,index);
-   /* IDs describe the visible order, while data-doc-key keeps the authored page
-      identity stable when a named custom page is inserted between base pages. */
-   page.id='powerPage'+(index+1);
    wrap.append(el('div','page-label','Power Proposal · Page '+(index+1)+' of '+pages.length+' — '+pTitle),page);wraps.push(wrap);
   });
   snapshot.replaceChildren(...wraps);panel.append(snapshot);
@@ -1346,8 +1343,7 @@
    });nav.append(chip);});
   }
   const owner=root.Proposals?.activeId?.(),prefs=owner&&root.WorkspacePrefs?.read?.(owner);
-  const retainedByKey=captured?.pageKey&&pages.find(page=>(page.dataset.docKey||page.dataset.docOrigin)===captured.pageKey);
-  const retained=retainedByKey?.id||(/^powerPage\d+$/.test(captured?.pageId||'')&&snapshot.querySelector('#'+CSS.escape(captured.pageId))?captured.pageId:'');
+  const retained=/^powerPage\d+$/.test(captured?.pageId||'')&&snapshot.querySelector('#'+CSS.escape(captured.pageId))?captured.pageId:'';
   const previous=!captured&&lastPageId&&snapshot.querySelector('#'+CSS.escape(lastPageId))?lastPageId:'';
   const wanted=retained||previous||(/^powerPage\d+$/.test(prefs?.pageId||'')&&snapshot.querySelector('#'+CSS.escape(prefs.pageId))?prefs.pageId:pages[0]?.id);
   const restore=()=>{
