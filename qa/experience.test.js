@@ -132,6 +132,7 @@ let passed=0;const check=(name,ok)=>{assert(ok,name);passed++;console.log('  ✓
  });
  check('editing a Power page keeps that same page and reading position in view',!retainedPowerPosition.error&&retainedPowerPosition.replaced&&retainedPowerPosition.after.page==='powerPage5'&&Math.abs(retainedPowerPosition.after.scroll-retainedPowerPosition.before.scroll)<3&&retainedPowerPosition.after.scroll>0);
  await page.$eval('#custName',e=>{e.value='QA Customer';e.dispatchEvent(new Event('input',{bubbles:true}));});
+ await new Promise(resolve=>setTimeout(resolve,500));
  await page.click('#downloadBtn');await page.evaluate(()=>{const dialog=document.getElementById('exportCheckDialog');if(dialog?.open){const proceed=[...dialog.querySelectorAll('button')].find(b=>b.textContent==='Download anyway');if(!proceed)throw new Error(dialog.textContent);proceed.click();}});
  /* If the exporter refuses, it says why in the status line; report that
     instead of waiting 90s for a PDF that will never arrive. */
