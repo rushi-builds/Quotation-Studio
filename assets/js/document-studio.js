@@ -1264,6 +1264,12 @@
      the window remains the real reader. Require meaningful panel overflow. */
   return panel&&panel.scrollHeight>panel.clientHeight+100?panel:document.scrollingElement;
  }
+ function setPowerScroll(scroller,top){
+  if(!scroller)return;
+  const previous=scroller.style.scrollBehavior;
+  scroller.style.scrollBehavior='auto';scroller.scrollTop=top;
+  requestAnimationFrame(()=>{scroller.style.scrollBehavior=previous;});
+ }
  function capturePowerPreviewPosition(){
   if($('pdfFormat')?.value!=='power')return;
   const panel=document.querySelector('.preview-panel'),host=$('studioPowerPreview');
@@ -1330,12 +1336,12 @@
    const page=wanted&&snapshot.querySelector('#'+CSS.escape(wanted)),wrap=page?.closest('.power-preview-wrap');
    /* Edited Power sheets retain identical dimensions, so the pre-render scroll
       coordinate is the most exact restoration (including position within page). */
-   if(captured)scroller.scrollTop=captured.scrollTop;
+   if(captured)setPowerScroll(scroller,captured.scrollTop);
    else if(wrap)wrap.scrollIntoView({block:'start',behavior:'instant'});
-   else scroller.scrollTop=scroll;
+   else setPowerScroll(scroller,scroll);
    if(wanted)root.__qsLastPageId=wanted;
   };
-  scroller.scrollTop=scroll;restore();
+  setPowerScroll(scroller,scroll);restore();
   requestAnimationFrame(()=>{restore();requestAnimationFrame(restore);});
  }
  function queueFormatPreview(){cancelAnimationFrame(formatPreviewFrame);formatPreviewFrame=requestAnimationFrame(syncFormatPreview);}
