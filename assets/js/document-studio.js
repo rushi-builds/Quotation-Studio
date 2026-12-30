@@ -1264,6 +1264,7 @@
   const panel=document.querySelector('.preview-panel'),nav=$('pageNav'),power=$('pdfFormat')?.value==='power';
   if(!panel)return;
   const scroll=panel.scrollTop;
+  const lastPageId=root.__qsLastPageId;
   clearPowerPreview();
   if(!power)return;
   /* Workspace preferences can restore Power during DOMContentLoaded, before
@@ -1287,12 +1288,14 @@
     nav.querySelectorAll('.nav-chip').forEach((item,i)=>item.classList.toggle('active',i===index));
    });nav.append(chip);});
   }
-  const owner=root.Proposals?.activeId?.(),prefs=owner&&root.WorkspacePrefs?.read?.(owner),wanted=/^powerPage\d+$/.test(prefs?.pageId||'')&&snapshot.querySelector('#'+CSS.escape(prefs.pageId))?prefs.pageId:pages[0]?.id;
+  const owner=root.Proposals?.activeId?.(),prefs=owner&&root.WorkspacePrefs?.read?.(owner),wanted=(lastPageId&&snapshot.querySelector('#'+CSS.escape(lastPageId))?lastPageId:(/^powerPage\d+$/.test(prefs?.pageId||'')&&snapshot.querySelector('#'+CSS.escape(prefs.pageId))?prefs.pageId:pages[0]?.id));
   if(wanted)root.__qsLastPageId=wanted;
   panel.scrollTop=scroll;
   requestAnimationFrame(()=>{
    panel.scrollTop=scroll;
    if(wanted)root.__qsLastPageId=wanted;
+   const targetWrap=panel.querySelector('[data-power-page="'+(wanted?wanted.replace('powerPage',''):'1')+'"]');
+   if(targetWrap)targetWrap.scrollIntoView({block:'start',behavior:'instant'});
   });
  }
  function queueFormatPreview(){cancelAnimationFrame(formatPreviewFrame);formatPreviewFrame=requestAnimationFrame(syncFormatPreview);}
