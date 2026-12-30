@@ -339,6 +339,25 @@ check('quotation, share and portal load the same versions of the four files this
        Document Studio's exportDocument, which copies the page as it stands. The sheet handed to the
        capture must be fitted like the page, also when the page on screen lost its fit classes. */
     await show(CASES.filled);
+    const namedSystemPages = await page.evaluate(async () => {
+      const selected = AdditionalSystems.name(Render.lastState);
+      const record = Render.PAGES.find(p => p.id === 'pageSystemLeakproof');
+      const detailed = document.querySelector('[data-page="pageSystemLeakproof"] .page-label')?.textContent || '';
+      const format = document.getElementById('pdfFormat');format.value = 'power';format.dispatchEvent(new Event('change', { bubbles: true }));
+      for (let i = 0; i < 12 && !document.querySelector('#studioPowerPreview [data-source-page="pageSystemLeakproof"]'); i++) await new Promise(resolve => requestAnimationFrame(resolve));
+      const powerPage = document.querySelector('#studioPowerPreview [data-source-page="pageSystemLeakproof"]');
+      const power = powerPage?.closest('.power-preview-wrap')?.querySelector('.page-label')?.textContent || '';
+      const nav = [...document.querySelectorAll('#pageNav .nav-chip')].map(item => item.textContent);
+      format.value = 'full';format.dispatchEvent(new Event('change', { bubbles: true }));
+      return { selected, title: record?.title, navTitle: record?.nav, detailed, power, nav };
+    });
+    check('selected additional-system name appears on its Detailed and Power pages and navigation', () => {
+      assert.equal(namedSystemPages.title, namedSystemPages.selected);
+      assert.equal(namedSystemPages.navTitle, namedSystemPages.selected);
+      assert.match(namedSystemPages.detailed, new RegExp(namedSystemPages.selected));
+      assert.match(namedSystemPages.power, new RegExp(namedSystemPages.selected));
+      assert.ok(namedSystemPages.nav.some(label => label.includes(namedSystemPages.selected)));
+    });
     const exported = await page.evaluate(async () => {
       const live = document.getElementById('pageSystemLeakproof');
       const geometry = el => {

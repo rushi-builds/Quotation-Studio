@@ -120,6 +120,30 @@ let passed=0;const check=(name,ok)=>{assert(ok,name);passed++;console.log('  ✓
  check('actual Power Proposal PDF has nine pages and correct filename',(pdf.match(/\/Type \/Page\b/g)||[]).length===9&&exported.name.startsWith('Power_Proposal_')&&exported.name.includes('12.5kWp'));
  check('actual PDF captures the nine renumbered Detailed Proposal sheets',await page.evaluate(()=>Exporter.stats?.pages===9&&Exporter.stats.perPage.map(p=>p.id).join(',')==='powerPage1,powerPage2,powerPage3,powerPage4,powerPage5,powerPage6,powerPage7,powerPage8,powerPage9'));
  check('export removes temporary pages and leaves original cover intact',await page.evaluate(()=>!document.querySelector('.pdf-snapshot')&&document.getElementById('v_coverCapacity').textContent==='12.5 kWp'));
+ const retentionContext=await browser.createBrowserContext(),retentionPage=await retentionContext.newPage();await retentionPage.setViewport({width:1440,height:1200});
+ await retentionPage.goto(base+'/quotation.html',{waitUntil:'networkidle0'});await retentionPage.evaluate(()=>Experience.whenReady());
+ await retentionPage.select('#pdfFormat','power');await retentionPage.waitForFunction(()=>document.querySelectorAll('#studioPowerPreview>.power-preview-wrap').length===9);
+ const retainedPowerPosition=await retentionPage.evaluate(async()=>{
+   await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+   const panel=document.querySelector('.preview-panel'),scroller=panel.scrollHeight>panel.clientHeight+100?panel:document.scrollingElement,target=document.querySelector('#studioPowerPreview .power-preview-wrap:nth-child(5)'),oldHost=document.getElementById('studioPowerPreview');
+   scroller.style.scrollBehavior='auto';scroller.scrollTop+=target.getBoundingClientRect().top-(scroller===panel?panel.getBoundingClientRect().top:0)+90;
+   const before={top:target.getBoundingClientRect().top-(scroller===panel?panel.getBoundingClientRect().top:0),scroll:scroller.scrollTop};
+   /* Opening the Power editor inventories its cloned pages before setText. */
+   const seed=DocumentStudio.powerDocument();seed.remove();
+   const item=DocumentStudio.inventory('power5').texts.find(t=>!t.locked&&t.label.trim().length>3);
+   if(!item)return {error:'no editable Power page 5 text'};
+   DocumentStudio.setText('power5',item.key,item.from+' X');
+   for(let i=0;i<8&&document.getElementById('studioPowerPreview')===oldHost;i++)await new Promise(resolve=>requestAnimationFrame(resolve));
+   await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+   const host=document.getElementById('studioPowerPreview'),page=host?.querySelector('#powerPage5'),wrap=page?.closest('.power-preview-wrap');
+   const after={top:wrap?.getBoundingClientRect().top-(scroller===panel?panel.getBoundingClientRect().top:0),scroll:scroller.scrollTop,page:window.__qsLastPageId};
+   DocumentStudio.restorePage('power5');
+   for(let i=0;i<8&&document.getElementById('studioPowerPreview')===host;i++)await new Promise(resolve=>requestAnimationFrame(resolve));
+   await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+   return {before,after,replaced:host!==oldHost};
+ });
+ await retentionContext.close();
+ check('editing a Power page keeps that same page and reading position in view',!retainedPowerPosition.error&&retainedPowerPosition.replaced&&retainedPowerPosition.after.page==='powerPage5'&&Math.abs(retainedPowerPosition.after.scroll-retainedPowerPosition.before.scroll)<3&&retainedPowerPosition.after.scroll>0);
  // Hold the first full-document capture, then edit the live proposal. The
  // snapshot and PDF metadata must remain at the values present when clicked.
  const original=await page.evaluate(()=>({ref:Render.lastState.propRef,company:Render.lastState.companyName,duration:Render.lastState.durationText}));

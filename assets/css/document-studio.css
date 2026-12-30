@@ -43,7 +43,7 @@
    Detailed DOM stays mounted but hidden so switching back is lossless. */
 .preview-panel.is-power-preview > .page-wrap,
 .preview-panel.is-power-preview > #proposalBriefing{display:none!important;}
-.studio-power-inline{position:static;width:100%;display:flex;flex-direction:column;align-items:center;gap:24px;pointer-events:auto;}
+.studio-power-inline{position:static;width:100%;display:flex;flex:none;flex-direction:column;align-items:center;gap:24px;pointer-events:auto;}
 .studio-power-inline .power-preview-wrap{flex:none;}
 .studio-power-inline .page{transform:scale(var(--page-scale))!important;transform-origin:top left!important;margin:0!important;}
 @media print{#studioPowerPreview{display:none!important;}}

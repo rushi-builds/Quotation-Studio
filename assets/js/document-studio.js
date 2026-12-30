@@ -214,6 +214,12 @@
   fitLeakproofPage($('pageSystemLeakproof'));
  }
  const isLeakproofIncluded=s=>Boolean(root.AdditionalSystems?.included?.(s)&&s?.systemTemplate==='weatherproof');
+ function syncAdditionalSystemTitles(s){
+  if(!Array.isArray(root.Render?.PAGES)||!root.AdditionalSystems?.name)return;
+  const active=root.AdditionalSystems.included?.(s),name=active?root.AdditionalSystems.name(s):'Additional System';
+  const titles={pageSystemOverview:[name,name],pageSystemDetail:[name+' Scope',name+' Scope'],pageSystemLeakproof:[name,name]};
+  for(const page of root.Render.PAGES){const value=titles[page.id];if(value){page.nav=value[0];page.title=value[1];}}
+ }
  /* One line on the Terms page. render.js (frozen) always says that an additional system's "scope, price
     and payment terms require separate agreement". When the leak-proof roof is priced inside the solar
     quote, that contradicts the Investment page ("Included in solar quoted price"), so this one case is
@@ -310,6 +316,9 @@
  const scope=id=>/^page(Bess|System|Rainwater)/.test(id)?(root.Render.lastState?.systemTemplate||'none')+':'+(root.Render.lastState?.bessEnabled?'battery':'solar'):'default';
  const variant=id=>{const raw=config(id).variants?.[scope(id)]||{};return {...raw,texts:plain(raw.texts)?raw.texts:{},hidden:Array.isArray(raw.hidden)?raw.hidden.filter(k=>typeof k==='string'):[],blocks:Array.isArray(raw.blocks)?raw.blocks.filter(b=>b&&/^[a-zA-Z0-9-]{1,60}$/.test(b.id)&&typeof b.body==='string'&&b.body.length<=100000&&typeof b.title==='string'&&b.title.length<=300&&['text','list','image'].includes(b.kind)):[]};};
  function change(fn){
+  /* Render rebuilds the inline Power canvas. Capture its reading position before
+     the Detailed source render temporarily removes the old scrollable height. */
+  capturePowerPreviewPosition();
   const before=JSON.stringify(store());CONTENT[KEY]=store();CONTENT[KEY].customPages=customPages();fn();
   history.push(before);if(history.length>30)history.shift();future=[];
   ownEdit=true;try{root.Render.renderAll();}finally{ownEdit=false;}
@@ -1016,6 +1025,7 @@
   const prevOverride=renderingWithOverride;
   renderingWithOverride=args.length>0&&args[0]!==undefined;
   try{
+   syncAdditionalSystemTitles(args[0]||root.Render.lastState||root.Render.readState?.()||{});
    const result=originalRender.apply(root.Render,args);
    if(!renderingWithOverride&&root.Render?.lastState&&root.Render.lastState.coverSystemType===undefined){
     const val=readCoverSystemTypeValue();
@@ -1255,20 +1265,53 @@
  }
  const legacyUpdateLabel=root.Exporter.updateLabel;
  root.Exporter.updateLabel=function(){legacyUpdateLabel.apply(this,arguments);if(hasEdits())updateDocumentLabels();else syncLeakproofSystemLabels();};
- let formatPreviewFrame=0;
+ let formatPreviewFrame=0,pendingPowerPosition=null;
+ function powerPreviewScroller(panel=document.querySelector('.preview-panel')){
+  /* A transformed A4 child can create a few pixels of phantom overflow while
+     the window remains the real reader. Require meaningful panel overflow. */
+  return panel&&panel.scrollHeight>panel.clientHeight+100?panel:document.scrollingElement;
+ }
+ function setPowerScroll(scroller,top){
+  if(!scroller)return;
+  const previous=scroller.style.scrollBehavior;
+  scroller.style.scrollBehavior='auto';scroller.scrollTop=top;
+  requestAnimationFrame(()=>{scroller.style.scrollBehavior=previous;});
+ }
+ function capturePowerPreviewPosition(){
+  if($('pdfFormat')?.value!=='power')return;
+  const panel=document.querySelector('.preview-panel'),host=$('studioPowerPreview');
+  if(!panel||!host)return;
+  const scroller=powerPreviewScroller(panel),anchor=scroller===panel?panel.getBoundingClientRect().top+140:140;
+  const wraps=[...host.querySelectorAll(':scope > .power-preview-wrap')];
+  let current=wraps[0]||null;
+  for(const wrap of wraps)if(wrap.getBoundingClientRect().top<=anchor)current=wrap;
+  const page=current?.querySelector(':scope > .page');
+  pendingPowerPosition={scrollTop:scroller.scrollTop,pageId:page?.id||root.__qsLastPageId||''};
+ }
  function clearPowerPreview(){
+
   $('studioPowerPreview')?.remove();
   document.querySelector('.preview-panel')?.classList.remove('is-power-preview');
  }
  function syncFormatPreview(){
   const panel=document.querySelector('.preview-panel'),nav=$('pageNav'),power=$('pdfFormat')?.value==='power';
   if(!panel)return;
-  const scroll=panel.scrollTop;
+  const captured=pendingPowerPosition;
+  pendingPowerPosition=null;
+  const scroller=powerPreviewScroller(panel),scroll=captured?.scrollTop??scroller.scrollTop;
   const lastPageId=root.__qsLastPageId;
-  /* Build a map of Power Proposal source page id -> title from Render.PAGES */
+  /* Build a map of Power Proposal source page id -> title from Render.PAGES. */
   const powerSourceIds=['pageCover','pageSolution','pageTechSpec','pageScope','pageSavings','pageInvestment','pageWhyKtm','pageProjects','pageClosing'];
   const pageTitleMap={};
-  (root.Render?.PAGES||[]).forEach(p=>{if(powerSourceIds.includes(p.id))pageTitleMap[p.id]=p.title;});
+  (root.Render?.PAGES||[]).forEach(p=>{pageTitleMap[p.id]=p.title;});
+  const customTitleMap=new Map(customPages().filter(p=>p.format==='power').map(p=>[p.id,p.title]));
+  const powerTitle=(page,index)=>{
+   const key=page.dataset.docKey||page.dataset.docOrigin||'';
+   if(customTitleMap.has(key))return customTitleMap.get(key);
+   const base=/^power(\d+)$/.exec(key),sourceId=page.dataset.sourcePage||(base&&powerSourceIds[Number(base[1])-1]);
+   return (sourceId&&pageTitleMap[sourceId])||page.querySelector('.power-body>h2,.pg-body>h2')?.textContent?.trim()||'Power page '+(index+1);
+  };
+  clearPowerPreview();
   if(!power)return;
   /* Workspace preferences can restore Power during DOMContentLoaded, before
      the first quotation render has populated the source sheets. Wait for the
@@ -1279,31 +1322,41 @@
   snapshot.id='studioPowerPreview';snapshot.className='studio-power-inline';snapshot.removeAttribute('aria-hidden');
   const wraps=[];
   pages.forEach((page,index)=>{
-   const wrap=el('div','page-wrap power-preview-wrap');wrap.dataset.powerPage=String(index+1);
-   const sourceId=powerSourceIds[index];
-   const pTitle=pageTitleMap[sourceId]||'';
-   wrap.append(el('div','page-label',pTitle?'Power Proposal · Page '+(index+1)+' of '+pages.length+' — '+pTitle:'Power Proposal · Page '+(index+1)+' of '+pages.length),page);wraps.push(wrap);
+   const key=page.dataset.docKey||page.dataset.docOrigin||'';
+   const wrap=el('div','page-wrap power-preview-wrap');wrap.dataset.powerPage=String(index+1);wrap.dataset.powerKey=key;
+   const pTitle=powerTitle(page,index);
+   wrap.append(el('div','page-label','Power Proposal · Page '+(index+1)+' of '+pages.length+' — '+pTitle),page);wraps.push(wrap);
   });
   snapshot.replaceChildren(...wraps);panel.append(snapshot);
+  /* This canvas is itself a flex child. Chromium can otherwise shrink its
+     box to the viewport while still painting overflowing A4 descendants,
+     leaving later pages visible but impossible for the panel to scroll to. */
+  snapshot.style.minHeight=Math.ceil(snapshot.scrollHeight)+'px';
   if(nav){
    nav.replaceChildren();
-   wraps.forEach((wrap,index)=>{const sourceId=powerSourceIds[index];
-   const pTitle=pageTitleMap[sourceId]||'';
-   const chip=el('button','nav-chip');chip.type='button';chip.innerHTML='<b>'+(index+1)+'</b> '+pTitle||'Power '+(index+1);chip.addEventListener('click',()=>{
+   wraps.forEach((wrap,index)=>{
+   const pTitle=powerTitle(pages[index],index);
+   const chip=el('button','nav-chip');chip.type='button';chip.innerHTML='<b>'+(index+1)+'</b> '+pTitle;chip.addEventListener('click',()=>{
     root.__qsLastPageId=pages[index].id;root.__qsSaveWorkspace?.();
     wrap.scrollIntoView({block:'start',behavior:'smooth'});
     nav.querySelectorAll('.nav-chip').forEach((item,i)=>item.classList.toggle('active',i===index));
    });nav.append(chip);});
   }
-  const owner=root.Proposals?.activeId?.(),prefs=owner&&root.WorkspacePrefs?.read?.(owner),wanted=(lastPageId&&snapshot.querySelector('#'+CSS.escape(lastPageId))?lastPageId:(/^powerPage\d+$/.test(prefs?.pageId||'')&&snapshot.querySelector('#'+CSS.escape(prefs.pageId))?prefs.pageId:pages[0]?.id));
-  if(wanted)root.__qsLastPageId=wanted;
-  panel.scrollTop=scroll;
-  requestAnimationFrame(()=>{
-   panel.scrollTop=scroll;
+  const owner=root.Proposals?.activeId?.(),prefs=owner&&root.WorkspacePrefs?.read?.(owner);
+  const retained=/^powerPage\d+$/.test(captured?.pageId||'')&&snapshot.querySelector('#'+CSS.escape(captured.pageId))?captured.pageId:'';
+  const previous=!captured&&lastPageId&&snapshot.querySelector('#'+CSS.escape(lastPageId))?lastPageId:'';
+  const wanted=retained||previous||(/^powerPage\d+$/.test(prefs?.pageId||'')&&snapshot.querySelector('#'+CSS.escape(prefs.pageId))?prefs.pageId:pages[0]?.id);
+  const restore=()=>{
+   const page=wanted&&snapshot.querySelector('#'+CSS.escape(wanted)),wrap=page?.closest('.power-preview-wrap');
+   /* Edited Power sheets retain identical dimensions, so the pre-render scroll
+      coordinate is the most exact restoration (including position within page). */
+   if(captured)setPowerScroll(scroller,captured.scrollTop);
+   else if(wrap)wrap.scrollIntoView({block:'start',behavior:'instant'});
+   else setPowerScroll(scroller,scroll);
    if(wanted)root.__qsLastPageId=wanted;
-   const targetWrap=panel.querySelector('[data-power-page="'+(wanted?wanted.replace('powerPage',''):'1')+'"]');
-   if(targetWrap)targetWrap.scrollIntoView({block:'start',behavior:'instant'});
-  });
+  };
+  setPowerScroll(scroller,scroll);restore();
+  requestAnimationFrame(()=>{restore();requestAnimationFrame(restore);});
  }
  function queueFormatPreview(){cancelAnimationFrame(formatPreviewFrame);formatPreviewFrame=requestAnimationFrame(syncFormatPreview);}
  document.addEventListener('change',event=>{if(event.target.id==='pdfFormat'){
