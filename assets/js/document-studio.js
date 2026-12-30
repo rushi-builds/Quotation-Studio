@@ -1319,10 +1319,10 @@
   const wanted=retained||previous||(/^powerPage\d+$/.test(prefs?.pageId||'')&&snapshot.querySelector('#'+CSS.escape(prefs.pageId))?prefs.pageId:pages[0]?.id);
   const restore=()=>{
    const page=wanted&&snapshot.querySelector('#'+CSS.escape(wanted)),wrap=page?.closest('.power-preview-wrap');
-   if(captured&&wrap){
-    const panelTop=panel.getBoundingClientRect().top;
-    panel.scrollTop+=wrap.getBoundingClientRect().top-panelTop-captured.offset;
-   }else if(wrap)wrap.scrollIntoView({block:'start',behavior:'instant'});
+   /* Edited Power sheets retain identical dimensions, so the pre-render scroll
+      coordinate is the most exact restoration (including position within page). */
+   if(captured)panel.scrollTop=captured.scrollTop;
+   else if(wrap)wrap.scrollIntoView({block:'start',behavior:'instant'});
    else panel.scrollTop=scroll;
    if(wanted)root.__qsLastPageId=wanted;
   };
