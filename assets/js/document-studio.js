@@ -1260,7 +1260,9 @@
  root.Exporter.updateLabel=function(){legacyUpdateLabel.apply(this,arguments);if(hasEdits())updateDocumentLabels();else syncLeakproofSystemLabels();};
  let formatPreviewFrame=0,pendingPowerPosition=null;
  function powerPreviewScroller(panel=document.querySelector('.preview-panel')){
-  return panel&&panel.scrollHeight>panel.clientHeight+4?panel:document.scrollingElement;
+  /* A transformed A4 child can create a few pixels of phantom overflow while
+     the window remains the real reader. Require meaningful panel overflow. */
+  return panel&&panel.scrollHeight>panel.clientHeight+100?panel:document.scrollingElement;
  }
  function capturePowerPreviewPosition(){
   if($('pdfFormat')?.value!=='power')return;

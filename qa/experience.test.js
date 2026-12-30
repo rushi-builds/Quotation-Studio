@@ -112,7 +112,7 @@ let passed=0;const check=(name,ok)=>{assert(ok,name);passed++;console.log('  ✓
      &&document.querySelectorAll('#pageNav .nav-chip').length===9;
  }));
  const retainedPowerPosition=await page.evaluate(async()=>{
-   const panel=document.querySelector('.preview-panel'),scroller=panel.scrollHeight>panel.clientHeight+4?panel:document.scrollingElement,target=document.querySelector('#studioPowerPreview .power-preview-wrap:nth-child(5)'),oldHost=document.getElementById('studioPowerPreview');
+   const panel=document.querySelector('.preview-panel'),scroller=panel.scrollHeight>panel.clientHeight+100?panel:document.scrollingElement,target=document.querySelector('#studioPowerPreview .power-preview-wrap:nth-child(5)'),oldHost=document.getElementById('studioPowerPreview');
    target.scrollIntoView({block:'start',behavior:'instant'});scroller.scrollTop+=90;
    await new Promise(resolve=>requestAnimationFrame(resolve));
    const before={top:target.getBoundingClientRect().top-(scroller===panel?panel.getBoundingClientRect().top:0),scroll:scroller.scrollTop};
