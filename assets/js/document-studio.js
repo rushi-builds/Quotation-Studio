@@ -131,7 +131,7 @@
   const rain=lpRain(s,calc);
   /* The price is said once, and only when it is known. "Price to be confirmed" stays on the
      Investment page, where the preparer reads it as a reminder to fill it in. */
-  const priceTag=A.inBase(s)?'<span class="lp-price lp-price-in">'+LP_TICK+'<span data-pv2-authored="1">Included in the quoted price</span></span>'
+  const priceTag=A.inBase(s)?''
    :A.price(s)!=null?'<span class="lp-price lp-price-sep"><span data-pv2-authored="1">Quoted separately</span> <b>'+escapeHtml(A.priceText(s))+'</b> <span data-pv2-authored="1">incl. tax</span></span>':'';
   /* What the preparer typed about this site; nothing is printed for an empty box. The drainage
      line counts once it differs from the sentence the template fills in. */
@@ -1281,6 +1281,11 @@
   const captured=pendingPowerPosition;
   pendingPowerPosition=null;
   const scroll=captured?.scrollTop??panel.scrollTop;
+  const lastPageId=root.__qsLastPageId;
+  /* Build a map of Power Proposal source page id -> title from Render.PAGES. */
+  const powerSourceIds=['pageCover','pageSolution','pageTechSpec','pageScope','pageSavings','pageInvestment','pageWhyKtm','pageProjects','pageClosing'];
+  const pageTitleMap={};
+  (root.Render?.PAGES||[]).forEach(p=>{if(powerSourceIds.includes(p.id))pageTitleMap[p.id]=p.title;});
   clearPowerPreview();
   if(!power)return;
   /* Workspace preferences can restore Power during DOMContentLoaded, before
@@ -1293,12 +1298,16 @@
   const wraps=[];
   pages.forEach((page,index)=>{
    const wrap=el('div','page-wrap power-preview-wrap');wrap.dataset.powerPage=String(index+1);
-   wrap.append(el('div','page-label','Power Proposal · Page '+(index+1)+' of '+pages.length),page);wraps.push(wrap);
+   const sourceId=powerSourceIds[index];
+   const pTitle=pageTitleMap[sourceId]||'';
+   wrap.append(el('div','page-label',pTitle?'Power Proposal · Page '+(index+1)+' of '+pages.length+' — '+pTitle:'Power Proposal · Page '+(index+1)+' of '+pages.length),page);wraps.push(wrap);
   });
   snapshot.replaceChildren(...wraps);panel.append(snapshot);
   if(nav){
    nav.replaceChildren();
-   wraps.forEach((wrap,index)=>{const chip=el('button','nav-chip');chip.type='button';chip.innerHTML='<b>'+(index+1)+'</b> Power '+(index+1);chip.addEventListener('click',()=>{
+   wraps.forEach((wrap,index)=>{const sourceId=powerSourceIds[index];
+   const pTitle=pageTitleMap[sourceId]||'';
+   const chip=el('button','nav-chip');chip.type='button';chip.innerHTML='<b>'+(index+1)+'</b> '+pTitle||'Power '+(index+1);chip.addEventListener('click',()=>{
     root.__qsLastPageId=pages[index].id;root.__qsSaveWorkspace?.();
     wrap.scrollIntoView({block:'start',behavior:'smooth'});
     nav.querySelectorAll('.nav-chip').forEach((item,i)=>item.classList.toggle('active',i===index));
@@ -1306,13 +1315,15 @@
   }
   const owner=root.Proposals?.activeId?.(),prefs=owner&&root.WorkspacePrefs?.read?.(owner);
   const retained=/^powerPage\d+$/.test(captured?.pageId||'')&&snapshot.querySelector('#'+CSS.escape(captured.pageId))?captured.pageId:'';
-  const wanted=retained||(/^powerPage\d+$/.test(prefs?.pageId||'')&&snapshot.querySelector('#'+CSS.escape(prefs.pageId))?prefs.pageId:pages[0]?.id);
+  const previous=!captured&&lastPageId&&snapshot.querySelector('#'+CSS.escape(lastPageId))?lastPageId:'';
+  const wanted=retained||previous||(/^powerPage\d+$/.test(prefs?.pageId||'')&&snapshot.querySelector('#'+CSS.escape(prefs.pageId))?prefs.pageId:pages[0]?.id);
   const restore=()=>{
    const page=wanted&&snapshot.querySelector('#'+CSS.escape(wanted)),wrap=page?.closest('.power-preview-wrap');
    if(captured&&wrap){
     const panelTop=panel.getBoundingClientRect().top;
     panel.scrollTop+=wrap.getBoundingClientRect().top-panelTop-captured.offset;
-   }else panel.scrollTop=scroll;
+   }else if(wrap)wrap.scrollIntoView({block:'start',behavior:'instant'});
+   else panel.scrollTop=scroll;
    if(wanted)root.__qsLastPageId=wanted;
   };
   panel.scrollTop=scroll;restore();

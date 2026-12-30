@@ -333,13 +333,15 @@
       host.querySelectorAll(':scope > .power-page').forEach(copy=>{
         const source=copy.dataset.sourcePage;
         if(source!=='pageSolution'&&source!=='pageTechSpec')return;
-        if(!copy.dataset.docApplied){
+        /* Once a compact frame is measured, always reuse it so later text edits
+           do not change the Power Proposal page format. */
+        const storedFrame=powerFitFrames.get(source);
+        if(storedFrame){
+          copy.classList.remove(...POWER_FIT_CLASSES);
+          copy.classList.add(...storedFrame);
+        }else{
           root.ProposalV2.fitPage(copy);
           powerFitFrames.set(source,POWER_FIT_CLASSES.filter(c=>copy.classList.contains(c)));
-        }else{
-          const frame=powerFitFrames.get(source);
-          if(frame){copy.classList.remove(...POWER_FIT_CLASSES);copy.classList.add(...frame);}
-          else root.ProposalV2.fitPage(copy);
         }
       });
     }

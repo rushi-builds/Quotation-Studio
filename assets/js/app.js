@@ -1359,6 +1359,7 @@
       const btn = $('siteFetchBtn'), status = $('siteFetchStatus'), qEl = $('custAddress');
       if (!btn || !status || !qEl) return;
       const q = qEl.value.trim();
+      const looksLikeLinkOrCoords = /^https?:\/\//.test(q) || /^-?\d/.test(q);
       if (!q) {
         status.textContent = 'Type the customer address first - the location is fetched from it.';
         if (explicit) studioToast('Type the customer address first', 'error');
@@ -1378,6 +1379,14 @@
           siteGeoLat: String(lat),
           siteGeoLng: String(lng)
         });
+        /* A pasted link or coordinate is not a readable address for the cover
+           page, so replace it with the resolved place name after a successful
+           fetch. A typed address is left exactly as the dealer wrote it. */
+        if (looksLikeLinkOrCoords && data.displayName) {
+          window.StateStore.applyForm({ custAddress: String(data.displayName) });
+          qEl.value = String(data.displayName);
+          lastGeoQuery = String(data.displayName);
+        }
         scheduleSave();
         status.textContent = data.displayName + ' · ' + Number(lat).toFixed(2) + '°N ' + Number(lng).toFixed(2) + '°E (' + data.source + (data.cached ? ', cached' : '') + '). Latitude set. Fetching NASA data…';
         const rres = await fetch('/api/site/resource?lat=' + encodeURIComponent(lat) + '&lng=' + encodeURIComponent(lng), { credentials: 'include' });
