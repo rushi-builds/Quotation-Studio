@@ -214,6 +214,12 @@
   fitLeakproofPage($('pageSystemLeakproof'));
  }
  const isLeakproofIncluded=s=>Boolean(root.AdditionalSystems?.included?.(s)&&s?.systemTemplate==='weatherproof');
+ function syncAdditionalSystemTitles(s){
+  if(!Array.isArray(root.Render?.PAGES)||!root.AdditionalSystems?.name)return;
+  const active=root.AdditionalSystems.included?.(s),name=active?root.AdditionalSystems.name(s):'Additional System';
+  const titles={pageSystemOverview:[name,name],pageSystemDetail:[name+' Scope',name+' Scope'],pageSystemLeakproof:[name,name]};
+  for(const page of root.Render.PAGES){const value=titles[page.id];if(value){page.nav=value[0];page.title=value[1];}}
+ }
  /* One line on the Terms page. render.js (frozen) always says that an additional system's "scope, price
     and payment terms require separate agreement". When the leak-proof roof is priced inside the solar
     quote, that contradicts the Investment page ("Included in solar quoted price"), so this one case is
@@ -1019,6 +1025,7 @@
   const prevOverride=renderingWithOverride;
   renderingWithOverride=args.length>0&&args[0]!==undefined;
   try{
+   syncAdditionalSystemTitles(args[0]||root.Render.lastState||root.Render.readState?.()||{});
    const result=originalRender.apply(root.Render,args);
    if(!renderingWithOverride&&root.Render?.lastState&&root.Render.lastState.coverSystemType===undefined){
     const val=readCoverSystemTypeValue();
@@ -1296,12 +1303,12 @@
   /* Build a map of Power Proposal source page id -> title from Render.PAGES. */
   const powerSourceIds=['pageCover','pageSolution','pageTechSpec','pageScope','pageSavings','pageInvestment','pageWhyKtm','pageProjects','pageClosing'];
   const pageTitleMap={};
-  (root.Render?.PAGES||[]).forEach(p=>{if(powerSourceIds.includes(p.id))pageTitleMap[p.id]=p.title;});
+  (root.Render?.PAGES||[]).forEach(p=>{pageTitleMap[p.id]=p.title;});
   const customTitleMap=new Map(customPages().filter(p=>p.format==='power').map(p=>[p.id,p.title]));
   const powerTitle=(page,index)=>{
    const key=page.dataset.docKey||page.dataset.docOrigin||'';
    if(customTitleMap.has(key))return customTitleMap.get(key);
-   const base=/^power(\d+)$/.exec(key),sourceId=base&&powerSourceIds[Number(base[1])-1];
+   const base=/^power(\d+)$/.exec(key),sourceId=page.dataset.sourcePage||(base&&powerSourceIds[Number(base[1])-1]);
    return (sourceId&&pageTitleMap[sourceId])||page.querySelector('.power-body>h2,.pg-body>h2')?.textContent?.trim()||'Power page '+(index+1);
   };
   clearPowerPreview();
