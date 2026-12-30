@@ -113,7 +113,7 @@ let passed=0;const check=(name,ok)=>{assert(ok,name);passed++;console.log('  ✓
  }));
  const retainedPowerPosition=await page.evaluate(async()=>{
    const panel=document.querySelector('.preview-panel'),target=document.querySelector('#studioPowerPreview .power-preview-wrap:nth-child(5)'),oldHost=document.getElementById('studioPowerPreview');
-   panel.scrollTop=target.offsetTop+90;
+   target.scrollIntoView({block:'start',behavior:'instant'});panel.scrollTop+=90;
    await new Promise(resolve=>requestAnimationFrame(resolve));
    const before={top:target.getBoundingClientRect().top-panel.getBoundingClientRect().top,scroll:panel.scrollTop};
    /* Opening the Power editor inventories its cloned pages before setText. */
